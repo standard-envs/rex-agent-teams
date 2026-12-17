@@ -2362,3 +2362,31 @@ def test_minder_escalates_pre_start_down_worker_immediately_on_started_b_wake(ru
         wake.nudge(run, "minder", b"b")
         t.join(timeout=2.0)
         assert not t.is_alive()
+
+
+def test_lead_excludes_only_the_foreground_seat_cli(run, monkeypatch):
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    monkeypatch.setattr(os, "kill", lambda *args: pytest.fail("signalled a listener"))
+    cli = f"claude --plugin-dir {PLUGIN} --name run-agent2"
+    records = {"41": f"41 41 {cli}", "42": "41 41 node server", "43": f"43 43 {cli} --print",
+               "44": "", "45": "45 45 node other", "46": f"46 41 {cli}", "47": "47 47 claude --plugin-dir other"}
+
+    records["48"] = f"48 48 {cli} --print=once"
+    records["49"] = f"49 49 other --plugin-dir {PLUGIN}"
+
+    def output(argv):
+        if "-sTCP:LISTEN" in argv:
+            return " ".join(records)
+        if argv[0] == "lsof":
+            return "".join(f"p{p}\nc{'node' if p in ('42', '45') else 'claude'}\nfcwd\nn{run}\n" for p in records)
+        if "ppid=" in argv:
+            return ""
+        pid = argv[-1]
+        if "eww" in argv:
+            return f"TEAM_SEAT={'agent1' if pid == '45' else 'agent2'} TEAM_RUN={run}"
+        return records[pid]
+
+    monkeypatch.setattr(holds, "output", output)
+    assert holds.left_running(str(run), "agent2", run) == [
+        "42 node", "43 claude", "44 claude", "46 claude", "47 claude", "48 claude", "49 claude",
+    ]

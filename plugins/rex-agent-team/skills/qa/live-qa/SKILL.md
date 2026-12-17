@@ -28,7 +28,10 @@ there is no code and no PR.
 7. **Keep it isolated.** A login or key a check needs goes in the ticket's scratch, through the CLI's
    own config-home variable; check where it wrote before the first call. Before the one allowed paid
    call, apply every header or flag the tool's help says the check needs.
-8. **Report raw.** Each pass/fail field as the tool printed it, beside the value the spec expects.
+8. **Report safely.** Compare safe pass/fail fields with the spec. Catch authenticated request failures
+   inside the probe before logging. Emit only the sanitized step, status and error category. Never print
+   headers or exception dumps. A diagnostic change alone proves no fix. Repeat the reproduction against
+   the deployed repair and name any conditions you could not verify.
 9. **A wait step is done when its state shows.** A step that waits on something (a job, a projection, a
    rebuild) is marked done only when a result shows that state (a 'still updating' flag read back as
    false), not when the job it follows succeeded.

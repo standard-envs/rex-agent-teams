@@ -13,6 +13,7 @@ for v in $(compgen -e); do
     case $v in *TOKEN* | *_KEY* | *SECRET* | *PASSWORD* | *CREDENTIAL*) unset "$v" ;; esac
 done
 check=
+[[ ${2-} != --check ]] || check=1
 [[ ${1-} != --check ]] || { check=1; shift; }
 # Corepack's pnpm shim fetches a pinned version it lacks; a check reports it missing instead.
 [[ -z $check ]] || export COREPACK_ENABLE_NETWORK=0
@@ -84,6 +85,18 @@ elif name == "bun":
     print("bun:" + version)' "$1"
 }
 
+# Keep paths out of the line-separated version list. A tracked parent can be replaced by a symlink.
+regular() {
+    local path=$1
+    [[ -f $path ]] || return 1
+    while [[ $path == */* ]]; do
+        [[ ! -L $path ]] || return 1
+        path=${path%/*}
+    done
+    [[ ! -L $path ]]
+}
+pnpm_dirs=()
+pnpm_versions=()
 pnpm_pins=
 bun_pins=()
 if [[ -f .bun-version ]]; then
@@ -92,11 +105,15 @@ if [[ -f .bun-version ]]; then
 fi
 while IFS= read -r -d '' file; do
     [[ ${file##*/} == package.json ]] || continue
+    regular "$file" || continue
     dir=${file%package.json}
     manager=$(package_manager "$file")
     case $manager in
         bun:*) bun_pins+=("${manager#bun:}") ;;
-        pnpm:?*) pnpm_pins+="${dir:-./}"$'\t'"${manager#pnpm:}"$'\n' ;;
+        pnpm:?*)
+            pnpm_dirs+=("${dir:-./}")
+            pnpm_versions+=("${manager#pnpm:}")
+            pnpm_pins+="${manager#pnpm:}"$'\n' ;;
     esac
 done < <(git ls-files -z -- '*package.json')
 
@@ -131,19 +148,20 @@ fi
 
 # Corepack uses each folder's pnpm pin. A pin shared by the whole repo also becomes the default for --dir.
 enable_pnpm() { fix corepack enable --install-directory "$HOME/.local/bin" pnpm; }
-versions=$(cut -f2 <<<"$pnpm_pins" | sort -u | sed '/^$/d')
+versions=$(sort -u <<<"$pnpm_pins" | sed '/^$/d')
 if [[ -n $versions ]]; then
     enable_pnpm
     count=$(wc -l <<<"$versions")
     for v in $versions; do
         if ((count == 1)); then fix corepack prepare "pnpm@$v" --activate; else fix corepack prepare "pnpm@$v"; fi
     done
-    while IFS=$'\t' read -r dir version; do
-        [[ -n $version ]] || continue  # the here-string ends in an empty record
+    for i in "${!pnpm_dirs[@]}"; do
+        dir=${pnpm_dirs[i]}
+        version=${pnpm_versions[i]}
         [[ $(cd -- "$dir" && pnpm --version 2>/dev/null) == "$version" ]] || bad "pnpm in ${dir} is not $version, which its package.json pins"
         # From the root, corepack picks one version for every --dir, so a repo that pins several cannot pass this.
         ((count > 1)) || pnpm --dir "$dir" root >/dev/null 2>&1 || bad "pnpm --dir ${dir} fails from the repo root (ERR_PNPM_BAD_PM_VERSION when corepack's default is not the pin)"
-    done <<<"$pnpm_pins"
+    done
 fi
 
 # A tool with a lockfile and setup.sh is prepared in this checkout, with its own node_modules.
@@ -168,12 +186,32 @@ prepare_bun_tool() {
         return 1
     fi
 }
-while IFS= read -r -d '' setup; do
-    [[ ${setup##*/} == setup.sh ]] || continue
+pnpm_ready() {
+    (cd -- "$dir" && pnpm --config.verify-deps-before-run=error exec true) >/dev/null 2>&1
+}
+standalone() {
+    local parent=${1%/}
+    regular "${1}pnpm-lock.yaml" && git --literal-pathspecs ls-files --error-unmatch -- "${1}pnpm-lock.yaml" >/dev/null 2>&1 || return 1
+    while [[ -n $parent && ! -f $parent/pnpm-workspace.yaml ]]; do
+        if [[ $parent == */* ]]; then parent=${parent%/*}; else parent=; fi
+        [[ ! -f ${parent:+$parent/}pnpm-workspace.yaml ]] || return 1
+    done
+}
+while IFS= read -r -d '' file; do
+    case ${file##*/} in
+        setup.sh)
+            regular "$file" || continue
+            setup=$file
+            regular "${setup%setup.sh}package.json" || continue ;;
+        package.json)
+            regular "$file" || continue
+            setup=${file%package.json}setup.sh
+            [[ ! -e $setup && ! -L $setup ]] && standalone "${file%package.json}" || continue ;;
+        *) continue ;;
+    esac
     dir=$here/${setup%setup.sh}
-    [[ -f $dir/package.json ]] || continue
     if [[ -f $dir/bun.lock ]] && { [[ ! -f $dir/pnpm-lock.yaml ]] || [[ $(package_manager "$dir/package.json") != pnpm:* ]]; }; then
-        ((bun_ready)) || continue
+        [[ $file == "$setup" ]] && ((bun_ready)) || continue
         if [[ -z $bun_version ]]; then
             bun_version=$(bun --version 2>/dev/null) || bun_version=
             if [[ -z $bun_version ]]; then
@@ -187,7 +225,7 @@ while IFS= read -r -d '' setup; do
     fi
     [[ -f $dir/pnpm-lock.yaml ]] || continue
     if [[ -z $versions ]] && ! command -v pnpm >/dev/null; then enable_pnpm; fi
-    [[ -n $check ]] || (cd -- "$dir" && run_setup) >&2 || bad "failed: ${setup}"
+    [[ $file != "$setup" || -n $check ]] || (cd -- "$dir" && run_setup) >&2 || bad "failed: ${setup}"
     # A node_modules folder proves nothing: a setup that failed halfway leaves one. pnpm itself says, offline, whether
     # what is installed (in a workspace, at its root) matches package.json and the lockfile, through verify-deps-before-run,
     # which pnpm 10 added; an older pnpm ignores the setting and would pass anything, so it is named instead.
@@ -196,9 +234,16 @@ while IFS= read -r -d '' setup; do
         bad "${setup%setup.sh} pins pnpm ${version}, older than 10, which cannot say whether it is installed"
         continue
     fi
-    (cd -- "$dir" && pnpm --config.verify-deps-before-run=error exec true) >/dev/null 2>&1 ||
-        bad "${setup%setup.sh} is not installed as its pnpm-lock.yaml says; its setup.sh installs it"
-done < <(git ls-files -z -- '*setup.sh')
+    if [[ $file == "$setup" ]]; then
+        pnpm_ready || bad "${setup%setup.sh} is not installed as its pnpm-lock.yaml says; its setup.sh installs it"
+    elif [[ ! $version =~ ^[0-9]+[.] ]]; then
+        bad "${file} needs pnpm 10 or newer"
+    elif ! pnpm_ready; then
+        if [[ -n $check ]] || ! (cd -- "$dir" && pnpm install --frozen-lockfile) >/dev/null 2>&1 || ! pnpm_ready; then
+            bad "${file} is not installed as its pnpm-lock.yaml says. Run lane-ready"
+        fi
+    fi
+done < <(git ls-files -z -- '*setup.sh' '*package.json')
 
 # The hook runs only when git is told where it is. It comes last: a setup script can move core.hooksPath, so what
 # counts is the state the checkout is left in. Git runs the hook from the hooks folder it resolves in this checkout,

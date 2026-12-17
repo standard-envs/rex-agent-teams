@@ -16,7 +16,9 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
+import pg
 import roles
+import team
 from shell_commands import simple_commands
 
 READERS = {"cat", "bat", "nl", "less", "more", "sed"}  # commands that print a file
@@ -115,6 +117,10 @@ def left_running(worktree: str, seat: str, run: Path) -> list[str]:
     pids = [p for p in listening if p not in above]
     if not pids:
         return []
+    try:
+        harness = team.run_roster(run).find(seat).harness
+    except (team.TeamError, pg.PgError, OSError):
+        harness = ""
     root = Path(worktree).resolve()
     out = []
     pid = name = ""
@@ -125,7 +131,8 @@ def left_running(worktree: str, seat: str, run: Path) -> list[str]:
         elif kind == "c":
             name = value
         elif kind == "n" and Path(value).is_relative_to(root) and started_by(pid, seat, run):
-            out.append(f"{pid} {name}")
+            if not seat_cli(pid, harness):
+                out.append(f"{pid} {name}")
     return out
 
 
@@ -134,3 +141,23 @@ def started_by(pid: str, seat: str, run: Path) -> bool:
     env = output(["ps", "eww", "-o", "command=", "-p", pid])
     found = {k: v for k, v in re.findall(r"(?<!\S)(TEAM_SEAT|TEAM_RUN)=(.*?)(?=\s+\w+=|\s*$)", env)}
     return found.get("TEAM_SEAT") == seat and Path(found.get("TEAM_RUN", "")).resolve() == run.resolve()
+
+
+def seat_cli(pid: str, harness: str) -> bool:
+    """Only a foreground group leader with this plugin's launch arguments identifies a seat."""
+    fields = output(["ps", "-ww", "-o", "pgid=,tpgid=,command=", "-p", pid]).split(None, 3)
+    if len(fields) != 4 or fields[:2] != [pid, pid] or Path(fields[2]).name != harness:
+        return False
+    args = fields[3].strip()
+    plugin = Path(__file__).resolve().parents[1]
+    if {word.partition("=")[0] for word in args.split()} & {"-p", "--print", "exec", "app-server", "mcp-server", "--mode"}:
+        return False
+    if harness == "claude":
+        return (args + " ").startswith(f"--plugin-dir {plugin} ")
+    if harness == "pi":
+        return (args + " ").startswith(f"-e {plugin}/hooks/pi.ts ")
+    if harness == "agy":
+        return args.endswith(f"--add-dir {plugin}/hooks/antigravity")
+    return harness == "codex" and "--dangerously-bypass-hook-trust" in args.split() and (
+        f"{plugin}/hooks/run team_guard.py" in args
+    )

@@ -15,9 +15,11 @@ matched results exactly and reported a missed target honestly.
 
 1. Measure first, read-only: run the query, read its plan, count the rows. Never build on a spec's
    claim about the data or the plan.
-2. Before adding a column, list everything that reads or publishes that table.
+2. Before planning a column, permission or publication change, list every reader and publisher of the
+   table, each reader's access predicate and which write invalidates its stored results.
 3. Open the reference for your question (below) and name it in your Stop 1 plan.
 4. Plan the tests as `references/testing-without-a-database.md` says: no new test may need a database.
+   Cover allowed and denied reads and a visibility change after a result was stored.
    A scratch database for checking your own work is allowed; never ask.
 
 A migration nobody has run says so in the PR, and goes first on the QA list.

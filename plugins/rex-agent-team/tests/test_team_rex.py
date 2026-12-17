@@ -635,6 +635,8 @@ def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, cap
     if "msgs/" in text:  # a line over MAX_LINE goes to a file
         (file,) = (env.run / "msgs").iterdir()
         text = file.read_text()
+    assert str(SCRIPTS.parent / "skills") in text and "everyone/seat-basics" in text and "builder/review-findings" in text
+    assert "Read each file by its own path" in text and "cat <path>" in text and "loop over names is not counted" in text
     for part in ("T1: fix the page", "orchestrator is asking", str(env.run.resolve() / "brief.md"),
                  "In a team run, these win", "`board take T1`", "builder/review-findings"):  # fmt: skip
         assert part in text
@@ -673,6 +675,8 @@ def test_assign_delivers_a_ticket_reassigned_to_the_seat_with_no_take(env, capsy
     if "msgs/" in text:
         (file,) = (env.run / "msgs").iterdir()
         text = file.read_text()
+    assert str(SCRIPTS.parent / "skills") in text and "everyone/seat-basics" in text and "builder/review-findings" in text
+    assert "Read each file by its own path" in text and "cat <path>" in text and "loop over names is not counted" in text
     assert "already yours (reassigned)" in text and "`board show T1`" in text
     assert "board take" not in text
 
