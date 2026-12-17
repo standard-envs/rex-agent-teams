@@ -17,15 +17,22 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
         git config --global user.name "$name"
         git config --global user.email "$email"
     fi
+    # A renamed repo's current name: an origin on the old one sends `gh pr create` to the old owner, which fails
+    # with "Head repository can't be blank" (2026-12-16). Without an answer from gh, the given name stands.
+    now=$(name "$repo")
+    if [[ $repo == *github.com[:/]* ]]; then
+        now=$(gh repo view "$now" --json nameWithOwner --jq .nameWithOwner) && [[ -n $now ]] || now=$(name "$repo")
+    fi
     if [[ -d $dir/.git ]]; then
         of=$(git -C "$dir" remote get-url origin)
-        [[ $(name "$of") == "$(name "$repo")" ]] || { echo "lane-repo: $dir already holds $of"; exit 1; }
+        [[ $(name "$of") == "$(name "$repo")" || $(name "$of") == "$now" ]] || { echo "lane-repo: $dir already holds $of"; exit 1; }
         git -C "$dir" pull --ff-only
     else
         git clone "$repo" "$dir"
         # Worktrees inside the repo are not new files of it: sync/pack.sh saves each one by itself.
         printf '%s\n' /.worktrees/ /.claude/worktrees/ >> "$dir/.git/info/exclude"
     fi
+    [[ $now == "$(name "$repo")" ]] || git -C "$dir" remote set-url origin "https://github.com/$now.git"
     cd "$dir"
     # Node, mise's tools, Python packages, package managers and the repo's pre-push hook, as the repo pins them. A step that
     # fails is named and does not stop the lane: the run's setup_check says it again before any seat pushes.

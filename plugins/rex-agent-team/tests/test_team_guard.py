@@ -449,7 +449,7 @@ def test_every_lineups_brief_says_how_to_push_and_the_runs_settings_name_the_che
 
     files = {d.name: body.decode() for d, body in team.template_plan(tmp_path / "run", extra, {"pr_round": "pr_round.py"})}
     brief = files["brief.md"]
-    assert "pre-push hook's own test selection: the `push_check` command in `" in brief
+    assert "run every check the pre-push hook runs: the `push_check` command in `" in brief
     # 2026-12-09: a seat told to push with --force-with-lease overwrote the user's own branch of the same name
     forced = [line for line in brief.splitlines() if "--force-with-lease" in line]
     assert forced or extra.name == "alert-triage"  # its brief names no force-push

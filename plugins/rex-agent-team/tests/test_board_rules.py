@@ -1252,6 +1252,25 @@ def test_ran_reports_the_recorded_scope(run, tmp_path, capsys, order):
 
 
 @pytest.mark.parametrize("seated", SEATED)
+def test_take_names_the_pre_push_hook_when_push_check_is_empty(run, tmp_path, capsys, seated):
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    (run / "team.toml").write_text('push_check = ""\n' + TEAM)
+    b(run, "add", "guard", "--class", "build", "--worktree", str(wt), "--seat", "orchestrator")
+    capsys.readouterr()
+    assert b(run, *seated("take", "T1")) == 0
+    assert "before you push" not in capsys.readouterr().out  # no hook: nothing to name
+    b(run, *seated("drop", "T1", "later"))
+    hook = wt / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\nmake lint typecheck test\n")
+    hook.chmod(0o755)
+    capsys.readouterr()
+    assert b(run, *seated("take", "T1")) == 0
+    out = capsys.readouterr().out
+    assert "before you push, run every check" in out and str(hook) in out
+
+
+@pytest.mark.parametrize("seated", SEATED)
 def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_path, monkeypatch, capsys, seated):
     monkeypatch.setenv("HOME", str(tmp_path))
     b(run, "add", "research", "--seat", "user")

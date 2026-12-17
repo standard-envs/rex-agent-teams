@@ -1554,6 +1554,13 @@ def restore_spec(run: Path, t: dict[str, Any]) -> str:
     return str(path.resolve())
 
 
+def pre_push_hook(worktree: str | None) -> Path | None:
+    """The worktree's pre-push hook (core.hooksPath followed), or None when it has no runnable one."""
+    where = git(worktree, "rev-parse", "--git-path", "hooks/pre-push") if worktree else None
+    hook = Path(worktree, where) if where else None
+    return hook if hook and hook.is_file() and os.access(hook, os.X_OK) else None
+
+
 def print_taken(run: Path, seat: str, tid: str) -> int:
     """What `seat` needs to start ticket `tid`, which it holds."""
     events, _ = read_events(run)
@@ -1573,6 +1580,9 @@ def print_taken(run: Path, seat: str, tid: str) -> int:
     check = team_settings(run).get("push_check")
     if isinstance(check, str) and check.strip():
         print(f"  before you push, run: {check.strip()} (team.toml push_check)")
+    elif hook := pre_push_hook(t.get("worktree")):
+        print(f"  before you push, run every check {hook} runs: tests, lint, type and contract checks"
+              " (team.toml push_check is empty)")  # fmt: skip
     if t["handoff"]:
         print(f"  last handoff: {handoff_line(t)}")
     history = [

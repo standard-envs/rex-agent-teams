@@ -16,6 +16,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import board  # noqa: E402
+import holds  # noqa: E402
 import inbox  # noqa: E402
 import minder  # noqa: E402
 import store  # noqa: E402
@@ -652,6 +653,7 @@ def test_assign_names_the_tickets_scratch_in_the_board_ids_case(env, capsys, tic
         (file,) = (env.run / "msgs").iterdir()
         text = file.read_text()
     assert "Your scratch is $HOME/.cache/T1 (this exact case)." in text
+    assert holds.HOW_A_READ_COUNTS in text  # a loop over skill files is not a counted read
 
 
 def test_assign_sends_nothing_when_the_seat_may_not_take_it_or_is_busy(env, capsys, ticket):

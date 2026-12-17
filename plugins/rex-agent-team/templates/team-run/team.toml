@@ -21,8 +21,9 @@ scratch_database = "allowed"
 # repo where each CLI writes its own receipt, and wins for a seat whose CLI it lists.
 # review_command = "<the repo's own review command>"
 # review_commands = { claude = "<Claude's>", codex = "<Codex's>" }
-# The command that runs the repo's pre-push hook's own test selection without pushing. `board take`
-# prints it, and a seat runs it before every push. Empty: the tests for the files it changed.
+# The command that runs every check the repo's pre-push hook runs (tests, lint, type and contract
+# checks) without pushing. `board take` prints it, and a seat runs it before every push. Empty:
+# `board take` names the hook, for the seat to read and run its checks.
 push_check = ""
 # A command the orchestrator runs once in the repo at the start of a run, so a broken toolchain
 # (a missing package, a pinned tool at the wrong version) shows before any seat pushes. A cloud lane

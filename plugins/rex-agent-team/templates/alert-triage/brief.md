@@ -63,7 +63,7 @@ Send one line saying the plan is ready, then wait for "approved". Write no code 
 ## Tests and the push
 
 - Run only the tests for the files you changed (and the `push_check` selection below), and run them again after your last edit before you say they pass. A test your change broke is fixed before the push.
-- Before you push, run the pre-push hook's own test selection: the `push_check` command in `{{run_dir}}/team.toml`, which `board take` prints.
+- Before you push, run every check the pre-push hook runs: the `push_check` command in `{{run_dir}}/team.toml`, which `board take` prints, or, when it is empty, the checks in the hook `board take` names.
 - Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents). A rebase does not call for another; `--again "<why>"` only when the code changed. After that, CI and the review bots review each push.
 - Start the push as a background process. However slow it is, leave it running and say nothing until it finishes. Pushing with `--no-verify` is the orchestrator's decision.
 - Whatever did not run, or was red and not yours, goes in the PR body and the logbook. A PR pushed that way does not merge until every skipped check has passed on its head.

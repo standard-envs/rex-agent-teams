@@ -398,7 +398,8 @@ def counts(run: Path) -> str:
     parts = [
         f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
         f"{len(empty)} idle seat(s) with nothing on the board at their rung: {', '.join(empty)}; add their work "
-        "from the tracker or split a ticket, or tell the user what it waits on" if empty else "",
+        "from the tracker, split a ticket, or give them QA of the last release or a check of another seat's report "
+        "at their rung" if empty else "",
         f"{len(quiet)} taken ticket(s) quiet for {board.quiet_min():g}+ minutes: {', '.join(quiet)}; ask what they wait on"
         if quiet else "",
         f"messages held over {LATE // 60} minutes for {', '.join(late)}: check those seats" if late else "",

@@ -385,6 +385,36 @@ def test_lane_repo_refuses_a_folder_that_holds_another_repo(tmp_path):
     assert "already holds" in other.stderr
 
 
+def test_lane_repo_points_origin_at_a_renamed_repos_current_name(tmp_path):
+    env = fake(tmp_path, gh=f"[[ -e {tmp_path}/gh-fails ]] && exit 1; echo new-owner/project")
+    # GitHub's addresses are folders here; the old name still answers, as GitHub redirects it
+    (tmp_path / ".gitconfig").write_text(
+        f'[user]\n\tname = a\n\temail = a@example.com\n[url "file://{tmp_path}/"]\n\tinsteadOf = https://github.com/\n'
+    )
+    old = tmp_path / "old-owner" / "project.git"
+    subprocess.run(["git", "init", "-q", old], check=True, env=env)
+    subprocess.run(["git", "-C", old, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=env)
+    (tmp_path / "new-owner").mkdir()
+    (tmp_path / "new-owner" / "project.git").symlink_to(old)
+    clone = tmp_path / "workspace" / "project"
+
+    def lane_repo():
+        return subprocess.run([HERE / "bin/lane-repo", "old-owner/project"], check=False, env=env, capture_output=True, text=True)  # fmt: skip
+
+    def origin():
+        return subprocess.run(["git", "-C", clone, "config", "remote.origin.url"], env=env, capture_output=True, text=True).stdout.strip()  # fmt: skip
+
+    assert lane_repo().returncode == 0
+    assert origin() == "https://github.com/new-owner/project.git"
+    second = lane_repo()  # by the old name again: the same repo, so it pulls
+    assert second.returncode == 0, second.stderr
+    assert "already holds" not in second.stderr
+    shutil.rmtree(clone)
+    (tmp_path / "gh-fails").touch()
+    assert lane_repo().returncode == 0
+    assert origin() == "https://github.com/old-owner/project.git"  # no answer from gh: left as given
+
+
 def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path):
     lane_in(tmp_path)
     calls, log = tmp_path / "calls", tmp_path / "log"

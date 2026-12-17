@@ -1638,6 +1638,13 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
     assert "held over 10 minutes for agent3" in minder.counts(run)
 
 
+def test_the_minders_idle_line_names_qa_and_checks_as_their_work(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    line = minder.counts(run)  # an empty board: every seat is idle
+    assert line.endswith("give them QA of the last release or a check of another seat's report at their rung")
+    assert "tell the user what it waits on" not in line
+
+
 def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0

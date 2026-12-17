@@ -82,7 +82,13 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
    In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
    `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on;
-   while one seat still works, tell the user and let it finish. On a Mac or server, offer to wind down the idle seats.
+   while one seat still works, tell the user and let it finish. On a Mac or server, never offer to wind idle seats down
+   while the run goes on. In the same turn, give each idle seat work at its rung:
+   - a MEDIUM seat: a `qa` walk of the last release, or of a page the user complained about;
+   - a LOW seat: a `trace` check of another seat's report against that seat's raw evidence (a CHECK ticket);
+   - a HIGH seat: the next tracker issue from this project or a related one.
+
+   Then tell the user what each seat got.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by
    message is a `board block <ticket> "<why>"` in the same turn; until the board says it is held, the stop hook tells the
    seat to finish its PR now. When you explicitly defer a conflict, name the owner, dependency and resume
@@ -115,6 +121,9 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   seat's report is named as the seat's.
 - What a seat or the user said is only what arrived as a message in this session: never write a
   `<USER_REQUEST>` block or a `[from <seat>]` line yourself.
+- A seat's result is passed on with its own verdict word (PASS, FAIL, INCOMPLETE, BLOCKED, NEEDS-DATA) and its list
+  of what it did not check. A ticket whose seat reported INCOMPLETE or BLOCKED is never closed done or called passed:
+  `board block` it with what is missing, or add the next step.
 - 'Wound down' only after `board left` names nothing and every seat that pushed has told you its last push's
   result (ask it; the `board bg` message goes to the seat), or its session has ended with its handoff on the board.
 
@@ -236,7 +245,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
-   the approval; a transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
+   the approval, and only after the hook has failed on that push and you have read its log: never approve it in
+   advance. A transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
    tested at its head first. When `board ready` says GitHub still blocks the merge with `approval: review_required`
    (the approval no seat can give): with the run's yes, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;
    the guard still checks `board ready` at that head. With the run's no, `board block <ticket> "approval: needs a person's approving review" --human`
@@ -270,7 +280,11 @@ about 5 to 10 at a time, by your judgment.
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`.
 4. Follow that release to its outcome: its Migrate database and Deploy runs, each with
    `board bg <qa ticket> -- gh run watch <run id> --exit-status`. Cut no other release until
-   it has succeeded or failed. A failed release stops the line.
+   it has succeeded or failed. A failed release stops the line. A Migrate database or Deploy run that waits on an
+   environment's required reviewer is not the user's question when the repo's own rules say releases ship on their own:
+   - Approve it yourself. `gh api repos/<repo>/actions/runs/<id>/pending_deployments` shows whether you can.
+   - Tell the user once that the rule holds releases.
+   - Where the repo's rules do not say releases ship on their own, the approval is the user's yes ('What waits on the user').
 5. QA runs per release, not per merge: one `qa` ticket for the release (the `live-qa` skill).
 
 **Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
