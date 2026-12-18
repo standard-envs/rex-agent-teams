@@ -33,12 +33,13 @@ You need an Apple silicon Mac and these, all on your `PATH`:
 | `jq` | `./lane` reads Docker's answers with it | `jq --version` |
 | `gh`, the GitHub CLI | [step 3](#3-github) | `gh --version` |
 | Node | the browser sign-ins of [step 9](#9-browser-sign-ins-optional) run through `npx` | `node --version` |
+| Python 3.14 or newer | lock the lane list and check the export | `../scripts/with-python --version` |
 | Postgres 18 | [step 2](#2-postgres-on-the-mac) | there |
 
 With [Homebrew](https://brew.sh), which a clean Mac does not have: install it first as its page says, and check it with `brew --version`. Then:
 
 ```
-brew install git jq gh node
+brew install git jq gh node python@3.14
 brew install --cask docker-desktop     # or your own Docker engine
 brew install --cask docker/tap/sbx     # or the installer on Docker's page
 ```
@@ -69,6 +70,8 @@ psql lanes -c "select name, vm, copied from lane"
 ```
 
 It has one row per lane. If Postgres is down when a lane starts, `./lane up` stops after Docker made the lane and before its team starts: start Postgres, delete the half-made lane with `./lane rm <lane>` (say `y` when it asks to delete it anyway), and run `./lane up` again. If Postgres goes down while a lane runs, the Mac writes each failed copy to `sync/<lane>.log`, sends the notification `<lane> has not been copied for at least 10 minutes` if it stays down that long, and catches up once it is back.
+
+By default each lane gets anonymous notification statistics for its own name. To share all lanes' statistics with one trusted lane, set `LANE_STATS_RECIPIENT` to its exact name on the Mac. A command-line setting overrides `.env`. The lane receives no host database access.
 
 **The lane's own Postgres.** Inside each lane, `lane-start` makes a Postgres cluster on port 5433, a database `rex_agent_team` and a role for the lane's user, with no password. The team's tickets and messages live there. There is nothing to set up. To check it from the Mac once a lane is up:
 

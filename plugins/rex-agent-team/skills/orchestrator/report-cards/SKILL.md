@@ -30,6 +30,9 @@ The rubric and its deduction codes are the run's `report-cards.md`. You record; 
   regression, never below 0 (F). A PR with no round recorded counts every review round after the first.
 - An attempt is an F when the seat dropped the ticket, when the ticket was taken from it, or when what it
   put back was reopened for a defect (`board reopen <ticket> "<why>" --defect`).
+- For a neutral hand-up, verify the same structured `correction` on the chief's class note and
+  reassignment for this holder and attempt. Only a handoff before work to correct a rung mismatch
+  qualifies. Other takeovers still earn F on both the seat and model cards.
 - `board outcome` grades the seat that put the ticket back, on the model it ran then. A ticket with no
   merged PR earns no grade. A ticket no seat took in this run earns none either: `board outcome` refuses
   it; write 'no seat, no grade' in its handoff. `board backfill` records every merged ticket you missed and lists the rest.

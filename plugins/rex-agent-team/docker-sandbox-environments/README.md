@@ -15,13 +15,19 @@ A lane is one VM in Docker's cloud (8 CPUs and 16 GB, unless you say otherwise) 
 - [Ending a lane](docs/ending.md): how a lane ends, what is saved and where
 - [Fixing problems](docs/problems.md): what you see, why, and what to do
 
+The Mac locks the stable file `lanes.csv.lock` beside the list while it checks the VM and replaces the rows. Leave it in place. An interrupted writer releases its lock when it exits.
+
+Before the team starts, the Mac reads its saved history and sends the lane account a private `.lane-notification-stats` file in its home directory. The first line gives the scope (`lane` for this name, `all` only for the host's `LANE_STATS_RECIPIENT`) and UTC export time. If the export fails, startup warns and continues. A missing file or scope means history is unavailable.
+
+Each remaining line is `run|kind|seconds|total|repeats`. Run numbers are anonymous. Repeats count identical consecutive counts for one recipient. For a window of N minutes, sum totals where seconds is numeric and at most 60 × N. The clock stops at the first later assignment, lead message to a named seat or lead action on a named ticket in that run. Report `unmatched` and `missing` timestamps separately. Timing alone does not prove a response.
+
 ## Set up, once per Mac
 
 You need an Apple silicon Mac, a git clone of this repo, and the tools in [step 1 of the setup guide](docs/setup.md#1-install-the-tools). Run everything from this folder, `plugins/rex-agent-team/docker-sandbox-environments`, in the clone, in a Rex terminal: an installed plugin's folder is replaced at each update, and your keys in it would go too.
 
 [Setting up a Mac for lanes](docs/setup.md) has each step in order: what it is for, the commands, and a check that shows it worked. In short:
 
-1. Install Git, Docker, `sbx`, Rex and its `rex` command, `jq`, `gh` and Node.
+1. Install Git, Docker, `sbx`, Rex and its `rex` command, `jq`, `gh`, Node and Python 3.14 or newer.
 2. Run Postgres 18 on the Mac. `./lane` makes the `lanes` database in it (`LANE_DB`); each lane has its own Postgres on port 5433.
 3. Sign in to GitHub with `gh auth login`.
 4. Sign in to Docker and let SSH reach its cloud. The second command adds one `Include` line to `~/.ssh/config`.

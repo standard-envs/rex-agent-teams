@@ -1306,9 +1306,10 @@ def cmd_assign(
             else f"`{take}`."
         )
         + f" Your scratch is $HOME/.cache/{t['id']} (this exact case)."
-        + f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}. {board.holds.HOW_A_READ_COUNTS}"
+        + f" Skills, under {roles.SKILLS}: {', '.join(s + '/SKILL.md' for s in roles.skills(t['class']))}"
+        + f". {board.holds.HOW_A_READ_COUNTS}"
     )
-    args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False
+    args.sender, args.log, args.pr, args.when_idle, args.held = secrets_hidden.hide(sender), None, None, False, False
     return cmd_send(roster, args, sleep)
 
 

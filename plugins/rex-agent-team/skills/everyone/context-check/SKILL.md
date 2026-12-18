@@ -5,8 +5,9 @@ description: "Use in a team run, in every seat, before planning a ticket (Stop 1
 
 # Before you plan, find out
 
-Put each answer in your plan under "What I read", with the file and line. A plan without it gets no
-approval, and planning blind is a deduction (`no-context`).
+Record each observation as you go under "What I read". Pair the claim with file ranges or both clock
+endpoints, the revision, command and observed verdict. Label skipped, inferred and unverified results
+separately. A plan without this gets no approval, and planning blind is a deduction (`no-context`).
 
 1. **The ticket:** its text, every comment, its last handoff line, any branch already started
    (`git ls-remote origin '*<ticket id>*'`, with the id in lower case for a Linear ticket, as its branch
@@ -35,5 +36,6 @@ After a compaction, read the plan and the rulings before any code.
 
 **At Stop 2:** planned size and actual size, and the repo rules checked against the whole diff, one line
 per rule: the rule, then the file:line it touches or 'not touched'. Read it from `git diff origin/main...HEAD`
-in full; `--stat` or a truncated read does not count. Then the head every check ran on, which must be the
-head you will push, and a verdict for every local-review finding (builder/review-findings, Local review).
+through the last hunk of every changed file. Record the command, revision and result as each check
+finishes. Run a failing test alone on main and record that result before blaming the baseline. Run every check
+on the head you will push. Give a verdict for every local-review finding (builder/review-findings, Local review).

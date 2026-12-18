@@ -713,3 +713,22 @@ def test_masked_message_that_grows_past_inline_limit_uses_file(env):
     file, = (env.run / "msgs").glob("*.md")
     assert str(file) in msg["body"]
     assert file.read_text() == message.replace(":x@", ":[secret hidden]@") + "\n"
+
+
+@pytest.mark.parametrize("assigned", [False, True])
+def test_assignment_explains_direct_reads_and_masks_secrets(env, ticket, monkeypatch, assigned):
+    chief = ("--seat", "orchestrator")
+    assert ticket("note", "T1", "new query", "--class", "database", *chief) == 0
+    if assigned:
+        assert ticket("reassign", "T1", "opus1", "query", *chief) == 0
+    monkeypatch.setenv("EXAMPLE_TOKEN", "orchestrator is asking")
+    monkeypatch.setattr(ht, "MAX_LINE", 100 if assigned else 2000)
+    status(env, B["opus1"], "idle")
+    took = []
+    assert team(env, "assign", "opus1", "T1", sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
+    text = took[0]["body"]
+    assert ("msgs/" in text) == assigned
+    if assigned:
+        text = next((env.run / "msgs").iterdir()).read_text()
+    assert "builder/database-work/SKILL.md" in text and "cat <path>" in text and "loop over names" in text
+    assert "[secret hidden]" in text and "orchestrator is asking" not in text

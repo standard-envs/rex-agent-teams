@@ -43,6 +43,11 @@ def copy_of(files, listed=None, link=None):
 
 def lane_in(tmp):
     """The scripts that run on the Mac, in a folder with no one's own .env."""
+    scripts = tmp.parent / "scripts"
+    scripts.mkdir(exist_ok=True)
+    for f in ("with-python", "secrets_hidden.py"):
+        if not (scripts / f).exists():
+            shutil.copy(HERE.parent / "scripts" / f, scripts)
     for f in ("lane", "watch", "settings"):
         shutil.copy(HERE / f, tmp)
     shutil.copytree(HERE / "sync", tmp / "sync", ignore=shutil.ignore_patterns("*.log"))
@@ -770,7 +775,7 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'"):
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'", query=":"):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
     A lane command holding `sent` has its input kept in tmp/sent instead."""
     lane_in(tmp)
@@ -783,8 +788,14 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n
     env = fake(
         tmp,
         sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
-            *"template ls"*) echo '{templates}' ;; *"secret ls"*) {keys} ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
-        psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
+            *"template ls"*) echo '{templates}' ;; *"secret ls"*) {keys} ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;;
+            *".lane-notification-stats"*) case $FAIL_SEND in
+                short) printf x | bash -c "$7" "$8" ;;
+                1) exit 1 ;;
+                *) bash -c "$7" "$8" ;; esac ;;
+            *"exec -i"*) {keep} ;; esac""",
+        psql=f'case "$*" in *notification-stats.sql*) echo "$*" > {tmp}/query; {query} ;; *) cat >/dev/null ;; esac',
+        ssh=ssh, createdb="", rex="", pgrep="",
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
@@ -1166,7 +1177,7 @@ def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, 
     assert (tmp_path / "connections").read_text() == "\n"
 
 
-ROW = "{0},ssh://{1}@sbx_cloud,ssh {1}@sbx_cloud,http://127.0.0.1:1/,t\n"
+ROW = "{0},ssh://{1}@sbx_cloud,ssh {1}@sbx_cloud,http://127.0.0.1:1/,2026-01-01T00:00:00Z\n"
 
 
 def test_lanes_started_at_once_each_keep_a_row(tmp_path):
@@ -1177,6 +1188,7 @@ def test_lanes_started_at_once_each_keep_a_row(tmp_path):
     shows = [subprocess.Popen([tmp_path / "lane", "show", n], env=env, stdout=subprocess.DEVNULL) for n in names]
     assert all(p.wait() == 0 for p in shows)
     rows = (tmp_path / "lanes.csv").read_text().splitlines()[1:]
+    assert (tmp_path / "lanes.csv.lock").is_file()
     assert sorted(r.split(",")[:2] for r in rows) == sorted([n, f"ssh://sbx_{n}@sbx_cloud"] for n in names)
 
 
@@ -2900,3 +2912,131 @@ def test_locked_package_respects_scripts_bun_and_tracked_files(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (repo / "script/script-ran").exists() and (repo / "mixed/ready").exists()
     assert (tmp_path / "calls").read_text().count("install") == 1
+
+
+def test_notification_history(pg_cluster):
+    db = "history" + uuid.uuid4().hex[:12]
+    subprocess.run(["psql", "-X", "-d", pg_cluster, "-c", f"create database {db}"], check=True)
+    cmd = ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", pg_cluster.replace("/postgres?", f"/{db}?")]
+    subprocess.run([*cmd, "-f", HERE / "sync/setup.sql"], check=True)
+    sql = ["insert into lane(vm,name,first) values ('old','x','2025-01-01'),('new','x',now()),('other','y',now());"]
+
+    def add(vm, n, sender, to, text, at="100000", run="r", team="x", **event):
+        body = event or {"from": sender, "to": to, "text": text, "utc": f"20260101T{at}Z" if at else None}
+        if event and to:
+            body["to"] = to
+        row = {"team": team, "run_id": run, "n": n, "body": body}
+        tbl = "events" if event else "messages"
+        data = json.dumps(row).replace("'", "''")
+        sql.append(f"insert into record(vm,tbl,key,row) values ('{vm}','{tbl}','{n}','{data}');")
+
+    for vm in ("old", "new"):
+        for n, to in enumerate(["lead", "second", "lead"], 1):
+            add(vm, n, "minder", to, "Minder counts: 1 free seat(s) with a ticket they may take: agent2; assign them.")
+    add("new", 4, "lead", "agent20", "wrong seat", "100001")
+    add("new", 5, "lead", "agent2", "other run", "100002", run="other")
+    add("new", 6, "lead", "agent2", "other team", "100003", team="other")
+    add("new", 7, "lead", "agent2", "go", "100100")
+    add("new", 8, "minder", "lead", "unknown", None)
+    add("new", 9, "pr-queue", "lead", "T2 ready")
+    add("new", 1, "", "", "", by="lead", op="note", id="T20", ts="2026-01-01T10:00:01Z")
+    add("new", 2, "", "", "", by="lead", op="note", id="T2", ts="2026-01-01T10:01:01Z")
+    add("new", 10, "minder", "lead", "Nothing new has reached the board for 20 minutes.")
+    add("new", 11, "lead", "agent3", "Your ticket is T3: fix", "100200")
+    add("new", 3, "", "", "", by="agent9", op="take", id="T9", ts="2026-01-01T10:00:02Z")
+    add("new", 12, "minder", "lead", "agent4 still has this running in scratch: server.", "100300")
+    add("new", 13, "minder", "lead", "main is failing its checks at abc", "100300")
+    add("new", 14, "minder", "lead", "agent5's CLI ends on a model error", "100300")
+    add("new", 15, "minder", "lead", "Wrap up now: Docker ends this lane", "100300")
+    add("new", 16, "lead", "agent5", "retry", None)
+    add("new", 4, "", "agent4", "", by="lead", op="reassign", id="T4", ts="2026-01-01T10:04:00Z")
+    add("new", 17, "checker", "worker", "WARNING, mistake 1: T7", "100500")
+    add("new", 5, "", "", "", by="worker", op="note", id="T7", ts="2026-01-01T10:05:01Z")
+    add("new", 6, "", "", "", by="lead", op="note", id="T7", ts="2026-01-01T10:05:02Z")
+    add("new", 0, "", "", "", by="lead", op="started", id="-", ts="2026-01-01T09:00:00Z")
+    add("other", 1, "checker", "lead", "check", team="y")
+    subprocess.run(cmd, input="\n".join(sql), text=True, check=True)
+
+    def stats(scope, lane="x"):
+        return subprocess.check_output([*cmd, "-v", f"name={lane}", "-v", f"scope={scope}",
+                                        "-f", HERE / "sync/notification-stats.sql"], text=True).splitlines()
+
+    own = ["1|checker|2|1|0", "1|count|60|2|1", "1|count|unmatched|1|0", "1|idle|120|1|0", "1|model|missing|1|0",
+           "1|queue|61|1|0", "1|server|60|1|0", "1|trunk|unmatched|1|0", "1|unknown|missing|1|0",
+           "1|wrap|unmatched|1|0"]
+    assert stats("lane") == own
+    assert stats("lane", "x' or true --") == []
+    assert stats("all") == own + ["2|checker|unmatched|1|0"]
+
+
+@pytest.mark.parametrize("args,recipient,scope", [((), "", "lane"), (("a/b",), "x", "all"), ((), "y", "lane")])
+def test_up_sends_only_checked_history(tmp_path, args, recipient, scope):
+    log, run = up(tmp_path, "LANE_REPO=c/d\nLANE_DB=history\nLANE_STATS_RECIPIENT=x", *args,
+                  given={"LANE_STATS_RECIPIENT": recipient}, query="echo '1|count|60|2|1'")
+    assert run.returncode == 0, run.stderr
+    assert f"-XqAt -v ON_ERROR_STOP=1 -v name=x -v scope={scope} -d history" in (tmp_path / "query").read_text()
+    out = tmp_path / ".lane-notification-stats"
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert re.fullmatch(scope + r"\|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n1\|count\|60\|2\|1\n", out.read_text())
+    assert log.index(".lane-notification-stats") < log.index("exec lane-start") and "history -f" not in log
+
+
+@pytest.mark.parametrize("finish,fail", [("exit 1", ""), ("echo '2|bogus|0|1|0'", ""), ("echo $TEST_TOKEN", ""), (":", "1"), (":", "short")])
+def test_no_partial_history(tmp_path, finish, fail):
+    token = "ghp_" + "a" * 32
+    log, run = up(tmp_path, "LANE_REPO=a/b", given={"TEST_TOKEN": token, "FAIL_SEND": fail},
+                  query=f"echo '1|count|60|2|1'; {finish}")
+    assert run.returncode == 0 and "exec lane-start" in log and "notification stats unavailable" in run.stderr
+    assert token not in log + run.stderr and not list(tmp_path.glob(".lane-notification-stats*"))
+    assert (".lane-notification-stats" in log) == bool(fail)
+
+
+@pytest.mark.parametrize("op,row", [("bad", ""), ("stats", "1|count|1|2"), ("stats", "1|count|-1|2|0"),
+                                    ("stats", "1|count|0|1|2"), ("csv", ROW.format("x", "bad,vm")),
+                                    ("csv", ROW.format("x", "vm").replace(":1/", ":65536/")),
+                                    ("csv", ROW.format("x", "vm").replace("2026-", "2026-90-")),
+                                    ("csv", ROW.format("x", "a\nb")), ("csv", ROW.format("x", "ghp_" + "a" * 32))])
+def test_record_filter_rejects_unsafe_rows(op, row):
+    data = "lane,rex,ssh,board,updated\n" + row if op == "csv" else row + "\n"
+    result = subprocess.run([HERE.parent / "scripts/with-python", HERE / "sync/record_io.py", op, *(["lane"] if op == "stats" else [])],
+                            input=data, text=True, capture_output=True)
+    assert result.returncode and not result.stdout and "ghp_" not in result.stderr
+
+
+def test_interrupted_list_owner_leaves_a_reusable_lock(tmp_path):
+    lane_in(tmp_path)
+    env = fake(tmp_path, sbx="""echo '[{"name":"x","id":"sbx_1"}]'""", rex="") | {"LANE_LIST": "local.csv"}
+    lock = tmp_path / "local.csv.lock"
+    import fcntl
+
+    with lock.open("w") as fd:
+        owner = subprocess.Popen(["bash", "-c", 'exec 9>&1; "$1" "$2" lock && echo ready >&2 && read -r x',
+                                  "bash", HERE.parent / "scripts/with-python", HERE / "sync/record_io.py"],
+                                 stdin=subprocess.PIPE, stdout=fd, stderr=subprocess.PIPE)
+        assert owner.stderr.readline() == b"ready\n"
+        try:
+            with lock.open("a") as other, pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            owner.kill()
+            owner.wait()
+    subprocess.run([tmp_path / "lane", "show", "x"], cwd=tmp_path, env=env, check=True, timeout=5)
+    assert (tmp_path / "local.csv").read_text().splitlines()[1].startswith("x,ssh://sbx_1@sbx_cloud,ssh sbx_1@sbx_cloud,")
+
+
+def test_lane_image_checks_the_seats_tools():
+    image = (HERE / "lane.dockerfile").read_text()
+    root, seat = image.split("USER agent", 1)
+    assert " file " in root and "command -v uvx" in seat
+    assert "file --version" in seat and "uvx --version" in seat and "uv tool run --help" in seat
+
+
+def test_a_bad_retained_row_cannot_replace_the_list(tmp_path):
+    lane_in(tmp_path)
+    env = fake(tmp_path, sbx='''echo '[{"name":"x","id":"sbx_1"}]' ''', rex="")
+    original = "lane,rex,ssh,board,updated\n" + ROW.format("other", "ghp_" + "a" * 32)
+    path = tmp_path / "lanes.csv"
+    path.write_text(original)
+    run = subprocess.run([tmp_path / "lane", "show", "x"], env=env, capture_output=True, text=True, check=True)
+    assert "invalid record" in run.stderr and "ghp_" not in run.stderr
+    assert path.read_text() == original and list(tmp_path.glob("lanes.csv.*")) == [tmp_path / "lanes.csv.lock"]

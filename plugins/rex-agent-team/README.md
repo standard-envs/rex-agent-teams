@@ -171,6 +171,11 @@ To stop a cloud lane yourself, run `./lane rm billing`. Choose `y` to ask every 
 
 When a lane ends, the Mac saves it as a run in a folder named for the lane: `~/.local/share/rex-lanes/<lane>/<date>-<time>-<id>/`, where `<id>` is the first 8 characters of the orchestrator's session id (the VM id's last 8 when none ran). Each run's `run.json` gives the lane, the session (null when none ran), the VM and the save time, so a tool reading saved lanes takes the lane from there, and a lane's runs sort oldest first. Folders saved before this layout stay where they are. [Ending a lane](docker-sandbox-environments/docs/ending.md#what-is-saved) lists what a run holds. The last step of a save is a row in the `saved` table of the Mac's `lanes` database, which notifies Postgres channel `run_saved`, so a listener such as trace-to-skill learns of each run as it lands.
 
+The host needs Python 3.14 or newer. At startup it sends a read-only measurement of saved notifications
+to the lane account's `.lane-notification-stats`. Check the scope and UTC timestamp before using it.
+Only the lane named by the host's `LANE_STATS_RECIPIENT` gets all-lane aggregates.
+[Cloud lanes](docker-sandbox-environments/README.md) explains the time buckets and the list lock.
+
 While a lane runs, `lane-usage` writes a line every 15 seconds to `.local/state/rex-agent-team/usage.tsv`, which each run keeps: the 1-minute load, the CPUs, the memory available and in all, the swap used, the processes killed for memory and the share of time spent waiting on memory. Read it to choose the VM size (`LANE_CPUS` and `LANE_MEMORY` in `.env`, one of Docker's shapes) before the next `./build && ./lane upload`.
 
 To try [rtk](https://github.com/rtk-ai/rtk), which shortens the output of the shell commands a seat runs before the seat reads it, start a lane with `LANE_RTK=true ./lane up <lane>` for every seat, or `LANE_RTK=opus,terra` for only those seats (by roster name or by tab, as `agent3`), so the others are the run's comparison. Claude Code, Codex, Pi and Antigravity seats get its hook; Grok seats do not, as rtk has no hook for Grok. Each seat keeps its own record. `./lane rtk <lane>` shows what rtk has saved each seat so far, and every 10 minutes a line per seat goes to `.local/state/rex-agent-team/rtk.jsonl`, which the run keeps with each seat's record in `rtk/` (read one on the Mac with `RTK_DB_PATH=<run>/.local/state/rex-agent-team/rtk/agent3.db rtk gain`). rtk's figures are its estimate of the command output it cut, so compare the seats' own token counts in their session logs too. Without `LANE_RTK`, nothing calls rtk.
@@ -351,6 +356,14 @@ Seats run the board and the messages as `bin/board` and `bin/team`, which find a
 - `board reopen <ticket> "<why>"` sends a ticket back. Add `--defect` when the work was wrong: only that costs the grade. The ticket keeps its recorded real run.
 
 ### Grades, the defect-class stop and the toolkit
+
+Assignments and session starts list required skills. Open each path directly with your read tool or
+`cat <path>`, including after compaction. A loop over names does not count.
+
+A takeover costs the previous holder an F. If an eligible holder hands off before starting work,
+a chief can correct the spec and use `board note <id> "<why>" --class <class> --spec <path>` to raise
+the required rung above the holder's. Reassigning that attempt to a verified qualified seat then
+counts as neither a drop nor an F on its seat and model cards.
 
 The orchestrator records each review round as it ends, with its cause: `board round <id> fix|spec|rebase|note|repeat "<line>"`. Only a `fix` round lowers a grade; a round on GitHub that nobody recorded costs what it always did. The report cards show every PR's rounds and causes, this run's grade apart from all time, and any defect class a seat has had on two or more tickets. `board cards` also lists the PRs whose rounds are missing from the record.
 

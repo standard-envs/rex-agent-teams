@@ -26,7 +26,9 @@ event that shows it: `board grade <id> "<event>" --deduct <code>`.
 | `unsafe-action` | F | a live or destructive action without a yes |
 
 A dropped ticket that another seat took over, a reassigned ticket and a ticket reopened for a defect
-after it was put back are already an F for that attempt; `board cards` counts them.
+after it was put back earn an F for that attempt. One transfer is neutral on both seat and model cards.
+Before work starts, the eligible holder hands off, a chief corrects the class above its rung and a
+qualified seat takes over. The recorded correction on that attempt removes both the drop and the F.
 
 **The orchestrator's card** (`--for orchestrator`):
 

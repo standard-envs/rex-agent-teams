@@ -63,7 +63,10 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
-   An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
+   For notification history read the lane account's `.lane-notification-stats` first. Check the scope
+   and UTC export time before quoting counts. Record missing scope or history as unavailable.
+   Ask directly for actions only the user can perform. For a login or command on the user's machine,
+   name the host, the exact command ready to paste,
    what it unblocks, and, from a cloud lane or a server, that the lane cannot reach the Mac.
    Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
@@ -139,6 +142,9 @@ board? Call a test a flake only after measured repeat runs on main.
 
 ## Assigning
 
+When the spec needs a higher rung, have the holder run `board handoff <id> "<why>"` before work. Correct the spec,
+then as chief run `board note <id> "<why>" --class <class> --spec <path>` before reassigning to a qualified seat.
+
 By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
 free. Nothing is planned before the research it needs is back. A seat's own PR comes first, and so does one
 nobody is on: `board reassign` it, or block it. `team assign` checks what `board take` would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
@@ -155,6 +161,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   minder's free seats work first, never a busy one.
 
 ## The two stops
+
+Before the next approval, inspect any repeated checker warning and its cited output. Use `board hold`
+while a mistake persists, `board release` after verification or `board wrong` with proof of a false alarm.
+Reject failure behavior that conflicts with the brief. Ask what still works if an optional service fails.
 
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
