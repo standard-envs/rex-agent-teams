@@ -1,9 +1,0 @@
-{
-  "gaps": [
-    "Missing or ambiguous artifact: /logs/artifacts/coordination.json",
-    "Missing or ambiguous artifact: /logs/artifacts/lane.json",
-    "No complete native receipt window",
-    "Missing native lane-done",
-    "Harbor recorded a trial exception"
-  ]
-}

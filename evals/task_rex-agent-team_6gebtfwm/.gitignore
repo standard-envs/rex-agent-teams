@@ -1,8 +1,0 @@
-.env
-.eval-venv/
-jobs/
-controls/
-task/environment/skills/
-task/environment/plugin/
-task/team/plugins/
-__pycache__/

@@ -1,5 +1,0 @@
-/jobs/*
-/.env
-/.eval-venv/
-/.venv/
-__pycache__/

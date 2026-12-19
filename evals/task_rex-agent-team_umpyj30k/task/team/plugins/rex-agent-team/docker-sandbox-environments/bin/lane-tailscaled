@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# Tailscale's daemon for this lane, started again whenever it stops: starved of memory, it once froze until its own
-# watchdog ended it, and every seat lost the proxy for 11 hours (2026-12-13). Its state is a file, so it joins again
-# with no key; the auth key is Ephemeral, so Tailscale still forgets a lane that is gone. lane-join runs it.
-while :; do
-    tailscaled --state=/run/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock
-    sleep 2
-done
