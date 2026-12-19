@@ -289,6 +289,8 @@ class SourceLaunch(TestCase):
             )
             with patch.object(probes, "run_group", group):
                 probes.watch(watcher, native)
+            # A late head may have no error marker at all when the worker stops.
+            next(native.glob("probes/*/project.error")).unlink()
             packets = evidence.project(env, logs, watcher, [])
             asyncio.run(receipts.publish(Hub(), "trial", packets=packets))
             collect(root)

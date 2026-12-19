@@ -22,4 +22,4 @@ rex ls >/dev/null
 /opt/plugin/launch/mac /home/agent/workspace/general-environments --workspace gym --run probe >"$HOME/launch.log" 2>&1 || { tail -5 "$HOME/launch.log";exit 1; }
 psql rex_agent_team -Atc 'select count(*) from seats'
 export TEAM_RUN="$HOME/runs/probe"
-ls -1 "$TEAM_RUN"|head -25
+ls -1 "$TEAM_RUN" >/dev/null

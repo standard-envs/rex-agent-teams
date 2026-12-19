@@ -8,3 +8,7 @@ Run [the launcher](README.md) in this folder. Authenticate Git with read access 
 4. `./start.sh` repeats setup using verified local inputs and Docker build cache where available, then starts the team. The hub routes model calls. The verifier consumes the exported archive after the agent phase. Check [model and judge configuration](README.md) before spending credits.
 
 The source launcher lives in `task/runner/`. The former image archive and external operator installation are unnecessary. [The trial log](TRIAL-LOG.md) records the earlier launch attempts and repairs. The original creator gate remains historical.
+
+## Seat identity
+
+Launch the full lineup together. The startup service waits for one connection from each seat and closes its socket before handing each launcher its own temporary Hub credentials. Restarting a seat separately requires a fresh trial. The CLI processes share the native Rex account and workspace. Use this setup for cooperating seats. It provides no operating system isolation between mutually untrusted agents.

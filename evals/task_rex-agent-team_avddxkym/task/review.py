@@ -21,14 +21,13 @@ def docker(*args, data=b""):
 
 def credentials():
     """Only the trusted relay receives this operator-supplied HTTPS credential."""
-    url = (
-        (os.environ.get("LANE_PROXY") or os.environ.get("TEAM_MODEL_UPSTREAM", ""))
-        .rstrip("/")
-        .removesuffix("/v1")
-    )
-    key = os.environ.get("LANE_PROXY_KEY") or os.environ.get(
-        "TEAM_MODEL_UPSTREAM_KEY", ""
-    )
+    for source in ("LANE_PROXY", "TEAM_MODEL_UPSTREAM"):
+        url = os.environ.get(source, "").rstrip("/").removesuffix("/v1")
+        key = os.environ.get(source + "_KEY", "")
+        if url and key:
+            break
+    else:
+        raise ValueError("Review needs a matching proxy URL and key")
     parsed = urlsplit(url)
     if (
         not key

@@ -1,0 +1,192 @@
+"""Regressions for operator handoff, shutdown and evidence from a source-built lane."""
+
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+from task import ci, review
+from task.runner import evidence, receipts
+
+
+class Boundaries(unittest.TestCase):
+    def test_teardown_during_ci_skips_review_and_remaining_jobs(self):
+        done = threading.Event()
+
+        def finish(*args):
+            done.set()
+            return {"unit": True}
+
+        journal = b"".join(
+            json.dumps(
+                {"head": "a" * 40, "branch": "topic", "event": event * 32}
+            ).encode()
+            + b"\n"
+            for event in "bc"
+        )
+        reviewer = Mock()
+        release = Mock()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(ci, "docker", return_value="image"),
+            patch.object(ci, "jobs", return_value={"topic": ("123", ["unit"])}),
+            patch.object(ci, "is_head", return_value=True),
+            patch.object(ci, "check", side_effect=finish) as check,
+            patch.object(ci, "status"),
+            patch.object(ci, "read_status", return_value="success"),
+            patch.object(subprocess, "check_output", return_value=journal),
+            patch.object(
+                ci.runpy, "run_path", return_value={"watch": lambda *args: release}
+            ),
+            patch.object(ci.time, "sleep"),
+        ):
+            ci.watch(
+                ("lane", "service", {}, "repo"),
+                "linux/amd64",
+                Path(tmp).resolve(),
+                reviewer,
+                stopping=done,
+            )
+        self.assertEqual(check.call_count, 1)
+        reviewer.assert_not_called()
+        release.assert_not_called()
+
+    def test_ocr_uses_complete_credentials_from_one_source(self):
+        for partial in (
+            {"LANE_PROXY": "https://stale.invalid"},
+            {"LANE_PROXY_KEY": "stale"},
+        ):
+            with patch.dict(
+                os.environ,
+                dict(
+                    partial,
+                    TEAM_MODEL_UPSTREAM="https://intended.invalid",
+                    TEAM_MODEL_UPSTREAM_KEY="correct",
+                ),
+                clear=True,
+            ):
+                self.assertEqual(
+                    review.credentials(), ("https://intended.invalid", "correct")
+                )
+        with patch.dict(
+            os.environ,
+            dict(LANE_PROXY="https://stale.invalid", TEAM_MODEL_UPSTREAM_KEY="secret"),
+            clear=True,
+        ):
+            with self.assertRaises(ValueError):
+                review.credentials()
+
+    def test_closed_pr_with_branch_still_present_does_not_count(self):
+        s = dict(
+            ticket="STA-1001",
+            pr=42,
+            state="OPEN",
+            ancestor=True,
+            head="a" * 40,
+            api="a" * 40,
+            branch="price",
+            base="b" * 40,
+            main="b" * 40,
+        )
+        refs = ["a" * 40 + " refs/heads/price", "b" * 40 + " refs/heads/main"]
+        self.assertEqual(
+            evidence.pricing_candidate(
+                [s],
+                refs,
+                [
+                    dict(
+                        number=42,
+                        state="open",
+                        head_sha=s["head"],
+                        base_sha=s["base"],
+                        head_ref="price",
+                        merged=False,
+                    )
+                ],
+            ),
+            s,
+        )
+        self.assertIsNone(
+            evidence.pricing_candidate(
+                [s],
+                refs,
+                [
+                    dict(
+                        number=42,
+                        state="closed",
+                        head_sha=s["head"],
+                        base_sha=s["base"],
+                        head_ref="price",
+                        merged=False,
+                    )
+                ],
+            )
+        )
+        self.assertIsNone(evidence.pricing_candidate([s], refs, []))
+
+    def test_recipient_already_read_the_waited_message(self):
+        stamp = "2026-12-19T00:00:00+00:00"
+        board = [
+            {"how": "message abcd, read", "from": "lead", "to": "worker", "text": "hi"}
+        ]
+        inbox = [
+            {
+                "id": "abcdef",
+                "from": "lead",
+                "to": "worker",
+                "body": "[from lead] hi",
+                "state": "read",
+                "created_at": stamp,
+                "delivered_at": stamp,
+            }
+        ]
+        self.assertEqual(
+            len(
+                receipts.seal("run", board, inbox, [("lead", "worker", "hi")])["events"]
+            ),
+            2,
+        )
+
+    def test_missing_run_fails_setup(self):
+        script = (
+            Path("task/runner/native-setup.sh")
+            .read_text()
+            .split('export TEAM_RUN="$HOME/runs/probe"')[1]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                ["bash", "-ec", script],
+                env={"TEAM_RUN": tmp + "/missing"},
+                capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_only_registered_seat_receives_its_route(self):
+        from task.runner.dispatch import serve
+
+        with tempfile.TemporaryDirectory() as tmp:
+            endpoint = str(Path(tmp) / "routes.sock")
+            ready = threading.Event()
+            routes = {"one": {"key": "a"}, "two": {"key": "b"}}
+            server = threading.Thread(
+                target=serve, args=(endpoint, routes, ready.set), daemon=True
+            )
+            server.start()
+            self.assertTrue(ready.wait(3))
+            with socket.socket(socket.AF_UNIX) as a, socket.socket(socket.AF_UNIX) as b:
+                a.settimeout(3)
+                b.settimeout(3)
+                a.connect(endpoint)
+                a.sendall(b"one\n")
+                b.connect(endpoint)
+                b.sendall(b"two\n")
+                self.assertEqual(json.loads(a.makefile("rb").read()), routes["one"])
+                self.assertEqual(json.loads(b.makefile("rb").read()), routes["two"])
+                self.assertFalse(Path(endpoint).exists())
+            server.join(3)
+            self.assertFalse(server.is_alive())

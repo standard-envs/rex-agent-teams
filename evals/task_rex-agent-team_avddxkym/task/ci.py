@@ -229,6 +229,8 @@ def watch(world, platform, logs, review=None, *, stopping=None):
             ["docker", "exec", service, "cat", "/tmp/forge-updates.jsonl"]
         )
         for update in pending(journal[offset:], branches):
+            if stopping is not None and stopping.is_set():
+                return
             branch, sha = update["branch"], update["head"]
             pr, suites = branches[branch]
             out = root / pr / sha / update["event"]
@@ -289,12 +291,16 @@ def watch(world, platform, logs, review=None, *, stopping=None):
                 break
             staged.replace(report)
             print(f"PR {pr} {sha} {verdict}", flush=True)
+            if stopping is not None and stopping.is_set():
+                return
             if review and is_head(service, repo, branch, sha):
                 print(f"PR {pr} {sha} review started", flush=True)
                 result_state = review(pr, sha, out)
                 print(f"PR {pr} {sha} review {result_state}", flush=True)
         else:
             offset = journal.rfind(b"\n") + 1
+        if stopping is not None and stopping.is_set():
+            return
         if release:
             release()
         time.sleep(1)

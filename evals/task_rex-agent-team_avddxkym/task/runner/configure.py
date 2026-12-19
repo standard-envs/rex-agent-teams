@@ -4,12 +4,17 @@ import json
 import os
 import shutil
 import subprocess
+import socket
+import sys
+import time
 from pathlib import Path
 
 os.umask(0o077)
 home = Path.home()
-source = Path("/tmp/hub-routes.json")
-routes = json.loads(source.read_text())
+routes = json.loads(sys.argv[1])
+endpoint = Path("/run/rex-start.sock")
+while not endpoint.is_socket():
+    time.sleep(0.05)
 tools = home / ".gym-bin"
 tools.mkdir()
 lineup = Path("/tmp/trial-lineup.json")
@@ -40,31 +45,39 @@ for name, route in routes.items():
     real = shutil.which(cli)
     if not real:
         raise RuntimeError("Missing CLI")
-    route["binary"] = real
     if cli in {"pi", "cursor-agent"}:
         subprocess.run(
             ["seat-proxy", cli, str(roster)],
-            env={**os.environ, **route["env"]},
+            env={
+                **os.environ,
+                "TEAM_MODEL_PROXY": route["proxy"],
+                "TEAM_MODEL_PROXY_KEY": "TEAM_MODEL_PROXY_KEY",
+            },
             check=True,
         )
     shim = tools / cli
-    shim.write_text("""#!/usr/bin/python3
-import json,os,sys
+    shim.write_text(
+        """#!/usr/bin/python3
+import json,os,sys,socket
 from pathlib import Path
 seat=os.environ.get('TEAM_SEAT')
 cli=Path(sys.argv[0]).name
-routes=json.loads(Path('/tmp/hub-routes.json').read_text())
-if seat not in routes or routes[seat]['cli']!=cli:
-    sys.exit("Use the assigned CLI for this seat")
-route=routes[seat]
-os.environ.update(route['env'])
-os.environ['LANE_PLUGIN']='/opt/plugin'
 args=sys.argv[1:]
-if cli=="cursor-agent":
-    os.environ["GROK_AGENT_HOST_RUNTIME_DIR"]=str(Path.home()/".gym-grok"/seat)
 if cli=='codex':
     if args[:5]==['exec','--sandbox','read-only','review','--base'] and Path('/tmp/review-host').is_file():
         os.execv('/usr/bin/python3',['python3','/tmp/local-review.py',*args])
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.connect("/run/rex-start.sock")
+    sock.sendall((seat+"\\n").encode())
+    with sock.makefile("rb") as stream:
+        route=json.load(stream)
+if route["cli"]!=cli:
+    sys.exit("Use the assigned CLI for this seat")
+os.environ.update(route['env'])
+os.environ['LANE_PLUGIN']='/opt/plugin'
+if cli=="cursor-agent":
+    os.environ["GROK_AGENT_HOST_RUNTIME_DIR"]=str(Path.home()/".gym-grok"/seat)
+if cli=='codex':
     args=['-c','model_provider="gym"','-c','model_providers.gym.name="gym"','-c','model_providers.gym.wire_api="responses"','-c','model_providers.gym.env_key="OPENAI_API_KEY"','-c','model_providers.gym.base_url='+json.dumps(os.environ["OPENAI_BASE_URL"]),*args]
 opening=Path("/tmp/opening-"+seat)
 if opening.exists():
@@ -74,10 +87,27 @@ if opening.exists():
     opening.unlink()
     args.extend(initial_args)
 Path("/tmp/started-"+seat).write_text(json.dumps(dict(cli=cli,pid=os.getpid())))
-os.execv(route["binary"],[route["binary"],*args])
-""")
+os.execv(BINARY,[BINARY,*args])
+""".replace("BINARY", repr(real))
+    )
+    compile(shim.read_text(), str(shim), "exec")
     shim.chmod(0o700)
-source.write_text(json.dumps(routes))
+if sys.argv[2:] == ["--preflight"]:
+    # Exercise the same barrier with unbillable Hub routes, without launching CLIs.
+    clients = {}
+    for name in routes:
+        client = socket.socket(socket.AF_UNIX)
+        client.connect(str(endpoint))
+        client.sendall((name + "\n").encode())
+        clients[name] = client
+    for name, client in clients.items():
+        with client, client.makefile("rb") as stream:
+            response = json.load(stream)
+            if (
+                response["cli"] != routes[name]["cli"]
+                or not response["env"]["TEAM_MODEL_PROXY_KEY"]
+            ):
+                raise RuntimeError("Bad startup route")
 claude = home / ".claude.json"
 config = json.loads(claude.read_text()) if claude.exists() else {}
 for folder in ("/workspace", "/home/agent/workspace/general-environments"):

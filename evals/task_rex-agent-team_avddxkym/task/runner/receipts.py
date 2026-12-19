@@ -18,7 +18,7 @@ def seal(run_id, board, inbox, observations):
     events = []
     seen = set()
     for row, (sender, recipient, body) in zip(board, observations, strict=True):
-        match = re.fullmatch(r"message ([a-f0-9]+), delivered", row["how"])
+        match = re.fullmatch(r"message ([a-f0-9]+), (?:delivered|read)", row["how"])
         if not match or (row["from"], row["to"], row["text"]) != (
             sender,
             recipient,

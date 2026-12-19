@@ -82,6 +82,22 @@ class Pipeline:
             )
         return rows
 
+    def read_pull(self, pr, branch):
+        """Check the pull request and its Git refs together at collection time."""
+        return json.loads(
+            docker(
+                "exec",
+                "-i",
+                self.forge,
+                "python",
+                "-",
+                self.disk,
+                pr,
+                branch,
+                data=(HERE / "snapshot.py").read_bytes(),
+            )
+        )
+
     def snapshots(self, run, *, include_opening=False):
         """Read the final branch via Git and the HTTP API independently."""
         for pr, pull in self.opening.items():
@@ -101,19 +117,7 @@ class Pipeline:
             )
             if not include_opening and head == pull["sha"]:
                 continue
-            data = json.loads(
-                docker(
-                    "exec",
-                    "-i",
-                    self.forge,
-                    "python",
-                    "-",
-                    self.disk,
-                    pr,
-                    pull["head"],
-                    data=(HERE / "snapshot.py").read_bytes(),
-                )
-            )
+            data = self.read_pull(pr, pull["head"])
             yield dict(
                 run_id=run,
                 source="peer",

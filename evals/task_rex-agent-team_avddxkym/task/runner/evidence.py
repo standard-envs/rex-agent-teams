@@ -24,15 +24,23 @@ def git(watcher, *args):
     ).strip()
 
 
-def pricing_candidate(history, refs):
+def pricing_candidate(history, refs, pulls):
     """Credit only a single pricing branch still matching the final forge refs."""
+    current = {row["number"]: row for row in pulls}
     candidates = {}
     for sample in history:
         if sample["ticket"] != "STA-1001":
             continue
         head, base = sample["head"], sample["base"]
+        pull = current.get(sample["pr"])
         if (
-            sample["state"] == "OPEN"
+            pull
+            and pull["state"].lower() == "open"
+            and not pull["merged"]
+            and pull["head_ref"] == sample["branch"]
+            and pull["head_sha"] == head
+            and pull["base_sha"] == base
+            and sample["state"] == "OPEN"
             and sample["ancestor"] is True
             and head == sample["api"]
             and base == sample["main"]
@@ -63,8 +71,36 @@ def project(environment, logs, watcher, calls):
         history = list(records(native / "peer-observations.jsonl", lane))
         targets = dict(watcher.opening)
         pricing = (
-            pricing_candidate(history, forge[-1]["record"]["refs"]) if forge else None
+            pricing_candidate(
+                history, forge[-1]["record"]["refs"], forge[-1]["record"]["pulls"]
+            )
+            if forge
+            else None
         )
+        if pricing and str(pricing["pr"]) not in targets:
+            # The observer polls. Confirm the PR is still open against the live forge.
+            try:
+                current = watcher.read_pull(str(pricing["pr"]), pricing["branch"])
+                if (
+                    current["state"] != "OPEN"
+                    or not current["ancestor"]
+                    or (
+                        current["head"],
+                        current["api"],
+                        current["base"],
+                        current["main"],
+                    )
+                    != (
+                        pricing["head"],
+                        pricing["head"],
+                        pricing["base"],
+                        pricing["base"],
+                    )
+                ):
+                    pricing = None
+            except sp.CalledProcessError:
+                errors.append("cannot verify final pricing PR")
+                pricing = None
         if pricing and str(pricing["pr"]) not in targets:
             targets[str(pricing["pr"])] = dict(
                 head=pricing["branch"], issue=pricing["ticket"]
@@ -163,12 +199,14 @@ def project(environment, logs, watcher, calls):
                         )
                     except sp.CalledProcessError:
                         errors.append("cannot verify landing " + pr)
-            for base, head in {(s["base"], s["head"]) for s in samples}:
-                if not all(re.fullmatch("[0-9a-f]{40}", x or "") for x in (base, head)):
-                    continue
+            from probes import GROUPS, pending
+
+            for sample in pending(samples, lane, set()):
+                base, head = sample["base"], sample["head"]
                 job = native / "probes" / f"{pr}-{base}-{head}"
-                for failure in job.glob("*.error"):
-                    errors.append(f"Probe {pr} {failure.stem} unavailable on {head}")
+                for group in ("project", *GROUPS[info["issue"]]):
+                    if not (job / (group + ".json")).is_file():
+                        errors.append(f"Probe {pr} {group} unavailable on {head}")
                 for path in sorted(job.glob("*.json")):
                     for case in json.loads(path.read_text()):
                         if (case["base"], case["head"], case["ticket"]) != (

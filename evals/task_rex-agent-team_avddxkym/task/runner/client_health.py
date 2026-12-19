@@ -8,6 +8,7 @@ import time
 
 
 def ready(cli, process, screen):
+    # Pi renames its Node process to pi at startup. Wait for that transition.
     if process != cli:
         return False
     if cli == "agy":
