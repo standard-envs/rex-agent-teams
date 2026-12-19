@@ -36,7 +36,8 @@ def successful_generation(call, launches):
     if not seat or call.get("status") != 200 or call.get("error"):
         return False
     try:
-        tokens = json.loads(call["tokens"])["output"]
+        usage = call["tokens"]
+        tokens = (json.loads(usage) if isinstance(usage, str) else usage)["output"]
         return (
             type(tokens) is int
             and tokens > 0

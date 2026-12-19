@@ -27,7 +27,6 @@ JUDGE_ROUTES = {
         "AGY_AUTH_JSON_PATH": ""
     }
 }
-SNAPSHOT = None
 SERVICE_CONTRACT = '1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6'
 HERE = Path(__file__).resolve().parent
 FIELDS = {
@@ -107,11 +106,6 @@ def harbor_env(judge):
     env = {**base_env(), **{k: os.environ[k] for k in names if k in os.environ}}
     # Harbor also tries .env.local in the caller's directory.
     env["PYTHON_DOTENV_DISABLED"] = "1"
-    if SNAPSHOT:
-        root, expected, task_digest = SNAPSHOT
-        if Path(root).is_symlink() or not Path(root).is_dir() or task_digest(Path(root)) != expected:
-            sys.exit("Team Harness snapshot changed. Restore it with Eval Setup before running.")
-        env.update(PYTHONPATH=root, PYTHONDONTWRITEBYTECODE="1")
     return env
 
 

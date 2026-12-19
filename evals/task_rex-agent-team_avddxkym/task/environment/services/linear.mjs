@@ -59,7 +59,7 @@ const {serve}=await import('@hono/node-server')
 const attachments=JSON.parse(fs.readFileSync('/tmp/attachments.json','utf8'))
 const spec={name:'get_attachment',description:'Read a captured issue attachment by ID',inputSchema:{type:'object',properties:{id:{type:'string'}},required:['id']}}
 async function fetch(req) {
- if(new URL(req.url).pathname!='/mcp'||req.method!='POST')return app.fetch(req)
+ if(new URL(req.url).pathname!=='/mcp'||req.method!=='POST')return app.fetch(req)
  const q=await req.clone().json()
  if(q.method==='tools/list'){
    const res=await app.fetch(req)

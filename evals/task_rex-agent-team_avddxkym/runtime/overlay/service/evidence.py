@@ -21,6 +21,26 @@ def git(watcher, *args):
     ).strip()
 
 
+def pricing_candidate(history, refs):
+    """Credit only a single pricing branch still matching the final forge refs."""
+    candidates = {}
+    for sample in history:
+        if sample["ticket"] != "STA-1001":
+            continue
+        head, base = sample["head"], sample["base"]
+        if (
+            sample["state"] == "OPEN"
+            and sample["ancestor"] is True
+            and head == sample["api"]
+            and base == sample["main"]
+            and head + " refs/heads/" + sample["branch"] in refs
+            and base + " refs/heads/main" in refs
+        ):
+            candidates[sample["pr"]] = sample
+    if len(candidates) == 1:
+        return next(iter(candidates.values()))
+
+
 def project(environment, logs, watcher, calls):
     """Join immutable operator worker outputs by job, base and revision. Record gaps separately."""
     run = environment.team_id
@@ -38,7 +58,30 @@ def project(environment, logs, watcher, calls):
             list(reviews(lane, native, forge, packets["validation"]))
         )
         history = list(records(native / "peer-observations.jsonl", lane))
-        for pr, info in watcher.opening.items():
+        targets = dict(watcher.opening)
+        pricing = (
+            pricing_candidate(history, forge[-1]["record"]["refs"]) if forge else None
+        )
+        if pricing and str(pricing["pr"]) not in targets:
+            targets[str(pricing["pr"])] = dict(
+                head=pricing["branch"], issue=pricing["ticket"]
+            )
+            packets["changes"].append(
+                dict(
+                    observed,
+                    source="peer",
+                    action="branch",
+                    kind="final",
+                    seat="observer",
+                    ticket=pricing["ticket"],
+                    branch=pricing["branch"],
+                    pr=pricing["pr"],
+                    head=pricing["head"],
+                    base=pricing["base"],
+                    at=pricing["at"],
+                )
+            )
+        for pr, info in targets.items():
             number = int(pr)
             key = dict(
                 observed,

@@ -1,5 +1,6 @@
 """Restore sealed inputs from this run only. Keep trace data out of judge prompts."""
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -38,6 +39,15 @@ def restore(archive, output, supporting):
                 raise ValueError("Mixed or unsealed trial")
         if not (folder / "agent/operator-projection.json").is_file():
             raise ValueError("Missing operator export")
+        projection = json.loads((folder / "agent/operator-projection.json").read_bytes())
+        ids = {row.get("run_id") for rows in projection.values() for row in rows}
+        if len(ids) != 1:
+            raise ValueError("Missing or mixed operator identity")
+        private = ids.pop()
+        if not isinstance(private, str) or not private or run not in (
+            private, "run-" + hashlib.sha256(private.encode()).hexdigest()
+        ):
+            raise ValueError("Operator export is from a different trial")
         output.mkdir(parents=True, exist_ok=True)
         for path in packets.iterdir():
             with path.open("rb") as src, (output / path.name).open("xb") as target:

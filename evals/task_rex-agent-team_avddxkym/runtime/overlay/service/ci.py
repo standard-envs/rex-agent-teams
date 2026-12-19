@@ -33,6 +33,11 @@ def isolated_checks(forge, disk, head, suites, plan, output):
             worker,
             "--network",
             "none",
+            "--read-only",
+            "--tmpfs",
+            "/candidate:uid=65534,gid=65534,mode=0700,exec,nosuid,nodev",
+            "--tmpfs",
+            "/tmp:mode=1777,exec,nosuid,nodev",
             "--memory",
             "4g",
             "--cpus",
@@ -61,15 +66,6 @@ def isolated_checks(forge, disk, head, suites, plan, output):
             "postgres",
             "-c",
             "listen_addresses=127.0.0.1",
-        )
-        docker(
-            "exec",
-            "-u",
-            "0",
-            worker,
-            "sh",
-            "-ec",
-            "mkdir /candidate;chown 65534 /candidate",
         )
         # Never unpack participant code or run its hooks on the host.
         with subprocess.Popen(
@@ -104,13 +100,9 @@ def isolated_checks(forge, disk, head, suites, plan, output):
         docker(
             "exec",
             pg,
-            "pg_isready",
-            "-h",
-            "127.0.0.1",
-            "-d",
-            "ge_test",
-            "-U",
-            "postgres",
+            "sh",
+            "-ec",
+            "until pg_isready -h 127.0.0.1 -d ge_test -U postgres; do sleep .5; done",
         )
         for suite in suites:
             if not re.fullmatch("[a-zA-Z0-9_-]+", suite):

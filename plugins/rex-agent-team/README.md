@@ -428,7 +428,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 
 The [User and Organization Model replay](../../evals/task_rex-agent-team_avddxkym/SETUP.md) runs the sprint against isolated services. Follow the setup instructions for the private runtime and starting data before launching the team.
 
-For a local User Model trial, [swap model IDs](../../evals/task_rex-agent-team_avddxkym/README.md#swap-a-model-for-one-local-configuration) across the team and Open Code Review in the task’s `.env`. The judge has its own setting.
+For a local User Model trial, [swap model IDs](../../evals/task_rex-agent-team_avddxkym/README.md#swap-a-model-for-one-local-configuration) across the team and Open Code Review in the task’s `.env`. The judge has its own setting. Configure local rehearsal waits with [REX_REHEARSAL_TIMEOUT_SECONDS](../../evals/task_rex-agent-team_avddxkym/task/REHEARSAL.md#readiness-and-recovery).
 
 The [source-built opening rehearsal](../../evals/task_rex-agent-team_avddxkym/task/REHEARSAL.md) builds a native lane and one shared services container from the task. Use the populated local archive to test Git, Linear, the two Postgres instances, application migrations, organization creation, Temporal and Rex messaging without a model login. The Git checkout omits the captured data. Use `rehearse.py --ci-logs ../ci-logs` to open the worker and run focused CI on pushed PR revisions. Add `--review-model` with a Codex model to opt into paid, revision-specific Open Code Review. This also enables local rollout of published, merged revisions through Release, Migrate database and Deploy. Successful local rollouts save a private Git bundle and database dump under the release report directory. This covers rehearsal only.
 

@@ -61,9 +61,30 @@ for target in "$n" "$n-forge";do
  ' -- "$(cat "$snap/shallow")" "$(cat ../prior.git/shallow)"
 done
 docker exec -i -u agent "$n" tar -C /home/agent/.local/share/pnpm/store/v10 -xf - <../more.tar
-# The frozen test_bundles.py references this absolute path inside the Linux lane.
-# It points to the offline Harbor checkout pinned by that revision of uv.lock.
-docker exec -u root "$n" sh -ec 'dest=/Users/djb/Projects/datasets/harbor; mkdir -p "$(dirname "$dest")";ln -s /home/agent/.cache/uv/git-v1/checkouts/34707ea4379bb099/1bf9a50 "$dest"'
+# Resolve the fixture from the frozen source without executing any project code.
+docker exec -i -u root "$n" python3 -I - <<'FIXTURE'
+import ast
+from pathlib import Path
+
+source = Path("/workspace/services/api/tests/test_bundles.py")
+tree = ast.parse(source.read_text())
+for node in tree.body:
+    if isinstance(node, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == "HARBOR_HELLO_WORLD" for t in node.targets
+    ):
+        fixture = Path(ast.literal_eval(node.value.args[0]))
+        break
+else:
+    raise ValueError("Missing frozen Harbor fixture")
+if (len(fixture.parts) != 9 or fixture.parts[:2] != ("/", "Users")
+        or fixture.parts[2] in (".","..") or fixture.parts[3:] != (
+            "Projects", "datasets", "harbor", "examples", "tasks", "hello-world"
+        )):
+    raise ValueError("Unexpected frozen Harbor fixture")
+dest = fixture.parents[2]
+dest.parent.mkdir(parents=True, exist_ok=True)
+dest.symlink_to("/home/agent/.cache/uv/git-v1/checkouts/34707ea4379bb099/1bf9a50")
+FIXTURE
 
 export GYM_LANE=$n
 bash ../boot.sh "$(jq -er .base_sha "$snap/initial-state.json")" >"$2/services.log" 2>&1

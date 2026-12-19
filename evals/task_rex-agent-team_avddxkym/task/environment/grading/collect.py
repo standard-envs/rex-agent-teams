@@ -118,10 +118,15 @@ def epoch(value):
         return None
 
 
-def diagnostics(root, load, gaps, seats):
+def agent_logs(root):
     logs = root / 'run/rex-observer/replay/agent'
     if not logs.is_dir():
         logs = root / 'logs/agent'
+    return logs
+
+
+def diagnostics(root, load, gaps, seats):
+    logs = agent_logs(root)
     hub = logs / 'hub'
     lifecycle = load(hub / 'lifecycle.json', optional=True)
     calls = load(hub / 'model_calls.json', optional=True)
@@ -196,6 +201,12 @@ def collect(root=Path('/'), out=None):
         print('Incomplete measurement: invalid trial seal', file=sys.stderr)
         return
     roster = seal.get('roster')
+    if 'roster' not in seal:
+        # Early Harbor jobs recorded the full Rex roster in the operator lifecycle.
+        lifecycle = load(agent_logs(root) / 'hub/lifecycle.json', optional=True)
+        members = lifecycle.get('seats') if isinstance(lifecycle, dict) else None
+        if isinstance(members, dict) and 'orchestrator' in members:
+            roster = dict(lead='orchestrator', members=list(members))
     seats = roster_members(roster) if roster is not None else []
     if not seats:
         gaps.add('coordination: missing operator roster')

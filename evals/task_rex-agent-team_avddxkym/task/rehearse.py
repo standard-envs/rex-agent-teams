@@ -166,6 +166,23 @@ def verify_branches(state, branches):
         raise ValueError("Forge branch catalog differs from the opening")
 
 
+def wait_for_services(svc, seconds):
+    """Include the local sidecar log on both early exit and stalled setup."""
+    deadline = time.monotonic() + seconds
+    while subprocess.run(
+        ["docker", "exec", svc, "test", "-f", "/tmp/ready"]
+    ).returncode:
+        alive = docker("inspect", "-f", "{{.State.Running}}", svc).strip() == b"true"
+        if not alive or time.monotonic() >= deadline:
+            log = docker("logs", svc).decode(errors="replace")
+            if not alive:
+                raise RuntimeError(f"Services exited before readiness in {svc}\n{log}")
+            raise TimeoutError(
+                f"Services still starting in {svc} after {seconds}s\n{log}"
+            )
+        time.sleep(1)
+
+
 @contextmanager
 def opened(prefix, platform):
     """Own the lane and its sidecar until all probes finish, including on failure."""
@@ -228,15 +245,7 @@ def opened(prefix, platform):
         )
         inject(svc, paths)
         docker("start", svc)
-        while subprocess.run(
-            ["docker", "exec", svc, "test", "-f", "/tmp/ready"]
-        ).returncode:
-            if docker("inspect", "-f", "{{.State.Running}}", svc).strip() != b"true":
-                reason = (
-                    docker("inspect", "-f", "{{.State.ExitCode}}", svc).decode().strip()
-                )
-                raise RuntimeError(f"Services exited before readiness (exit {reason})")
-            time.sleep(1)
+        wait_for_services(svc, API["timeout_seconds"]())
         API["launch"](svc, state["base_sha"], repo)
         check_worker(lane, svc, state, repo)
         API["wait_for_api"](svc)

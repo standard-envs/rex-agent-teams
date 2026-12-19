@@ -18,6 +18,9 @@ def export(trial, destination):
         raise ValueError("Select one finished Harbor trial directory")
     if destination.is_relative_to(job):
         raise ValueError("Write the archive outside the job")
+    paths = sorted(job.rglob("*"))
+    if any(path.is_symlink() for path in paths):
+        raise ValueError("Linked file in job")
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     archive = destination / "rex_final.tar.gz"
     saved = trial / "artifacts/tmp/rex_final.tar.gz"
@@ -33,7 +36,7 @@ def export(trial, destination):
             package(trial / "artifacts/logs/artifacts", Path(temp), archive)
     zip_path = destination / (job.name + ".zip")
     with ZipFile(zip_path, "x", ZIP_DEFLATED) as target:
-        for path in sorted(job.rglob("*")):
+        for path in paths:
             if path.is_symlink():
                 raise ValueError("Linked file in job")
             if path.is_file():

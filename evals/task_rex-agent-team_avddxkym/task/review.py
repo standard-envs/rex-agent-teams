@@ -78,7 +78,16 @@ def run(world, platform, base, head, model, effort, timeout, output):
     objects += docker(*git, "ls-tree", "-r", "-t", "--format=%(objectname)", base)
     net = "ocr-" + secrets.token_hex(8)
     with ExitStack() as stack:
-        docker("network", "create", "--internal", net)
+        # Isolated mode leaves the internal bridge without a host gateway.
+        docker(
+            "network",
+            "create",
+            "--internal",
+            "--opt",
+            "com.docker.network.bridge.gateway_mode_ipv4=isolated",
+            "--ipv6=false",
+            net,
+        )
         stack.callback(docker, "network", "rm", net)
 
         def start(existing, network):

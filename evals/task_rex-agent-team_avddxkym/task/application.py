@@ -1,6 +1,9 @@
 """Restore the opening schema and run the checkout's API inside its services sidecar."""
 
 import hashlib
+import math
+import os
+import tomllib
 import json
 from pathlib import Path
 import re
@@ -20,9 +23,23 @@ def verify_schema(expected, current, report):
         )
 
 
-def execute(service, *args, data=None, user="postgres"):
+def timeout_seconds():
+    """Use the task's environment budget unless the rehearsal sets one explicitly."""
+    value = os.getenv("REX_REHEARSAL_TIMEOUT_SECONDS")
+    if value is None:
+        task = tomllib.loads(Path(__file__).with_name("task.toml").read_text())
+        value = task["environment"]["build_timeout_sec"]
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("Expected a positive, finite rehearsal timeout")
+    return seconds
+
+
+def execute(service, *args, data=None, user="postgres", timeout=None):
     return subprocess.check_output(
-        ["docker", "exec", "-i", "--user", user, service, *args], input=data
+        ["docker", "exec", "-i", "--user", user, service, *args],
+        input=data,
+        timeout=timeout,
     )
 
 
@@ -224,18 +241,24 @@ def wait_for_api(service, directory="/candidate"):
 from pathlib import Path
 import os, socket, time, sys
 pid = int((Path(sys.argv[1])/"api.pid").read_text())
-while True:
+deadline = time.monotonic() + float(sys.argv[2])
+while time.monotonic() < deadline:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+        if (Path("/proc")/str(pid)/"stat").read_text().split()[2] == "Z":
+            raise ProcessLookupError
+    except (FileNotFoundError, ProcessLookupError):
         raise SystemExit("The application exited before listening on port 8177")
     try:
-        with socket.create_connection(("127.0.0.1", 8177)):
+        with socket.create_connection(("127.0.0.1", 8177), timeout=max(0, deadline-time.monotonic())):
             break
     except ConnectionRefusedError:
         time.sleep(0.25)
+else:
+    raise SystemExit("API did not bind port 8177. See " + sys.argv[1] + "/api.log")
 """,
         directory,
+        str(timeout_seconds()),
         user="nobody",
     )
 
@@ -251,6 +274,8 @@ def probe(lane, service, name, *, write, previous_id=None):
             "-",
             name,
             "write" if write else "absent",
+            str(timeout_seconds()),
+            timeout=timeout_seconds(),
             user="agent",
             data=(Path(__file__).parent / "environment/api_probe.py").read_bytes(),
         )

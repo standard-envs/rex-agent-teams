@@ -20,7 +20,7 @@ while not (folder.parent / "result.json").exists():
                 or row["main"] != row["base"]
                 or row["ancestor"] is not True
                 or row["state"] != "OPEN"
-                or row["ticket"] not in {"STA-983", "STA-993"}
+                or row["ticket"] not in {"STA-983", "STA-993", "STA-1001"}
             ):
                 continue
             job = str(row["pr"]) + "-" + row["base"] + "-" + row["head"]

@@ -68,25 +68,40 @@ def require_images(lock):
             raise ValueError(f"Refusing to replace an unrelated image: {name}")
     if spec["tags"].keys() - installed.keys():
         subprocess.run(["docker", "image", "load", "--input", str(archive)], check=True)
-    for ref, item in lock["images"].items():
-        if "@" in ref:
-            # A restored alias must also exist in the digest's original repository.
-            subprocess.run(
-                [
-                    "docker",
-                    "tag",
-                    item["id"],
-                    ref.partition("@")[0] + ":rex-" + item["id"][7:],
-                ],
-                check=True,
-            )
+    # Docker archives preserve local image IDs, not registry digest aliases.
+    refs = [meta["id"] if "@" in ref else ref for ref, meta in lock["images"].items()]
     ids = subprocess.check_output(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", *lock["images"]],
+        ["docker", "image", "inspect", "--format", "{{.Id}}", *refs],
         text=True,
     ).splitlines()
     for (ref, meta), actual in zip(lock["images"].items(), ids, strict=True):
         if actual != meta["id"]:
             raise ValueError(f"Different Docker image installed for {ref}")
+
+
+def verify_cache(dest, files):
+    """Verify immutable files again when a previously populated cache is reused."""
+    for name, expected in files.items():
+        path = dest / name
+        if path.resolve() != path.absolute() or not path.is_file():
+            raise ValueError(f"Missing or linked replay file: {name}")
+        if name != "service/operator.json":
+            if digest(path) != expected:
+                raise ValueError(f"Changed cached replay file: {name}")
+            continue
+        # Only this file is rewritten during installation.
+        config = json.loads((ASSETS / INSTALL["member"](name)).read_bytes())
+        cached = json.loads(path.read_bytes())
+        config.update(
+            inputs=str(dest / "inputs"),
+            map=str(dest / "runtime-map.json"),
+            ocr_source=str(dest / "poster.git"),
+            image=cached["image"],
+            toolchain_image=config.get("toolchain_image", config["image"]),
+            checkout_recipe=digest(HERE / "Containerfile"),
+        )
+        if cached != config or (dest / "live").readlink() != Path("service"):
+            raise ValueError("Changed cached service configuration")
 
 
 def restore():
@@ -142,6 +157,7 @@ def restore():
             except OSError:
                 if not dest.is_dir() or dest.is_symlink():
                     raise
+    verify_cache(dest, lock["files"])
     return dest / "service"
 
 

@@ -4,7 +4,7 @@ import json
 import sys
 import urllib.request
 
-name, mode = sys.argv[1:]
+name, mode, timeout = sys.argv[1:]
 
 
 def request(path, body=None):
@@ -13,7 +13,7 @@ def request(path, body=None):
         data=json.dumps(body).encode() if body else None,
         headers={"Content-Type": "application/json", "X-Dev-User": "dev-contributor"},
     )
-    with urllib.request.urlopen(req) as response:
+    with urllib.request.urlopen(req, timeout=float(timeout)) as response:
         if response.status != (201 if body else 200):
             raise RuntimeError(f"Unexpected response for {path}")
         return json.load(response)

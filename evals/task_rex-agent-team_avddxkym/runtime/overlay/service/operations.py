@@ -82,6 +82,15 @@ def trial_models(environment, work, dest):
     return {"GYM_REVIEW_MODEL": review["model"]}
 
 
+def review_environment(lane):
+    """Only review dispatchers need the launcher's resolved proxy pair."""
+    env = clean_env(lane)
+    keys = ("TEAM_MODEL_UPSTREAM", "TEAM_MODEL_UPSTREAM_KEY")
+    if all(os.environ.get(key) for key in keys):
+        env.update({key: os.environ[key] for key in keys})
+    return env
+
+
 def begin(environment):
     lane = environment.lane.id
     work = ROOT / (lane + "-ocr")
@@ -91,7 +100,7 @@ def begin(environment):
             shutil.copy2(path, work / path.name)
     dest = Path(environment.trial_paths.trial_dir) / "native"
     # Both the original PR watcher and follow-up PRs can dispatch review.
-    env = clean_env(lane) | trial_models(environment, work, dest)
+    env = review_environment(lane) | trial_models(environment, work, dest)
     config = json.loads((HERE / "operator.json").read_text())
     env["GYM_OCR_SOURCE"] = config.get(
         "ocr_source", str(Path.home() / "Projects/agentic-tooling/open-code-review")

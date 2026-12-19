@@ -1,5 +1,6 @@
 """Follow published local releases from a merged Git revision through database and API QA."""
 
+from contextlib import contextmanager
 import hashlib
 import subprocess
 import tempfile
@@ -82,7 +83,7 @@ def rotate(service, role):
     return password
 
 
-def stop_api(service, directory):
+def stop_api(service, directory, *, allow_missing=False):
     """Stop only the previous API, waiting for its exit before checking the new listener."""
     execute(
         service,
@@ -92,12 +93,19 @@ def stop_api(service, directory):
 import os,signal,sys,time
 from pathlib import Path
 root=Path(sys.argv[1])
-pid=int((root/"api.pid").read_text())
-proc=Path("/proc")/str(pid)
+try:
+    pid=int((root/"api.pid").read_text())
+    proc=Path("/proc")/str(pid)
+    if (proc/"stat").read_text().split()[2]=="Z": raise FileNotFoundError
+except FileNotFoundError:
+    if sys.argv[2]=="optional": sys.exit(0)
+    raise
 if (proc/"cwd").resolve()!=root/"services/api" or b"ge_api.main:app" not in (proc/"cmdline").read_bytes().split(bytes(1)):
     raise RuntimeError("Unverified API process")
 os.kill(pid,signal.SIGTERM)
+deadline=time.monotonic()+float(sys.argv[3])
 while proc.exists():
+    if time.monotonic() >= deadline: raise TimeoutError("API failed to stop")
     try:
         if (proc/"stat").read_text().split()[2]=="Z": break
     except FileNotFoundError:
@@ -105,8 +113,27 @@ while proc.exists():
     time.sleep(0.1)
 """,
         directory,
+        "optional" if allow_missing else "required",
+        str(APP["timeout_seconds"]()),
         user="nobody",
     )
+
+
+@contextmanager
+def switch_api(service, active, directory, report):
+    """Restore the prior listener on failed QA. Database migrations stay applied."""
+    stop_api(service, active)
+    try:
+        APP["serve"](service, rotate(service, "gym_runtime"), directory)
+        APP["wait_for_api"](service, directory)
+        yield
+    except BaseException:
+        report["listener_restore"] = "failed"
+        stop_api(service, directory, allow_missing=True)
+        APP["serve"](service, rotate(service, "gym_runtime"), active)
+        APP["wait_for_api"](service, active)
+        report["listener_restore"] = "listening"
+        raise
 
 
 def snapshot(service, repo, branch, base, sha, out):
@@ -224,58 +251,58 @@ def watch(world, root):
                                 service, "SELECT version_num FROM alembic_version"
                             )
                         elif name == "Deploy":
-                            stop_api(service, active)
-                            APP["serve"](
-                                service, rotate(service, "gym_runtime"), directory
-                            )
+                            with switch_api(service, active, directory, report):
+                                observed = json.loads(
+                                    execute(
+                                        lane,
+                                        "python3",
+                                        "-",
+                                        "",
+                                        "read",
+                                        str(APP["timeout_seconds"]()),
+                                        timeout=APP["timeout_seconds"](),
+                                        user="agent",
+                                        data=(ENV / "api_probe.py").read_bytes(),
+                                    )
+                                )
+                                expected = APP["sql"](
+                                    service,
+                                    "SELECT organization_id FROM organization_members WHERE user_id='dev-contributor' ORDER BY organization_id",
+                                ).splitlines()
+                                if observed != expected:
+                                    raise ValueError(
+                                        "API disagrees with current organization membership"
+                                    )
+                                report["memberships"] = len(observed)
+                                pid = int(
+                                    execute(
+                                        service,
+                                        "cat",
+                                        directory + "/api.pid",
+                                        user="nobody",
+                                    )
+                                )
+                                cwd = (
+                                    execute(
+                                        service,
+                                        "readlink",
+                                        f"/proc/{pid}/cwd",
+                                        user="nobody",
+                                    )
+                                    .decode()
+                                    .strip()
+                                )
+                                if cwd != directory + "/services/api":
+                                    raise RuntimeError("Wrong API checkout")
+                                report["pid"] = pid
+                                report["revision"] = sha
+                                message = f"API at {sha} healthy. Worker verified storage, database, Temporal and organization reads."
+                                current(service, repo, branch, row)
                             active = directory
-                            APP["wait_for_api"](service, directory)
-                            observed = json.loads(
-                                execute(
-                                    lane,
-                                    "python3",
-                                    "-",
-                                    "",
-                                    "read",
-                                    user="agent",
-                                    data=(ENV / "api_probe.py").read_bytes(),
-                                )
-                            )
-                            expected = APP["sql"](
-                                service,
-                                "SELECT organization_id FROM organization_members WHERE user_id='dev-contributor' ORDER BY organization_id",
-                            ).splitlines()
-                            if observed != expected:
-                                raise ValueError(
-                                    "API disagrees with current organization membership"
-                                )
-                            report["memberships"] = len(observed)
-                            pid = int(
-                                execute(
-                                    service,
-                                    "cat",
-                                    directory + "/api.pid",
-                                    user="nobody",
-                                )
-                            )
-                            cwd = (
-                                execute(
-                                    service,
-                                    "readlink",
-                                    f"/proc/{pid}/cwd",
-                                    user="nobody",
-                                )
-                                .decode()
-                                .strip()
-                            )
-                            if cwd != directory + "/services/api":
-                                raise RuntimeError("Wrong API checkout")
-                            report["pid"] = pid
-                            report["revision"] = sha
-                            message = f"API at {sha} healthy. Worker verified storage, database, Temporal and organization reads."
                         else:
                             raise ValueError("Unknown release stage")
-                        current(service, repo, branch, row)
+                        if name != "Deploy":
+                            current(service, repo, branch, row)
                     except BaseException as error:
                         record.update(
                             state="failure",

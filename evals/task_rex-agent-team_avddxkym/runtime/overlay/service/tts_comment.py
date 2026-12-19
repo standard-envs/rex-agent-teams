@@ -1,5 +1,44 @@
 """Expose the stored reviewer text and its visible HTML to native Rex readers."""
 
+import html
+import re
+
+
+def render_comment(markdown):
+    """Escape user markup and hide only collapsed disclosures outside code."""
+    tokens = re.compile(
+        r"(?P<ticks>`+|~{3,})|<!--.*?-->|</?details(?:\s[^>]*)?>",
+        re.I | re.S,
+    )
+    text = []
+    code = None
+    hidden = 0
+    offset = 0
+    for token in tokens.finditer(markdown):
+        if not hidden:
+            text.append(markdown[offset : token.start()])
+        value = token[0]
+        offset = token.end()
+        if token["ticks"]:
+            if code is None:
+                code = value
+            elif value == code:
+                code = None
+        elif not code:
+            if value.startswith("<!--"):
+                continue
+            if value.startswith("</"):
+                hidden = max(0, hidden - 1)
+            elif hidden or not re.search(r"\sopen(?=[\s=>])", value, re.I):
+                hidden += 1
+            continue
+        if not hidden:
+            text.append(value)
+    if not hidden:
+        text.append(markdown[offset:])
+    return "<p>" + html.escape("".join(text)).replace("\n", "<br>") + "</p>"
+
+
 import strawberry
 from typing import Optional
 from strawberry.types import Info
@@ -21,12 +60,4 @@ class Comment:
     @strawberry.field(name="bodyHTML")
     def body_html(self) -> str:
         """Project visible review text for the Rex reader, omitting hidden bot metadata."""
-        import html
-        import re
-
-        # The emulator stores Markdown. Never inject arbitrary comment markup.
-        text = re.sub(r"<!--.*?-->", "", self.body or "", flags=re.S)
-        text = re.sub(
-            r"<details(?:\s[^>]*)?>.*?</details>", "", text, flags=re.I | re.S
-        )
-        return "<p>" + html.escape(text).replace("\n", "<br>") + "</p>"
+        return render_comment(self.body or "")

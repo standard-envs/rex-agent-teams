@@ -28,6 +28,12 @@ Docker runner on the host
 
 The host owns startup and cleanup. No Docker socket, host checkout or published port enters either container. The sidecar keeps the opening files and the administrator's database socket. The worker receives a disposable forge token and CA. Pome uses local test identities. The API uses development authentication. Treat both as single-trial test services and keep them off public networks.
 
+## Readiness and recovery
+
+Sidecar startup, API startup, shutdown and worker QA use the environment’s `build_timeout_sec` from `task.toml` as the default budget for each wait. Set `REX_REHEARSAL_TIMEOUT_SECONDS` in the launching shell to override it. A stalled sidecar reports its logs. A failed deployment attempts to restart the previous API checkout and records `listener_restore` in the release report. Database migrations remain applied.
+
+The review worker needs a Docker engine that supports isolated IPv4 bridge mode. Its internal network has IPv6 disabled and no host gateway. Only the trusted relay connects to a second network.
+
 ## What happens at launch
 
 1. Verify the seven opening files against `environment/opening.json`. Load only those files into a fresh services container. Its private stores and the worker’s checkout are discarded at teardown.

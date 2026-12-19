@@ -69,7 +69,7 @@ if [[ "$action" = init ]]; then
     for db in opening ge_test; do
         psql -d "$db" -c 'CREATE EXTENSION vector;'
     done
-    "${launch[@]}" -d --name "$lane-temporal" temporalio/temporal@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa \
+    "${launch[@]}" -d --name "$lane-temporal" sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa \
         server start-dev --ip 127.0.0.1 --headless
     exit
 fi

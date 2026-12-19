@@ -22,7 +22,7 @@ def images(config, state):
         "tts-gym:build-tools",
         "lane:latest",
         "ge-verifier:0.4.7",
-        "temporalio/temporal@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
+        "sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
     ]
 
 

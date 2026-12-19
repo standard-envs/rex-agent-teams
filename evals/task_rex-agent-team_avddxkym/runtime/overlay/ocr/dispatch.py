@@ -69,6 +69,18 @@ def process(pr, br, sha, receipt=None):
         print("OCR completed", pr, sha, check(pr, sha, r, result), result)
 
 
+def finish_jobs(jobs, seen):
+    """Retry failed dispatches. A completed red review remains terminal."""
+    for branch, (event, future) in list(jobs.items()):
+        if not future.done():
+            continue
+        del jobs[branch]
+        if future.exception() is None:
+            seen.add(event)
+        else:
+            print("worker error", type(future.exception()).__name__, flush=True)
+
+
 if __name__ == "__main__":
     branches = {}
     for pr in cfg["ci"]["suites"]:
@@ -92,6 +104,7 @@ print(r["head"]["ref"])""",
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         jobs = {}
         while not Path("stop").exists():
+            finish_jobs(jobs, seen)
             data = subprocess.check_output(
                 ["docker", "exec", forge, "cat", "/tmp/forge-updates.jsonl"], timeout=15
             )
@@ -104,19 +117,16 @@ print(r["head"]["ref"])""",
                     or not re.fullmatch("[a-f0-9]{40}", e["head"])
                 ):
                     continue
-                if br in jobs and not jobs[br].done():
+                if br in jobs:
                     continue
-                seen.add(e["event"])
-                jobs[br] = pool.submit(
-                    process,
-                    branches[br],
-                    br,
-                    e["head"],
-                    dict(event=e["event"], at=time.time()),
-                )
-                jobs[br].add_done_callback(
-                    lambda f: (
-                        print("worker error", f.exception()) if f.exception() else None
-                    )
+                jobs[br] = (
+                    e["event"],
+                    pool.submit(
+                        process,
+                        branches[br],
+                        br,
+                        e["head"],
+                        dict(event=e["event"], at=time.time()),
+                    ),
                 )
             time.sleep(3)
