@@ -1,0 +1,23 @@
+[cli]
+auto_update = false
+
+[workflows]
+enabled = false
+
+[subagents]
+enabled = false
+
+# Not Claude's or Cursor's settings. The repo's own CLAUDE.md still loads.
+[compat.claude]
+skills = false
+mcps = false
+hooks = false
+
+[compat.cursor]
+skills = false
+mcps = false
+hooks = false
+
+# Docker's cloud proxy does not speak HTTP/2 to the host whose token it holds.
+[network]
+http_compatibility = "http1.1"

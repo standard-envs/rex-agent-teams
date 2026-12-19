@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Build the lane image. Starts nothing.
+#   ./build            the image, tagged lane:latest (or LANE_IMAGE:latest)
+#   ./build check      the image, then open the team in it once and print every seat's screen
+# What goes in is listed here and nowhere else: the files named in `cp` below, the team plugin as last committed, and,
+# over them, your own home/, bin/ and etc/ files in local/, if you have any, and the plugins in local/plugins/. Never logins.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+. "$here/settings"
+stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-build.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/lane.dockerfile" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
+for own in home bin etc; do
+    [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
+done
+mkdir "$stage/plugins"
+[[ ! -d $here/local/plugins ]] || cp -R "$here/local/plugins/." "$stage/plugins/"
+mkdir "$stage/plugin"
+# git archive packs the folder it runs in, here the plugin's, and none of what git ignores. A lane does not need this one.
+git -C "$here/.." archive HEAD . ':!docker-sandbox-environments' | tar -x -C "$stage/plugin"
+# Where the plugin comes from, so a lane clones it for the wind-down's plugin PR (lane-plugin); a login in it stays out.
+origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
+# A GitHub SSH origin becomes https: a lane has Docker's GitHub token, not an SSH key.
+origin=$(sed -E -e 's#^(https?://)[^/@]*@#\1#' -e 's#^(ssh://)?git@github\.com[:/]#https://github.com/#' <<<"$origin")
+if [[ -n $origin ]]; then
+    jq --arg r "$origin" '.plugin_repo = $r' "$here/lane.json" > "$stage/lane.json"
+fi
+find "$stage" -name .DS_Store -delete
+
+docker build --pull --progress=plain -f "$stage/lane.dockerfile" --target lane -t "$image:latest" "$stage"
+if [[ "${1-}" == check ]]; then
+    docker build --progress=plain -f "$stage/lane.dockerfile" --target check --no-cache-filter check --output type=cacheonly "$stage"
+fi

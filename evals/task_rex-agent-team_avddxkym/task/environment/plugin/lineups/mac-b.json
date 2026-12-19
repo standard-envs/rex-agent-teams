@@ -1,0 +1,16 @@
+{
+  "lineup": "mac-b",
+  "host": "this Mac: panes of one Rex tab (launch/mac, orchestra.py up)",
+  "roster": "mac-roster.json",
+  "seat": "agent",
+  "workspace": "Mac B",
+  "store": "postgresql:///rex_agent_team_b",
+  "board_port": 8895,
+  "board_bind": "127.0.0.1",
+  "rungs": {
+    "XHIGH": ["opus", "neon"],
+    "HIGH": ["opus", "neon", "astra"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
+    "LOW": ["haiku", "luna"]
+  }
+}

@@ -1,0 +1,6 @@
+/jobs/
+/controls/
+/.env
+/.eval-venv/
+/.venv/
+__pycache__/

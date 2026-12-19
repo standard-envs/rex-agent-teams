@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# rtk (github.com/rtk-ai/rtk) on the seats LANE_RTK names: it shortens the output of the shell commands a seat runs
+# before the seat reads it. A trial: LANE_RTK=true is every seat, LANE_RTK=opus,agent3 only those (the others are the
+# run's own comparison). Each seat's record is its own (bin/rtk); what it saved is in the run the Mac keeps.
+#   lane-rtk           what rtk has saved each seat so far
+#   lane-rtk setup     lane-start, with LANE_RTK set: rtk's hook in Claude Code, Codex, Pi and Antigravity. Not Grok,
+#                      which rtk has no hook for
+#   lane-rtk sample    lane-usage, every 10 minutes: one line per seat in rtk.jsonl in the team's state folder
+#   lane-rtk final     the save: a last sample and a copy of each seat's record beside it, for `rtk gain` on the Mac
+set -euo pipefail
+rtk=${LANE_ROOT-}/opt/rtk/rtk  # LANE_ROOT: the tests' own
+seats=~/.local/share/rtk/seats
+state=~/.local/state/rex-agent-team
+# A seat's roster name (opus) from its tab (agent3), from the newest run's lineup: "" for the orchestrator.
+lineup=$(ls -t "${TEAM_RUNS_ROOT:-$state/mac/runs}"/*/lineup.json 2>/dev/null | head -1 || true)
+name() { [[ -z $lineup ]] || jq -r --arg s "$1" '.agents[$s].model_window // empty' "$lineup" 2>/dev/null || true; }
+gain() { RTK_DB_PATH=$1 "$rtk" gain --history --format json 2>/dev/null; }
+sample() {
+    local db seat at
+    at=$(date -u +%FT%TZ)
+    for db in "$seats"/*.db; do
+        [[ -e $db ]] || continue
+        seat=${db##*/} seat=${seat%.db}
+        gain "$db" | jq -c --arg t "$at" --arg s "$seat" --arg n "$(name "$seat")" \
+            '{time: $t, seat: $s, name: $n, summary, output_accounting: (.output_accounting | del(.scope))}' >>"$state/rtk.jsonl" ||
+            echo "lane-rtk: could not read $seat's record" >&2
+    done
+}
+case ${1-} in
+    setup)
+        # The image's rtk itself, so setting up makes no record (bin/rtk). The hooks it writes call bin/rtk. Each CLI's
+        # hook on its own: one that cannot be set up leaves only that CLI's seats without rtk.
+        failed=()
+        "$rtk" init -g --agent claude --hook-only --auto-patch </dev/null || failed+=(claude)
+        "$rtk" init -g --agent pi --auto-patch </dev/null || failed+=(pi)
+        # Not the rules file it writes beside it, nor rtk init --codex's RTK.md: they tell the seats about rtk, and a
+        # seat left out would read them too.
+        { "$rtk" init -g --agent antigravity --auto-patch </dev/null && rm -rf ~/.gemini/config/plugins/rtk/rules; } ||
+            failed+=(antigravity)
+        # Codex runs these as well as the team's, which the launcher gives it on its command line (hooks/codex). Added to
+        # any hooks the image's own ~/.codex/hooks.json has (local/home), once however often a lane starts.
+        f=~/.codex/hooks.json
+        { mkdir -p ~/.codex && { cat "$f" 2>/dev/null || :; } | jq -n '([inputs][0] // {}) | .hooks.PreToolUse = [(.hooks.PreToolUse // [])[]
+            | select(.hooks[0].command != "rtk hook codex")] + [{matcher: "Bash", hooks: [{type: "command", command: "rtk hook codex"}]}]' >"$f.new" &&
+            mv "$f.new" "$f"; } || failed+=(codex)
+        mkdir -p "$seats"
+        echo "lane-rtk: rtk is on for ${LANE_RTK:?}${failed:+, except in ${failed[*]}, whose hook could not be set up}" ;;
+    sample) mkdir -p "$state" && sample ;;
+    final)
+        mkdir -p "$state/rtk" && sample
+        for db in "$seats"/*.db; do  # a copy SQLite makes whole, as a seat may still be writing
+            [[ ! -e $db ]] || python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).backup(sqlite3.connect(sys.argv[2]))' \
+                "$db" "$state/rtk/${db##*/}" || echo "lane-rtk: could not copy ${db##*/}" >&2
+        done ;;
+    '')
+        printf '%-14s %-10s %8s %10s %10s %10s %6s %10s\n' seat name commands raw read saved saved% recalled
+        for db in "$seats"/*.db; do
+            [[ -e $db ]] || continue
+            seat=${db##*/} seat=${seat%.db}
+            gain "$db" | jq -r --arg s "$seat" --arg n "$(name "$seat")" '[$s, $n, .summary.total_commands,
+                .summary.total_input, .summary.total_output, .summary.total_saved, (.summary.avg_savings_pct | floor),
+                .output_accounting.retrieved_output_tokens] | @tsv' |
+                awk -F'\t' '{printf "%-14s %-10s %8s %10s %10s %10s %6s %10s\n", $1, $2, $3, $4, $5, $6, $7, $8}'
+        done
+        echo "Tokens are rtk's estimate (bytes / 4): raw is the output of the commands each seat ran, read what reached the seat after rtk, recalled what a seat asked rtk for again." ;;
+    *) sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

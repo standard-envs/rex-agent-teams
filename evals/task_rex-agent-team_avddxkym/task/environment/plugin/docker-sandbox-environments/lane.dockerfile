@@ -1,0 +1,98 @@
+# A lane: Docker's plain sandbox image, five bare agent CLIs, Rex and one plugin.
+# Built by ./build, which passes in only what is listed there.
+FROM docker.io/sbx/shell-image:latest AS lane
+
+USER root
+RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh -o /tmp/rex.sh && sh /tmp/rex.sh && rm /tmp/rex.sh
+# For LANE_PROXY only: nothing starts it until lane-join does.
+RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tmp/i
+# Postgres is the team's record; lane-start makes its database, so the package must not make one.
+RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
+# What a repo's own checks and hooks call that Docker's image lacks, and ripgrep for the seats' search for
+# callers (seat-basics). Pi downloads fd if it is missing.
+RUN apt-get update && apt-get install -y --no-install-recommends fd-find file ripgrep build-essential perl postgresql socat tmux \
+ && rm -rf /var/lib/apt/lists/*
+# rtk, for LANE_RTK only (bin/lane-rtk): its Apache-2.0 build, which is the command filters and not the BUSL engine.
+# Nothing calls it until lane-start sets its hooks up.
+RUN a=$(uname -m) && case $a in \
+      aarch64) sum=0e36be83aaffe3e7d035547b5c7bd496c27c9b1d0956353ed47fcae39f9f3f08 ;; \
+      x86_64) sum=73a40ba6c7a1c4d2dc92f59976dfb043203e52d714d20efc906297a254a7a838 ;; \
+      *) echo "no rtk build for $a" >&2; exit 1 ;; esac \
+ && curl -fsSL "https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-oss-$a-unknown-linux-musl.tar.gz" -o /tmp/rtk.tgz \
+ && echo "$sum  /tmp/rtk.tgz" | sha256sum -c - && mkdir -p /opt/rtk && tar -xzf /tmp/rtk.tgz -C /opt/rtk && rm /tmp/rtk.tgz \
+ && /opt/rtk/rtk --version
+# A seat's scratch Postgres (database-work): Debian keeps the server binaries off PATH; two seats searched for them (2026-12-16).
+RUN ln -s /usr/lib/postgresql/*/bin/initdb /usr/lib/postgresql/*/bin/pg_ctl /usr/lib/postgresql/*/bin/postgres /usr/local/bin/
+
+# The CLIs, each from its own installer, as the user that runs them. Each names its version, the same
+# one se.toml's install names (tests/test_lane.py), so a team eval runs the CLIs a lane does; raise
+# both to upgrade. Antigravity's installer takes no version, so both install its newest.
+USER agent
+ENV PATH=/home/agent/.local/bin:/home/agent/.grok/bin:$PATH
+RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.348 && rm /tmp/i
+RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.178.0 && rm /tmp/i
+RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i
+# Grok's unified build, the one that takes a Cursor login. The lineup starts it by its Cursor name.
+RUN curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.21 && rm /tmp/i \
+ && ln -sf ~/.grok/bin/agent-host ~/.local/bin/cursor-agent
+RUN npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent@1.10.0
+# The seats' browser, with no screen (lane-browser). certutil is how lane-start has it trust Docker's proxy.
+RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
+ && playwright-cli install-browser chromium --with-deps --only-shell \
+ && sudo apt-get install -y --no-install-recommends libnss3-tools && sudo rm -rf /var/lib/apt/lists/*
+
+# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: this image is ARM, and a
+# repo may lock only Intel Linux; the versions stay the ones in its mise.toml.
+RUN curl -fsSL https://mise.run -o /tmp/i && sh /tmp/i && rm /tmp/i
+# npm links Corepack's pnpm commands too. lane-ready enables them for pnpm pins and legacy tool setups.
+RUN npm install -g --no-fund --no-audit bun@1.4.5 corepack n \
+ && npm_bin="$(npm prefix --global)/bin" \
+ && rm -f "$npm_bin/pnpm" "$npm_bin/pnpx"
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 MISE_LOCKED=0 MISE_LOCKFILE=0
+
+# No update checks, and no connectors that arrive with an account's login.
+ENV IS_SANDBOX=1 DISABLE_AUTOUPDATER=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
+    GROK_DISABLE_AUTOUPDATER=1 GROK_WORKFLOWS=0 GROK_SUBAGENTS=0 \
+    PI_SKIP_VERSION_CHECK=1 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true
+
+# Claude Code and Pi seats compact at about 400k tokens and Antigravity seats at 800k, not near the end of a 1M
+# window; an Antigravity orchestrator keeps more of its run, and a seat is cleared before each ticket. Claude Code reads autoCompactWindow
+# in home/.claude/settings.json and Pi compaction.modelOverrides in home/.pi/agent/settings.json; Antigravity
+# has only this variable, which lane-start puts in every shell. Codex and Grok compact on their own, earlier.
+# Why 400k: in the 2026-12-08 tests lane a Pi seat's context reached 424k tokens and its Claude seats 367k, both
+# before either CLI compacted on its own.
+ENV AGY_CLI_AUTO_COMPACT_OVERRIDE=800000
+
+# Each CLI's settings (home/ and etc/), the lane's commands (bin/), the team plugin, and any plugins your repo's
+# rules call from local/plugins/. Nothing else.
+COPY --chown=agent:agent home/ /home/agent/
+COPY --chown=agent:agent bin/ /home/agent/.local/bin/
+COPY --chown=agent:agent plugin/ /opt/lane/plugin/
+COPY --chown=agent:agent plugins/ /opt/lane/plugins/
+COPY --chown=agent:agent lane.json /opt/lane/lane.json
+COPY --chown=agent:agent sandbox.md /opt/lane/sandbox.md
+COPY --chown=agent:agent carry-in.sql /opt/lane/carry-in.sql
+COPY etc/ /etc/
+# Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugins when it starts, the
+# extra ones from TEAM_PLUGINS_ROOT (orchestra.py).
+RUN mkdir -p "$HOME/.agents/skills" && for s in /opt/lane/plugin/skills/*/SKILL.md /opt/lane/plugin/skills/*/*/SKILL.md \
+    /opt/lane/plugins/*/skills/*/SKILL.md /opt/lane/plugins/*/skills/*/*/SKILL.md; do \
+    [ -e "$s" ] || continue; ln -s "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done
+ENV TEAM_PLUGINS_ROOT=/opt/lane/plugins
+# Antigravity installs the plugin as its own, each command a skill: /rex-agent-team-cmd-start-team. Not the hooks
+# it converts from Claude's: the launcher gives agy its own (hooks/antigravity), and inbox.py wait, run in the
+# background by Claude, would hold agy at every stop.
+RUN agy plugin install /opt/lane/plugin && rm ~/.gemini/config/plugins/rex-agent-team/hooks.json
+# Grok installs it too, for its commands: /start-team and the rest. Not its Claude hooks: the launcher writes Grok
+# its own hook file (orchestra.py), and these would run every hook twice.
+RUN grok plugin install /opt/lane/plugin --trust && rm "$(dirname "$(dirname "$(grep -l '"name": "rex-agent-team"' \
+    ~/.grok/installed-plugins/*/.claude-plugin/plugin.json)")")/hooks/hooks.json"
+# Every seat's brief says it is in a sandbox, and the headless review is lane-review, if local/bin has one.
+RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt/lane/sandbox.md' brief.md && grep -q lane-done brief.md \
+ && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \
+ && grep -q '^review_command = "lane-review"' team.toml; fi
+RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt
+
+# ./build check only; never part of the image.
+FROM lane AS check
+RUN --mount=type=bind,source=check,target=/tmp/check bash /tmp/check

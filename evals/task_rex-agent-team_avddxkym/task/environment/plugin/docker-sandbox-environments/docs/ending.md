@@ -1,0 +1,74 @@
+# Ending a lane
+
+**Usually you do nothing.** The team's brief tells it that the lane is temporary. When its work is finished, or you tell the orchestrator to wind down, it pushes its branches, puts a handoff in Linear or GitHub, and runs `lane-done`. It refuses while `board left` names anything still open (a ticket still taken, a started ticket with no handoff; a PR still open needs only its ticket's handoff), and lists it. It takes no arguments: `lane-done --help`, or anything else after it, prints its usage and leaves the lane up. Your Mac does the rest, in about two minutes:
+
+1. Saves each Rex pane's screen and scrollback that it can read, then stops the team, so the logs stop changing. A pane it cannot read is left out, and doesn't stop the lane being saved and deleted.
+2. Copies every seat's session logs, the panes, the run folder, and any work that was not pushed.
+3. Checks the copy: every file against its checksum in the lane, and the board and messages against the lane's own count.
+4. Deletes the lane.
+5. Converts the logs to ATIF, one shared format for every CLI's logs, if `.env` sets `LANE_CONVERT`.
+
+**If any check fails, the lane stays up**, still billing, and the Mac shows a notification, once. `sync/<lane>.log` says why. The Mac tries again every 5 minutes while it can reach the lane and read its record, which every save copies (a try that fell due while it could not waits until it can), and keeps no copy that failed; `./lane rm <lane>` tries at once. A lane saved before a step after it failed (Docker would not delete it) is not copied again: the next try, or `./lane rm <lane>`, goes straight to deleting it. A lane that stops before the next try is not tried again: the notification says so, and `./lane rm <lane>` saves and deletes it.
+
+The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart. It keeps copying while the lane runs, however quiet, so a late `lane-done` is still seen. After 20 minutes of quiet, the Mac notifies you once and nudges the orchestrator if the team has started. That copy is also what the next lane of the same name starts from: a board's report cards last only as long as the Mac's database `lanes` does.
+
+A `lane-done` that the Mac missed still counts: the lane ends when the copying starts again, even if you have since given the team more work.
+
+With an hour left before [the lane’s deadline](starting.md#how-long-it-lasts), your Mac asks the team once to wrap up and run `lane-done`. If the team has yet to start, the Mac notifies you instead.
+
+## Ending one yourself
+
+```
+./lane rm <lane>
+```
+
+Choose **`y`** to wind down. Your Mac contacts every seat in the live roster directly via `team send --when-idle`, including the orchestrator. Each seat gets the request even if delivery to another fails. It asks them to stop taking or assigning work, finish a safe step, push only authorized changes that passed review, verify any push and leave a ticket handoff. The request grants no new permission to push.
+
+The terminal lists missing acknowledgements and shows `board left`. Every ten seconds, or when you press Enter, the Mac checks again. The VM tracks delivery to each seat across SSH reconnects. It retries failed sends and waits for a reply from anyone who already received the request or may have received it. Each seat acknowledges with the `team log` command in its message. Only replies from this run for this request count. Once every seat acknowledges, `board left --end` checks for unfinished work and closes a clear board to changes under the same lock. The same five steps above then start automatically. If you keep the VM after a failed save or lost connection, use `board left --resume` before continuing work on a closed board.
+
+- Type **`now`** at either prompt to stop immediately and start the checked save. Use it if a seat is rate-limited, the team never started, or you are retrying a save. At the first prompt this skips sending messages.
+- Type **`q`** while waiting to exit without starting the save. Already sent requests still stand. The lane keeps billing while running, and its normal deadline and automatic shutdown still apply.
+- If the copy fails verification, answer **`n`** to “Delete anyway?” to keep the VM for recovery. `now` never skips verification.
+
+The Mac supplies the shutdown script over SSH. It works with an existing image that has the team and board commands.
+
+## What is saved
+
+Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_SAVED`), and each save of it a run folder in that, named `<date>-<time>-<first 8 characters of the orchestrator's session id>` (the VM id's last 8 when no orchestrator ran), so runs sort oldest first. A run holds:
+
+| Path | What |
+|---|---|
+| `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.pi/` | each CLI's session logs |
+| `.local/state/rex-agent-team/` | the run folder: plans, handoffs, messages |
+| `.local/state/rex-agent-team/usage.tsv` | how busy the VM was, every 15 seconds: load, CPUs, memory available, swap, processes killed for memory and the share of time spent waiting on memory, to tell whether a smaller VM (`LANE_CPUS`, `LANE_MEMORY`) would do |
+| `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
+| `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
+| `lane-saved/commits/` | `start.json` and `end.json`, the readings `lane-commits` took (run.json's `commits`) |
+| `atif/` | the converted logs |
+| `run.json` | the lane's name, the orchestrator's session id (null when none ran), the VM id, when it was saved, and `commits`: where the repo started and ended |
+
+`commits` is `{"start": ..., "end": ...}`. Each reading has `at` (UTC), `repo` (owner/name), `remote` (the default branch on GitHub at that moment: `ref` and `sha`, or `error` when GitHub could not be read) and `checkout` (the lane's clone: `path`, `sha`, `branch`, and `dirty` when it held changes not committed). `start` is taken by `lane-start` right after the repo is pulled, before any seat starts, and is never taken again in that lane; `end` by `lane-done`, or by the save when the lane ended without it. A reading the lane could not give is null. A run of the work is `start.checkout.sha` to `end.remote.sha`.
+
+The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Once a run is all in its folder (and its logs converted, with `LANE_CONVERT`), the save adds a row to the `saved` table (`vm`, `lane`, `folder`, `saved_at`), whose trigger notifies channel `run_saved`: trace-to-skill listens there to refine from the run, and reads the table to catch up on runs saved while it was off. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
+
+Each registered worktree is saved once. The parent’s untracked-file archive skips nested checkouts, including their Git metadata and ignored files. An independent checkout listed by Git as an untracked directory gets its own save under `lane-saved/unpushed/<repo>/nested/<checkout path from home>/`. To restore it, use that folder as `U` in the instructions below.
+
+Work inside a git submodule stops the save: the lane stays up until you push that work yourself.
+
+Not saved: files git ignores, `~/.cache`, and anything else on the lane's disk.
+
+## Getting unpushed work back
+
+In a clone of the repo, with `U` set to that run's `lane-saved/unpushed/<repo>`:
+
+```
+git fetch origin                                                   # the bundle builds on the main branch
+git fetch "$U/commits.bundle" 'refs/heads/*:refs/heads/lane/*'     # its commits, as branches under lane/
+git fetch "$U/commits.bundle" 'refs/stashes/*:refs/heads/lane-stash/*'  # its stashes, each as a branch
+git apply "$U/<worktree>.patch"                                    # changes that were never committed
+mkdir "$U/new" && tar -xf "$U/<worktree>.new-files.tar" -C "$U/new"  # files that were never added: copy over what you want
+```
+
+`git bundle list-heads "$U/commits.bundle"` lists everything in it, commits on no branch included. A stash that the lane had no disk space for is a `stash-<id>.patch`.
+
+Never unpack the `.tar` in your clone: the lane wrote it, and a file it put under `.git` could run on your Mac.
