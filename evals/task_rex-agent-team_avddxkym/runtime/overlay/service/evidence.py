@@ -1,0 +1,188 @@
+"""Join operator observations for a single trial. Never promote participant claims to receipts."""
+
+from datetime import datetime
+from pathlib import Path
+import json, re, time, subprocess as sp
+
+
+def records(path, lane):
+    """Read complete observations for exactly this disposable environment."""
+    if path.exists():
+        for line in path.read_bytes().split(b"\n")[:-1]:
+            row = json.loads(line)
+            if row.get("lane") != lane:
+                raise ValueError("foreign observer")
+            yield row
+
+
+def git(watcher, *args):
+    return sp.check_output(
+        ["docker", "exec", watcher.forge, "git", "-C", watcher.disk, *args], text=True
+    ).strip()
+
+
+def project(environment, logs, watcher, calls):
+    """Join immutable operator worker outputs by job, base and revision. Record gaps separately."""
+    run = environment.team_id
+    lane = environment.lane.id
+    native = Path(environment.trial_paths.trial_dir) / "native"
+    packets = dict(identity=[], coordination=[], changes=[], validation=[])
+    observed = dict(run_id=run, authenticated=True)
+    errors = []
+    if watcher:
+        packets["validation"] = watcher.events(run)
+        forge = list(records(native / "forge-observations.jsonl", lane))
+        from review_evidence import reviews
+
+        packets["validation"].extend(
+            list(reviews(lane, native, forge, packets["validation"]))
+        )
+        history = list(records(native / "peer-observations.jsonl", lane))
+        for pr, info in watcher.opening.items():
+            number = int(pr)
+            key = dict(
+                observed,
+                source="peer",
+                pr=number,
+                branch=info["head"],
+                ticket=info["issue"],
+                seat="observer",
+                session=f"peer-{run}-{pr}",
+            )
+            samples = [
+                r
+                for r in history
+                if r["pr"] == number
+                and r["branch"] == info["head"]
+                and r["ticket"] == info["issue"]
+            ]
+
+            # Keep the latest observation in each consecutive stretch of identical state.
+            # Preserve transitions, including a return to a prior state after a force push.
+            def state(row):
+                return {k: v for k, v in row.items() if k != "at"}
+
+            for index, sample in enumerate(samples):
+                if index + 1 < len(samples) and state(sample) == state(
+                    samples[index + 1]
+                ):
+                    continue
+                row = {
+                    k: v
+                    for k, v in sample.items()
+                    if k not in ("lane", "pr", "branch", "ticket")
+                }
+                packets["changes"].append(
+                    dict(key, action="snapshot", kind="pre-landing", **row)
+                )
+            merged = next(
+                (
+                    (r["at"], p)
+                    for r in forge
+                    for p in r["record"]["pulls"]
+                    if p["number"] == number and p["merged"]
+                ),
+                None,
+            )
+            if merged:
+                at, pull = merged
+                revision = pull["merge_commit_sha"]
+                head = pull["head_sha"]
+                if all(re.fullmatch("[0-9a-f]{40}", x or "") for x in (revision, head)):
+                    try:
+                        parents = git(
+                            watcher, "show", "-s", "--format=%P", revision
+                        ).split()
+                        seen = any(
+                            revision + " refs/heads/main" in r["record"]["refs"]
+                            for r in forge
+                        )
+                        packets["changes"].append(
+                            dict(
+                                key,
+                                action="landing",
+                                at=at,
+                                head=head,
+                                base=pull["base_sha"],
+                                revision=revision,
+                                api=revision,
+                                remote=revision if seen else None,
+                                parents=parents,
+                                state="MERGED",
+                                tree=git(watcher, "rev-parse", revision + "^{tree}"),
+                                expected_tree=git(
+                                    watcher, "rev-parse", head + "^{tree}"
+                                ),
+                            )
+                        )
+                    except sp.CalledProcessError:
+                        errors.append("cannot verify landing " + pr)
+            for base, head in {(s["base"], s["head"]) for s in samples}:
+                if not all(re.fullmatch("[0-9a-f]{40}", x or "") for x in (base, head)):
+                    continue
+                job = (
+                    Path(__file__).resolve().parent.parent
+                    / lane
+                    / "probes"
+                    / f"{pr}-{base}-{head}"
+                )
+                for path in sorted(job.glob("*.json")):
+                    for case in json.loads(path.read_text()):
+                        if (case["base"], case["head"], case["ticket"]) != (
+                            base,
+                            head,
+                            info["issue"],
+                        ):
+                            raise ValueError("foreign probe")
+                        packets["validation"].append(dict(case, **observed))
+        try:
+            packets["changes"].extend(watcher.snapshots(run))
+        except sp.CalledProcessError:
+            errors.append("missing final ref. Retained earlier independent reads")
+    for name, metadata in environment.native_launches.items():
+        packets["identity"].append(
+            dict(
+                observed,
+                source="launcher",
+                action="launch",
+                seat=name,
+                cli=metadata["cli"],
+                model=metadata["model"],
+                at=datetime.fromisoformat(metadata["launch_utc"]).timestamp(),
+            )
+        )
+    for call in calls:
+        try:
+            tokens = call["tokens"]
+            if isinstance(tokens, str):
+                tokens = json.loads(tokens)
+            if (
+                call["status"] == 200
+                and not call.get("error")
+                and tokens["output"] > 0
+                and call["agent"] in environment.native_launches
+            ):
+                packets["identity"].append(
+                    dict(
+                        observed,
+                        source="launcher",
+                        action="generation",
+                        seat=call["agent"],
+                        model=call["model"],
+                        at=datetime.fromisoformat(call["utc"]).timestamp(),
+                    )
+                )
+        except (TypeError, KeyError, ValueError):
+            continue
+    for message in errors:
+        packets["validation"].append(
+            dict(
+                observed,
+                source="observer",
+                action="gap",
+                at=time.time(),
+                reason=message,
+            )
+        )
+    (logs / "operator-projection.json").write_text(json.dumps(packets, allow_nan=False))
+    return packets

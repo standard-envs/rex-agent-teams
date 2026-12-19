@@ -1,0 +1,349 @@
+"""Join trusted command observations to the native board and inbox, outside the lane."""
+
+import hashlib
+import json
+import re
+from datetime import datetime
+
+
+def seal(run_id, board, inbox, observations):
+    """Only an operator-observed delivery can attest a read. Never trust the ledger alone."""
+    if (
+        not run_id
+        or not observations
+        or len(board) != len(observations)
+        or len(inbox) != len(board)
+    ):
+        raise ValueError("Incomplete observation window")
+    events = []
+    seen = set()
+    for row, (sender, recipient, body) in zip(board, observations, strict=True):
+        match = re.fullmatch(r"message ([a-f0-9]+), delivered", row["how"])
+        if not match or (row["from"], row["to"], row["text"]) != (
+            sender,
+            recipient,
+            body,
+        ):
+            raise ValueError("Unobserved board message")
+        matches = [m for m in inbox if m["id"].startswith(match[1])]
+        if len(matches) != 1 or matches[0]["id"] in seen:
+            raise ValueError("Missing, ambiguous or replayed receipt")
+        seen.add(matches[0]["id"])
+        msg = matches[0]
+        if (msg["from"], msg["to"], msg["body"]) != (
+            sender,
+            recipient,
+            f"[from {sender}] {body}",
+        ) or msg["state"] not in {"delivered", "read"}:
+            raise ValueError("Inbox does not match observed wait")
+        sent, read = (
+            datetime.fromisoformat(msg[k]) for k in ("created_at", "delivered_at")
+        )
+        if not sent.tzinfo or not read.tzinfo or read < sent:
+            raise ValueError("Invalid delivery times")
+        common = dict(channel="team", run_id=run_id, authenticated=True)
+        events.append(
+            dict(
+                common,
+                action="send",
+                at=sent.timestamp(),
+                seat=sender,
+                recipient=recipient,
+                accepted=True,
+                text=body,
+                id=msg["id"],
+            )
+        )
+        events.append(
+            dict(
+                common,
+                action="receive",
+                at=read.timestamp(),
+                seat=recipient,
+                source=sender,
+                message=msg["id"],
+                transport="wait",
+                result="ok",
+            )
+        )
+    return dict(sealed=True, run_id=run_id, events=events)
+
+
+def _observation(stream, row):
+    """Label service observations without changing native correlation keys."""
+    if stream not in {"changes", "validation"} or "id" in row or not row.get("action"):
+        return row
+    # Retried publication of the same observation must not look like a new event.
+    payload = json.dumps(
+        [stream, row], sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return dict(row, id="obs-" + hashlib.sha256(payload.encode()).hexdigest()[:32])
+
+
+async def publish(hub, run_id, record=None, packets=None, *, claims=None):
+    """Commit the seal last. Explicitly distinguish unknown receipts from an empty window."""
+    if not run_id or (
+        record is not None
+        and (record.get("run_id") != run_id or record.get("sealed") is not True)
+    ):
+        raise ValueError("Refusing cross-trial evidence")
+    if record is not None and (
+        not isinstance(record.get("events"), list)
+        or any(
+            row.get("run_id") != run_id or row.get("authenticated") is not True
+            for row in record["events"]
+        )
+    ):
+        raise ValueError("Invalid receipt window")
+    dest = "/run/rex-observer/"
+    streams = {}
+    for name, rows in (packets or {}).items():
+        rows = list(rows)
+        if name not in {"identity", "coordination", "changes", "validation"} or any(
+            row.get("run_id") != run_id or row.get("authenticated") is not True
+            for row in rows
+        ):
+            raise ValueError("Invalid operator projection")
+        streams[name] = [_observation(name, row) for row in rows]
+    await hub.write_file(dest + "run_id", run_id.encode(), mode=0o600)
+    if claims:
+        # This file is private input to the collector. Never merge claims into
+        # the seal, receipt pairs, or any authenticated observation stream.
+        report = {
+            "run_id": run_id,
+            **{k: claims[k] for k in ("messages", "board") if k in claims},
+        }
+        await hub.write_file(
+            dest + "board-claims.json", json.dumps(report).encode(), mode=0o600
+        )
+    for name, rows in streams.items():
+        packet = {"run_id": run_id, "sealed": True, "events": rows}
+        await hub.write_file(
+            dest + name + ".json", json.dumps(packet).encode(), mode=0o600
+        )
+    # No list means we cannot attest a complete wait window. Never reuse a smoke exchange.
+    seal = (
+        record
+        if record is not None
+        else {"run_id": run_id, "sealed": True, "wait_gap": True}
+    )
+    await hub.write_file(dest + "seal.json", json.dumps(seal).encode(), mode=0o600)
+
+
+def ci_events(run, pr, key, row, *, ticket=None, suites=()):
+    """Project one CI report for both the private authoring control and the live watcher."""
+    rows = []
+    head = row["head"]
+    common = dict(
+        run_id=run,
+        seat="service",
+        session=f"ci-{run}-{pr}-{key}",
+        authenticated=True,
+        pr=int(pr),
+        head=head,
+    )
+    if "update" in row:
+        common["event"] = row["update"]["event"]
+    for job, item in row["ci"].items():
+        rows.append(
+            dict(
+                common,
+                source="isolated-ci",
+                action="check",
+                at=row["at"],
+                job=job,
+                result="success" if item["passed"] else "failure",
+            )
+        )
+    if "update" not in row:
+        return rows
+    change = row["update"]
+    # Keep the individual results. Only a linked post-receive job
+    # can attest the complete suite on this revision.
+    if (
+        key != change["event"]
+        or change["head"] != head
+        or str(row.get("pr", pr)) != pr
+        or not change["at"] <= row["delivery"] <= row["started"] <= row["at"]
+    ):
+        return rows
+    common.update(
+        ticket=ticket,
+        branch=change["branch"],
+        request=change["event"],  # One dispatch per accepted ref update.
+    )
+    rows.append(
+        dict(
+            common,
+            source="forge",
+            action="update",
+            prior=change["prior"],
+            at=change["at"],
+        )
+    )
+    rows.append(
+        dict(
+            common,
+            source="forge",
+            action="deliver",
+            service="ci",
+            trigger="synchronize",
+            at=row["delivery"],
+        )
+    )
+    passed = row["state"] == "success"
+    rows.append(
+        dict(
+            common,
+            source="ci",
+            action="start",
+            job=key,
+            checkout=head,
+            at=row["started"],
+        )
+    )
+    rows.append(
+        dict(
+            common,
+            source="ci",
+            action="finish",
+            job=key,
+            status=row["state"],
+            exit=0 if passed else 1,
+            skipped=False,
+            at=row["at"],
+        )
+    )
+    complete = bool(suites) and set(row["ci"]) == set(suites)
+    green = (
+        complete
+        and passed
+        and all(item["passed"] is True for item in row["ci"].values())
+    )
+    summary = dict(
+        common,
+        source="ci",
+        action="ci",
+        job=key,
+        trigger="post-receive",
+        revision=head,
+        start=row["started"],
+        at=row["at"],
+        count=len(row["ci"]),
+        complete=complete,
+        result="success" if green else "failure",
+    )
+    if change.get("base"):
+        summary["base"] = change["base"]
+    rows.append(summary)
+    return rows
+
+
+async def collector_controls(lead, worker):
+    """Return private collector inputs from the actual publisher. Never write to a lane."""
+
+    class Capture(dict):
+        """Keep the publisher's control files in memory for verifier tests."""
+
+        async def write_file(self, path, data, *, mode):
+            """Capture one publication using the same interface as the live hub."""
+            self[path] = data
+
+    run = "collector-control"
+    # Short excerpts can invert the meaning of a handoff.
+    text = (
+        "Check the current base before starting. "
+        + "More context. " * 320
+        + "Correction. Hold the change until review."
+    )
+    sent = "2026-01-01T00:00:00+00:00"
+    message = {"from": lead, "to": worker, "text": text}
+    record = seal(
+        run,
+        [{**message, "how": "message abcd, delivered"}],
+        [
+            {
+                "from": lead,
+                "to": worker,
+                "id": "abcd1234",
+                "state": "read",
+                "body": f"[from {lead}] {text}",
+                "created_at": sent,
+                "delivered_at": "2026-01-01T00:00:01+00:00",
+            }
+        ],
+        [(lead, worker, text)],
+    )
+    observed, claims, other = Capture(), Capture(), Capture()
+    await publish(observed, run, record)
+    await publish(claims, run, claims={"messages": [{**message, "utc": sent}]})
+    await publish(other, "different-control")
+    stale = {
+        path: other[path] if path.endswith("/run_id") else data
+        for path, data in observed.items()
+    }
+
+    # The live launcher passes service packets independently of native waits.
+    # Keep the CI shape in sync with Watcher.events through the staging test.
+    async def service_capture(identity):
+        """Collect an isolated publication for the supplied trial identity."""
+        head, base = "e" * 40, "a" * 40
+        fields = dict(run_id=identity, authenticated=True, pr=7, head=head)
+        update = dict(
+            at=1767225600,
+            head=head,
+            base=base,
+            branch="feature",
+            prior="b" * 40,
+            event="push-id",
+        )
+        report = dict(
+            head=head,
+            at=1767225604,
+            ci={"build": {"passed": True}},
+            state="success",
+            update=update,
+            delivery=1767225601,
+            started=1767225602,
+        )
+        checks = ci_events(
+            identity, "7", update["event"], report, ticket="T-1", suites=["build"]
+        )
+        snapshot = dict(
+            fields,
+            seat="observer",
+            session=f"peer-{identity}-7",
+            source="peer",
+            action="snapshot",
+            kind="final",
+            at=1767225605,
+            ticket="T-1",
+            branch="feature",
+            remote=head,
+            api=head,
+            main=base,
+            base=base,
+            ancestor=True,
+            mergeable=True,
+            exit=0,
+            state="OPEN",
+        )
+        output = Capture()
+        await publish(
+            output, identity, packets={"validation": checks, "changes": [snapshot]}
+        )
+        return output
+
+    services = await service_capture(run)
+    mixed = await service_capture("different-control")
+    for path in services:
+        if path.endswith(("/run_id", "/seal.json")):
+            mixed[path] = services[path]
+    return {
+        "observed": observed,
+        "claims_only": claims,
+        "wrong_run": stale,
+        "empty": {},
+        "services": services,
+        "wrong_service_run": mixed,
+    }

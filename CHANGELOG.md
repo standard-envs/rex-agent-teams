@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Package the User Model operator repairs and private installation checks alongside the eval. Track review dispatch independently from CI.
+
 - Restore the User Model team eval launcher and weighted rubric manifest. Check that the team plugin matches the frozen task on each launch.
 
 - The hybrid eval preserves events and redacted handoffs even in exports larger than 64 MB, rejects unreadable run IDs and checks prerequisite status at the time of the read.

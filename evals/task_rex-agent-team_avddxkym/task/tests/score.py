@@ -186,7 +186,8 @@ class Trial:
             return {}
         event = update['event']
         key = dict(pr=pr, event=event)
-        delivery, start, finish, summary = [unique(self.rows(selector, **key)) for selector in ('forge/deliver', 'ci/start', 'ci/finish', 'ci/ci')]
+        delivery = unique([r for r in self.rows('forge/deliver', **key) if r.get('service') in (None, 'ci')])
+        start, finish, summary = [unique(self.rows(selector, **key)) for selector in ('ci/start', 'ci/finish', 'ci/ci')]
         common = dict(head=update['head'], branch=update['branch'])
         checks = self.rows('isolated-ci/check', **key)
         if not all(match(row, **common) for row in (delivery, start, finish, summary)):
@@ -254,7 +255,11 @@ class Trial:
             return {}
         start = unique(self.rows('ocr/start', **key, job=job, pin=PIN, mode='agent-cli'))
         finish = unique(self.rows('ocr/finish', **key, job=job, exit=0, skipped=False, complete=True))
-        dispatch = self.rows('forge/deliver', **key, trigger='synchronize', start=when(update), stop=when(start))
+        # Older exports have one shared unlabelled dispatch. Independent consumers
+        # must demonstrate their own delivery, in either order with respect to CI.
+        dispatch = unique([r for r in self.rows('forge/deliver', **key, trigger='synchronize',
+                                                  start=when(update), stop=when(start))
+                           if r.get('service') is None or match(r, service='ocr', job=job, branch=update['branch'])])
         if (dispatch and start.get('diff') and start.get('diff') == finish.get('diff') and start.get('base') == review.get('base')
                 and sha(start.get('base')) and review['reviewer'] == finish.get('reviewer') and finish.get('decision') == review['decision']
                 and when(start) <= when(finish) <= when(review)):

@@ -60,3 +60,9 @@ Repeat the environment check after main moves and in each new worktree. An initi
 - The second live trajectory snapshot contained 11 ATIF files with assistant activity and no conversion gaps. The operator now starts the three independent observers at provisioning for future launches. This attempt started them manually.
 
 These fixes happened during one paid run. The isolated environment, operator installation and unmodified team code are separate. The operator changes currently live outside the task in the private installation. A clean start remains necessary to establish unattended reproducibility.
+
+### Second review cycle
+
+- The agent pushed 1b6940cf5 on 38119276e. The forge showed a reply and resolution on the previous thread. The new head triggered its own CI, 26 fresh probe observations and OCR check 3. OCR filed two new findings. The queue notified the lead at 14:45:52 UTC and the message record shows read. The worker reproduced an issue on PostgreSQL. The Rex checker also flagged a mistaken statement in the lead's own reproduction and the lead corrected it.
+- The CI observer read the push at 14:42:46.782 UTC. The review check had already started at 14:42:46.108 UTC. The original projection used CI's delivery as a prerequisite for OCR and lost credit for this published review. Preserved the timestamps. The next installation records a separate delivery for each consumer and binds OCR to its own check ID. Regression tests cover both timing and identity. No retroactive OCR delivery was generated.
+- Staged the repairs from [runtime](runtime/README.md) into a separate private installation. Verified the map, fixture hashes, historical job, independent change, review poster, 14 image references and Harbor dry run. This is preparation for the next trial. The running team did not switch installations.
