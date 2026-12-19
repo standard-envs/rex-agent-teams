@@ -1,0 +1,43 @@
+{
+  "revision": "0713baac9a238eb7c8a27a77c75550292b4f0331",
+  "repository": "https://github.com/standard-envs/standard-environments",
+  "depth": 70,
+  "objects": "83d6759bf3cc5fa463017117eb2085967ce6bd3bebdb71bb55c1094775fe0346",
+  "operator": {
+    "runtime-map.json": "ba8856eef263080ba2827cf5f211891278654296ef3664a3945a22ba1aef0baf",
+    "advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc"
+  },
+  "harbor": {
+    "paths": [
+      "LICENSE",
+      "README.md",
+      "packages/rewardkit/LICENSE",
+      "packages/rewardkit/README.md",
+      "packages/rewardkit/pyproject.toml",
+      "packages/rewardkit/src",
+      "pyproject.toml",
+      "src"
+    ]
+  },
+  "ocr": {
+    "repository": "https://github.com/davidbzyk/open-code-review",
+    "paths": [
+      "LICENSE",
+      "cmd",
+      "go.mod",
+      "go.sum",
+      "internal",
+      "scripts/github-actions/post-review-comments.js"
+    ]
+  },
+  "advance": {
+    "base": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+    "delay": 151.168,
+    "sha256": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc",
+    "tip": "17fb4dc07d048cdec80d9f593a96a3e9680f61d5"
+  },
+  "review": {
+    "model": "gpt-6.3-astra",
+    "effort": "medium"
+  }
+}

@@ -53,7 +53,14 @@ def validate(root):
             raise ValueError(f"Missing or linked starting input: {name}")
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise ValueError(f"Changed starting input: {name}")
+                # Compression may differ after a fresh fetch. Only the pinned
+                # object inventory can substitute for the original byte digest.
+                if name != "history.pack" or not runpy.run_path(
+                    str(TASK / "bootstrap.py")
+                )["check_pack"](
+                    path, json.loads((root / "sources.json").read_text())["objects"]
+                ):
+                    raise ValueError(f"Changed starting input: {name}")
         paths.append(path)
     return paths
 
@@ -81,7 +88,7 @@ def docker(*args, data=None):
     return subprocess.check_output(["docker", *args], input=data)
 
 
-def check_worker(lane, service, state, repo):
+def check_worker(lane, service, state, repo, *, live=False):
     """Exercise native clients. This rehearsal never launches models."""
 
     def worker(*cmd, data=None):
@@ -110,7 +117,14 @@ def check_worker(lane, service, state, repo):
             .decode()
             .strip()
         )
-    worker("bash", "-es", "--", repo, data=(ENV / "worker.sh").read_bytes())
+    worker(
+        "bash",
+        "-es",
+        "--",
+        repo,
+        "live" if live else "probe",
+        data=(ENV / "worker.sh").read_bytes(),
+    )
     print("Invalid forge and database credentials rejected inside the isolated lane.")
     roster = worker("cat", "/tmp/roster").decode()
     seats = members(TASK)

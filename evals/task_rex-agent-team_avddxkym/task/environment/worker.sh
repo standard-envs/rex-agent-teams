@@ -30,6 +30,9 @@ pg_ctl -D "$HOME/pg-data" -l "$HOME/server.log" -o "-k /tmp -p 5433 -c listen_ad
 /opt/lane/plugin/launch/mac --setup-db
 /opt/lane/plugin/launch/mac --dry-run "$PWD" --workspace gym --run probe >/tmp/roster
 
+# The live launcher starts the real roster. Never inject probe messages into it.
+if [[ "${2:-}" == live ]]; then exit 0; fi
+
 # Exercise native dispatch without a paid turn. The worker terminal echoes the
 # text it gets. The lead consumes the reply via the real Claude inbox hook.
 export PATH="/opt/lane/plugin/bin:$PATH" PYTHONPATH=/opt/lane/plugin/scripts

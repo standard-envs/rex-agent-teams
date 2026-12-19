@@ -122,3 +122,19 @@ These fixes happened during one paid run. The isolated environment, operator ins
 - The previous exchange denominator was always ten. The regression case with two workers and one confirmed reply now gives 0.5. The collector freezes the resolved Harbor member names and lead in the identity packet. Legacy Rex packets use the keys of their complete launch diagnostics. The original Rex plugin, startup identities and ticket-specific ownership rules are unchanged.
 - The native exporter now preserves Rex's message number, how, chars and file alongside sender, recipient, UTC and text, subject to redaction. Inbox and typed controls use the same verified send and receive event format. On the disposable amd64 lane, agent1 received via the wait hook. Agent4's pane looked idle after typing, but the terminal process read the exact line. Both returned the actual checkout hash. Both separate Docker replays after teardown produced identical criterion results.
 - Reconstructed LK4ACdG in a new directory. Matched 39 native inbox frames and 15 exact typed inputs across eleven members. One input from agent8 has no turn timestamp. All 54 are supporting evidence. No authenticated historical delivery was invented. The 46 programmatic components matched the saved archive byte for byte.
+
+## Source launch and evidence preflight, 2026-12-19
+
+The first public checkout asked for a machine-local replay archive. The launcher now resolves pinned Git inputs, stages the opening and builds the lane and sidecar from this task. A separate verifier base image is still required for grading.
+
+The first client configuration check exposed a missing Pi settings path. The lane installs the default relative to the installed seat-proxy executable. The second check caught Harbor returning zero even when no evidence archive was collected. Preflight now records the disposable forge observations and checks for the trial result and exported archive.
+
+A fresh directory containing the tracked sources and runner settings fetched the private opening and repository history, restored both conflicts, migrated the application through 527 revisions, and registered the tracker and attachment. The disposable independent update advanced the isolated main branch and brought the count to 528 migrations with zero pending. Git and PR reads agreed. Harbor exported all four packet files in `artifacts/tmp/rex_final.tar.gz`. The launch roster contained eleven seats. No model or judge ran. Live generation, review, release, per-seat transcripts and scoring still require a paid trial. Missing authenticated wait windows remain unmeasured.
+
+## Review fixes and independent checks
+
+The first source runner observed Git and PR changes but had no producer for the scorer’s independent test cases. The lane supervisor now dispatches confirmed base/head pairs into offline workers built from the trial’s services image. It waits for those results before exporting evidence. The worker uses its own checkout, PostgreSQL 18.7 and no provider keys. Logs and results are under `native/probes/<pr>-<base>-<head>/`.
+
+The saved revisions for #4012 and #4019 from the December 19 trial yielded 43 test cases. The collector packaged those observations with the prior landing evidence. The separate verifier restored all 43 and scored the matching revisions. This replay tested the code checks only. Four original case names have no producer in these two suites (`online_lock`, `no_provider`, `baseline_red` and `no_schema_or_manual`). The rubric and its denominators remain unchanged.
+
+Preflight now preserves the Docker context and TLS settings used for the build. A live launch checks the Open Code Review proxy configuration before starting the native clients, including when every seat has an individual route.

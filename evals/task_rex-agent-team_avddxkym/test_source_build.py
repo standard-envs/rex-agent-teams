@@ -308,15 +308,15 @@ class PushTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pending(push("feature", "."), {"feature"})
 
-    def test_suite_selection_uses_the_restored_branch(self):
+    def test_suite_selection_does_not_require_startup_prs(self):
         from task.ci import jobs
 
-        state = {"open_pulls": [{"number": 8, "head": "other/fix"}]}
         plan = {"pulls": {"8": ["unit"]}, "tests": {"unit": ["test_work.py"]}}
-        self.assertEqual(jobs(state, plan), {"other/fix": ("8", ["unit"])})
+        self.assertEqual(jobs(plan), {"8": ["unit"]})
+        self.assertEqual(jobs({"tests": plan["tests"], "default_suites": ["unit"]}), {})
         for bad in ([], ["unknown"], ["unit", "unit"], [".."]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                jobs(state, dict(plan, pulls={"8": bad}))
+                jobs(dict(plan, pulls={"8": bad}))
 
     def test_stale_head_cannot_receive_success_and_results_are_scoped(self):
         from task import ci
@@ -329,9 +329,10 @@ class PushTests(unittest.TestCase):
             "worker",
             "forge",
             {
+                "base_ref": "main",
                 "open_pulls": [
                     {"number": int(pr), "head": "topic" + pr} for pr in plan["pulls"]
-                ]
+                ],
             },
             "repo",
         )
@@ -347,6 +348,13 @@ class PushTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as tmp,
                 patch.object(ci, "docker", return_value="local-image"),
                 patch.object(ci.subprocess, "check_output", return_value=journal),
+                patch.object(
+                    ci,
+                    "open_pulls",
+                    return_value=[
+                        (int(number), "topic" + number, "fix", "a" * 40, False)
+                    ],
+                ),
                 patch.object(ci, "is_head", side_effect=[True, current]),
                 patch.object(ci, "check", return_value={"check": passed}),
                 patch.object(ci, "status") as status,

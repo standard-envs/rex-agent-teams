@@ -1,0 +1,300 @@
+"""A fresh task must derive its opening and paid launcher from checked-in sources."""
+
+import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
+from unittest import TestCase
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent
+
+
+class SourceLaunch(TestCase):
+    def test_missing_operator_archive_is_not_a_requirement(self):
+        import run_team
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(run_team, "HERE", Path(folder)),
+            patch.object(
+                run_team, "runtime", side_effect=RuntimeError("reached setup")
+            ),
+        ):
+            (Path(folder) / ".env").touch()
+            with self.assertRaisesRegex(RuntimeError, "reached setup"):
+                run_team.main("pin", ["--setup"])
+
+    def test_pack_identity_checks_git_objects_even_after_repacking(self):
+        from task.bootstrap import check_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "--bare", "-q", tmp], check=True)
+
+            def git(*args, data=None):
+                return subprocess.check_output(["git", "-C", tmp, *args], input=data)
+
+            objects = [
+                git("hash-object", "-w", "--stdin", data=x) for x in (b"base", b"pr")
+            ]
+            expected = hashlib.sha256(b"".join(sorted(objects))).hexdigest()
+            pack = root / "history.pack"
+            for order in (objects, objects[::-1], objects[:1]):
+                pack.write_bytes(git("pack-objects", "--stdout", data=b"".join(order)))
+                self.assertEqual(check_pack(pack, expected), len(order) == 2)
+
+    def test_tampered_board_is_not_overwritten(self):
+        from task.bootstrap import install
+
+        with tempfile.TemporaryDirectory() as tmp:
+            board = Path(tmp) / "board.json"
+            board.write_text("local edit")
+            with self.assertRaisesRegex(ValueError, "board.json"):
+                install(board, "0" * 64, lambda path: self.fail("should not download"))
+            self.assertEqual(board.read_text(), "local edit")
+
+    def test_clean_source_runtime(self):
+        from run_team import service_directory
+
+        folder = service_directory()
+        self.assertTrue(folder.is_relative_to(ROOT / "task"))
+        self.assertTrue((folder / "tts_services.py").is_file())
+
+    def test_pi_proxy_finds_the_lane_default_beside_installed_bin(self):
+        from task.build import lane_context
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lane_context(root)
+            recipe = (root / "lane.dockerfile").read_text()
+            settings = "home/.pi/agent/settings.json"
+            self.assertTrue((root / settings).is_file())
+            self.assertIn(
+                f"{settings} /home/agent/.local/{settings}",
+                recipe.split("FROM lane AS check")[0],
+            )
+
+    def test_preflight_requires_harbor_handoff_even_on_exit_zero(self):
+        import json
+        from run_team import check_preflight
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trial = root / "task__example"
+            trial.mkdir()
+            for error, marker in [
+                (None, False),
+                ({"exception_type": "Failure"}, True),
+                (None, True),
+            ]:
+                (trial / "result.json").write_text(
+                    json.dumps(
+                        {
+                            "exception_info": error,
+                            "agent_result": {"metadata": {"preflight": marker}},
+                        }
+                    )
+                )
+                if error or not marker:
+                    with self.assertRaises(SystemExit):
+                        check_preflight(root)
+                else:
+                    with self.assertRaises(SystemExit):
+                        check_preflight(root)
+                    archive = trial / "artifacts/tmp/rex_final.tar.gz"
+                    archive.parent.mkdir(parents=True)
+                    archive.write_bytes(b"data")
+                    check_preflight(root)
+
+    def test_private_git_sources_stay_in_operator_settings(self):
+        import json
+        import run_team
+
+        spec = json.loads((ROOT / "task/environment/sources.json").read_text())
+        self.assertNotIn("capture", spec)
+        self.assertNotIn("repository", spec["harbor"])
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(run_team, "HERE", Path(tmp)),
+            patch.dict(run_team.os.environ, {}, clear=True),
+        ):
+            (Path(tmp) / ".env").write_text(
+                "REX_CAPTURE_GIT_URL=https://github.com/example/capture\nHARBOR_GIT_URL=https://github.com/example/harbor\nLANE_PROXY_KEY=local\n"
+            )
+            env = run_team.source_env()
+            self.assertEqual(
+                env["REX_CAPTURE_GIT_URL"], "https://github.com/example/capture"
+            )
+            self.assertEqual(env["HARBOR_GIT_URL"], "https://github.com/example/harbor")
+            self.assertNotIn("LANE_PROXY_KEY", env)
+            self.assertNotIn("REX_CAPTURE_GIT_URL", run_team.harbor_env(""))
+
+    def test_only_confirmed_candidates_run_once_and_stay_in_the_trial(self):
+        from task.runner.probes import pending
+
+        row = dict(
+            lane="run",
+            head="a" * 40,
+            base="b" * 40,
+            main="b" * 40,
+            api="a" * 40,
+            ticket="STA-993",
+            ancestor=True,
+            pr=42,
+            state="OPEN",
+        )
+        bad = [
+            dict(row, **change)
+            for change in (
+                dict(api="c" * 40),
+                dict(main="f" * 40),
+                dict(ancestor=False),
+                dict(lane="other"),
+                dict(head="../", api="../"),
+            )
+        ]
+        seen = set()
+        jobs = list(pending([*bad, row, row], "run", seen))
+        self.assertEqual(jobs, [row])
+        self.assertEqual(list(pending([row], "run", seen)), [])
+
+    def test_preflight_docker_env_without_credentials(self):
+        import run_team
+
+        docker = dict(
+            DOCKER_CONTEXT="remote",
+            DOCKER_CONFIG="/docker",
+            DOCKER_TLS_VERIFY="1",
+            DOCKER_CERT_PATH="/certs",
+            DOCKER_HOST="tcp://host",
+        )
+        with patch.dict(
+            run_team.os.environ,
+            dict(docker, TEAM_MODEL_UPSTREAM_KEY="secret", REWARDKIT_JUDGE="other"),
+            clear=True,
+        ):
+            env = run_team.preflight_env()
+            for key, value in docker.items():
+                self.assertEqual(env[key], value)
+            self.assertNotIn("TEAM_MODEL_UPSTREAM_KEY", env)
+            self.assertNotIn("REWARDKIT_JUDGE", env)
+
+    def test_direct_seats_without_review_credentials_stop_before_build(self):
+        import run_team
+
+        with (
+            patch.object(
+                run_team,
+                "configure",
+                return_value=(
+                    "",
+                    "",
+                    {"user": {"base": "https://test", "auth": "oauth"}},
+                    {},
+                ),
+            ),
+            patch.object(
+                run_team, "runtime", side_effect=AssertionError("started Harbor")
+            ),
+            patch.dict(run_team.os.environ, {}, clear=True),
+        ):
+            with self.assertRaisesRegex(SystemExit, "Open Code Review"):
+                run_team.main("pin", [])
+
+    def test_completed_probe_reaches_grader_for_matching_revision_only(self):
+        import asyncio
+        import json
+        import runpy
+        from types import SimpleNamespace
+        import sys
+        from task.runner import evidence, receipts, probes
+
+        score = runpy.run_path(str(ROOT / "task/tests/score.py"))
+        collect = runpy.run_path(str(ROOT / "task/environment/grading/collect.py"))[
+            "collect"
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(sys, "path", [str(ROOT / "task/runner"), *sys.path]),
+        ):
+            root = Path(tmp).resolve()
+            native = root / "native"
+            logs = root / "agent"
+            native.mkdir()
+            logs.mkdir()
+            row = dict(
+                lane="lane",
+                pr=4019,
+                branch=score["PULLS"][4019][1],
+                ticket="STA-993",
+                state="OPEN",
+                at=1,
+                base="b" * 40,
+                main="b" * 40,
+                api="a" * 40,
+                remote="a" * 40,
+                head="a" * 40,
+                ancestor=True,
+            )
+            (native / "peer-observations.jsonl").write_text(json.dumps(row) + "\n")
+
+            class Hub:
+                async def write_file(self, path, data, mode):
+                    target = root / path.lstrip("/")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+
+            def group(watcher, sample, name, log):
+                if name != "nat":
+                    raise RuntimeError("unavailable")
+                return [
+                    dict(
+                        source="probe",
+                        action="case",
+                        ticket=sample["ticket"],
+                        base=sample["base"],
+                        head=sample["head"],
+                        checkout=sample["head"],
+                        job="one",
+                        name="catalog_015F",
+                        exit=0,
+                        skipped=False,
+                        result="success",
+                        at=2,
+                    )
+                ]
+
+            watcher = SimpleNamespace(
+                world=["lane"],
+                stopping=SimpleNamespace(is_set=lambda: True),
+                events=lambda run: [],
+                snapshots=lambda run: [
+                    dict(
+                        row,
+                        kind="final",
+                        source="peer",
+                        action="snapshot",
+                        authenticated=True,
+                        run_id=run,
+                    )
+                ],
+                opening={"4019": {"head": row["branch"], "issue": row["ticket"]}},
+            )
+            env = SimpleNamespace(
+                team_id="trial",
+                lane=SimpleNamespace(id="lane"),
+                trial_paths=SimpleNamespace(trial_dir=root),
+                native_launches={},
+            )
+            with patch.object(probes, "run_group", group):
+                probes.watch(watcher, native)
+            # A late head may have no error marker at all when the worker stops.
+            next(native.glob("probes/*/project.error")).unlink()
+            packets = evidence.project(env, logs, watcher, [])
+            asyncio.run(receipts.publish(Hub(), "trial", packets=packets))
+            collect(root)
+            trial = score["Trial"](root / "logs/artifacts")
+            self.assertEqual(trial.probes("nat", 4019), 1 / 8)
+            self.assertEqual(len(trial.rows("observer/gap")), 3)
+            self.assertFalse(trial.probes("nat", 4012))

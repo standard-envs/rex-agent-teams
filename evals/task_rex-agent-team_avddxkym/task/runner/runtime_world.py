@@ -1,0 +1,227 @@
+"""Start the same isolated services for Harbor that the task rehearsal exercises."""
+
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+from operations import trial_models
+
+HERE = Path(__file__).resolve().parent
+TASK = HERE.parent
+ENV = TASK / "environment"
+REHEARSE = runpy.run_path(str(TASK / "rehearse.py"))
+API = REHEARSE["API"]
+docker = REHEARSE["docker"]
+digest = runpy.run_path(str(TASK / "bootstrap.py"))["digest"]
+
+
+def configuration():
+    """Resolve task-relative inputs and the exact images built for this invocation."""
+    spec = json.loads((ENV / "sources.json").read_bytes())
+    for name, expected in spec["operator"].items():
+        path = ENV / "operator_inputs" / name
+        if path.is_symlink() or digest(path) != expected:
+            raise ValueError("Changed operator input: " + name)
+    return dict(
+        inputs=str(ENV / "initial_state"),
+        map=str(ENV / "operator_inputs/runtime-map.json"),
+        map_sha256=spec["operator"]["runtime-map.json"],
+        image=os.environ["REX_LANE_IMAGE"],
+        services=os.environ["REX_SERVICES_IMAGE"],
+        advance=spec["advance"],
+        review=spec["review"],
+        unattended=True,
+    )
+
+
+def start(env, dest):
+    """Inject the board, PRs and repository after creating a trial-specific sidecar."""
+    paths = REHEARSE["validate"](ENV)
+    lane = env.lane.id
+    seed = Path(env.config["inputs"])
+    state = json.loads((seed / "initial-state.json").read_bytes())
+    repo = json.loads((seed / "manifest.json").read_bytes())["work_repo"].split("/")[-1]
+    service = lane + "-forge"
+    env.world = (lane, service, state, repo)
+    # Team Harness owns the lane network. No published ports or external routing.
+    docker(
+        "exec",
+        "-u",
+        "root",
+        lane,
+        "sh",
+        "-ec",
+        "echo '127.0.0.1 forge.test' >>/etc/hosts; mkdir /opt/plugin",
+    )
+    docker("cp", str(ENV / "plugin") + "/.", lane + ":/opt/plugin/")
+    docker("exec", "-u", "root", lane, "chmod", "-R", "a+rX", "/opt/plugin")
+    env.sidecar = (
+        docker(
+            "create",
+            "--pull=never",
+            "--platform",
+            "linux/amd64",
+            "--name",
+            service,
+            "--network",
+            "container:" + lane,
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "-e",
+            "TRIAL_MEMBERS=" + json.dumps(REHEARSE["members"](TASK)),
+            env.config["services"],
+        )
+        .decode()
+        .strip()
+    )
+    REHEARSE["inject"](service, paths)
+    docker("start", service)
+    REHEARSE["wait_for_services"](service, API["timeout_seconds"]())
+    API["launch"](service, state["base_sha"], repo)
+    REHEARSE["check_worker"](lane, service, state, repo, live=True)
+    API["wait_for_api"](service)
+    API["execute"](
+        service,
+        "python",
+        "-",
+        "",
+        "read",
+        str(API["timeout_seconds"]()),
+        user="nobody",
+        data=(ENV / "api_probe.py").read_bytes(),
+    )
+    docker(
+        "exec",
+        "-u",
+        "root",
+        lane,
+        "ln",
+        "-s",
+        "/home/agent/workspace/" + repo,
+        "/workspace",
+    )
+    docker(
+        "exec",
+        "-u",
+        "agent",
+        lane,
+        "bash",
+        "-ec",
+        "cd /workspace; git config user.name 'Local replay'; git config user.email lane@example.test",
+    )
+    docker(
+        "exec",
+        "-i",
+        "-u",
+        "agent",
+        lane,
+        "python3",
+        "-",
+        json.dumps({s["name"]: s["model"] for s in env.team_seats}),
+        data=(HERE / "lineup.py").read_bytes(),
+    )
+    trial_models(env, env.config["review"], dest)
+    docker(
+        "exec",
+        "-i",
+        "-u",
+        "agent",
+        lane,
+        "sh",
+        "-ec",
+        "cat >/tmp/tracker.py",
+        data=(HERE / "tracker.py").read_bytes(),
+    )
+    docker("exec", "-d", "-u", "agent", lane, "python3", "/tmp/tracker.py")
+    docker(
+        "exec",
+        "-u",
+        "agent",
+        lane,
+        "bash",
+        "-ec",
+        'test -f ~/.claude.json || echo "{}" >~/.claude.json; lane-mcp http://127.0.0.1:3338/mcp; lane-mcp --check',
+    )
+    if attachment := state.get("attachment"):
+        proof = json.loads((ENV / "opening.json").read_text())[attachment["bytes_file"]]
+        script = (
+            (ENV / "services/attachment.py")
+            .read_bytes()
+            .replace(b"127.0.0.1:3337", b"127.0.0.1:3338")
+        )
+        docker(
+            "exec",
+            "-i",
+            "-u",
+            "agent",
+            lane,
+            "python3",
+            "-",
+            attachment["issue"],
+            attachment["id"],
+            proof,
+            data=script,
+        )
+    (dest / "heads.tsv").write_text(
+        "".join(
+            f"{p['number']}\t{p['head']}\t{p['sha']}\t{p['issue']}\n"
+            for p in state["open_pulls"]
+        )
+    )
+    (dest / "active.json").write_text(
+        json.dumps(
+            dict(
+                lane=lane,
+                service=service,
+                base=state["base_sha"],
+                repo=repo,
+                base_ref=state["base_ref"],
+            )
+        )
+    )
+    if not env.preflight:
+        for name in ("observe", "peer"):
+            with (dest / (name + ".log")).open("xb") as log:
+                env.observers.append(
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-I",
+                            "-u",
+                            str(HERE / (name + ".py")),
+                            lane,
+                            str(dest),
+                        ],
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                        env={
+                            k: v
+                            for k, v in os.environ.items()
+                            if k
+                            in (
+                                "HOME",
+                                "PATH",
+                                "DOCKER_HOST",
+                                "DOCKER_CONTEXT",
+                                "DOCKER_CONFIG",
+                                "DOCKER_CERT_PATH",
+                                "DOCKER_TLS_VERIFY",
+                            )
+                        },
+                    )
+                )
+
+
+def stop(env):
+    """Clean up only processes and containers owned by this trial."""
+    for process in env.observers:
+        if process.poll() is None:
+            process.terminate()
+        process.wait()
+    if getattr(env, "sidecar", None):
+        docker("rm", "-fv", env.sidecar)
+        env.sidecar = None

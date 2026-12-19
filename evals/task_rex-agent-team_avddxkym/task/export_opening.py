@@ -22,6 +22,8 @@ def pack(task, target):
             "task.toml",
             "instruction.md",
             "build.py",
+            "bootstrap.py",
+            "environment/sources.json",
             "application.py",
             "ci.py",
             "review.py",
@@ -45,6 +47,7 @@ def pack(task, target):
         )
     ]
     for folder in (
+        task / "runner",
         env / "plugin",
         env / "review",
         env / "services",

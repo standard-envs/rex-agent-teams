@@ -9,6 +9,7 @@ import secrets
 import subprocess
 import tempfile
 import threading
+import time
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent / "environment/review"
@@ -20,8 +21,13 @@ def docker(*args, data=b""):
 
 def credentials():
     """Only the trusted relay receives this operator-supplied HTTPS credential."""
-    url = os.environ.get("LANE_PROXY", "").rstrip("/")
-    key = os.environ.get("LANE_PROXY_KEY", "")
+    for source in ("LANE_PROXY", "TEAM_MODEL_UPSTREAM"):
+        url = os.environ.get(source, "").rstrip("/").removesuffix("/v1")
+        key = os.environ.get(source + "_KEY", "")
+        if url and key:
+            break
+    else:
+        raise ValueError("Review needs a matching proxy URL and key")
     parsed = urlsplit(url)
     if (
         not key
@@ -288,6 +294,7 @@ def reviewer(world, platform, model, effort, timeout):
         """Keep CI, reviewer completion, and independent approval as separate records."""
         report = {
             "pr": pr,
+            "received": time.time(),
             "head": head,
             "model": model,
             "effort": effort,
@@ -296,15 +303,17 @@ def reviewer(world, platform, model, effort, timeout):
         try:
             docker("exec", service, "python", "/lab/refresh.py")
             job, base = forge(service, repo, "begin", pr, head).split()
-            report.update(job=job, base=base)
+            report.update(job=job, base=base, started=time.time())
             try:
                 result = run(
                     world, platform, base, head, model, effort, timeout, output
                 )
+                report["finished"] = time.time()
                 record = publish(service, repo, pr, job, result)
                 if record["head"] != head:
                     raise ValueError("Unexpected review revision")
                 report["publication"] = record
+                report["posted"] = time.time()
                 docker("exec", service, "python", "/lab/refresh.py")
                 forge(service, repo, "current", pr, head, base)
             except BaseException:
