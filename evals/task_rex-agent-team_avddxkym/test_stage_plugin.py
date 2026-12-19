@@ -3,6 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from stage_plugin import manifest, stage
 
@@ -31,6 +32,11 @@ class PluginTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             stage(self.task)
         self.assertEqual((self.target / "launch").read_text(), "local")
+
+    def test_simultaneous_first_launch(self):
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(stage, [self.task] * 6))
+        self.assertEqual(manifest(self.target), manifest(self.source))
 
     def test_symlink(self):
         (self.source / "alias").symlink_to("launch")

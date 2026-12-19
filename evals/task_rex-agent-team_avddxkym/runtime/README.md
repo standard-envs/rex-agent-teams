@@ -4,12 +4,12 @@ This folder holds the changes needed by the exported eval. Keep the trusted Dock
 
 ## Install once from a trusted local capture
 
-Use the operator root containing `service/operator.json`, the history, build assets and caches. The source must already have this task's map, historical refs, independent change, roster and CI plan. The installer takes an explicit list of files and updates the snapshot and map paths in a new private copy. Choose a fresh destination. Existing installations are never overwritten.
+Use the operator root containing `service/operator.json`, the history, build assets and caches. The source must already have this task's map, historical refs, independent change, roster and CI plan. The installer takes an explicit list of files, updates the snapshot and map paths in a new private copy, and builds the dependency image with an empty workspace. Use Docker with the reviewed local toolchain image available. Choose a fresh destination. Existing installations are never overwritten.
 
 ```sh
 cd evals/task_rex-agent-team_avddxkym
 ./start.sh --setup
-export OPERATOR="$HOME/.local/share/harbor-evals-tts/operators/task_rex-agent-team_avddxkym/v1"
+export OPERATOR="$HOME/.local/share/harbor-evals-tts/operators/task_rex-agent-team_avddxkym/v2"
 # If this operator is already installed, skip the next command.
 .eval-venv/bin/python -I runtime/install.py "$TRUSTED_CAPTURE" "$OPERATOR"
 export TRACE_TO_SKILL_TEAM_RUNTIME="$OPERATOR/service"
@@ -26,7 +26,7 @@ The capture and Docker images are separate prerequisites. A fresh clone alone ca
 From this directory, export the service path in the same shell. Configure the proxy pair in the task's ignored `.env` or use `LANE_PROXY_ENV_FILE`. Open Code Review uses that HTTPS proxy for Codex. The team and the judge have their own model settings. See [the launcher guide](../README.md). Check the billing routes before running.
 
 ```sh
-export TRACE_TO_SKILL_TEAM_RUNTIME="$HOME/.local/share/harbor-evals-tts/operators/task_rex-agent-team_avddxkym/v1/service"
+export TRACE_TO_SKILL_TEAM_RUNTIME="$HOME/.local/share/harbor-evals-tts/operators/task_rex-agent-team_avddxkym/v2/service"
 .eval-venv/bin/python -I runtime/check.py
 ./start.sh --dry-run
 # Paid. Allow only the actual configured judge host.
@@ -34,6 +34,18 @@ export TRACE_TO_SKILL_TEAM_RUNTIME="$HOME/.local/share/harbor-evals-tts/operator
 ```
 
 A dry run validates the launch configuration. It does not run Docker services, the roster or the judge. Keep each trial in a new job directory. Changes to deployed scripts require a new installation and launch. Never mix a prior job's observations into the next one.
+
+## What resets between trials
+
+The operator checks the captured manifest, then injects the workspace from its Git pack, shallow boundary, opening revision and remote refs. `service/checkout.sh` refuses a nonempty workspace. Each lane gets its own forge, tracker, database, job directory and operator processes. The immutable seed images and capture files are shared read-only inputs. Candidate images use lane-specific tags. Each run gets a unique default Harbor job name, including launches in the same second. When using `--job-name`, provide a unique value per launch.
+
+To test the installation without launching a solver or judge, start two disposable environments together. This uses real Docker resources. Stop other trials first on a small host. Run from the eval folder with the trusted operator selected and without model credentials exported to the shell.
+
+```sh
+.eval-venv/bin/python -I runtime/check_reset.py
+```
+
+The control compares both checkouts, PRs, tracker issues, migration heads and app health, writes distinct file, database, Linear comment and forge markers, and checks each environment sees only its own markers. Logs live under ignored `controls/`. This exercises provisioning, isolation and teardown. Size parallelism for memory, disk, CPU and provider quotas. Two successful starts do not establish capacity at larger concurrency.
 
 ## What to inspect
 
@@ -51,4 +63,4 @@ Inspect `native/delivery.log` for build, migration and deployment separately. Co
 
 ## Retain the code for offline inspection
 
-`archive_refs.py` saves a private Git bundle under `native/commits/<head>.bundle` for each distinct observed local head descended from the opening commit. It checks the advertised SHA before moving a bundle into place. A branch that disappears between samples, edits never committed and history outside that ancestry are not covered. Each bundle needs the original repository at the recorded base. Treat all trial content as untrusted. Use a disposable network-isolated checkout of the starting image for `git bundle verify` and `git fetch`. A local commit proves neither publication nor landing.
+`archive_refs.py` saves a private Git bundle under `native/commits/<head>.bundle` for each distinct observed local head descended from the opening commit. It checks the advertised SHA before moving a bundle into place. A branch that disappears between samples, edits never committed and history outside that ancestry are not covered. Each bundle needs the original repository at the recorded base. Treat all trial content as untrusted. Use a disposable network-isolated checkout initialized from the original history pack for `git bundle verify` and `git fetch`. A local commit proves neither publication nor landing.

@@ -45,7 +45,7 @@ class InstallTests(unittest.TestCase):
         (self.source / "service/operator.json").write_text(json.dumps(self.config))
 
     def test_independent_install(self):
-        service = PACKAGE["install"](self.source, self.dest)
+        service = PACKAGE["install"](self.source, self.dest, prepare=lambda _: None)
         self.assertTrue(service.samefile(self.dest / "live"))
         config = json.loads((service / "operator.json").read_text())
         self.assertEqual(Path(config["inputs"]), self.dest / "inputs")
@@ -57,10 +57,49 @@ class InstallTests(unittest.TestCase):
                 (self.dest / rel).read_bytes(), (PACKAGE["OVERLAY"] / rel).read_bytes()
             )
         with self.assertRaises(FileExistsError):
-            PACKAGE["install"](self.source, self.dest)
+            PACKAGE["install"](self.source, self.dest, prepare=lambda _: None)
 
     def test_changed_fixture_never_published(self):
         (self.source / "inputs/board.json").write_text("changed")
         with self.assertRaises(ValueError):
-            PACKAGE["install"](self.source, self.dest)
+            PACKAGE["install"](self.source, self.dest, prepare=lambda _: None)
         self.assertFalse(self.dest.exists())
+
+
+class ReviewDispatchTests(unittest.TestCase):
+    def test_failed_review_does_not_stop_later_heads(self):
+        """A failed OCR job stays red while the next PR update can still be reviewed."""
+        import os
+        import subprocess
+        import sys
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "operator.json").write_text("{}")
+            (root / "refresh.py").write_text("")
+            with (
+                patch.dict(os.environ, GYM_LANE="trial"),
+                patch.object(sys, "argv", ["dispatch.py", str(root / "operator.json")]),
+            ):
+                process = run_path(str(PACKAGE["OVERLAY"] / "ocr/dispatch.py"))[
+                    "process"
+                ]
+                ok = subprocess.CompletedProcess([], 0)
+                for failure in [
+                    subprocess.CalledProcessError(1, "ocr"),
+                    subprocess.TimeoutExpired("ocr", 1),
+                ]:
+                    with (
+                        self.subTest(failure=failure),
+                        patch("subprocess.run", side_effect=[ok, failure, ok, ok]),
+                        patch(
+                            "subprocess.check_output", side_effect=["1", "1", "2", "2"]
+                        ) as checks,
+                    ):
+                        process("7", "branch", "a" * 40)
+                        process("7", "branch", "b" * 40)
+                        self.assertEqual(
+                            [call.args[0][-2:] for call in checks.call_args_list],
+                            [["", ""], ["1", "failure"], ["", ""], ["2", "success"]],
+                        )

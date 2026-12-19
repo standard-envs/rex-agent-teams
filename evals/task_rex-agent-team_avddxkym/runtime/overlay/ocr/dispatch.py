@@ -59,6 +59,11 @@ def process(pr, br, sha, receipt=None):
             check=True,
             timeout=560,
         )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        # A single review failure must not take the follow-up PR watcher down.
+        # Keep its check red and let the watcher process the next revision.
+        print("worker error", pr, sha, type(exc).__name__, flush=True)
+    else:
         result = "success"
     finally:
         print("OCR completed", pr, sha, check(pr, sha, r, result), result)

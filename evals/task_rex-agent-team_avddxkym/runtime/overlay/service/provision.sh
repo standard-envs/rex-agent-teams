@@ -9,9 +9,10 @@ docker cp "$plugin/." "$n:/opt/plugin/"
 docker exec -u agent "$n" sh -ec 'cd /opt/plugin; find . -type f ! -name "*.pyc" -exec sha256sum {} + | LC_ALL=C sort -k2' >"$2/plugin.actual"
 cmp "$2/plugin.expected" "$2/plugin.actual"
 cd "$(dirname "$0")"
+bash checkout.sh "$n" >"$2/opening-refs.log"
 docker exec -i -u agent "$n" bash -s <offline-tools.sh
 export snap="${GYM_INPUTS:?}"
-docker exec -u agent "$n" bash -ec 'cd /workspace;uv sync --all-packages --frozen --offline;lane-ready --check' >"${2:?}/offline.log" 2>&1
+docker exec -u agent "$n" bash -ec 'cd /workspace;uv sync --all-packages --frozen --offline;npm_config_offline=true scripts/polling_guard/parser/setup.sh;lane-ready --check' >"${2:?}/offline.log" 2>&1
 test "$(docker exec -u agent "$n" git -C /workspace rev-parse HEAD)" = "$(jq -er .base_sha "$snap/initial-state.json")"
 bash forge.sh "$n" "$2"
 docker exec -i "$n-forge" python -c "$(cat ../history/restore.py)" <../history/snapshot.json

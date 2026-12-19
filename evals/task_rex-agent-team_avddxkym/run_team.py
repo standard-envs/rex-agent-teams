@@ -1,4 +1,6 @@
 """Run one team eval. Read only the declared settings and never execute an env file."""
+from datetime import datetime
+import secrets
 import http.client
 import ipaddress
 import json
@@ -391,6 +393,9 @@ With no arguments, run a live trial. See README.md for configuration.""")
         harbor = [python, "-sP", "-c",
                   "import sys; sys.path.append(sys.argv.pop(1)); from harbor.cli.main import app; app()",
                   str(directory)]
+    # Separate launches from the same checkout can start in the same second.
+    if not any(a == "--job-name" or a.startswith("--job-name=") for a in args):
+        args = ["--job-name", datetime.now().strftime("%Y-%m-%d__%H-%M-%S-") + secrets.token_hex(6), *args]
     cmd = [*harbor, "run", "-p", str(HERE / "task"), "-o", str(jobs),
            "-e", module + ":TeamEnvironment", "-a", module + ":TeamAgent"]
     env = harbor_env(judge)

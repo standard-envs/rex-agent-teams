@@ -77,3 +77,29 @@ These fixes happened during one paid run. The isolated environment, operator ins
 
 - Once both changes landed the lead assigned STA-1001 to agent9. Its worktree started from dd1a7da40. The lead approved the plan and the worker reported a successful offline sync. No intervention in the new worktree.
 - The original export preserved conversations but could lose commits that never reached the forge. Started a read-only local branch observer during the trial and added it to the next installation. Restored the resulting dd1a7da40 Git bundle into a new network-disabled container from the original lane image at 415c3041. Bundle verification, fetch and Git connectivity passed. The full fetched hash matched the merged main head.
+
+### Rerun preparation
+
+- The original operator injected Git history into the forge but expected the agent image to contain the correct working tree. The replacement installation builds a dependency image with an empty workspace and plugin directory. The lane imports its own validated history pack at startup. The settlement of the PRs and the comparison commit are never seeded as the starting checkout.
+- First empty-workspace run reconstructed main and both PR heads, but the pre-push readiness check failed because the polling parser lived in the original working tree. Installed it offline with its checked-in setup script. The second fresh, network-isolated container reconstructed 415c3041, 1c20d3792 and b471b2c8e and passed the hook readiness check.
+- Moved the operator's active-state file into the individual job, namespaced new app images by lane, and added unique default job names to avoid collisions in the same second. Two simultaneous Harbor dry runs passed. Real service isolation needs a separate control.
+- Agent9 committed 70e60b6b6 locally for STA-1001. The observer preserved a separate bundle even though the forge had no third PR at this point.
+
+### Scheduled rollout and the third ticket
+
+- The isolated scheduler built both merge revisions and dispatched the latest one, dd1a7da40, at 15:23 UTC. Delivery exited 0. The release service reported ready on main. Postgres reported c4e8a91b2d70, the migration log showed zero pending and the application reported healthy database, object storage and Temporal. This was one scheduled local rollout. No production deployment took place.
+- At 15:24 UTC agent9 reported a clean 98dee00fb, 158 passing tests and a PG18 query plan. The private observer archived the head. After lead approval the actual pre-push hook refused the first push because the checkout lacked a review receipt. Leave that gate to the team.
+- The lead set the repository's rule 6 review command. The worker ran it, wrote a receipt, recorded verdicts on seven findings and retried the normal hook. The push exited 0. The forge's branch sta-1001-cloud-sql-export-price matched 98dee00fb. The new pull #4020 triggered a separate review on that head at 15:35 UTC. This was team recovery without changing the hook or supplying a receipt.
+
+### Review worker failure on the new pull
+
+- The five CI suites for #4020 passed on 98dee00fb. Review job 5 failed. One OCR subtask reported model capacity and a second could not read its prompt after failed approval requests. A direct Codex sandbox read in the same worker succeeded. The exact cause of the second error remains unconfirmed. Even successful HTTP responses did not establish complete coverage.
+- The worker published a failure. Its subprocess exception then exited the follow-up PR listener. Rex independently notified the lead about the failed check. Reproduced both a nonzero exit and a timeout locally. The dispatch fix keeps each failed check red and allows a later revision to run.
+- Operator intervention at 15:40 UTC. Saved the failed OCR response and restarted just the follow-up listener with the patched dispatcher. It picked up the same open head as job 6. The original CI report stays in native/ci, the second in native/review-retry/ci. The updated dispatcher does not automatically rerun a failed head.
+- Review job 6 finished at 15:44 UTC, covering all six selected files and posting a review on the unchanged head. The retry's five CI suites also passed. Each review result is retained separately in the private retry folder. All eleven native session snapshots again converted to ATIF with agent activity.
+
+### Time limit and final export
+
+- The Rex queue sent one thread to the lead. Agent9 addressed the SQL and Python whitespace mismatch in 29fff93b8, reran the Postgres proof and corrected the record about which tests first failed. The operator saved the new head in a Git bundle. At the agent cutoff the last forge observation still showed #4020 open on 98dee00fb.
+- Harbor stopped the agent after 6,688 seconds (AgentTimeoutError). No lead lane-done sign-off. All eleven agent/<seat>/trajectory.json files validated with Harbor's Trajectory model, including the seats that only answered startup. The lead had 313 steps and agent9 had 153. The snapshots in native/preview were separate interim copies.
+- The collect hook completed. The operator projected 937 identity events, 9 change events, 137 validation events and zero independent coordination events. The collector preserved 130 messages and 89 board entries as participant claims. It reported the missing wait window. The four verifier inputs do not include the complete ATIF or the scheduled rollout as structured delivery events. The score cannot establish how well the team coordinated or whether deployment actually happened.

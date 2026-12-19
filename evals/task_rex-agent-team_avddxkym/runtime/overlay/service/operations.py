@@ -77,7 +77,7 @@ def begin(environment):
                 stdout=stream,
                 stderr=subprocess.STDOUT,
             )
-    (ROOT / "active.json").write_text(
+    (dest / "active.json").write_text(
         json.dumps(dict(lane=lane, logs=str(dest), started=time.time()))
     )
     for _ in range(45):

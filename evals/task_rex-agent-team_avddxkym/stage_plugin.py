@@ -1,5 +1,6 @@
 """Stage Harbor's team plugin from the single frozen task copy, never the host checkout."""
 
+import errno
 import hashlib
 from pathlib import Path
 import shutil
@@ -38,7 +39,12 @@ def stage(task):
             shutil.copytree(source, candidate, symlinks=True)
             if manifest(candidate) != expected:
                 raise SystemExit("Incomplete plugin copy")
-            candidate.rename(target)
+            try:
+                candidate.rename(target)
+            except OSError as error:
+                # Another launcher may have published first. Require an exact match below.
+                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
     if manifest(target) != expected:
         raise SystemExit(f"Staged plugin differs from the frozen task. Inspect {target}")
 

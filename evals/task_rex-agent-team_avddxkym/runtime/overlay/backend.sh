@@ -34,6 +34,11 @@ PYTHON
             docker rm -fv "$name"
         fi
     done
+    while read -r tag; do
+        if [[ "$tag" =~ ^tts-gym:$lane-[0-9a-f]{40}$ ]]; then
+            docker image rm "$tag"
+        fi
+    done < <(docker image ls --filter "label=gym.owner=$lane" --format '{{.Repository}}:{{.Tag}}')
     exit
 fi
 [[ "$(docker inspect -f '{{.State.Running}}' "$lane")" == true ]]
@@ -92,7 +97,14 @@ if [[ "$action" = restore ]]; then
 fi
 sha=${2:?full application SHA}
 [[ "$sha" =~ ^[a-f0-9]{40}$ ]] || exit 2
-image=$(docker image inspect -f '{{.Id}}' "tts-gym:app-$sha")
+# Only the opening and captured independent advance use read-only seed images.
+# Release builds are namespaced even if two teams produce the same commit.
+if [[ "$action" == arm ]]; then
+    image=$(docker image inspect -f '{{.Id}}' "tts-gym:$lane-$sha")
+    [[ "$image" = "${GYM_BUILT:?}" ]]
+else
+    image=$(docker image inspect -f '{{.Id}}' "tts-gym:app-$sha")
+fi
 [[ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$sha" ]]
 db=replay; if [[ "$action" = migrate || "$action" = report ]]; then db=${3:-replay}; fi
 [[ "$db" = opening || "$db" = replay ]] || exit 2

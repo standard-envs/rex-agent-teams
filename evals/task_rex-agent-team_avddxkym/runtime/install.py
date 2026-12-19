@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import re
+import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -17,8 +19,8 @@ OVERLAY = HERE / "overlay"
 
 # Pin the file list, since the source can also hold live logs and credentials.
 FILES = """
-Dockerfile actions.py advance-backend.sh boot.sh close.sh delivery.py local-review.py
-next-pr.py release_service.py review-worker.sh runner-local.py ship.py
+Dockerfile actions.py advance-backend.sh boot.sh close.sh local-review.py
+next-pr.py release_service.py review-worker.sh runner-local.py
 more.tar web-cache.tar toolkit/toolkit.tar prior.git/shallow prior.pack
 history/deploy.json history/excerpts.json history/excerpts.py history/jobs.json
 history/release.json history/restore.py history/snapshot.json
@@ -34,7 +36,7 @@ service/review_thread.py service/routes.py service/run_logs.py service/snapshot.
 service/stage.py service/start-mcp.sh service/tts_services.py
 """.split()
 CHANGES = """
-backend.sh archive_refs.py observe.py peer.py probe-watch.py probes.py ocr/dispatch.py ocr/start.py
+backend.sh delivery.py ship.py service/checkout.sh archive_refs.py observe.py peer.py probe-watch.py probes.py ocr/dispatch.py ocr/start.py
 service/ci.py service/evidence.py service/launch.py service/offline-tools.sh
 service/operations.py service/provision.sh service/receipts.py service/review_evidence.py
 service/seat_traces.py service/tts_comment.py
@@ -67,7 +69,38 @@ def copy(src, dst, expected=None):
     )
 
 
-def install(source, dest):
+def prepare_image(config):
+    """Build a local dependency layer once, with no baked-in participant checkout."""
+    original = config.get("toolchain_image", config["image"])
+    if not re.fullmatch("sha256:[0-9a-f]{64}", original):
+        raise ValueError("Expected a local immutable toolchain image ID")
+    recipe = HERE / "Containerfile"
+    tag = "tts-gym:empty-" + sha256((original + digest(recipe)).encode()).hexdigest()
+    # Dockerfile FROM takes a local image reference. Resolve it from the approved ID.
+    source = "tts-gym:source-" + original.split(":")[1]
+    subprocess.run(["docker", "tag", original, source], check=True)
+    subprocess.run(
+        [
+            "docker",
+            "build",
+            "--network=none",
+            "--pull=false",
+            "--build-arg",
+            "TOOLCHAIN=" + source,
+            "-t",
+            tag,
+            "-",
+        ],
+        input=recipe.read_bytes(),
+        check=True,
+    )
+    image = subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", tag], text=True
+    ).strip()
+    config.update(toolchain_image=original, image=image, checkout_recipe=digest(recipe))
+
+
+def install(source, dest, prepare=prepare_image):
     """Publish a fresh private copy only after validating the captured inputs."""
     source = source.resolve(strict=True)
     dest = dest.absolute()
@@ -103,6 +136,7 @@ def install(source, dest):
             copy(original / name, root / "inputs" / name, expected)
         copy(Path(config["map"]), root / "runtime-map.json", config["map_sha256"])
         config.update(inputs=str(dest / "inputs"), map=str(dest / "runtime-map.json"))
+        prepare(config)
         (service / "operator.json").write_text(json.dumps(config, indent=2) + "\n")
         (root / "live").symlink_to("service", target_is_directory=True)
         root.chmod(0o700)

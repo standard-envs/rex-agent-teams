@@ -37,6 +37,8 @@ def check(directory):
     if (root / "live").resolve() != directory.resolve():
         raise ValueError("Unexpected service alias")
     config = json.loads((directory / "operator.json").read_text())
+    if config.get("checkout_recipe") != digest(here / "Containerfile"):
+        raise ValueError("Reinstall the operator for the current checkout recipe")
     launch = runpy.run_path(str(here.parent / "run_team.py"))
     for path, expected in [
         (directory / "contract.md", launch["SERVICE_CONTRACT"]),

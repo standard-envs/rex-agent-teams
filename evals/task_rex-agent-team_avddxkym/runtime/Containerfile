@@ -1,0 +1,9 @@
+# Strip the historical checkout from the operator's prewarmed toolchain.
+# No participant edits, board data or trial credentials go into this build.
+ARG TOOLCHAIN=tts-gym:lane
+FROM ${TOOLCHAIN}
+USER root
+WORKDIR /
+RUN test -d /workspace && test ! -L /workspace && rm -rf /workspace /opt/plugin && install -d /opt/plugin && install -d -o agent -g agent /workspace
+USER agent
+WORKDIR /workspace
