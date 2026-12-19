@@ -130,3 +130,8 @@ report unresolved agent authentication. Neither check starts agents or tests the
 Run `./start.sh` for a live trial. It can incur model charges. Additional Harbor flags
 pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 `jobs/<job>/<trial>/agent/<seat>/trajectory.json`.
+
+
+## Inspect and replay a trial
+
+Open `jobs/<job>/<trial>/agent/<seat>/trajectory.json` after the agent phase. The verifier reads one private `rex_final.tar.gz` archive, including supporting traces and service records. Its original per-item verdicts are in `verifier/reward-details.json`. See [offline replay and job export](runtime/README.md#offline-replay-and-job-export). Keep the archive, job ZIP and raw logs private.

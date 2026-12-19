@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Replay the User Model eval from a private archive with per-seat traces and service evidence. Check deterministic scores offline and isolate concurrent starts.
+
 - Package the User Model operator repairs and private installation checks alongside the eval. Track review dispatch independently from CI.
 
 - Restore the User Model team eval launcher and weighted rubric manifest. Check that the team plugin matches the frozen task on each launch.

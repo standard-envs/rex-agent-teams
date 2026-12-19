@@ -144,3 +144,50 @@ def preserve(environment, logs):
             timeout=80,
             check=True,
         )
+
+
+def stage_evidence(logs, native, output):
+    """Freeze this trial's supporting files without job settings or previous verdicts."""
+    for root, group, patterns in (
+        (
+            logs,
+            "agent",
+            (
+                "*/trajectory.json",
+                "*/activity.json",
+                "native/*.jsonl",
+                "hub/*.json",
+                "hub/events.jsonl",
+                "ci/**/report.json",
+                "operator-projection.json",
+                "release.jsonl",
+                "updates.jsonl",
+                "independent-change.json",
+            ),
+        ),
+        (
+            native,
+            "native",
+            (
+                "*-observations.jsonl",
+                "commits.jsonl",
+                "commits/*.bundle",
+                "ci/**/report.json",
+                "review-retry/ci/**/report.json",
+                "delivery.log",
+                "*-delivery.log",
+                "reviews.log",
+                "followup-pr.log",
+                "prior-run.json",
+                "pulls.json",
+                "started-sessions.jsonl",
+            ),
+        ),
+    ):
+        for pattern in patterns:
+            for path in root.glob(pattern):
+                if not path.is_file() or path.resolve() != path.absolute():
+                    raise ValueError(f"Not a regular evidence file: {path.name}")
+                target = output / group / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)

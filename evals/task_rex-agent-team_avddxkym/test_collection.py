@@ -138,3 +138,75 @@ class DispatchTests(unittest.TestCase):
                 )
                 self.assertTrue(trial.ci_job(4012, snap))
                 self.assertEqual(bool(trial.reviewed(4012, snap)), valid)
+
+
+class ArchiveTests(unittest.TestCase):
+    """Verify the collector-to-grader transfer without running or trusting a solver."""
+
+    def test_archive_carries_evidence_and_no_previous_job_results(self):
+        package = run_path(str(TASK / "environment/grading/collect.py"))["package"]
+        restore = run_path(str(TASK / "tests/restore.py"))["restore"]
+        stage = run_path(str(TASK.parent / "runtime/overlay/service/operations.py"))[
+            "stage_evidence"
+        ]
+        with TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            packets = root / "packets"
+            packets.mkdir()
+            for key in ("identity", "changes", "coordination", "validation"):
+                (packets / (key + ".json")).write_text(
+                    json.dumps(dict(run_id="trial", sealed=True, events=[]))
+                )
+            logs = root / "agent"
+            (logs / "seat").mkdir(parents=True)
+            (logs / "seat/trajectory.json").write_text("ATIF sample")
+            (logs / "native-sessions.tar").write_text("private")
+            (logs / "operator-projection.json").write_text(
+                '{"identity":[{"run_id":"trial"}]}'
+            )
+            (root / "native").mkdir()
+            (root / "native/commits").mkdir()
+            (root / "native/commits/head.bundle").write_bytes(b"candidate")
+            (root / "native/.env").write_text("private")
+            (root / "native/reward.json").write_text("old result")
+            files = root / "files"
+            stage(logs, root / "native", files)
+            archive = root / "trial.tar.gz"
+            package(packets, files, archive)
+            support = root / "evidence"
+            restore(archive, root / "out", support)
+            self.assertEqual(
+                (support / "agent/seat/trajectory.json").read_text(), "ATIF sample"
+            )
+            self.assertEqual(
+                (support / "native/commits/head.bundle").read_bytes(), b"candidate"
+            )
+            self.assertEqual(len(list((root / "out").iterdir())), 4)
+            for name in (
+                "agent/native-sessions.tar",
+                "native/.env",
+                "native/reward.json",
+            ):
+                self.assertFalse((support / name).exists())
+            (files / "agent/operator-projection.json").write_text(
+                '{"identity":[{"run_id":"other"}]}'
+            )
+            with self.assertRaisesRegex(ValueError, "different trial"):
+                package(packets, files, root / "mixed.tar.gz")
+
+    def test_reject_unsafe_member(self):
+        import tarfile
+
+        restore = run_path(str(TASK / "tests/restore.py"))["restore"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ("../escape", "/absolute", "agent/link"):
+                with self.subTest(member=name):
+                    with tarfile.open(root / "bad.tar.gz", "w:gz") as tar:
+                        entry = tarfile.TarInfo(name)
+                        if name.endswith("link"):
+                            entry.type = tarfile.SYMTYPE
+                            entry.linkname = "/"
+                        tar.addfile(entry)
+                    with self.assertRaisesRegex(ValueError, "Invalid evidence member"):
+                        restore(root / "bad.tar.gz", root / "out", root / "replay")

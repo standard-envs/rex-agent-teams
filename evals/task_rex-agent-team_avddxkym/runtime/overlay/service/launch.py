@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import time
+from tempfile import TemporaryDirectory
 from stage import sha
 from receipts import publish
 from ci import configured
@@ -200,7 +201,7 @@ def opening(config, team):
 
 
 async def archive_hub(environment, logs, launches):
-    """Preserve raw logs locally. Only Hub-authored projections go to the grader."""
+    """Export hub activity and seal the model routes before collecting trial evidence."""
     logs.mkdir(mode=0o700, parents=True, exist_ok=True)
     hub = logs / "hub"
     try:
@@ -341,7 +342,7 @@ async def supervise(environment, logs, context):
         try:
             calls = await archive_hub(environment, logs, environment.native_launches)
             missing, claims = await archive_board(environment, logs)
-            from operations import preserve
+            from operations import preserve, stage_evidence
 
             await asyncio.to_thread(preserve, environment, logs)
             from seat_traces import collect
@@ -368,6 +369,11 @@ async def supervise(environment, logs, context):
         from evidence import project
 
         packets = await asyncio.to_thread(project, environment, logs, watcher, calls)
+        # Harbor collects from the hub. The CLI transcripts and services live elsewhere.
+        with TemporaryDirectory() as tmp:
+            native = Path(environment.trial_paths.trial_dir) / "native"
+            await asyncio.to_thread(stage_evidence, logs, native, Path(tmp))
+            await environment.hub.sandbox.upload(Path(tmp), "/run/rex-observer/replay")
         await publish(
             environment.hub.sandbox, environment.team_id, claims=claims, packets=packets
         )

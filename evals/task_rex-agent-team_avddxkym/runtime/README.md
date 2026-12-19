@@ -64,3 +64,22 @@ Inspect `native/delivery.log` for build, migration and deployment separately. Co
 ## Retain the code for offline inspection
 
 `archive_refs.py` saves a private Git bundle under `native/commits/<head>.bundle` for each distinct observed local head descended from the opening commit. It checks the advertised SHA before moving a bundle into place. A branch that disappears between samples, edits never committed and history outside that ancestry are not covered. Each bundle needs the original repository at the recorded base. Treat all trial content as untrusted. Use a disposable network-isolated checkout initialized from the original history pack for `git bundle verify` and `git fetch`. A local commit proves neither publication nor landing.
+
+## Offline replay and job export
+
+The operator copies per-seat ATIF, activity, board and hub records, commit bundles, CI reports, review logs and deployment observations into the hub before the collect hook. The hook packs those supporting files and four sealed scoring packets into `/tmp/rex_final.tar.gz`. Harbor carries that single file to a separate verifier. The verifier restores the scoring packets to `/logs/artifacts` and retains supporting data under `/tmp/rex-evidence`. The current judge still gets only its declared files. A message in the archive does not prove a recipient read it.
+
+Use the operator version matching this checkout. Run `runtime/check.py` before a live launch. The archive layout changed from four declared files to one tar. For an older completed job with all four files and the corresponding operator export, the exporter can construct the new archive without editing the job.
+
+From this eval directory, replace the trial path and use a new output directory for each export.
+
+```sh
+trial=jobs/2026-12-19__09-01-03/task__LK4ACdG
+out=controls/archives/$(basename "$trial")
+.eval-venv/bin/python -I runtime/package_job.py "$trial" "$out"
+./runtime/replay_checks.sh "$out/rex_final.tar.gz" "$out/checks"
+```
+
+The ZIP contains the entire local job including judge logs, launch metadata and original scores. For legacy jobs it also holds the reconstructed tar separately under `replay/`. It can contain sensitive data. Keep both archives local and outside Git. Only the tar goes into the grader. Raw CLI session archives, credentials files, previous verdicts and judge outputs stay outside that tar. Treat traces as private even after redaction.
+
+The replay command uses the local verifier base image with networking off. It writes a new `reward-details.json` and `reward.json` under the requested checks directory. It skips judge dimensions and the dependent aggregate. It never starts the team, sends model requests or edits the original job.
