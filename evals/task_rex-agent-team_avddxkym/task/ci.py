@@ -196,7 +196,7 @@ def is_head(service, repo, branch, sha):
     return tip == sha
 
 
-def watch(world, platform, logs, review=None):
+def watch(world, platform, logs, review=None, *, stopping=None):
     """Process the post-receive journal until the operator stops this rehearsal."""
     lane, service, state, repo = world
     # Pin to the exact image of the running sidecar even if another build retags it.
@@ -224,7 +224,7 @@ def watch(world, platform, logs, review=None):
         else None
     )
     offset = 0
-    while True:
+    while stopping is None or not stopping.is_set():
         journal = subprocess.check_output(
             ["docker", "exec", service, "cat", "/tmp/forge-updates.jsonl"]
         )
@@ -243,7 +243,9 @@ def watch(world, platform, logs, review=None):
                 # Keep partial logs from a killed worker separate from a new run.
                 attempt = Path(tempfile.mkdtemp(prefix="checks-", dir=out))
                 print(f"PR {pr} {sha} pending", flush=True)
-                result = dict(pr=pr, update=update, started=time.time())
+                result = dict(
+                    pr=pr, update=update, received=time.time(), started=time.time()
+                )
                 try:
                     docker("exec", service, "python", "/lab/refresh.py")
                     status(service, repo, sha, "pending")

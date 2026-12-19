@@ -27,10 +27,10 @@ JUDGE_ROUTES = {
         "AGY_AUTH_JSON_PATH": ""
     }
 }
-SERVICE_CONTRACT = '1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6'
+
 HERE = Path(__file__).resolve().parent
 FIELDS = {
-    "TEAM_MODEL_REPLACEMENTS", "TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
+    "REX_CAPTURE_GIT_URL", "TEAM_MODEL_REPLACEMENTS", "TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
     "TEAM_MODEL_UPSTREAM_KEY", "TEAM_MODEL_UPSTREAM_AUTH", "REWARDKIT_JUDGE",
     "REWARDKIT_MODEL", "CODEX_MODEL_EFFORT", "CLAUDE_CODE_MODEL_EFFORT", "AGY_MODEL_EFFORT",
     "REWARDKIT_JUDGE_EFFORT", "REWARDKIT_REASONING_EFFORT",
@@ -338,27 +338,70 @@ def check_proxy(endpoint, key):
 
 
 def service_directory():
-    """Use only the cache derived from the manifest in this task."""
-    restore = runpy.run_path(str(HERE / "runtime/restore.py"))
-    return restore["destination"]() / "service"
+    """Host-side Team Harness adapter shipped with this task."""
+    return HERE / "task" / "runner"
+
+
+def source_env():
+    """Pass private Git locations only to the source fetcher."""
+    path = HERE / ".env"
+    values = settings(path) if path.is_file() else {}
+    env = installer_env()
+    for name in ("HARBOR_GIT_URL", "REX_CAPTURE_GIT_URL"):
+        url = os.environ.get(name) or values.get(name)
+        if url:
+            env[name] = url
+    if "HARBOR_GIT_URL" not in env and os.environ.get("TRACE_TO_SKILL_WORKSPACE"):
+        env["HARBOR_GIT_URL"] = workspace_sources(os.environ["TRACE_TO_SKILL_WORKSPACE"])["HARBOR_GIT_URL"]
+    return env
+
+
+def build_source(python):
+    """Resolve inputs and build immutable image IDs before Harbor starts its clock."""
+    env=installer_env()
+    env.update({k:v for k,v in os.environ.items() if k in {"DOCKER_HOST","DOCKER_CONTEXT","DOCKER_CONFIG","DOCKER_CERT_PATH","DOCKER_TLS_VERIFY"}})
+    subprocess.run([python,"-I",str(HERE/"task/bootstrap.py")],check=True,env=source_env())
+    prefix="rex-source-"+secrets.token_hex(8)
+    try:
+        subprocess.run([python,"-I",str(HERE/"task/build.py"),"--prefix",prefix],check=True,env=env)
+        return {"REX_"+kind.upper()+"_IMAGE":subprocess.check_output(
+              ["docker","image","inspect","--format","{{.Id}}",prefix+":"+kind],text=True,env=env
+              ).strip() for kind in ("services","lane")}
+    finally:
+        # Keep a stable local tag for each build and use only immutable IDs in trials.
+        for kind in ("services","lane"):
+            tag=prefix+":"+kind
+            if subprocess.run(["docker","tag",tag,"rex-avddxkym:"+kind],env=env,capture_output=True).returncode==0:
+                subprocess.run(["docker","image","rm",tag],env=env,capture_output=True)
+
+
+def check_preflight(job):
+    """Harbor can exit successfully even if its single trial failed during setup."""
+    reports = list(job.glob("*/result.json"))
+    if len(reports) == 1:
+        result = json.loads(reports[0].read_text())
+        metadata = (result.get("agent_result") or {}).get("metadata") or {}
+        archive = reports[0].parent / "artifacts/tmp/rex_final.tar.gz"
+        if (result.get("exception_info") is None and metadata.get("preflight") is True
+                and archive.is_file() and archive.stat().st_size):
+            print("Harbor preflight passed. No models or judge started.")
+            return
+    sys.exit(f"Preflight failed. Inspect {job}/job.log and the trial exception.")
 
 
 def main(pin, args):
     if "-h" in args or "--help" in args:
         print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
-  --setup    Prepare the locked runtime and create .env if missing.
+  --setup    Fetch the pinned opening and build the lane and services from source.
+  --preflight  Start a disposable Harbor lane and services without models or grading.
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
 With no arguments, run a live trial. See README.md for configuration.""")
         return
     path = HERE / ".env"
-    if args != ["--check"]:
-        env = HERE / "task/environment"
-        required = ["replay.json", "data/manifest.json", "setup/service/tts_services.py", "images/replay.tar"]
-        missing = [name for name in required if not (env / name).is_file()]
-        if missing:
-            sys.exit("Incomplete replay in task/environment. Restore the matching package first. "
-                     "See SETUP.md. Missing " + ", ".join(missing))
+    preflight=args==["--preflight"]
+    if preflight:
+        args=["--disable-verification","-y"]
     if "--env-file" in args or any(a.startswith("--env-file=") for a in args):
         sys.exit("Use .env beside start.sh to configure both the hub and the judge.")
     if args == ["--setup"] and not path.exists():
@@ -367,7 +410,7 @@ With no arguments, run a live trial. See README.md for configuration.""")
         print("Created .env. Fill in your own settings before a live trial.", flush=True)
     if args == ["--setup"]:
         python, _ = runtime(pin, path)
-        subprocess.run([python, "-I", str(HERE / "runtime/restore.py")], check=True)
+        build_source(python)
         cmd = [python, "-sP", "-c", "import team_harness.harbor, importlib.metadata as m; "
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
         os.execve(cmd[0], cmd, harbor_env(""))
@@ -387,9 +430,9 @@ With no arguments, run a live trial. See README.md for configuration.""")
         if not (url and key):
             sys.exit("Set LANE_PROXY and LANE_PROXY_KEY in .env before checking the proxy.")
         return check_proxy(endpoint, key)
-    if not routes and not (url and key) and "--dry-run" not in args:
+    if not routes and not (url and key) and "--dry-run" not in args and not preflight:
         sys.exit("Missing proxy URL or key. Copy .env.example to .env and configure the team.")
-    if not judge and any((HERE / "task/tests").rglob("judge.toml")) and "--dry-run" not in args:
+    if not judge and any((HERE / "task/tests").rglob("judge.toml")) and "--dry-run" not in args and not preflight:
         sys.exit("Set REWARDKIT_JUDGE in .env for this task's judge.")
     print("Team proxy", "configured" if url and key else "missing",
           "| Judge", judge or "unset", "| Use --check to test the proxy key.", flush=True)
@@ -397,25 +440,24 @@ With no arguments, run a live trial. See README.md for configuration.""")
     # root so a trusted parent link does not look like a linked session inside it.
     jobs = (HERE / "jobs").resolve()
     python, harbor = runtime(pin, path)
-    module = "team_harness.harbor"
-    if SERVICE_CONTRACT:
-        import hashlib
-        directory = service_directory()
-        if (not directory.is_absolute() or directory.is_symlink()
-                or not (directory / "tts_services.py").is_file()
-                or not (directory / "contract.md").is_file()
-                or hashlib.sha256((directory / "contract.md").read_bytes()).hexdigest() != SERVICE_CONTRACT):
-            sys.exit("Run ./start.sh --setup with the matching local package. See SETUP.md.")
-        module = "tts_services"
-        harbor = [python, "-sP", "-c",
-                  "import sys; sys.path.append(sys.argv.pop(1)); from harbor.cli.main import app; app()",
-                  str(directory)]
+    directory=service_directory()
+    module="tts_services"
+    harbor = [python, "-sP", "-c",
+              "import sys; sys.path.insert(0,sys.argv.pop(1)); from harbor.cli.main import app; app()",
+              str(directory)]
+    images={} if "--dry-run" in args else build_source(python)
     # Separate launches from the same checkout can start in the same second.
     if not any(a == "--job-name" or a.startswith("--job-name=") for a in args):
         args = ["--job-name", datetime.now().strftime("%Y-%m-%d__%H-%M-%S-") + secrets.token_hex(6), *args]
     cmd = [*harbor, "run", "-p", str(HERE / "task"), "-o", str(jobs),
            "-e", module + ":TeamEnvironment", "-a", module + ":TeamAgent"]
-    env = harbor_env(judge)
+    env = harbor_env(judge) if not preflight else harbor_env("")
+    env.update(images)
+    if preflight:
+        env={**base_env(),**images,"REX_PREFLIGHT":"1","PYTHON_DOTENV_DISABLED":"1"}
+        judge=""
+        routes={}
+        url=key=""
     if replacements:
         env["TEAM_MODEL_REPLACEMENTS"] = json.dumps(replacements)
     if routes:
@@ -429,7 +471,7 @@ With no arguments, run a live trial. See README.md for configuration.""")
     route = {}
     # Explicit runner settings support custom judges without inheriting other logins.
     for name, value in os.environ.items():
-        if re.fullmatch(r"JUDGE_ENV_[A-Za-z_][A-Za-z0-9_]*", name):
+        if not preflight and re.fullmatch(r"JUDGE_ENV_[A-Za-z_][A-Za-z0-9_]*", name):
             env[name] = value
             route[name.removeprefix("JUDGE_ENV_")] = "${" + name + "}"
     # Keep endpoint and credential together. Never pass a direct login to the team proxy.
@@ -439,6 +481,9 @@ With no arguments, run a live trial. See README.md for configuration.""")
         cmd.extend(["--allow-verifier-host", endpoint.hostname])
     for name, value in route.items():
         cmd.extend(["--ve", f"{name}={value}"])
+    if preflight:
+        subprocess.run([*cmd, *args], env=env, check=True)
+        return check_preflight(jobs / args[1])
     os.execve(cmd[0], [*cmd, *args], env)
 
 

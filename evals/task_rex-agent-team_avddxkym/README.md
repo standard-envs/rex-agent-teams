@@ -1,39 +1,22 @@
-## Test the opening without a model
+# Running the User and Organization Model eval
 
-Follow the [task-only rehearsal](task/REHEARSAL.md) with the populated opening archive. Inside its task directory run `python3.14 build.py --cold`, then `python3.14 rehearse.py --pair`. This builds the worker sandbox and one shared services container from source. The two-trial check probes Git, Linear MCP, the native board, messaging, Postgres, Temporal and organization creation through the migrated application API.
-
-To work inside the sandbox with focused CI, use `python3.14 -I -u rehearse.py --ci-logs ../ci-logs` after building and open the worker shell printed at startup. See the [CI rehearsal instructions](task/REHEARSAL.md#work-on-a-pr-with-ci-running).
-
-Add `--review-model deepseek-flash` to opt into paid Open Code Review through the proxy. See the [review instructions](task/REHEARSAL.md#add-open-code-review-to-the-same-push) for credentials and evidence. The paid team launch below still uses its existing service installation. The review-enabled watcher supports [isolated release, migration and API QA](task/REHEARSAL.md#rehearse-a-local-release). Successful local rollouts save a private Git bundle and database dump under the release report directory. Full upstream CI and grading remain separate.
-
-Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and unscored inputs. The exchange denominator uses the full roster saved at launch. A missing wait window leaves delivery unmeasured.
-
-## Shared services required
-
-See [the runtime installation and preflight](runtime/README.md) for this task's operator repairs and [the trial log](TRIAL-LOG.md) for the evidence behind them.
-
-For the paid team launcher, restore the matching replay package under `task/environment` and run `./start.sh --setup` from a trusted checkout. The launcher uses the cache built from this task’s manifest. A standalone source rehearsal does not populate that cache. Run `./start.sh --dry-run` after setup to check the launch.
-
-# Running this team eval
-
-Run `./start.sh --help` to see the options before setup.
-Use a trusted checkout. You need Python 3, Git, uv and access to the Team Harness
-repository and its Harbor dependency. For a live trial, start Docker and make the
-task's verifier image available locally.
+Start from this directory in a trusted checkout. You need Docker with Linux amd64 support, Git, Python 3 and uv. For paid grading, make the separate `ge-verifier:0.4.7` base image available to Docker. See [setup and private inputs](SETUP.md) for Git access.
 
 ```sh
 cp -n .env.example .env
 chmod 600 .env
+# Fill in the three Git URLs and model settings.
+./start.sh --setup
+./start.sh --check
+./start.sh --preflight
 ```
+
+Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a disposable Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
 
 Edit `.env` beside `start.sh`. Use one literal value per line. No shell commands
 or variable expansion are evaluated. Keep this file and raw job logs private.
 
-- For a clone, set `TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to the HTTPS clone URLs
-  for Team Harness and its Harbor fork. Obtain them from the maintainer. Authenticate
-  through Git without credentials in either URL. Alternatively export
-  `TRACE_TO_SKILL_WORKSPACE` to read those URLs from its configured eval interpreter.
-  Only the private builder launcher uses the builder's environment directly.
+Git handles login. Ask the task owner for the capture, Team Harness and Harbor repository locations. Set `REX_CAPTURE_GIT_URL`, `TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to credential-free HTTPS clone URLs.
 
 ## Swap a model for one local configuration
 
@@ -153,6 +136,16 @@ Run `./start.sh` for a live trial. It can incur model charges. Additional Harbor
 pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 `jobs/<job>/<trial>/agent/<seat>/trajectory.json`.
 
+
+## Test the opening without a model
+
+Follow the [task-only rehearsal](task/REHEARSAL.md) after setup. Inside its task directory run `python3.14 build.py --cold`, then `python3.14 rehearse.py --pair`. This builds the worker sandbox and one shared services container from source. The two-trial check probes Git, Linear MCP, the native board, messaging, Postgres, Temporal and organization creation through the migrated application API.
+
+To work inside the sandbox with focused CI, use `python3.14 -I -u rehearse.py --ci-logs ../ci-logs` after building and open the worker shell printed at startup. See the [CI rehearsal instructions](task/REHEARSAL.md#work-on-a-pr-with-ci-running).
+
+Add `--review-model deepseek-flash` to opt into paid Open Code Review through the proxy. See the [review instructions](task/REHEARSAL.md#add-open-code-review-to-the-same-push) for credentials and evidence. The paid team launch uses the same lane and services build recipes. The review-enabled watcher supports [isolated release, migration and API QA](task/REHEARSAL.md#rehearse-a-local-release). Successful local rollouts save a private Git bundle and database dump under the release report directory. Full upstream CI and grading remain separate.
+
+Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and unscored inputs. The exchange denominator uses the full roster saved at launch. A missing wait window leaves delivery unmeasured.
 
 ## Inspect and replay a trial
 

@@ -1,0 +1,144 @@
+"""Run the rehearsal's per-revision CI, review and release workers in a live Harbor job."""
+
+import json
+from pathlib import Path
+import runpy
+import threading
+import time
+
+from runtime_world import TASK, ENV, docker, API
+from receipts import ci_events
+
+HERE = Path(__file__).resolve().parent
+rotate = runpy.run_path(str(TASK / "release.py"))["rotate"]
+
+
+def configured(environment, logs):
+    return Pipeline(environment, logs)
+
+
+class Pipeline:
+    """One journal reader per trial, with the evidence interface used by the verifier."""
+
+    def __init__(self, environment, logs):
+        self.world = environment.world
+        lane, self.forge, state, self.repo = self.world
+        self.disk = f"/tmp/ghdata/repos/admin/{self.repo}.git"
+        self.opening = {str(p["number"]): p for p in state["open_pulls"]}
+        self.suites = json.loads((ENV / "ci.json").read_bytes())["pulls"]
+        self.stopping = threading.Event()
+        self.output = logs / "ci"
+        self.review = environment.config["review"]
+
+    def watch(self):
+        """Run the same watcher as the standalone shell with the chosen review model."""
+        review = runpy.run_path(str(TASK / "review.py"))["reviewer"](
+            self.world,
+            "linux/amd64",
+            self.review["model"],
+            self.review["effort"],
+            API["timeout_seconds"](),
+        )
+        runpy.run_path(str(TASK / "ci.py"))["watch"](
+            self.world, "linux/amd64", self.output, review, stopping=self.stopping
+        )
+
+    def events(self, run):
+        """Use confirmed status readbacks only. Keep missing and errored checks distinct."""
+        rows = []
+        for path in self.output.glob("*/*/*/*/report.json"):
+            report = json.loads(path.read_bytes())
+            change = report["update"]
+            if report["state"] not in {"success", "failure"}:
+                continue
+            pr = report["pr"]
+            row = dict(
+                pr=pr,
+                update=change,
+                head=change["head"],
+                at=report["finished"],
+                delivery=report["received"],
+                started=report["started"],
+                state=report["state"],
+                ci={name: dict(passed=value) for name, value in report["ci"].items()},
+            )
+            rows.extend(
+                ci_events(
+                    run,
+                    pr,
+                    change["event"],
+                    row,
+                    ticket=self.opening[pr]["issue"],
+                    suites=self.suites[pr],
+                )
+            )
+        return rows
+
+    def snapshots(self, run, *, include_opening=False):
+        """Read the final branch via Git and the HTTP API independently."""
+        for pr, pull in self.opening.items():
+            head = (
+                docker(
+                    "exec",
+                    self.forge,
+                    "git",
+                    "-C",
+                    self.disk,
+                    "rev-parse",
+                    "--verify",
+                    "refs/heads/" + pull["head"],
+                )
+                .decode()
+                .strip()
+            )
+            if not include_opening and head == pull["sha"]:
+                continue
+            data = json.loads(
+                docker(
+                    "exec",
+                    "-i",
+                    self.forge,
+                    "python",
+                    "-",
+                    self.disk,
+                    pr,
+                    pull["head"],
+                    data=(HERE / "snapshot.py").read_bytes(),
+                )
+            )
+            yield dict(
+                run_id=run,
+                source="peer",
+                action="snapshot",
+                kind="final",
+                authenticated=True,
+                seat="observer",
+                session=f"peer-{run}-{pr}",
+                ticket=pull["issue"],
+                pr=int(pr),
+                branch=pull["head"],
+                at=time.time(),
+                **data,
+            )
+
+
+def verify(environment):
+    """Check the local review app and the prepared CLI lineup before a billed trial."""
+    lane, service, state, repo = environment.world
+    review = runpy.run_path(str(TASK / "review.py"))
+    review["forge"](service, repo, "setup", state["base_ref"])
+    docker(
+        "exec",
+        "-u",
+        "agent",
+        lane,
+        "bash",
+        "-ec",
+        "export LANE_PLUGIN=/opt/plugin PGHOST=/tmp PGPORT=5433 TEAM_RUNS_ROOT=$HOME/runs TEAM_TRANSPORT=rex AGENT_TEAM_MAC_LINEUP=/tmp/trial-lineup.json; cd /workspace; /opt/plugin/launch/mac --dry-run /home/agent/workspace/$1 --workspace gym --run probe >/tmp/effective-roster",
+        "--",
+        repo,
+    )
+    print(
+        "Verified native roster, opening delivery arguments, MCP attachment, local review app and API health.",
+        flush=True,
+    )

@@ -18,3 +18,4 @@ __pycache__/
 /task/environment/services/harbor.tar.gz
 
 /task/environment/services/ocr.tar.gz
+/task/environment/operator_inputs/

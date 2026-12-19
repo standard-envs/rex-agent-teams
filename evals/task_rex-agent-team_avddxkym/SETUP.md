@@ -1,9 +1,10 @@
-# Installation status
+# Build a fresh trial from Git
 
-[The trial log](TRIAL-LOG.md) records the local integration work after export. The creator stopped before emitting a complete task. The original `gate.json` records that result. A subsequent Harbor run does not retroactively pass the creator gate or supply a reference solution.
+Run [the launcher](README.md) in this folder. Authenticate Git with read access to the repositories in [sources.json](task/environment/sources.json) and the three private repositories configured in `.env`. The full Linear snapshot, attachment, reviewed opening and independent change come from a pinned private revision. Access to the public Rex checkout alone is insufficient.
 
-Use [the launch instructions](README.md) from a trusted checkout. The launcher stages the frozen plugin for Team Harness under `task/team/plugins/`. It refuses to overwrite a different copy. Keep `.env`, the operator runtime, initial data and jobs private.
+1. `./start.sh --setup` installs the locked Harbor environment. It fetches missing inputs into ignored folders under `task/environment` and checks their digests or Git object inventory. If an existing file differs, move it aside before retrying. Keep private inputs, credentials and raw logs out of commits.
+2. The launcher builds the native lane and application sidecar from source. Only build dependencies enter their Docker contexts. At startup the operator injects the initial state into a fresh sidecar, initializes the database and restores the conflicting PRs and tracker. The workflow map and independent update stay with the operator.
+3. `./start.sh --preflight` exercises that disposable world without model calls. It advances the isolated main branch immediately for validation. The live trial uses the recorded delay. The preflight archive contains observations only.
+4. `./start.sh` repeats setup using verified local inputs and Docker build cache where available, then starts the team. The hub routes model calls. The verifier consumes the exported archive after the agent phase. Check [model and judge configuration](README.md) before spending credits.
 
-The operator needs the matching workflow map, base checkout and independent change, ticket and attachment snapshot, PR refs, review tooling and offline dependencies. It must start a fresh isolated forge and tracker, restore the application database, launch CI and review workers, and connect release and QA services. It must verify the installed plugin against the export before starting the native Rex lane. A successful dry run checks none of these service interactions.
-
-For this trial the four Claude Code seats use DeepSeek Flash. The remaining seats keep their recorded models. The operator uses a shared model proxy. The separate verifier uses a Claude Haiku API route. Confirm both accounts before spending credits.
+The source launcher lives in `task/runner/`. The former image archive and external operator installation are unnecessary. [The trial log](TRIAL-LOG.md) records the earlier launch attempts and repairs. The original creator gate remains historical.

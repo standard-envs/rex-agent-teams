@@ -8,3 +8,6 @@ opening.json
 services/
 review/
 release_jobs.py
+
+operator_inputs/
+sources.json

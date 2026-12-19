@@ -44,6 +44,15 @@ def lane_context(dest):
     )
     # Ubuntu tar fails with ENOSYS under amd64 emulation during CLI extraction.
     tar = "COPY --from=python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 /bin/tar /usr/local/bin/tar"
+    # seat-proxy reads its Pi defaults relative to its installed bin directory.
+    settings = "home/.pi/agent/settings.json"
+    target = "FROM lane AS check"
+    if recipe.count(target) != 1:
+        raise ValueError("Cannot locate the end of the native lane build")
+    recipe = recipe.replace(
+        target,
+        f"COPY --chown=agent:agent {settings} /home/agent/.local/{settings}\n{target}",
+    )
     (dest / "lane.dockerfile").write_text(recipe.replace(install, tar + "\n" + install))
 
 

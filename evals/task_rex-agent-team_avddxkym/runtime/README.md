@@ -1,6 +1,6 @@
 # Replaying the User Model task
 
-This folder holds the changes needed by the exported eval. Keep the trusted Docker operator and the captured world outside Git and outside the participant filesystem. The files in `overlay/` run on the host or in operator containers. Inspect them before installing. The launcher never selects code from an agent's checkout as its operator.
+For current launches use [the source setup](../SETUP.md). The installation instructions below apply only to earlier captures that used an image archive. Keep the trusted Docker operator and the captured world outside Git and outside the participant filesystem. The files in `overlay/` run on the host or in operator containers. Inspect them before installing. The launcher never selects code from an agent's checkout as its operator.
 
 ## Install once from a trusted local capture
 
