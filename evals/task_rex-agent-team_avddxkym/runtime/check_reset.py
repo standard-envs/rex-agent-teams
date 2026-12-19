@@ -238,4 +238,4 @@ async def main(service):
 if __name__ == "__main__":
     os.umask(0o077)
     os.chdir(HERE.parent)
-    asyncio.run(main(Path(os.environ["TRACE_TO_SKILL_TEAM_RUNTIME"])))
+    asyncio.run(main(runpy.run_path(str(HERE / "check.py"))["selected"]()))

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,7 @@ SNAPSHOT = None
 SERVICE_CONTRACT = '1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6'
 HERE = Path(__file__).resolve().parent
 FIELDS = {
-    "TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
+    "TEAM_MODEL_REPLACEMENTS", "TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
     "TEAM_MODEL_UPSTREAM_KEY", "TEAM_MODEL_UPSTREAM_AUTH", "REWARDKIT_JUDGE",
     "REWARDKIT_MODEL", "CODEX_MODEL_EFFORT", "CLAUDE_CODE_MODEL_EFFORT", "AGY_MODEL_EFFORT",
     "REWARDKIT_JUDGE_EFFORT", "REWARDKIT_REASONING_EFFORT",
@@ -302,14 +303,28 @@ def seat_routes(values, shared):
     return routes
 
 
+def model_replacements(values):
+    """Parse exact model ID pairs from this task's .env only."""
+    try:
+        pairs = json.loads(values.get("TEAM_MODEL_REPLACEMENTS", "{}"))
+    except ValueError:
+        pairs = None
+    if not isinstance(pairs, dict) or any(
+        not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:-]*", name)
+        for pair in pairs.items() for name in pair
+    ):
+        sys.exit("TEAM_MODEL_REPLACEMENTS needs a JSON object mapping model IDs to model IDs.")
+    return pairs
+
+
 def configure(path):
     values = settings(path) if path.is_file() else {}
     url, key = proxy_pair(values)
     for name, value in values.items():
-        if not team_field(name) and not name.startswith("LANE_PROXY"):
+        if name != "TEAM_MODEL_REPLACEMENTS" and not team_field(name) and not name.startswith("LANE_PROXY"):
             os.environ.setdefault(name, value)
     os.environ.update(TEAM_MODEL_UPSTREAM=url, TEAM_MODEL_UPSTREAM_KEY=key)
-    return url, key, seat_routes(values, bool(url and key))
+    return url, key, seat_routes(values, bool(url and key)), model_replacements(values)
 
 
 def check_proxy(endpoint, key):
@@ -328,12 +343,10 @@ def check_proxy(endpoint, key):
         sys.exit("Could not read the CLI API model list. Check connectivity and the proxy URL.")
 
 
-def service_directory(contract):
-    """Reuse the operator's installation across checkouts, never a task setting."""
-    if directory := os.environ.get("TRACE_TO_SKILL_TEAM_RUNTIME"):
-        return Path(directory)
-    location = Path.home() / ".config/trace-to-skill/team-runtimes" / contract
-    return Path(location.read_text().strip()) if location.is_file() else Path()
+def service_directory():
+    """Use only the cache derived from the manifest in this task."""
+    restore = runpy.run_path(str(HERE / "runtime/restore.py"))
+    return restore["destination"]() / "service"
 
 
 def main(pin, args):
@@ -345,6 +358,13 @@ def main(pin, args):
 With no arguments, run a live trial. See README.md for configuration.""")
         return
     path = HERE / ".env"
+    if args != ["--check"]:
+        env = HERE / "task/environment"
+        required = ["replay.json", "data/manifest.json", "setup/service/tts_services.py", "images/replay.tar"]
+        missing = [name for name in required if not (env / name).is_file()]
+        if missing:
+            sys.exit("Incomplete replay in task/environment. Restore the matching package first. "
+                     "See SETUP.md. Missing " + ", ".join(missing))
     if "--env-file" in args or any(a.startswith("--env-file=") for a in args):
         sys.exit("Use .env beside start.sh to configure both the hub and the judge.")
     if args == ["--setup"] and not path.exists():
@@ -353,11 +373,14 @@ With no arguments, run a live trial. See README.md for configuration.""")
         print("Created .env. Fill in your own settings before a live trial.", flush=True)
     if args == ["--setup"]:
         python, _ = runtime(pin, path)
+        subprocess.run([python, "-I", str(HERE / "runtime/restore.py")], check=True)
         cmd = [python, "-sP", "-c", "import team_harness.harbor, importlib.metadata as m; "
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
         os.execve(cmd[0], cmd, harbor_env(""))
 
-    url, key, routes = configure(path)
+    url, key, routes, replacements = configure(path)
+    for old, new in replacements.items():
+        print(f"Team and Open Code Review will replace {old} with {new} where matched.", flush=True)
     endpoint = check_endpoint(url)
     judge = os.environ.get("REWARDKIT_JUDGE", "")
     for name, dest in routes.items():
@@ -383,12 +406,12 @@ With no arguments, run a live trial. See README.md for configuration.""")
     module = "team_harness.harbor"
     if SERVICE_CONTRACT:
         import hashlib
-        directory = service_directory(SERVICE_CONTRACT)
+        directory = service_directory()
         if (not directory.is_absolute() or directory.is_symlink()
                 or not (directory / "tts_services.py").is_file()
                 or not (directory / "contract.md").is_file()
                 or hashlib.sha256((directory / "contract.md").read_bytes()).hexdigest() != SERVICE_CONTRACT):
-            sys.exit("Set TRACE_TO_SKILL_TEAM_RUNTIME to the matching trusted installation. See README.md.")
+            sys.exit("Run ./start.sh --setup with the matching local package. See SETUP.md.")
         module = "tts_services"
         harbor = [python, "-sP", "-c",
                   "import sys; sys.path.append(sys.argv.pop(1)); from harbor.cli.main import app; app()",
@@ -399,6 +422,8 @@ With no arguments, run a live trial. See README.md for configuration.""")
     cmd = [*harbor, "run", "-p", str(HERE / "task"), "-o", str(jobs),
            "-e", module + ":TeamEnvironment", "-a", module + ":TeamAgent"]
     env = harbor_env(judge)
+    if replacements:
+        env["TEAM_MODEL_REPLACEMENTS"] = json.dumps(replacements)
     if routes:
         # Older local snapshots ignore this variable and would bill the shared account.
         probe = [python, "-sP", "-c", "from team_harness.hub.upstream import Upstream; "

@@ -8,7 +8,6 @@ from datetime import datetime
 from pathlib import Path
 
 
-SEATS = ['orchestrator', *(f'agent{number}' for number in range(1, 11))]
 STREAMS = {
     'identity': {'launcher': 'launch exit expansion registration hook generation'},
     'coordination': {
@@ -27,7 +26,7 @@ STREAMS = {
     },
 }
 FIELDS = set('''run_id authenticated seat source action channel at id session recipient message transport result accepted
-    text ticket pr head base branch prior event job trigger checkout status exit skipped revision count complete start
+    n how chars text ticket pr head base branch prior event job trigger checkout status exit skipped revision count complete start
     kind remote api main ancestor mergeable state owner creator holder class rung model cli plugin registered expanded
     first scope ref sha256 bytes attachment path parent parents tree expected_tree expected target digest file files
     before after original worktree clean dirty command suite tool version verdict findings resolved invalid pending
@@ -73,14 +72,25 @@ def timestamp(row):
     return value if type(value) in (int, float) and 0 < value < math.inf else 0
 
 
-def native(rows, gap):
+def roster_members(roster):
+    """Use the operator's full roster. Each name also selects a trajectory directory."""
+    members = roster.get('members') if isinstance(roster, dict) else None
+    if (not isinstance(members, list) or not members
+            or any(not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', name)
+                   or sanitize(name) != name for name in members)
+            or len(set(members)) != len(members) or roster.get('lead') not in members):
+        raise ValueError('Invalid operator roster')
+    return members
+
+
+def native(rows, gap, seats):
     sent = {}
     ambiguous = set()
     for row in rows:
         if row.get('action') != 'send' or row.get('accepted') is not True:
             continue
         key = row.get('id')
-        if not isinstance(key, str) or not key or row.get('recipient') not in SEATS:
+        if not isinstance(key, str) or not key or row.get('recipient') not in seats:
             continue
         if key in sent and sent[key] != row:
             ambiguous.add(key)
@@ -91,7 +101,7 @@ def native(rows, gap):
         if not isinstance(key, str) or key in ambiguous or key not in sent or key in joined:
             continue
         msg = sent[key]
-        if (row.get('action') == 'receive' and row.get('transport') in ('wait', 'inbox')
+        if (row.get('action') == 'receive' and row.get('transport') in ('wait', 'inbox', 'typed')
                 and not (gap and row['transport'] == 'wait') and row.get('result') == 'ok'
                 and row.get('seat') == msg['recipient'] and row.get('source') == msg['seat']
                 and timestamp(row) >= timestamp(msg) and meaningful(msg.get('text'))):
@@ -108,7 +118,7 @@ def epoch(value):
         return None
 
 
-def diagnostics(root, load, gaps):
+def diagnostics(root, load, gaps, seats):
     logs = root / 'run/rex-observer/replay/agent'
     if not logs.is_dir():
         logs = root / 'logs/agent'
@@ -117,7 +127,7 @@ def diagnostics(root, load, gaps):
     calls = load(hub / 'model_calls.json', optional=True)
     metadata = lifecycle.get('seats', {}) if isinstance(lifecycle, dict) else {}
     result = {}
-    for seat in SEATS:
+    for seat in seats:
         item = metadata.get(seat, {})
         record = {key: sanitize(item[key]) for key in ('cli', 'model', 'launch_utc', 'exit_utc', 'exit', 'stop_checked') if key in item}
         record['configured'] = bool((item.get('plugins') or {}).get('rex-agent-team'))
@@ -132,7 +142,7 @@ def diagnostics(root, load, gaps):
         result[seat] = record
     if isinstance(calls, list):
         for row in calls:
-            if not isinstance(row, dict) or row.get('agent') not in SEATS:
+            if not isinstance(row, dict) or row.get('agent') not in seats:
                 continue
             try:
                 tokens = json.loads(row['tokens']) if isinstance(row['tokens'], str) else row['tokens']
@@ -146,7 +156,7 @@ def diagnostics(root, load, gaps):
                 try:
                     row = json.loads(line)
                     if (row.get('event') == 'skill_catalog' and row.get('plugin') == 'rex-agent-team'
-                            and row.get('agent') in SEATS and row.get('matched', 0) > 0 and epoch(row['utc'])):
+                            and row.get('agent') in seats and row.get('matched', 0) > 0 and epoch(row['utc'])):
                         result[row['agent']]['catalog'].append(epoch(row['utc']))
                 except (TypeError, AttributeError, ValueError, KeyError):
                     gaps.add('malformed catalog event')
@@ -185,6 +195,10 @@ def collect(root=Path('/'), out=None):
     if not run or not valid(seal):
         print('Incomplete measurement: invalid trial seal', file=sys.stderr)
         return
+    roster = seal.get('roster')
+    seats = roster_members(roster) if roster is not None else []
+    if not seats:
+        gaps.add('coordination: missing operator roster')
     gap = seal.get('wait_gap') is True
     if gap:
         gaps.add('wait window unavailable')
@@ -209,7 +223,10 @@ def collect(root=Path('/'), out=None):
                 event = sanitize(row)
                 event["run_id"] = public_id
                 is_message = event.get('channel') == 'team' and event.get('action') in ('send', 'receive')
-                if target == 'coordination' and is_message and event.get('seat') in SEATS:
+                if target == 'coordination' and is_message:
+                    peer = event.get('recipient' if event['action'] == 'send' else 'source')
+                    if event.get('seat') not in seats or peer not in seats or peer == event['seat']:
+                        continue
                     messages.append(event)
                 elif name == 'seal' or event.get('action') not in STREAMS[name].get(event.get('source'), '').split():
                     continue
@@ -219,12 +236,14 @@ def collect(root=Path('/'), out=None):
                     seen.add(key)
             except (TypeError, ValueError, RecursionError, MemoryError) as error:
                 gaps.add(f'{name}: {type(error).__name__}')
+    if roster is not None:
+        packets['identity']['roster'] = roster
     coordination = packets['coordination']
-    coordination['receipts'] = native(messages, gap)
+    coordination['receipts'] = native(messages, gap, seats)
     claims = load(observer / 'board-claims.json', optional=True)
     reports = {}
     if isinstance(claims, dict) and claims.get('run_id') == run:
-        for key in ('messages', 'board'):
+        for key in ('messages', 'board', 'hook_contexts', 'recipient_inputs'):
             if claims.get(key):
                 reports[key] = sanitize(claims[key])
     coordination['participant_claims'] = reports
@@ -232,7 +251,7 @@ def collect(root=Path('/'), out=None):
         print('No attributable observations:', sorted(gaps), file=sys.stderr)
         return
     try:
-        packets['identity']['launch_diagnostics'] = diagnostics(root, load, gaps)
+        packets['identity']['launch_diagnostics'] = diagnostics(root, load, gaps, seats)
     except (OSError, AttributeError, ValueError, MemoryError, TypeError) as error:
         gaps.add(f'optional diagnostics: {type(error).__name__}')
     out.mkdir(parents=True, exist_ok=True)

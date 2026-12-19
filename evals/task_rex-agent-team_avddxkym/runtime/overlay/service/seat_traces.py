@@ -2,6 +2,8 @@
 
 import asyncio
 from collections import defaultdict
+from datetime import datetime
+import tarfile
 import json
 from pathlib import Path
 import re
@@ -185,3 +187,217 @@ async def collect(lane, logs, lineup, launches):
         if launches[name]["cli"] not in LAYOUTS:
             issues[sid] = "no native transcript layout for this CLI"
     return issues
+
+
+def _contexts(row):
+    """Recognize only native hook inputs. Tool output and quoted replies are not deliveries."""
+    if row.get("isSidechain"):
+        return []
+    hook = row.get("attachment")
+    if row.get("type") == "attachment" and isinstance(hook, dict):
+        if (
+            hook.get("type") == "hook_additional_context"
+            and hook.get("hookEvent") in {"PreToolUse", "UserPromptSubmit"}
+            and isinstance(hook.get("content"), list)
+        ):
+            return hook["content"]
+    message = row.get("message")
+    if (
+        row.get("type") == "user"
+        and row.get("promptSource") == "system"
+        and row.get("origin")
+        == {"kind": "task-notification", "producer": "session-task"}
+        and isinstance(message, dict)
+        and message.get("role") == "user"
+        and isinstance(message.get("content"), str)
+    ):
+        match = re.fullmatch(
+            r"<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n"
+            r"<system-reminder>\nStop hook blocking error from command "
+            r'"(?:Stop|SessionStart:startup|SessionStart:clear)": (.+)\n</system-reminder>',
+            message["content"],
+            re.S,
+        )
+        if match:
+            return [match[1].removesuffix("\n")]
+    return []
+
+
+def _frames(transcript, sid):
+    """Yield the exact frames a single native session received, including batched hooks."""
+    for line in transcript:
+        if b"[agent-team message " not in line:
+            continue
+        row = json.loads(line)
+        if row.get("sessionId") != sid:
+            continue
+        for value in _contexts(row):
+            if not isinstance(value, str):
+                continue
+            at = datetime.fromisoformat(row["timestamp"])
+            if at.tzinfo:
+                for frame in re.split(r"\n\n(?=\[agent-team message )", value):
+                    yield at, frame
+
+
+def typed_inputs(logs, launches, owners, rows):
+    """Match a unique Rex typed line to a user input in its recipient's ATIF."""
+    expected = defaultdict(list)
+    for row in rows:
+        body = row["body"]
+        seat, sender = body.get("to"), body.get("from")
+        if (
+            seat in launches
+            and sender in launches
+            and sender != seat
+            and body.get("text")
+            and type(row.get("n")) is int
+        ):
+            expected[seat, f"[from {sender}] {body['text']}"].append(row)
+    hits = defaultdict(list)
+    for seat in {key[0] for key in expected}:
+        path = logs / seat / "trajectory.json"
+        if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+            continue
+        trajectory = json.loads(path.read_bytes())
+        if trajectory.get("extra", {}).get("seat") != seat:
+            continue
+        for step in trajectory.get("steps", []):
+            sid = (step.get("extra") or {}).get(
+                "native_session", trajectory.get("session_id")
+            )
+            text = step.get("message")
+            if (
+                step.get("source") != "user"
+                or owners.get(sid) != seat
+                or not isinstance(text, str)
+            ):
+                continue
+            # Some CLI converters wrap a user turn with settings. Ignore only
+            # that envelope, never search arbitrary output for quoted messages.
+            wrapper = re.fullmatch(
+                r"<USER_REQUEST>\n(.+?)\n</USER_REQUEST>(?:\n<ADDITIONAL_METADATA>.*)?",
+                text,
+                re.S,
+            )
+            if wrapper:
+                text = wrapper[1]
+            elif text.startswith("<user_query>\n") and text.endswith("\n</user_query>"):
+                text = text.removeprefix("<user_query>\n").removesuffix(
+                    "\n</user_query>"
+                )
+            key = (seat, text)
+            if key not in expected or len(expected[key]) != 1:
+                continue
+            row = expected[key][0]
+            sender = row["body"]["from"]
+            # Some ATIF adapters omit turn times. A unique input still belongs
+            # in the unscored report. Never substitute the board's later time.
+            at = None
+            if step.get("timestamp") is not None:
+                try:
+                    at = datetime.fromisoformat(step["timestamp"])
+                except (ValueError, TypeError):
+                    continue
+                if not at.tzinfo or any(
+                    at < datetime.fromisoformat(launches[name]["launch_utc"])
+                    for name in (sender, seat)
+                ):
+                    continue
+            hits[key].append(
+                dict(
+                    authenticated=False,
+                    session=sid,
+                    seat=seat,
+                    source=sender,
+                    message=f"board-{row['n']}",
+                    at=at.timestamp() if at else None,
+                    kind="typed_input",
+                    transport="typed",
+                )
+            )
+    return [items[0] for items in hits.values() if len(items) == 1]
+
+
+def inspect_deliveries(logs, lineup, launches):
+    """Correlate unique native inbox frames for diagnostics, never for authenticated scoring.
+
+    The lane owns its transcripts. A real hook frame carries the short message
+    id even when conversion drops the attachment. The board time is logged
+    *after* delivery verification and cannot stand in for the send time.
+    """
+    native = logs / "native"
+    owners = dict(
+        (sid, seat)
+        for seat, sid in sessions(
+            (native / "sessions.jsonl").read_text(), lineup, launches
+        )
+    )
+    typed = []
+    rows = defaultdict(list)
+    for raw in (native / "messages.jsonl").read_text().splitlines():
+        row = json.loads(raw)
+        if row.get("team") != lineup or row.get("run_id") != "probe":
+            continue
+        body = row["body"]
+        mid = re.match(r"message ([a-f0-9]{8}), ", body["how"])
+        if mid:
+            rows[mid[1]].append(body)
+        elif body["how"].startswith("typed,"):
+            typed.append(row)
+    expected = {}
+    for mid, candidates in rows.items():
+        if len(candidates) != 1:
+            continue
+        body = candidates[0]
+        sender, recipient = body["from"], body["to"]
+        if (
+            sender not in launches
+            or recipient not in launches
+            or sender == recipient
+            or not body["text"]
+        ):
+            continue
+        frame = f"[agent-team message {mid}] from {sender} to {recipient}:\n[from {sender}] {body['text']}"
+        expected[frame] = (mid, sender, recipient)
+    hits = defaultdict(list)
+    counts = defaultdict(int)
+    with tarfile.open(logs / "native-sessions.tar", "r|") as archive:
+        for member in archive:
+            path = Path(member.name)
+            sid = path.stem
+            if (
+                not member.isfile()
+                or sid not in owners
+                or not path.full_match(".claude/projects/*/*.jsonl")
+            ):
+                continue
+            counts[sid] += 1
+            seat = owners[sid]
+            with archive.extractfile(member) as transcript:
+                for at, frame in _frames(transcript, sid):
+                    if frame not in expected:
+                        continue
+                    mid, sender, recipient = expected[frame]
+                    if recipient != seat or any(
+                        at < datetime.fromisoformat(launches[name]["launch_utc"])
+                        for name in (sender, seat)
+                    ):
+                        continue
+                    hits[mid].append(
+                        dict(
+                            authenticated=False,
+                            session=sid,
+                            seat=seat,
+                            source=sender,
+                            message=mid,
+                            at=at.timestamp(),
+                            kind="native_hook_context",
+                            transport="inbox",
+                        )
+                    )
+    return typed_inputs(logs, launches, owners, typed) + [
+        items[0]
+        for items in hits.values()
+        if len(items) == 1 and counts[items[0]["session"]] == 1
+    ]

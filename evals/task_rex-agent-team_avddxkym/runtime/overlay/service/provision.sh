@@ -5,6 +5,9 @@ n=$1
 plugin="$PWD/task/environment/plugin"
 test -x "$plugin/launch/mac"
 docker cp "$plugin/." "$n:/opt/plugin/"
+# A private archive extraction can leave root-owned directories at 0700.
+# Grant traversal and reads in the frozen copy only, preserving executable bits.
+docker exec -u root "$n" chmod -R a+rX /opt/plugin
 ( cd "$plugin"; find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort -k2 ) >"$2/plugin.expected"
 docker exec -u agent "$n" sh -ec 'cd /opt/plugin; find . -type f ! -name "*.pyc" -exec sha256sum {} + | LC_ALL=C sort -k2' >"$2/plugin.actual"
 cmp "$2/plugin.expected" "$2/plugin.actual"

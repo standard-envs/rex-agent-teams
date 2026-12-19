@@ -7,5 +7,5 @@ if [ ! -L "$here/.eval-venv" ] && [ -x "$here/.eval-venv/bin/python" ] && [ "${1
     python="$here/.eval-venv/bin/python"
 fi
 cd "$here"
-"$python" -I "$here/stage_plugin.py"
+"$python" -I "$here/task/stage_plugin.py"
 exec "$python" -I "$here/run_team.py" ead3b14d252ae6132a970b010c0980961ab78255 "$@"

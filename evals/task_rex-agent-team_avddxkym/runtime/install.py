@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import secrets
 import re
 import subprocess
 import tempfile
@@ -43,6 +44,24 @@ service/seat_traces.py service/tts_comment.py
 """.split()
 
 
+def member(name):
+    """Map an installed service path to a relative Harbor build input."""
+    path = Path(name)
+    if (
+        not name
+        or path.is_absolute()
+        or ".." in path.parts
+        or path.as_posix() != name
+        or name == "."
+    ):
+        raise ValueError("Invalid replay path")
+    if path.parts[0] == "inputs":
+        return Path("data") / path.relative_to("inputs")
+    if path.suffix in {".json", ".pack", ".tar"} or name == "prior.git/shallow":
+        return Path("data") / path
+    return Path("setup") / path
+
+
 def digest(path):
     """Hash a file without loading a Git pack or package cache into memory."""
     h = sha256()
@@ -69,13 +88,15 @@ def copy(src, dst, expected=None):
     )
 
 
-def prepare_image(config):
+def prepare_image(config, *, rebuild=False):
     """Build a local dependency layer once, with no baked-in participant checkout."""
     original = config.get("toolchain_image", config["image"])
     if not re.fullmatch("sha256:[0-9a-f]{64}", original):
         raise ValueError("Expected a local immutable toolchain image ID")
     recipe = HERE / "Containerfile"
     tag = "tts-gym:empty-" + sha256((original + digest(recipe)).encode()).hexdigest()
+    # An existing installation may be using a prior build with the same inputs.
+    tag += "-" + secrets.token_hex(6)
     # Dockerfile FROM takes a local image reference. Resolve it from the approved ID.
     source = "tts-gym:source-" + original.split(":")[1]
     subprocess.run(["docker", "tag", original, source], check=True)
@@ -83,6 +104,7 @@ def prepare_image(config):
         [
             "docker",
             "build",
+            *(["--no-cache"] if rebuild else []),
             "--network=none",
             "--pull=false",
             "--build-arg",

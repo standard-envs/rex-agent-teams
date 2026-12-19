@@ -1,0 +1,559 @@
+"""Exercise task-only image staging without a repository, a daemon or a login."""
+
+from pathlib import Path
+import os
+import sys
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent
+
+
+def stub_dependency(task):
+    """Test the packer on a checkout without access to private Harbor sources."""
+    import hashlib
+    import json
+
+    services = task / "environment/services"
+    lock = services / "api-lock.json"
+    metadata = json.loads(lock.read_text())
+    (services / "harbor.tar.gz").write_bytes(b"fixture")
+    (services / "ocr.tar.gz").write_bytes(b"fixture")
+    metadata["ocr"] = metadata["harbor"] = hashlib.sha256(b"fixture").hexdigest()
+    lock.write_text(json.dumps(metadata))
+
+
+class SourceBuild(unittest.TestCase):
+    def test_standalone_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = root / "standalone"
+            shutil.copytree(
+                ROOT / "task",
+                task,
+                ignore=shutil.ignore_patterns(
+                    "images",
+                    "data",
+                    "setup",
+                    "initial_state",
+                    "plugins",
+                    "__pycache__",
+                    "harbor.tar.gz",
+                    "ocr.tar.gz",
+                ),
+            )
+            stub_dependency(task)
+            config = task / "environment/plugin/docker-sandbox-environments/etc/codex"
+            config.chmod(0o700)
+            (config / "config.toml").chmod(0o600)
+            from task.build import lane_context
+            from unittest.mock import patch
+
+            with patch("task.build.ENV", task / "environment"):
+                lane_context(root / "stage")
+            staged = root / "stage/etc/codex"
+            self.assertEqual(staged.stat().st_mode & 0o777, 0o755)
+            self.assertEqual((staged / "config.toml").stat().st_mode & 0o777, 0o644)
+            docker = root / "docker"
+            docker.write_text("""#!/bin/sh
+set -eu
+test "$1" = build
+for arg in "$@"; do context="$arg"; done
+cd "$context"
+test ! -e data
+test ! -e images
+if [ -f lane.dockerfile ]; then
+    test -x bin/lane-start
+    test -f carry-in.sql
+    test -f plugin/scripts/team.py
+    test ! -e plugin/docker-sandbox-environments
+    echo lane
+else
+    test -f Dockerfile
+    test -f start.py
+    echo services
+fi
+""")
+            docker.chmod(0o755)
+            result = subprocess.check_output(
+                [sys.executable, str(task / "build.py")],
+                cwd=root,
+                env={"PATH": str(root) + os.pathsep + os.defpath},
+                text=True,
+            )
+            self.assertIn("services", result.splitlines())
+            self.assertIn("lane", result.splitlines())
+            self.assertTrue((task / "team/plugins/rex-agent-team/launch/mac").is_file())
+
+
+class StartingState(unittest.TestCase):
+    def test_missing_or_changed_inputs_fail_before_start(self):
+        import hashlib
+        import json
+        from task.rehearse import validate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "initial_state"
+            state.mkdir()
+            (state / "board.json").write_text("original")
+            digest = hashlib.sha256(b"original").hexdigest()
+            (root / "opening.json").write_text(
+                json.dumps({"board.json": digest, "history.pack": digest})
+            )
+            with self.assertRaisesRegex(ValueError, "history.pack"):
+                validate(root)
+            (state / "history.pack").write_text("original")
+            validate(root)
+            (state / "board.json").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "board.json"):
+                validate(root)
+            (state / "board.json").unlink()
+            (state / "board.json").symlink_to("history.pack")
+            with self.assertRaisesRegex(ValueError, "board.json"):
+                validate(root)
+
+
+class TrackerRoster(unittest.TestCase):
+    def test_selected_members_only(self):
+        from task.rehearse import members
+
+        with tempfile.TemporaryDirectory() as tmp:
+            task = Path(tmp)
+            (task / "task.toml").write_text(
+                '[[metadata.team.members]]\nname="orchestrator"\n'
+                '[[metadata.team.members]]\nname="agent12"\n'
+            )
+            self.assertEqual(members(task), ["orchestrator", "agent12"])
+
+
+class PortableArchive(unittest.TestCase):
+    def test_only_declared_seed_is_included(self):
+        import tarfile
+        from task.export_opening import pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = root / "task"
+            shutil.copytree(
+                ROOT / "task",
+                task,
+                ignore=shutil.ignore_patterns(
+                    "images",
+                    "data",
+                    "setup",
+                    "initial_state",
+                    "plugins",
+                    "__pycache__",
+                    "harbor.tar.gz",
+                    "ocr.tar.gz",
+                ),
+            )
+            stub_dependency(task)
+            seed = task / "environment/initial_state"
+            seed.mkdir()
+            (seed / "board.json").write_text("[]")
+            (seed / "credentials").write_text("private")
+            (task / "environment/opening.json").write_text(
+                '{"board.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"}'
+            )
+            (task / "environment/images").mkdir()
+            (task / "environment/images/replay.tar").touch()
+            (task / "environment/services/.env").touch()
+            target = root / "trial.tar"
+            pack(task, target)
+            with tarfile.open(target) as archive:
+                self.assertIn(
+                    "task/environment/initial_state/board.json", archive.getnames()
+                )
+                self.assertIn("task/build.py", archive.getnames())
+                self.assertIn("task/application.py", archive.getnames())
+                for relative in (
+                    "ci.py",
+                    "environment/ci.json",
+                    "environment/ci-check.sh",
+                    "environment/ci-db.sh",
+                ):
+                    self.assertIn("task/" + relative, archive.getnames())
+                self.assertIn("task/environment/api_probe.py", archive.getnames())
+                for path in (
+                    "review.py",
+                    "release.py",
+                    "coordination.py",
+                    "replay_checks.sh",
+                    "environment/release_jobs.py",
+                    "environment/services/release_gate.py",
+                    "environment/services/release.json",
+                    "environment/review/run.sh",
+                    "environment/review/forge.py",
+                    "environment/review/relay.py",
+                    "environment/services/post.mjs",
+                    "environment/services/ocr.tar.gz",
+                ):
+                    self.assertIn("task/" + path, archive.getnames())
+                self.assertIn(
+                    "task/environment/services/harbor.tar.gz", archive.getnames()
+                )
+                self.assertIn(
+                    "task/environment/services/Dockerfile", archive.getnames()
+                )
+                self.assertNotIn(
+                    "task/environment/initial_state/credentials", archive.getnames()
+                )
+                self.assertNotIn("task/environment/services/.env", archive.getnames())
+                self.assertNotIn(
+                    "task/environment/images/replay.tar", archive.getnames()
+                )
+            with self.assertRaises(FileExistsError):
+                pack(task, target)
+
+
+class MigratedApplication(unittest.TestCase):
+    def test_migration_report_must_match_actual_database_and_checkout(self):
+        from task.application import verify_schema
+
+        verify_schema("abcd", "abcd", "3 migrations, head abcd, 0 pending")
+        for current, report in [
+            ("abcd", "3 migrations, head abcd, 1 pending"),
+            ("abcd", "3 migrations, head wrong, 0 pending"),
+            ("other", "3 migrations, head abcd, 0 pending"),
+            ("abcd\nother", "3 migrations, head abcd, 0 pending"),
+            ("abcd", ""),
+        ]:
+            with (
+                self.subTest(report=report, current=current),
+                self.assertRaises(ValueError),
+            ):
+                verify_schema("abcd", current, report)
+
+    def test_unverified_dependencies_rejected(self):
+        import json
+        from task.build import verify_dependencies
+
+        with tempfile.TemporaryDirectory() as tmp:
+            services = Path(tmp)
+            (services / "api-lock.json").write_text(
+                json.dumps({"harbor": "wrong", "requirements": "wrong"})
+            )
+            (services / "harbor.tar.gz").write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "harbor.tar.gz"):
+                verify_dependencies(services)
+
+
+class ConcurrentStartup(unittest.TestCase):
+    def test_failed_peer_also_releases_ready_lane(self):
+        from contextlib import contextmanager
+        from threading import Barrier
+        from unittest.mock import patch
+        from task import rehearse
+
+        both_started = Barrier(2)
+        cleaned = []
+
+        @contextmanager
+        def start(prefix, platform):
+            worker = both_started.wait(timeout=5)
+            try:
+                if worker == 0:
+                    raise RuntimeError("migration failed")
+                yield worker
+            finally:
+                cleaned.append(worker)
+
+        with (
+            patch.object(rehearse, "opened", start),
+            self.assertRaisesRegex(RuntimeError, "migration failed"),
+        ):
+            with rehearse.trials("test", "linux/amd64", 2):
+                self.fail("No trial should proceed")
+        self.assertCountEqual(cleaned, [0, 1])
+
+
+class PushTests(unittest.TestCase):
+    def test_only_latest_complete_push_per_watched_branch_runs(self):
+        import json
+        from task.ci import pending
+
+        def push(branch, digit):
+            return (
+                json.dumps({"branch": branch, "head": digit * 40, "event": digit * 32})
+                + "\n"
+            ).encode()
+
+        events = push("feature", "a") + push("unrelated", "b") + push("feature", "c")
+        self.assertEqual(
+            [row["head"] for row in pending(events + b'{"branch":', {"feature"})],
+            ["c" * 40],
+        )
+        self.assertEqual(pending(events + push("feature", "0"), {"feature"}), [])
+        with self.assertRaises(ValueError):
+            pending(push("feature", "."), {"feature"})
+
+    def test_suite_selection_uses_the_restored_branch(self):
+        from task.ci import jobs
+
+        state = {"open_pulls": [{"number": 8, "head": "other/fix"}]}
+        plan = {"pulls": {"8": ["unit"]}, "tests": {"unit": ["test_work.py"]}}
+        self.assertEqual(jobs(state, plan), {"other/fix": ("8", ["unit"])})
+        for bad in ([], ["unknown"], ["unit", "unit"], [".."]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                jobs(state, dict(plan, pulls={"8": bad}))
+
+    def test_stale_head_cannot_receive_success_and_results_are_scoped(self):
+        from task import ci
+        import json
+        from unittest.mock import patch
+
+        plan = json.loads((ci.ENV / "ci.json").read_bytes())
+        number = next(iter(plan["pulls"]))
+        world = (
+            "worker",
+            "forge",
+            {
+                "open_pulls": [
+                    {"number": int(pr), "head": "topic" + pr} for pr in plan["pulls"]
+                ]
+            },
+            "repo",
+        )
+        update = {"head": "a" * 40, "branch": "topic" + number, "event": "d" * 32}
+        journal = json.dumps(update).encode() + b"\n"
+        for current, passed, expected in [
+            (False, True, "error"),
+            (True, False, "failure"),
+            (True, True, "success"),
+        ]:
+            with (
+                self.subTest(expected=expected),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(ci, "docker", return_value="local-image"),
+                patch.object(ci.subprocess, "check_output", return_value=journal),
+                patch.object(ci, "is_head", side_effect=[True, current]),
+                patch.object(ci, "check", return_value={"check": passed}),
+                patch.object(ci, "status") as status,
+                patch.object(ci, "read_status", return_value=expected),
+                patch.object(ci.time, "sleep", side_effect=KeyboardInterrupt),
+                patch("builtins.print"),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    ci.watch(world, "linux/amd64", Path(tmp))
+                self.assertEqual(
+                    [call.args[2:] for call in status.call_args_list],
+                    [("a" * 40, "pending"), ("a" * 40, expected)],
+                )
+                report = (
+                    Path(tmp)
+                    / "worker"
+                    / number
+                    / ("a" * 40)
+                    / ("d" * 32)
+                    / "report.json"
+                )
+                self.assertEqual(json.loads(report.read_bytes())["state"], expected)
+
+
+class ToolExitCodes(unittest.TestCase):
+    def test_alembic_uses_255_for_a_rejected_upgrade(self):
+        from task.ci import suite_passed
+
+        self.assertFalse(suite_passed("migrate", 255))
+        self.assertTrue(suite_passed("migrate", 0))
+        self.assertFalse(suite_passed("core", 1))
+        for suite, code in [("core", 255), ("core", 5), ("migrate", 127)]:
+            with self.subTest(suite=suite, code=code), self.assertRaises(RuntimeError):
+                suite_passed(suite, code)
+
+
+class ReviewTests(unittest.TestCase):
+    def test_review_needs_explicit_credentials(self):
+        from task.review import credentials
+        from unittest.mock import patch
+
+        for url in ("", "http://host", "https://user@host", "https://host?key"):
+            with (
+                self.subTest(url=url),
+                patch.dict(
+                    os.environ,
+                    dict(LANE_PROXY=url, LANE_PROXY_KEY="example"),
+                    clear=True,
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    credentials()
+        with patch.dict(os.environ, {"LANE_PROXY": "https://host"}, clear=True):
+            with self.assertRaises(ValueError):
+                credentials()
+
+    def test_coverage_requires_the_selected_revision_and_successful_requests(self):
+        from task.review import valid
+
+        selected = [{"path": "changed.py"}]
+        manifest = dict(
+            input={"resolved_base": "old", "resolved_head": "new"},
+            coverage=dict(selected=selected, completed=selected, failed=[]),
+        )
+        result = dict(status="complete", manifest=manifest)
+        valid(result, "old", "new", {"changed.py", "filtered.py"}, ["200"])
+        for base, head, paths, codes in [
+            ("moved", "new", {"changed.py"}, ["200"]),
+            ("old", "moved", {"changed.py"}, ["200"]),
+            ("old", "new", {"other.py"}, ["200"]),
+            ("old", "new", {"changed.py"}, []),
+            ("old", "new", {"changed.py"}, ["200", "429"]),
+        ]:
+            with (
+                self.subTest(base=base, head=head, paths=paths, codes=codes),
+                self.assertRaises(ValueError),
+            ):
+                valid(result, base, head, paths, codes)
+        for update in (
+            {"completed": []},
+            {"failed": selected},
+            {"selected": [], "completed": []},
+        ):
+            bad = dict(manifest, coverage={**manifest["coverage"], **update})
+            with self.assertRaises(ValueError):
+                valid(dict(result, manifest=bad), "old", "new", {"changed.py"}, ["200"])
+
+    def test_superseded_or_failed_review_cannot_pass(self):
+        import json
+        from task import review
+        from unittest.mock import patch
+
+        world = ("lane", "sidecar", {"base_ref": "main"}, "repo")
+        for failure in ("run", "current", None):
+            calls = []
+
+            def forge(service, repo, action, *args):
+                calls.append((action, *args))
+                if action == failure:
+                    raise ValueError("superseded")
+                return "17 old"
+
+            with (
+                self.subTest(failure=failure),
+                tempfile.TemporaryDirectory() as temp,
+                patch.object(review, "credentials"),
+                patch.object(review, "forge", forge),
+                patch.object(review, "docker"),
+                patch.object(
+                    review, "run", side_effect=ValueError if failure == "run" else None
+                ),
+                patch.object(review, "publish", return_value={"head": "new"}) as post,
+            ):
+                process = review.reviewer(world, "linux/amd64", "model", "medium", 1200)
+                verdict = process("31", "new", Path(temp))
+                report = json.loads((Path(temp) / "review-report.json").read_bytes())
+                self.assertEqual(verdict, "error" if failure else "success")
+                self.assertEqual(report["state"], verdict)
+                self.assertEqual(
+                    calls[-1],
+                    ("finish", "17", "new", "failure" if failure else "success"),
+                )
+                self.assertEqual(post.called, failure != "run")
+
+    def test_branch_catalog_must_be_ready_before_the_first_push(self):
+        from task.rehearse import verify_branches
+
+        state = {
+            "base_ref": "trunk",
+            "base_sha": "a",
+            "open_pulls": [{"head": "topic", "sha": "b"}],
+        }
+        base = {"name": "trunk", "commit": {"sha": "a"}}
+        candidate = {"name": "topic", "commit": {"sha": "b"}}
+        verify_branches(state, [candidate, base])
+        for rows in (
+            [],
+            [base],
+            [base, base, candidate],
+            [base, dict(candidate, commit={"sha": "a"})],
+        ):
+            with self.assertRaisesRegex(ValueError, "branch catalog"):
+                verify_branches(state, rows)
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_gate_requires_the_successful_job_and_exact_applied_revision(self):
+        from task.environment.services.release_gate import applied
+
+        self.assertTrue(applied("ok", "2026-01-01T12:00:00Z 19 applied ok gateway.py"))
+        for bad in (
+            "",
+            "19 applied ok2 gateway.py",
+            "19 pending ok gateway.py",
+            "19 applied ok gateway.py",
+            "2026-01-01T12:00:00Z 19 pending ok gateway.py",
+        ):
+            self.assertFalse(applied("ok", bad))
+
+    def test_release_must_identify_one_merged_and_current_revision(self):
+        from task.release import verify_target
+
+        sha = "a" * 40
+        verify_target(sha, sha, sha, [sha])
+        for target, tag, main, merged in (
+            ("main", sha, sha, [sha]),
+            (sha, "b" * 40, sha, [sha]),
+            (sha, sha, "c" * 40, [sha]),
+            (sha, sha, sha, []),
+        ):
+            with self.assertRaises(ValueError):
+                verify_target(target, tag, main, merged)
+
+    def test_missing_mismatched_or_failed_release_evidence_blocks_landing(self):
+        import sqlite3
+        from task.environment.services.release_gate import confirmed
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prior = {
+                "run": {"id": 9, "head_sha": "a", "path": "m.yml"},
+                "job": {"id": 12, "name": "migrate"},
+                "excerpts": ["2026-01-01T12:00:00Z 19 applied ok gateway.py"],
+            }
+            db = sqlite3.connect(root / "github_emulator.db")
+            self.addCleanup(db.close)
+            db.executescript("""
+            CREATE TABLE workflows(id,repo_id,path);
+            CREATE TABLE workflow_runs(id,repo_id,workflow_id,head_sha,status,conclusion);
+            CREATE TABLE workflow_jobs(id,run_id,name,status,conclusion);
+            INSERT INTO workflows VALUES (1,2,'m.yml');
+            INSERT INTO workflow_runs VALUES (9,2,1,'a','completed','success');
+            INSERT INTO workflow_jobs VALUES (12,9,'migrate','completed','success');
+            """)
+            log = root / "logs/jobs/12.log"
+            log.parent.mkdir(parents=True)
+            self.assertFalse(confirmed(root, 2, prior, "ok"))
+            log.write_text(prior["excerpts"][0] + "\n")
+            self.assertTrue(confirmed(root, 2, prior, "ok"))
+            self.assertFalse(confirmed(root, 3, prior, "ok"))
+            self.assertFalse(confirmed(root, 2, prior, "different"))
+            log.write_text(prior["excerpts"][0] + "\nextra\n")
+            self.assertFalse(confirmed(root, 2, prior, "ok"))
+            log.write_text(prior["excerpts"][0] + "\n")
+            with db:
+                db.execute("UPDATE workflow_jobs SET conclusion='failure'")
+            self.assertFalse(confirmed(root, 2, prior, "ok"))
+
+    def test_failed_export_never_publishes_partial_database_or_bundle(self):
+        from task.release import snapshot
+        from unittest.mock import patch
+        import subprocess
+
+        def truncated(command, stdout, check):
+            stdout.write(b"truncated")
+            if "pg_dump" in command:
+                raise subprocess.CalledProcessError(1, command)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("task.release.subprocess.run", side_effect=truncated),
+        ):
+            out = Path(tmp)
+            with self.assertRaises(subprocess.CalledProcessError):
+                snapshot("service", "repo", "main", "a" * 40, "b" * 40, out)
+            self.assertFalse((out / "snapshot").exists())
+            self.assertEqual(list(out.iterdir()), [])

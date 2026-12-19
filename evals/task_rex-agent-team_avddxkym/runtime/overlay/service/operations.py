@@ -1,6 +1,11 @@
 """Trusted operator services for this isolated installation only."""
 
-import json, os, shutil, subprocess, sys, time
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -15,6 +20,68 @@ def clean_env(lane):
     } | dict(GYM_LANE=lane, PYTHONDONTWRITEBYTECODE="1")
 
 
+def replace_models(pairs, seats, members, native, review):
+    """Apply exact, simultaneous swaps across Harbor, Rex and Open Code Review."""
+    rows = [*seats, *members, *native, review]
+    originals = [
+        row.get("model", "").replace("{reasoning}", row.get("reasoning") or "")
+        for row in rows
+    ]
+    missing = pairs.keys() - set(originals)
+    if missing:
+        raise ValueError(
+            "No matching team or review model for " + ", ".join(sorted(missing))
+        )
+    for row, old in zip(rows, originals, strict=True):
+        if old in pairs:
+            row["model"] = pairs[old]
+
+
+def trial_models(environment, work, dest):
+    """Update only this trial's disposable lineup before any model can run."""
+    raw = os.environ.get("TEAM_MODEL_REPLACEMENTS")
+    if not raw:
+        return {}
+    import yaml
+
+    lane = environment.lane.id
+    path = "/tmp/trial-roster.json"
+    profile = json.loads(
+        subprocess.check_output(["docker", "exec", "-u", "agent", lane, "cat", path])
+    )
+    review = yaml.safe_load((work / "gym.yaml").read_text())["review"]
+    seats = environment.team_seats
+    replace_models(
+        json.loads(raw),
+        seats,
+        environment.team_group["members"],
+        [profile["orchestrator"], *profile["seats"]],
+        review,
+    )
+    subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "-u",
+            "agent",
+            lane,
+            "sh",
+            "-ec",
+            'cat > "$1"',
+            "sh",
+            path,
+        ],
+        input=json.dumps(profile).encode(),
+        check=True,
+    )
+    models = {row["name"]: row["model"] for row in seats}
+    (dest / "model-routes.json").write_text(
+        json.dumps({"seats": models, "review": review["model"]}, indent=2) + "\n"
+    )
+    return {"GYM_REVIEW_MODEL": review["model"]}
+
+
 def begin(environment):
     lane = environment.lane.id
     work = ROOT / (lane + "-ocr")
@@ -23,7 +90,8 @@ def begin(environment):
         if path.suffix in {".sh", ".yaml", ".py", ".mjs"}:
             shutil.copy2(path, work / path.name)
     dest = Path(environment.trial_paths.trial_dir) / "native"
-    env = clean_env(lane)
+    # Both the original PR watcher and follow-up PRs can dispatch review.
+    env = clean_env(lane) | trial_models(environment, work, dest)
     config = json.loads((HERE / "operator.json").read_text())
     env["GYM_OCR_SOURCE"] = config.get(
         "ocr_source", str(Path.home() / "Projects/agentic-tooling/open-code-review")
@@ -137,7 +205,7 @@ def preserve(environment, logs):
                 "-c",
                 """
         cd "$HOME"
-        find .claude/projects .codex/sessions .gemini/antigravity-cli .pi/agent/sessions .cursor/projects .lane-commits runs/probe -type f \\( -name '*.jsonl' -o -name 'start.json' -o -name 'end.json' -o -name 'team.toml' -o -name 'board*.json' \\) -print0 2>/dev/null | tar -cf - --null -T -
+        find .claude/projects .codex/sessions .gemini/antigravity-cli .pi/agent/sessions .cursor/projects .lane-commits runs/probe -type f \\( -name '*.jsonl' -o -name 'start.json' -o -name 'end.json' -o -name 'team.toml' -o -name 'board*.json' -o -path 'runs/probe/inbox/*/*.json' \\) -print0 2>/dev/null | tar -cf - --null -T -
         """,
             ],
             stdout=stream,

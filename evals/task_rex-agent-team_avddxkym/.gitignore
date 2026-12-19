@@ -6,3 +6,15 @@
 __pycache__/
 
 /task/team/plugins/
+
+/task/environment/data/
+/task/environment/images/
+/task/environment/setup/
+/task/environment/tmp*/
+/.replay/
+
+/task/environment/initial_state/
+
+/task/environment/services/harbor.tar.gz
+
+/task/environment/services/ocr.tar.gz

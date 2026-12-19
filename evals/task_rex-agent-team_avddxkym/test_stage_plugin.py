@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from stage_plugin import manifest, stage
+from task.stage_plugin import manifest, stage
 
 
 class PluginTests(unittest.TestCase):

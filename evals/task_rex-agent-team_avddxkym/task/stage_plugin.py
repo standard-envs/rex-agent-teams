@@ -17,7 +17,8 @@ def manifest(root):
             raise SystemExit(f"Unexpected plugin entry {path}")
         if path.is_file():
             records[path.relative_to(root)] = (
-                hashlib.sha256(path.read_bytes()).digest(), bool(path.stat().st_mode & 0o111)
+                hashlib.sha256(path.read_bytes()).digest(),
+                bool(path.stat().st_mode & 0o111),
             )
     if not records:
         raise SystemExit("Missing frozen plugin files")
@@ -46,8 +47,10 @@ def stage(task):
                 if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
                     raise
     if manifest(target) != expected:
-        raise SystemExit(f"Staged plugin differs from the frozen task. Inspect {target}")
+        raise SystemExit(
+            f"Staged plugin differs from the frozen task. Inspect {target}"
+        )
 
 
 if __name__ == "__main__":
-    stage(Path(__file__).resolve().parent / "task")
+    stage(Path(__file__).resolve().parent)

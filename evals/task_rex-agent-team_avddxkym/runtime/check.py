@@ -1,11 +1,29 @@
-"""Read-only checks of the explicit operator installation. Starts no containers or agents."""
+"""Read-only checks of the staged replay. Starts no containers or agents."""
 
 from pathlib import Path
 import json
-import os
 import runpy
 import subprocess
-import sys
+
+
+def images(config, state):
+    """Docker inputs used by the replay and verifier."""
+    return [
+        config["image"],
+        config["ci"]["image"],
+        config["ci"]["database"],
+        "tts-gym:app-" + state["base_sha"],
+        "tts-gym:app-" + config["advance"]["tip"],
+        "tts-gym:review",
+        "tts-gym:lane",
+        "tts-reuse:forge",
+        "tts-reuse:pome",
+        "tts-gym:runtime",
+        "tts-gym:build-tools",
+        "lane:latest",
+        "ge-verifier:0.4.7",
+        "temporalio/temporal@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
+    ]
 
 
 def check(directory):
@@ -76,33 +94,22 @@ def check(directory):
     ):
         raise ValueError("Unexpected OCR poster")
     print("Operator code, manifest, fixture hashes, prior job and map match.")
-    images = [
-        config["image"],
-        config["ci"]["image"],
-        config["ci"]["database"],
-        "tts-gym:app-" + state["base_sha"],
-        "tts-gym:app-" + config["advance"]["tip"],
-        "tts-gym:review",
-        "tts-gym:lane",
-        "tts-reuse:forge",
-        "tts-reuse:pome",
-        "tts-gym:runtime",
-        "tts-gym:build-tools",
-        "lane:latest",
-        "ge-verifier:0.4.7",
-        "temporalio/temporal@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
-    ]
+    references = images(config, state)
     subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", *images],
+        ["docker", "image", "inspect", "--format", "{{.Id}}", *references],
         stdout=subprocess.DEVNULL,
         check=True,
     )
     print(
-        f"{len(images)} local Docker image references found. No team or model calls started."
+        f"{len(references)} local Docker image references found. No team or model calls started."
     )
 
 
+def selected():
+    """Resolve the same installation as the launcher."""
+    launch = runpy.run_path(str(Path(__file__).resolve().parent.parent / "run_team.py"))
+    return launch["service_directory"]()
+
+
 if __name__ == "__main__":
-    if not os.getenv("TRACE_TO_SKILL_TEAM_RUNTIME"):
-        sys.exit("Export TRACE_TO_SKILL_TEAM_RUNTIME first. See runtime/README.md.")
-    check(Path(os.environ["TRACE_TO_SKILL_TEAM_RUNTIME"]))
+    check(selected())

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import time
+import tarfile
 from tempfile import TemporaryDirectory
 from stage import sha
 from receipts import publish
@@ -229,7 +230,7 @@ async def archive_hub(environment, logs, launches):
 def board_claims(table, raw, lineup):
     """Keep participant reports separate from authenticated observer events."""
     fields = {
-        "messages": ("from", "to", "utc", "text"),
+        "messages": ("from", "to", "utc", "text", "how", "chars", "file"),
         "events": (
             "op",
             "id",
@@ -277,6 +278,8 @@ def board_claims(table, raw, lineup):
         ):
             continue
         entry = {k: body[k] for k in fields if type(body.get(k)) in (str, int)}
+        if table == "messages" and entry and type(row.get("n")) is int:
+            entry["n"] = row["n"]
         if entry:
             yield entry
 
@@ -313,6 +316,12 @@ async def archive_board(environment, logs):
 
 async def supervise(environment, logs, context):
     """Coordinate the lane lifecycle, background observers and final evidence collection."""
+    # Freeze Harbor's resolved mapping, including seats that never wake up.
+    ends = environment.team_group.get("ends_when", [])
+    roster = {
+        "members": [seat["name"] for seat in environment.team_seats],
+        "lead": ends[0] if len(ends) == 1 else "orchestrator",
+    }
     started = time.monotonic()
     done = False
     stop = asyncio.Event()
@@ -345,7 +354,7 @@ async def supervise(environment, logs, context):
             from operations import preserve, stage_evidence
 
             await asyncio.to_thread(preserve, environment, logs)
-            from seat_traces import collect
+            from seat_traces import collect, inspect_deliveries
 
             gaps = await collect(
                 environment.lane,
@@ -353,6 +362,26 @@ async def supervise(environment, logs, context):
                 environment.native_lineup,
                 environment.native_launches,
             )
+            # Native inputs are more specific than a board send, but both are
+            # participant-owned. They cannot authenticate a wait or replace one.
+            try:
+                claims["recipient_inputs"] = await asyncio.to_thread(
+                    inspect_deliveries,
+                    logs,
+                    environment.native_lineup,
+                    environment.native_launches,
+                )
+            except (
+                OSError,
+                ValueError,
+                AttributeError,
+                KeyError,
+                TypeError,
+                tarfile.TarError,
+                RecursionError,
+                OverflowError,
+            ) as error:
+                gaps["recipient_inputs"] = type(error).__name__
             seats = record_activity(
                 logs,
                 environment.native_launches,
@@ -375,7 +404,11 @@ async def supervise(environment, logs, context):
             await asyncio.to_thread(stage_evidence, logs, native, Path(tmp))
             await environment.hub.sandbox.upload(Path(tmp), "/run/rex-observer/replay")
         await publish(
-            environment.hub.sandbox, environment.team_id, claims=claims, packets=packets
+            environment.hub.sandbox,
+            environment.team_id,
+            claims=claims,
+            packets=packets,
+            roster=roster,
         )
         context.metadata = {
             **(context.metadata or {}),
@@ -389,6 +422,9 @@ async def supervise(environment, logs, context):
                 else "incomplete board export",
                 "missing_board_tables": missing,
                 "session_gaps": gaps,
+                "recipient_inputs": len(claims["recipient_inputs"])
+                if "recipient_inputs" in claims
+                else None,
             },
         }
     for recipient in environment.opening_recipients:

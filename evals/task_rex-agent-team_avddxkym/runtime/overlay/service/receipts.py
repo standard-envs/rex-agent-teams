@@ -80,7 +80,7 @@ def _observation(stream, row):
     return dict(row, id="obs-" + hashlib.sha256(payload.encode()).hexdigest()[:32])
 
 
-async def publish(hub, run_id, record=None, packets=None, *, claims=None):
+async def publish(hub, run_id, record=None, packets=None, *, claims=None, roster=None):
     """Commit the seal last. Explicitly distinguish unknown receipts from an empty window."""
     if not run_id or (
         record is not None
@@ -111,7 +111,11 @@ async def publish(hub, run_id, record=None, packets=None, *, claims=None):
         # the seal, receipt pairs, or any authenticated observation stream.
         report = {
             "run_id": run_id,
-            **{k: claims[k] for k in ("messages", "board") if k in claims},
+            **{
+                k: claims[k]
+                for k in ("messages", "board", "hook_contexts", "recipient_inputs")
+                if k in claims
+            },
         }
         await hub.write_file(
             dest + "board-claims.json", json.dumps(report).encode(), mode=0o600
@@ -127,6 +131,8 @@ async def publish(hub, run_id, record=None, packets=None, *, claims=None):
         if record is not None
         else {"run_id": run_id, "sealed": True, "wait_gap": True}
     )
+    if roster is not None:
+        seal = dict(seal, roster=roster)
     await hub.write_file(dest + "seal.json", json.dumps(seal).encode(), mode=0o600)
 
 
@@ -275,7 +281,9 @@ async def collector_controls(lead, worker):
         [(lead, worker, text)],
     )
     observed, claims, other = Capture(), Capture(), Capture()
-    await publish(observed, run, record)
+    await publish(
+        observed, run, record, roster={"lead": lead, "members": [lead, worker]}
+    )
     await publish(claims, run, claims={"messages": [{**message, "utc": sent}]})
     await publish(other, "different-control")
     stale = {

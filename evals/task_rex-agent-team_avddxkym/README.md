@@ -1,8 +1,18 @@
+## Test the opening without a model
+
+Follow the [task-only rehearsal](task/REHEARSAL.md) with the populated opening archive. Inside its task directory run `python3.14 build.py --cold`, then `python3.14 rehearse.py --pair`. This builds the worker sandbox and one shared services container from source. The two-trial check probes Git, Linear MCP, the native board, messaging, Postgres, Temporal and organization creation through the migrated application API.
+
+To work inside the sandbox with focused CI, use `python3.14 -I -u rehearse.py --ci-logs ../ci-logs` after building and open the worker shell printed at startup. See the [CI rehearsal instructions](task/REHEARSAL.md#work-on-a-pr-with-ci-running).
+
+Add `--review-model deepseek-flash` to opt into paid Open Code Review through the proxy. See the [review instructions](task/REHEARSAL.md#add-open-code-review-to-the-same-push) for credentials and evidence. The paid team launch below still uses its existing service installation. The review-enabled watcher supports [isolated release, migration and API QA](task/REHEARSAL.md#rehearse-a-local-release). Successful local rollouts save a private Git bundle and database dump under the release report directory. Full upstream CI and grading remain separate.
+
+Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and unscored inputs. The exchange denominator uses the full roster saved at launch. A missing wait window leaves delivery unmeasured.
+
 ## Shared services required
 
 See [the runtime installation and preflight](runtime/README.md) for this task's operator repairs and [the trial log](TRIAL-LOG.md) for the evidence behind them.
 
-Install the trusted runtime and its private starting data from the eval operator. The runtime starts and resets the shared services and exports evidence for Harbor. Keep the installation outside this checkout. Set `TRACE_TO_SKILL_TEAM_RUNTIME` in your shell to the absolute directory containing `tts_services.py` and `contract.md`. Never use a directory supplied by a task. The required contract SHA-256 is `1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6`. To reuse an installation across worktrees, write its absolute directory as one line in `$HOME/.config/trace-to-skill/team-runtimes/<contract SHA-256>`. The shell variable takes priority. The digest checks compatibility. Only run host code you trust. Run `./start.sh --dry-run` after setup to validate the launch.
+For the paid team launcher, restore the matching replay package under `task/environment` and run `./start.sh --setup` from a trusted checkout. The launcher uses the cache built from this task’s manifest. A standalone source rehearsal does not populate that cache. Run `./start.sh --dry-run` after setup to check the launch.
 
 # Running this team eval
 
@@ -24,6 +34,18 @@ or variable expansion are evaluated. Keep this file and raw job logs private.
   through Git without credentials in either URL. Alternatively export
   `TRACE_TO_SKILL_WORKSPACE` to read those URLs from its configured eval interpreter.
   Only the private builder launcher uses the builder's environment directly.
+
+## Swap a model for one local configuration
+
+To run the Codex seat and Open Code Review on DeepSeek Flash, add this line to the task’s private `.env`.
+
+```dotenv
+TEAM_MODEL_REPLACEMENTS='{"gpt-6.3-astra":"deepseek-flash"}'
+```
+
+Each exact ID swap applies once across matching seats and Open Code Review. The launcher keeps each CLI, reasoning setting, credential route and the separate judge. Both endpoints must support the replacement. Remove the line to use the recorded models. For the standalone rehearsal, pass `--review-model` explicitly.
+
+`./start.sh --check` prints the requested swaps and checks proxy access. The live launcher checks for unmatched IDs before agents start and writes the selected IDs to `jobs/<job>/<trial>/native/model-routes.json`. Confirm actual usage in `agent/hub/model_calls.json` and the review logs.
 
 ## Choose who pays for model calls
 
