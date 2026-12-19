@@ -21,13 +21,13 @@ codex --version >&2
 ocr --version >&2
 printf '{"harness":"codex","effort":"%s"}' "$EFFORT" > card.json
 OCR_AGENT_CLI_COMMAND=$(python3 /tmp/tools/agent_cli.py card.json)
-# This non-root worker is the sandbox. Nested user namespaces are unavailable
-# under Docker's default seccomp profile. Never use this on the host or live lane.
+# OCR supplies the diff. The model needs no terminal or write access to this
+# isolated worker. Keep the CLI read-only even when nested namespaces are unavailable.
 test -f /.dockerenv && test "$(id -u)" != 0
 grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
 if grep -Eq '^[^[:space:]]+[[:space:]]+00000000[[:space:]]' /proc/net/route; then exit 1; fi
 [[ "$OCR_AGENT_CLI_COMMAND" == *"-s workspace-write"* ]] || exit 1
-OCR_AGENT_CLI_COMMAND=${OCR_AGENT_CLI_COMMAND/-s workspace-write/-s danger-full-access}
+OCR_AGENT_CLI_COMMAND=${OCR_AGENT_CLI_COMMAND/-s workspace-write/-s read-only --disable shell_tool}
 export OCR_AGENT_CLI_COMMAND OCR_LLM_PROTOCOL=agent-cli
 ocr config set llm.protocol agent-cli >&2
 ocr config set llm.model "$OCR_LLM_MODEL" >&2

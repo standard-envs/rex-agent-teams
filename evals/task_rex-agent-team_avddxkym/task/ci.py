@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import tempfile
 import time
 
 TASK = Path(__file__).resolve().parent
@@ -203,7 +204,9 @@ def watch(world, platform, logs, review=None):
     plan = json.loads((ENV / "ci.json").read_text())
     branches = jobs(state, plan)
     root = logs / lane
-    root.mkdir(parents=True, mode=0o700)
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if root.is_symlink():
+        raise ValueError("Linked CI report root")
     print(
         "Watching pushes. Open a shell in a second terminal. Stop this process with Ctrl+C.",
         flush=True,
@@ -232,37 +235,64 @@ def watch(world, platform, logs, review=None):
             report = out / "report.json"
             if report.exists() or not is_head(service, repo, branch, sha):
                 continue
-            out.mkdir(parents=True, mode=0o700)
-            print(f"PR {pr} {sha} pending", flush=True)
-            result = dict(pr=pr, update=update, started=time.time())
-            try:
-                docker("exec", service, "python", "/lab/refresh.py")
-                status(service, repo, sha, "pending")
-                passed = check(
-                    service, repo, sha, image, platform, suites, plan["tests"], out
-                )
-                result["ci"] = passed
-                verdict = "success" if all(passed.values()) else "failure"
-                if not is_head(service, repo, branch, sha):
+            out.mkdir(parents=True, mode=0o700, exist_ok=True)
+            if out.resolve() != root.resolve() / pr / sha / update["event"]:
+                raise ValueError("Linked CI report directory")
+            staged = out / "unpublished.json"
+            if not staged.exists():
+                # Keep partial logs from a killed worker separate from a new run.
+                attempt = Path(tempfile.mkdtemp(prefix="checks-", dir=out))
+                print(f"PR {pr} {sha} pending", flush=True)
+                result = dict(pr=pr, update=update, started=time.time())
+                try:
+                    docker("exec", service, "python", "/lab/refresh.py")
+                    status(service, repo, sha, "pending")
+                    passed = check(
+                        service,
+                        repo,
+                        sha,
+                        image,
+                        platform,
+                        suites,
+                        plan["tests"],
+                        attempt,
+                    )
+                    result["ci"] = passed
+                    verdict = "success" if all(passed.values()) else "failure"
+                    if not is_head(service, repo, branch, sha):
+                        verdict = "error"
+                        result["superseded"] = True
+                except Exception as error:
                     verdict = "error"
-                    result["superseded"] = True
+                    result["error"] = type(error).__name__
+                    print(f"CI error for {sha}: {error}", flush=True)
+                result.update(state=verdict, finished=time.time())
+                for log in attempt.glob("*.log"):
+                    log.replace(out / log.name)
+                attempt.rmdir()
+                temp = out / "report.tmp"
+                temp.write_text(json.dumps(result, indent=2) + "\n")
+                temp.replace(staged)
+            result = json.loads(staged.read_text())
+            if result["update"] != update or result["pr"] != pr:
+                raise ValueError("Wrong CI event in unpublished report")
+            verdict = result["state"]
+            try:
+                status(service, repo, sha, verdict)
+                if read_status(lane, repo, sha) != verdict:
+                    raise RuntimeError("Worker still sees a different status")
             except Exception as error:
-                verdict = "error"
-                result["error"] = type(error).__name__
-                print(f"CI error for {sha}: {error}", flush=True)
-            result.update(state=verdict, finished=time.time())
-            report.write_text(json.dumps(result, indent=2) + "\n")
-            status(service, repo, sha, verdict)
-            if read_status(lane, repo, sha) != verdict:
-                raise RuntimeError(
-                    "Worker readback disagrees with the recorded CI status"
-                )
+                # Re-read this journal range on the next tick, including newer pushes.
+                print(f"Retrying CI status for {sha}: {error}", flush=True)
+                break
+            staged.replace(report)
             print(f"PR {pr} {sha} {verdict}", flush=True)
             if review and is_head(service, repo, branch, sha):
                 print(f"PR {pr} {sha} review started", flush=True)
                 result_state = review(pr, sha, out)
                 print(f"PR {pr} {sha} review {result_state}", flush=True)
-        offset = journal.rfind(b"\n") + 1
+        else:
+            offset = journal.rfind(b"\n") + 1
         if release:
             release()
         time.sleep(1)

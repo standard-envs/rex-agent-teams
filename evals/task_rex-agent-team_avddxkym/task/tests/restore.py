@@ -13,6 +13,10 @@ def restore(archive, output, supporting):
     expected = {"coordination.json", "identity.json", "validation.json", "changes.json"}
     with tempfile.TemporaryDirectory(dir=supporting.parent) as staging:
         folder = Path(staging)
+        # Charge expanded bytes, including a second copy of the scoring packets.
+        # Respect this verifier's available space, even for a sparse archive.
+        budget = shutil.disk_usage(folder).free
+        reserved = 0
         with tarfile.open(archive, "r|gz") as source:
             for member in source:
                 path = Path(member.name)
@@ -26,6 +30,12 @@ def restore(archive, output, supporting):
                     raise ValueError("Invalid evidence member")
                 dest = folder / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                if path.parts[0] == "packets":
+                    reserved += member.size
+                budget = min(budget, shutil.disk_usage(folder).free)
+                if member.size < 0 or member.size + reserved >= budget:
+                    raise ValueError("Insufficient verifier space for evidence")
+                budget -= member.size
                 with source.extractfile(member) as src, dest.open("xb") as target:
                     shutil.copyfileobj(src, target)
         packets = folder / "packets"
@@ -39,13 +49,18 @@ def restore(archive, output, supporting):
                 raise ValueError("Mixed or unsealed trial")
         if not (folder / "agent/operator-projection.json").is_file():
             raise ValueError("Missing operator export")
-        projection = json.loads((folder / "agent/operator-projection.json").read_bytes())
+        projection = json.loads(
+            (folder / "agent/operator-projection.json").read_bytes()
+        )
         ids = {row.get("run_id") for rows in projection.values() for row in rows}
         if len(ids) != 1:
             raise ValueError("Missing or mixed operator identity")
         private = ids.pop()
-        if not isinstance(private, str) or not private or run not in (
-            private, "run-" + hashlib.sha256(private.encode()).hexdigest()
+        if (
+            not isinstance(private, str)
+            or not private
+            or run
+            not in (private, "run-" + hashlib.sha256(private.encode()).hexdigest())
         ):
             raise ValueError("Operator export is from a different trial")
         output.mkdir(parents=True, exist_ok=True)

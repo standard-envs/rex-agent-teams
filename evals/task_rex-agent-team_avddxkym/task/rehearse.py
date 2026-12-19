@@ -28,7 +28,21 @@ def validate(root):
     """Check the packaged bytes before creating containers or exposing credentials."""
     paths = []
     seed = root / "initial_state"
-    for name, digest in json.loads((root / "opening.json").read_text()).items():
+    manifest = json.loads((root / "opening.json").read_text())
+    required = {
+        "STA-993.bundle",
+        "board.json",
+        "history.pack",
+        "initial-state.json",
+        "manifest.json",
+        "prior-job.json",
+        "shallow",
+    }
+    if manifest.keys() != required:
+        raise ValueError(
+            f"Unexpected or missing opening inputs: {sorted(required ^ manifest.keys())}"
+        )
+    for name, digest in manifest.items():
         path = seed / name
         if (
             Path(name).name != name

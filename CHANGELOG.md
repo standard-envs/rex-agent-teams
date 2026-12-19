@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model rehearsal retries interrupted CI publication, checks the restored API over HTTP and runs the diff reviewer in read-only mode with its shell disabled.
+
 - The User Model rehearsal uses the task’s setup budget for readiness and can restart the prior API after failed deployment checks. The replay retries failed dispatches, follows pricing PRs opened during the run and checks trial identity before restoring evidence.
 
 - The User Model launcher accepts exact model substitutions in the task’s `.env` for seats and Open Code Review. Each override run records the effective models separately from the original roster.

@@ -132,7 +132,19 @@ def switch_api(service, active, directory, report):
         stop_api(service, directory, allow_missing=True)
         APP["serve"](service, rotate(service, "gym_runtime"), active)
         APP["wait_for_api"](service, active)
-        report["listener_restore"] = "listening"
+        # A listening process can still fail requests after a committed migration.
+        execute(
+            service,
+            "python",
+            "-",
+            "",
+            "read",
+            str(APP["timeout_seconds"]()),
+            timeout=APP["timeout_seconds"](),
+            user="nobody",
+            data=(ENV / "api_probe.py").read_bytes(),
+        )
+        report["listener_restore"] = "healthy"
         raise
 
 
@@ -303,6 +315,7 @@ def watch(world, root):
                             raise ValueError("Unknown release stage")
                         if name != "Deploy":
                             current(service, repo, branch, row)
+                        jobs(service, repo, "success", job, sha, message)
                     except BaseException as error:
                         record.update(
                             state="failure",
@@ -318,7 +331,6 @@ def watch(world, root):
                             f"{name} failed at {sha} ({type(error).__name__})",
                         )
                         raise
-                    jobs(service, repo, "success", job, sha, message)
                     record.update(
                         state="success", message=message, finished=time.time()
                     )

@@ -100,6 +100,10 @@ def run(world, platform, base, head, model, effort, timeout, output):
                     "--pull=never",
                     "--platform",
                     platform,
+                    # Same disposable worker budget as the isolated CI runner.
+                    "--memory=4g",
+                    "--cpus=3",
+                    "--pids-limit=512",
                     "--cap-drop=ALL",
                     "--security-opt=no-new-privileges",
                     "--network",

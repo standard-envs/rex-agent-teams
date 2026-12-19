@@ -27,12 +27,15 @@ class Relay(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length", "0"))
         if size <= 0:
             return self.send_error(400)
-        data = self.rfile.read(size)
-        if json.loads(data).get("model") != config["model"]:
+        payload = json.loads(self.rfile.read(size))
+        if payload.get("model") != config["model"]:
             return self.send_error(400)
+        # OCR sends a self-contained diff. Even with shell access disabled,
+        # the CLI advertises web search and delegation on some releases.
+        payload.update(tools=[], tool_choice="none")
         request = Request(
             config["url"] + self.path,
-            data=data,
+            data=json.dumps(payload).encode(),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": "Bearer " + config["key"],

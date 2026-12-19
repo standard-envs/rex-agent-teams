@@ -88,6 +88,11 @@ def copy(src, dst, expected=None):
     )
 
 
+def checkout_label(original, recipe):
+    """Bind Docker's build record to the immutable base ID and checkout recipe."""
+    return "org.rex.gym.checkout=" + sha256((original + recipe).encode()).hexdigest()
+
+
 def prepare_image(config, *, rebuild=False):
     """Build a local dependency layer once, with no baked-in participant checkout."""
     original = config.get("toolchain_image", config["image"])
@@ -105,6 +110,8 @@ def prepare_image(config, *, rebuild=False):
             "docker",
             "build",
             *(["--no-cache"] if rebuild else []),
+            "--label",
+            checkout_label(original, digest(recipe)),
             "--network=none",
             "--pull=false",
             "--build-arg",

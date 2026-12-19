@@ -21,10 +21,15 @@ bash forge.sh "$n" "$2"
 docker exec -i "$n-forge" python -c "$(cat ../history/restore.py)" <../history/snapshot.json
 docker exec -i "$n-forge" python -c "$(cat ../history/excerpts.py)" <../history/excerpts.json
 bash start-mcp.sh "$n"
+ready=false
 for i in {1..40}; do
-  if docker exec -u agent "$n" bash -c 'exec 3<>/dev/tcp/127.0.0.1/3337' 2>/dev/null; then break; fi
+  if docker exec -u agent "$n" bash -c 'exec 3<>/dev/tcp/127.0.0.1/3337' 2>/dev/null; then ready=true; break; fi
   sleep 0.25
 done
+if ! "$ready"; then
+  echo "Tracker did not become ready on port 3337" >&2
+  exit 1
+fi
 if jq -e .attachment "$snap/initial-state.json" >/dev/null; then
   issue=$(jq -er .attachment.issue "$snap/initial-state.json")
   uid=$(jq -er .attachment.id "$snap/initial-state.json")

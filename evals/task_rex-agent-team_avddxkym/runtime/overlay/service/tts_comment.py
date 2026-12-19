@@ -7,11 +7,11 @@ import re
 def render_comment(markdown):
     """Escape user markup and hide only collapsed disclosures outside code."""
     tokens = re.compile(
-        r"(?P<ticks>`+|~{3,})|<!--.*?-->|</?details(?:\s[^>]*)?>",
-        re.I | re.S,
+        r"(?P<fence>^ {0,3}(?:`{3,}|~{3,}))|(?P<ticks>`+)|<!--.*?-->|</?details(?:\s[^>]*)?>",
+        re.I | re.S | re.M,
     )
     text = []
-    code = None
+    code = fence = None
     hidden = 0
     offset = 0
     for token in tokens.finditer(markdown):
@@ -19,7 +19,20 @@ def render_comment(markdown):
             text.append(markdown[offset : token.start()])
         value = token[0]
         offset = token.end()
-        if token["ticks"]:
+        if token["fence"]:
+            marker = value.lstrip()
+            if fence is None:
+                fence = marker
+                code = None
+            elif (
+                marker[0] == fence[0]
+                and len(marker) >= len(fence)
+                and re.compile(r"[ \t]*\r?(?:\n|$)").match(markdown, offset)
+            ):
+                fence = None
+        elif fence:
+            pass
+        elif token["ticks"]:
             if code is None:
                 code = value
             elif value == code:

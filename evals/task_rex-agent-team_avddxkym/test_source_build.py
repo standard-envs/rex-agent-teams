@@ -89,6 +89,15 @@ fi
 
 
 class StartingState(unittest.TestCase):
+    def test_incomplete_opening_is_rejected(self):
+        from task.rehearse import validate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "opening.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "manifest.json"):
+                validate(root)
+
     def test_missing_or_changed_inputs_fail_before_start(self):
         import hashlib
         import json
@@ -100,9 +109,10 @@ class StartingState(unittest.TestCase):
             state.mkdir()
             (state / "board.json").write_text("original")
             digest = hashlib.sha256(b"original").hexdigest()
-            (root / "opening.json").write_text(
-                json.dumps({"board.json": digest, "history.pack": digest})
-            )
+            names = json.loads((ROOT / "task/environment/opening.json").read_bytes())
+            for name in names.keys() - {"history.pack"}:
+                (state / name).write_text("original")
+            (root / "opening.json").write_text(json.dumps(dict.fromkeys(names, digest)))
             with self.assertRaisesRegex(ValueError, "history.pack"):
                 validate(root)
             (state / "history.pack").write_text("original")
@@ -156,8 +166,15 @@ class PortableArchive(unittest.TestCase):
             seed.mkdir()
             (seed / "board.json").write_text("[]")
             (seed / "credentials").write_text("private")
-            (task / "environment/opening.json").write_text(
-                '{"board.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"}'
+            import json
+            import hashlib
+
+            opening = task / "environment/opening.json"
+            names = json.loads(opening.read_bytes())
+            for name in names:
+                (seed / name).write_text("[]")
+            opening.write_text(
+                json.dumps(dict.fromkeys(names, hashlib.sha256(b"[]").hexdigest()))
             )
             (task / "environment/images").mkdir()
             (task / "environment/images/replay.tar").touch()

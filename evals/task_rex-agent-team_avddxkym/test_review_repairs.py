@@ -53,7 +53,8 @@ class ReviewRepairs(TestCase):
         for sample in [
             "<details open><summary>Why</summary>failure</details>",
             "`<details>failure</details>`",
-            "```html\n<details>failure</details>\n```",
+            "~~~txt\n<details>failure</details>\n~~~~\n",
+            "```html\n<details>failure</details>\n```\n",
         ]:
             html = render(sample + "<!--hidden--><details>private</details><script>")
             self.assertIn("failure", html)
@@ -246,6 +247,7 @@ class ReviewRepairs(TestCase):
                 "stop_api",
                 side_effect=lambda svc, path, **kw: calls.append(("stop", path)),
             ),
+            patch.object(release, "execute", return_value=b"[]") as health,
             patch.object(release, "rotate", return_value="fixture"),
             patch.dict(
                 release.APP,
@@ -256,9 +258,17 @@ class ReviewRepairs(TestCase):
             with self.assertRaisesRegex(RuntimeError, "unhealthy"):
                 with release.switch_api("service", "/old", "/new", {}):
                     raise RuntimeError("unhealthy")
+            health.assert_called_once()
+            health.side_effect = RuntimeError("storage unavailable")
+            report = {}
+            with self.assertRaisesRegex(RuntimeError, "storage unavailable"):
+                with release.switch_api("service", "/old", "/new", report):
+                    raise RuntimeError("unhealthy")
+            self.assertEqual(report["listener_restore"], "failed")
         self.assertEqual(
             calls,
-            [("stop", "/old"), ("start", "/new"), ("stop", "/new"), ("start", "/old")],
+            [("stop", "/old"), ("start", "/new"), ("stop", "/new"), ("start", "/old")]
+            * 2,
         )
 
     def test_readiness_uses_task_budget_or_explicit_override(self):
@@ -392,3 +402,212 @@ class ReviewRepairs(TestCase):
                 1,
                 Mock(),
             )
+
+    def test_tracker_timeout_stops_provisioning_without_attachment(self):
+        script = (
+            (SERVICE / "provision.sh")
+            .read_text()
+            .split('bash start-mcp.sh "$n"')[1]
+            .split("if jq")[0]
+        )
+        for code in (0, 1):
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-ec",
+                    f"n=lane; docker() {{ return {code}; }}; sleep() {{ :; }};"
+                    + script,
+                ],
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, code)
+
+    def test_wrong_installed_image_rejected(self):
+        verify = runpy.run_path(str(ROOT / "runtime/restore.py"))["verify_cache"]
+        with TemporaryDirectory() as tmp:
+            dest = Path(tmp).resolve()
+            (dest / "service").mkdir()
+            (dest / "live").symlink_to("service")
+            name = "service/operator.json"
+            source = dest / "data" / name
+            source.parent.mkdir(parents=True)
+            source.write_text(json.dumps({"image": "sha256:" + "b" * 64}))
+            (dest / name).write_text(
+                json.dumps(
+                    dict(
+                        inputs=str(dest / "inputs"),
+                        map=str(dest / "runtime-map.json"),
+                        ocr_source=str(dest / "poster.git"),
+                        image="sha256:" + "a" * 64,
+                        toolchain_image="sha256:" + "b" * 64,
+                        checkout_recipe=hashlib.sha256(
+                            (ROOT / "runtime/Containerfile").read_bytes()
+                        ).hexdigest(),
+                    )
+                )
+            )
+            with (
+                patch.dict(verify.__globals__, ASSETS=dest),
+                patch.object(
+                    subprocess, "check_output", return_value="sha256:" + "c" * 64 + "\n"
+                ),
+                self.assertRaisesRegex(ValueError, "image"),
+            ):
+                verify(dest, {name: "unused"})
+
+    def test_interrupted_ci_retries_publication_without_retesting(self):
+        from task import ci
+        from unittest.mock import Mock
+
+        sha = "a" * 40
+        event = "f" * 32
+        journal = (
+            json.dumps(dict(branch="topic", head=sha, event=event)) + "\n"
+        ).encode()
+        with TemporaryDirectory() as tmp:
+            logs = Path(tmp)
+            out = logs / "lane/123" / sha / event
+            out.mkdir(parents=True)
+            (out / "unit.log").write_text("partial")
+
+            def suite(*args):
+                with (args[-1] / "unit.log").open("x") as log:
+                    log.write("passed")
+                return {"unit": True}
+
+            def post(svc, repo, rev, state):
+                if state == "success" and status.call_count == 2:
+                    raise RuntimeError("offline")
+
+            class Stop(Exception):
+                pass
+
+            review = Mock()
+            with (
+                patch.object(ci, "docker", return_value="image"),
+                patch.object(subprocess, "check_output", return_value=journal),
+                patch.object(ci, "jobs", return_value={"topic": ("123", ["unit"])}),
+                patch.object(ci, "is_head", return_value=True),
+                patch.object(ci, "check", side_effect=suite) as check,
+                patch.object(ci, "status", side_effect=post) as status,
+                patch.object(ci, "read_status", side_effect=["pending", "success"]),
+                patch.object(
+                    ci.runpy,
+                    "run_path",
+                    return_value={"watch": Mock(return_value=Mock())},
+                ),
+                patch.object(ci.time, "sleep", side_effect=[None, None, Stop()]),
+                self.assertRaises(Stop),
+            ):
+                ci.watch(("lane", "svc", {}, "repo"), "linux/amd64", logs, review)
+            self.assertEqual(check.call_count, 1)
+            self.assertEqual(
+                json.loads((out / "report.json").read_bytes())["state"], "success"
+            )
+            review.assert_called_once_with("123", sha, out)
+
+    def test_failed_stage_record_finishes_job_as_failed(self):
+        from task import release
+
+        def jobs(service, repo, action, *args):
+            if action == "list":
+                return '[[1,"release","sha","operator"]]'
+            if action == "start":
+                return 12
+            if action == "success":
+                raise RuntimeError("post failed")
+
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(release, "jobs", side_effect=jobs) as spy,
+            patch.object(release, "current"),
+            patch.object(release, "execute", return_value=b"/candidate"),
+            patch.dict(release.APP, checkout=lambda *args: None),
+        ):
+            release.watch(("lane", "svc", {"base_ref": "main"}, "repo"), Path(tmp))()
+            self.assertEqual(
+                [c.args[2] for c in spy.call_args_list],
+                ["list", "start", "success", "failure"],
+            )
+            self.assertEqual(
+                json.loads((Path(tmp) / "releases/1/report.json").read_bytes())["jobs"][
+                    0
+                ]["state"],
+                "failure",
+            )
+
+    def test_review_command_is_read_only(self):
+        script = (ROOT / "task/environment/review/run.sh").read_text()
+        command = script[
+            script.index('[[ "$OCR_AGENT_CLI_COMMAND"') : script.index(
+                "export OCR_AGENT_CLI_COMMAND"
+            )
+        ]
+        result = subprocess.check_output(
+            [
+                "bash",
+                "-ec",
+                'OCR_AGENT_CLI_COMMAND="codex exec -s workspace-write -m test"\n'
+                + command
+                + 'echo "$OCR_AGENT_CLI_COMMAND"',
+            ],
+            text=True,
+        )
+        self.assertIn("-s read-only", result)
+        self.assertIn("--disable shell_tool", result)
+
+    def test_archive_checks_cumulative_space_before_copy(self):
+        from types import SimpleNamespace
+
+        restore = runpy.run_path(str(ROOT / "task/tests/restore.py"))["restore"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "input"
+            path.write_bytes(bytes(8192))
+            archive = root / "test.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                for n in ("agent/one", "native/two"):
+                    tar.add(path, n)
+            with (
+                patch("shutil.disk_usage", return_value=SimpleNamespace(free=12000)),
+                self.assertRaisesRegex(ValueError, "space"),
+            ):
+                restore(archive, root / "out", root / "support")
+            self.assertFalse((root / "support").exists())
+
+    def test_relay_removes_tools_even_when_cli_offers_them(self):
+        import io
+        from unittest.mock import Mock
+        from urllib.error import URLError
+
+        config = {
+            "bind": "localhost",
+            "url": "https://example.test",
+            "model": "test",
+            "key": "dummy",
+            "timeout_seconds": 1,
+        }
+        with (
+            patch("sys.stdin", io.StringIO(json.dumps(config))),
+            patch("http.server.ThreadingHTTPServer"),
+        ):
+            module = runpy.run_path(str(ROOT / "task/environment/review/relay.py"))
+        handler = Mock(path="/v1/responses")
+        data = json.dumps(
+            dict(
+                model="test",
+                input="diff",
+                tools=[{"type": "web_search"}],
+                tool_choice="auto",
+            )
+        ).encode()
+        handler.headers = {"Content-Length": str(len(data))}
+        handler.rfile = io.BytesIO(data)
+        with patch.object(
+            module["opener"], "open", side_effect=URLError("offline")
+        ) as call:
+            module["Relay"].do_POST(handler)
+        sent = json.loads(call.call_args.args[0].data)
+        self.assertEqual(sent["tools"], [])
+        self.assertEqual(sent["tool_choice"], "none")
+        self.assertEqual(sent["input"], "diff")

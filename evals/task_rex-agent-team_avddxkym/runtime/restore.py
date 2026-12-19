@@ -92,14 +92,32 @@ def verify_cache(dest, files):
         # Only this file is rewritten during installation.
         config = json.loads((ASSETS / INSTALL["member"](name)).read_bytes())
         cached = json.loads(path.read_bytes())
+        original = config.get("toolchain_image", config["image"])
+        recipe = digest(HERE / "Containerfile")
+        label = INSTALL["checkout_label"](original, recipe)
+        images = subprocess.check_output(
+            [
+                "docker",
+                "image",
+                "ls",
+                "--filter",
+                "label=" + label,
+                "--no-trunc",
+                "--quiet",
+            ],
+            text=True,
+        ).splitlines()
+        if cached.get("image") not in images:
+            raise ValueError("Unrecognized cached checkout image")
         config.update(
             inputs=str(dest / "inputs"),
             map=str(dest / "runtime-map.json"),
             ocr_source=str(dest / "poster.git"),
-            image=cached["image"],
-            toolchain_image=config.get("toolchain_image", config["image"]),
-            checkout_recipe=digest(HERE / "Containerfile"),
+            toolchain_image=original,
+            checkout_recipe=recipe,
         )
+        cached.pop("image")
+        config.pop("image")
         if cached != config or (dest / "live").readlink() != Path("service"):
             raise ValueError("Changed cached service configuration")
 
