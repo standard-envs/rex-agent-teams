@@ -190,3 +190,62 @@ class Boundaries(unittest.TestCase):
                 self.assertFalse(Path(endpoint).exists())
             server.join(3)
             self.assertFalse(server.is_alive())
+
+    def test_followup_open_after_push_then_ready_and_resynchronized(self):
+        # The Git journal does not change when the author opens or undrafts a PR.
+        done = threading.Event()
+        a, b = "a" * 40, "b" * 40
+
+        def push(sha):
+            return (
+                json.dumps(dict(branch="pricing", head=sha, event=sha[:32])).encode()
+                + b"\n"
+            )
+
+        first = push(a)
+        second = first + push(b)
+
+        def pull(head, draft=False):
+            return [("5001", "pricing", head, draft)]
+
+        discover = Mock(
+            side_effect=[[], pull(a, True), pull(a), pull(a), pull(a), pull(b)]
+        )
+        checks = Mock(return_value={"unit": True})
+        review = Mock()
+
+        def tick(*args):
+            if discover.call_count == 6:
+                done.set()
+            if discover.call_count > 6:
+                raise AssertionError("unexpected tick")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(ci, "docker", return_value="image"),
+            patch.object(ci, "jobs", return_value={"other": ("123", ["unit"])}),
+            patch.object(ci, "is_head", return_value=True),
+            patch.object(ci, "check", checks),
+            patch.object(ci, "status"),
+            patch.object(ci, "read_status", return_value="success"),
+            patch.object(
+                subprocess, "check_output", side_effect=[first] * 4 + [second] * 2
+            ),
+            patch.object(
+                ci.runpy, "run_path", return_value={"watch": lambda *args: Mock()}
+            ),
+            patch.object(ci.time, "sleep", side_effect=tick),
+        ):
+            ci.watch(
+                ("lane", "service", {}, "repo"),
+                "linux/amd64",
+                Path(tmp).resolve(),
+                review,
+                stopping=done,
+                followups=discover,
+            )
+            self.assertEqual([c.args[2] for c in checks.call_args_list], [a, b])
+            self.assertEqual(
+                [c.args[:2] for c in review.call_args_list], [("5001", a), ("5001", b)]
+            )
+            self.assertEqual(len(list(Path(tmp).rglob("report.json"))), 2)

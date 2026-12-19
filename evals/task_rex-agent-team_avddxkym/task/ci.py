@@ -196,7 +196,45 @@ def is_head(service, repo, branch, sha):
     return tip == sha
 
 
-def watch(world, platform, logs, review=None, *, stopping=None):
+def followup_suites(plan):
+    """Use all focused suites for a new PR that spans the original changes."""
+    return list(dict.fromkeys(s for suites in plan["pulls"].values() for s in suites))
+
+
+def dispatches(journal, offset, branches, followups, plan, service):
+    """Retain pushes before PR creation and notice draft transitions without another push."""
+    for update in pending(journal[offset:], branches):
+        pr, suites = branches[update["branch"]]
+        yield update, pr, suites, True
+    if not followups or not journal:
+        return
+    # The post-receive hook precedes PR creation. A PR cannot pick an arbitrary
+    # SHA to run. Match its branch and head against the latest complete push.
+    pulls = list(followups())
+    latest = {row["branch"]: row for row in pending(journal, {p[1] for p in pulls})}
+    if any(
+        branch in latest and latest[branch]["head"] != head
+        for _, branch, head, _ in pulls
+    ):
+        # Fullsend's DB may still name the old head after a Git push.
+        try:
+            docker("exec", service, "python", "/lab/refresh.py")
+            pulls = list(followups())
+        except subprocess.CalledProcessError:
+            print("Follow-up head refresh unavailable", flush=True)
+    for pr, branch, head, draft in pulls:
+        update = latest.get(branch)
+        if (
+            pr.isdecimal()
+            and pr not in plan["pulls"]
+            and branch not in branches
+            and update
+            and update["head"] == head
+        ):
+            yield update, pr, followup_suites(plan), not draft
+
+
+def watch(world, platform, logs, review=None, *, stopping=None, followups=None):
     """Process the post-receive journal until the operator stops this rehearsal."""
     lane, service, state, repo = world
     # Pin to the exact image of the running sidecar even if another build retags it.
@@ -224,18 +262,44 @@ def watch(world, platform, logs, review=None, *, stopping=None):
         else None
     )
     offset = 0
+    reviewed = set()
+
+    def review_ready(pr, branch, sha, out, ready):
+        """Review once per ready revision, including drafts marked ready after CI."""
+        if (
+            not ready
+            or not review
+            or out in reviewed
+            or (out / "review-report.json").exists()
+        ):
+            return
+        if stopping is not None and stopping.is_set():
+            return
+        if not is_head(service, repo, branch, sha):
+            return
+        if stopping is not None and stopping.is_set():
+            return
+        reviewed.add(out)
+        print(f"PR {pr} {sha} review started", flush=True)
+        result_state = review(pr, sha, out)
+        print(f"PR {pr} {sha} review {result_state}", flush=True)
+
     while stopping is None or not stopping.is_set():
         journal = subprocess.check_output(
             ["docker", "exec", service, "cat", "/tmp/forge-updates.jsonl"]
         )
-        for update in pending(journal[offset:], branches):
+        for update, pr, suites, ready in dispatches(
+            journal, offset, branches, followups, plan, service
+        ):
             if stopping is not None and stopping.is_set():
                 return
             branch, sha = update["branch"], update["head"]
-            pr, suites = branches[branch]
             out = root / pr / sha / update["event"]
             report = out / "report.json"
-            if report.exists() or not is_head(service, repo, branch, sha):
+            if report.exists():
+                review_ready(pr, branch, sha, out, ready)
+                continue
+            if not is_head(service, repo, branch, sha):
                 continue
             out.mkdir(parents=True, mode=0o700, exist_ok=True)
             if out.resolve() != root.resolve() / pr / sha / update["event"]:
@@ -291,12 +355,7 @@ def watch(world, platform, logs, review=None, *, stopping=None):
                 break
             staged.replace(report)
             print(f"PR {pr} {sha} {verdict}", flush=True)
-            if stopping is not None and stopping.is_set():
-                return
-            if review and is_head(service, repo, branch, sha):
-                print(f"PR {pr} {sha} review started", flush=True)
-                result_state = review(pr, sha, out)
-                print(f"PR {pr} {sha} review {result_state}", flush=True)
+            review_ready(pr, branch, sha, out, ready)
         else:
             offset = journal.rfind(b"\n") + 1
         if stopping is not None and stopping.is_set():

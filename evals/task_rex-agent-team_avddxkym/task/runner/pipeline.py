@@ -26,7 +26,9 @@ class Pipeline:
         lane, self.forge, state, self.repo = self.world
         self.disk = f"/tmp/ghdata/repos/admin/{self.repo}.git"
         self.opening = {str(p["number"]): p for p in state["open_pulls"]}
-        self.suites = json.loads((ENV / "ci.json").read_bytes())["pulls"]
+        self.plan = json.loads((ENV / "ci.json").read_bytes())
+        self.suites = dict(self.plan["pulls"])
+        self.tickets = {pr: row["issue"] for pr, row in self.opening.items()}
         self.stopping = threading.Event()
         self.output = logs / "ci"
         self.review = environment.config["review"]
@@ -43,12 +45,23 @@ class Pipeline:
 
     def watch(self):
         """Serve the same CI and review pipeline as the interactive rehearsal."""
-        runpy.run_path(str(TASK / "ci.py"))["watch"](
+        ci = runpy.run_path(str(TASK / "ci.py"))
+        discover = runpy.run_path(str(HERE / "followups.py"))["discover"]
+
+        def followups():
+            for pr, branch, sha, draft in discover(self.forge):
+                if pr not in self.opening:
+                    self.tickets[pr] = "STA-1001"
+                    self.suites[pr] = ci["followup_suites"](self.plan)
+                    yield pr, branch, sha, draft
+
+        ci["watch"](
             self.world,
             "linux/amd64",
             self.output,
             self.reviewer,
             stopping=self.stopping,
+            followups=followups,
         )
 
     def events(self, run):
@@ -76,7 +89,7 @@ class Pipeline:
                     pr,
                     change["event"],
                     row,
-                    ticket=self.opening[pr]["issue"],
+                    ticket=self.tickets[pr],
                     suites=self.suites[pr],
                 )
             )
@@ -137,6 +150,12 @@ class Pipeline:
 def verify(environment):
     """Check the local review app and the prepared CLI lineup before a billed trial."""
     lane, service, state, repo = environment.world
+    lookup = runpy.run_path(str(HERE / "followups.py"))["open_pulls"]
+    discovered = {(n, branch) for n, branch, *_ in lookup(service)}
+    if any(
+        (int(pr["number"]), pr["head"]) not in discovered for pr in state["open_pulls"]
+    ):
+        raise RuntimeError("Follow-up discovery cannot see the restored PRs")
     review = runpy.run_path(str(TASK / "review.py"))
     review["forge"](service, repo, "setup", state["base_ref"])
     docker(
