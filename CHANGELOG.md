@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Restore the User Model team eval launcher and weighted rubric manifest. Check that the team plugin matches the frozen task on each launch.
+
 - The hybrid eval preserves events and redacted handoffs even in exports larger than 64 MB, rejects unreadable run IDs and checks prerequisite status at the time of the read.
 
 - Added an offline smoke check for the User and Organization Model hybrid eval, including the evidence collector and 50 weighted tests.
