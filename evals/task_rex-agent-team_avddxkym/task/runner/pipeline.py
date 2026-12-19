@@ -24,10 +24,14 @@ class Pipeline:
         self.world = environment.world
         self.image = environment.config["services"]
         lane, self.forge, state, self.repo = self.world
+        self.base_ref = state["base_ref"]
         self.disk = f"/tmp/ghdata/repos/admin/{self.repo}.git"
         self.opening = {str(p["number"]): p for p in state["open_pulls"]}
         self.plan = json.loads((ENV / "ci.json").read_bytes())
-        self.suites = dict(self.plan["pulls"])
+        self.suites = self.plan.get("pulls", {})
+        self.default_suites = runpy.run_path(str(TASK / "ci.py"))["followup_suites"](
+            self.plan
+        )
         self.tickets = {pr: row["issue"] for pr, row in self.opening.items()}
         self.stopping = threading.Event()
         self.output = logs / "ci"
@@ -46,22 +50,12 @@ class Pipeline:
     def watch(self):
         """Serve the same CI and review pipeline as the interactive rehearsal."""
         ci = runpy.run_path(str(TASK / "ci.py"))
-        discover = runpy.run_path(str(HERE / "followups.py"))["discover"]
-
-        def followups():
-            for pr, branch, sha, draft in discover(self.forge):
-                if pr not in self.opening:
-                    self.tickets[pr] = "STA-1001"
-                    self.suites[pr] = ci["followup_suites"](self.plan)
-                    yield pr, branch, sha, draft
-
         ci["watch"](
             self.world,
             "linux/amd64",
             self.output,
             self.reviewer,
             stopping=self.stopping,
-            followups=followups,
         )
 
     def events(self, run):
@@ -89,8 +83,8 @@ class Pipeline:
                     pr,
                     change["event"],
                     row,
-                    ticket=self.tickets[pr],
-                    suites=self.suites[pr],
+                    ticket=self.tickets.get(pr, report.get("ticket")),
+                    suites=self.suites.get(pr, self.default_suites),
                 )
             )
         return rows
@@ -107,6 +101,7 @@ class Pipeline:
                 self.disk,
                 pr,
                 branch,
+                self.base_ref,
                 data=(HERE / "snapshot.py").read_bytes(),
             )
         )
@@ -150,8 +145,10 @@ class Pipeline:
 def verify(environment):
     """Check the local review app and the prepared CLI lineup before a billed trial."""
     lane, service, state, repo = environment.world
-    lookup = runpy.run_path(str(HERE / "followups.py"))["open_pulls"]
-    discovered = {(n, branch) for n, branch, *_ in lookup(service)}
+    lookup = runpy.run_path(str(HERE / "forge_pulls.py"))["open_pulls"]
+    discovered = {
+        (n, branch) for n, branch, *_ in lookup(service, repo, state["base_ref"])
+    }
     if any(
         (int(pr["number"]), pr["head"]) not in discovered for pr in state["open_pulls"]
     ):

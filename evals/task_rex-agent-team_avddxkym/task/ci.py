@@ -10,6 +10,8 @@ import time
 
 TASK = Path(__file__).resolve().parent
 ENV = TASK / "environment"
+PULLS = runpy.run_path(str(TASK / "runner/forge_pulls.py"))
+open_pulls = PULLS["open_pulls"]
 APP = runpy.run_path(str(TASK / "application.py"))
 
 
@@ -160,25 +162,20 @@ def pending(journal, pulls):
     return [row for row in latest.values() if row["head"] != "0" * 40]
 
 
-def jobs(state, plan):
-    """Bind the task's suite selection to the branches restored for this trial."""
-    by_number = {str(p["number"]): p["head"] for p in state["open_pulls"]}
-    branches = {}
-    for pr, suites in plan["pulls"].items():
-        if not pr.isdecimal() or not suites or len(suites) != len(set(suites)):
+def jobs(plan):
+    """Validate suite overrides independently of which PRs exist at startup."""
+    configured = plan.get("pulls", {})
+    if not all(pr.isdecimal() for pr in configured):
+        raise ValueError("Invalid PR number")
+    for suites in [followup_suites(plan), *configured.values()]:
+        if not suites or len(suites) != len(set(suites)):
             raise ValueError("Missing or duplicate CI suite")
         for suite in suites:
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", suite) or (
                 suite != "migrate" and not plan["tests"].get(suite)
             ):
                 raise ValueError("Unknown CI suite")
-        branch = by_number[pr]
-        if branch in branches:
-            raise ValueError("Duplicate PR branch")
-        branches[branch] = (pr, suites)
-    if not branches:
-        raise ValueError("No CI branches configured")
-    return branches
+    return configured
 
 
 def is_head(service, repo, branch, sha):
@@ -198,49 +195,52 @@ def is_head(service, repo, branch, sha):
 
 def followup_suites(plan):
     """Use all focused suites for a new PR that spans the original changes."""
-    return list(dict.fromkeys(s for suites in plan["pulls"].values() for s in suites))
+    if "default_suites" in plan:
+        return plan["default_suites"]
+    return list(
+        dict.fromkeys(s for suites in plan.get("pulls", {}).values() for s in suites)
+    )
 
 
-def dispatches(journal, offset, branches, followups, plan, service):
-    """Retain pushes before PR creation and notice draft transitions without another push."""
-    for update in pending(journal[offset:], branches):
-        pr, suites = branches[update["branch"]]
-        yield update, pr, suites, True
-    if not followups or not journal:
+def dispatches(journal, world, configured, plan):
+    """Match live PRs to pushes, including opening or undrafting after a push."""
+    if not journal:
         return
-    # The post-receive hook precedes PR creation. A PR cannot pick an arbitrary
-    # SHA to run. Match its branch and head against the latest complete push.
-    pulls = list(followups())
-    latest = {row["branch"]: row for row in pending(journal, {p[1] for p in pulls})}
-    if any(
-        branch in latest and latest[branch]["head"] != head
-        for _, branch, head, _ in pulls
-    ):
-        # Fullsend's DB may still name the old head after a Git push.
-        try:
+    _, service, state, repo = world
+    try:
+        pulls = open_pulls(service, repo, state["base_ref"])
+        latest = {row["branch"]: row for row in pending(journal, {p[1] for p in pulls})}
+        if any(
+            branch in latest and latest[branch]["head"] != head
+            for _, branch, _, head, _ in pulls
+        ):
+            # A Git push can precede the forge's pull metadata update.
             docker("exec", service, "python", "/lab/refresh.py")
-            pulls = list(followups())
-        except subprocess.CalledProcessError:
-            print("Follow-up head refresh unavailable", flush=True)
-    for pr, branch, head, draft in pulls:
+            pulls = open_pulls(service, repo, state["base_ref"])
+    except subprocess.CalledProcessError:
+        print("Forge PR lookup unavailable. Retrying from the journal.", flush=True)
+        return
+    for number, branch, title, head, draft in pulls:
         update = latest.get(branch)
         if (
-            pr.isdecimal()
-            and pr not in plan["pulls"]
-            and branch not in branches
-            and update
-            and update["head"] == head
+            type(number) is not int
+            or number < 1
+            or not update
+            or update["head"] != head
         ):
-            yield update, pr, followup_suites(plan), not draft
+            continue
+        pr = str(number)
+        suites = configured.get(pr, followup_suites(plan))
+        yield update, pr, suites, not draft, PULLS["issue"](branch, title)
 
 
-def watch(world, platform, logs, review=None, *, stopping=None, followups=None):
+def watch(world, platform, logs, review=None, *, stopping=None):
     """Process the post-receive journal until the operator stops this rehearsal."""
     lane, service, state, repo = world
     # Pin to the exact image of the running sidecar even if another build retags it.
     image = docker("inspect", "-f", "{{.Image}}", service)
     plan = json.loads((ENV / "ci.json").read_text())
-    branches = jobs(state, plan)
+    configured = jobs(plan)
     root = logs / lane
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
     if root.is_symlink():
@@ -261,7 +261,6 @@ def watch(world, platform, logs, review=None, *, stopping=None, followups=None):
         if review
         else None
     )
-    offset = 0
     reviewed = set()
 
     def review_ready(pr, branch, sha, out, ready):
@@ -288,8 +287,8 @@ def watch(world, platform, logs, review=None, *, stopping=None, followups=None):
         journal = subprocess.check_output(
             ["docker", "exec", service, "cat", "/tmp/forge-updates.jsonl"]
         )
-        for update, pr, suites, ready in dispatches(
-            journal, offset, branches, followups, plan, service
+        for update, pr, suites, ready, ticket in dispatches(
+            journal, world, configured, plan
         ):
             if stopping is not None and stopping.is_set():
                 return
@@ -310,7 +309,11 @@ def watch(world, platform, logs, review=None, *, stopping=None, followups=None):
                 attempt = Path(tempfile.mkdtemp(prefix="checks-", dir=out))
                 print(f"PR {pr} {sha} pending", flush=True)
                 result = dict(
-                    pr=pr, update=update, received=time.time(), started=time.time()
+                    pr=pr,
+                    update=update,
+                    ticket=ticket,
+                    received=time.time(),
+                    started=time.time(),
                 )
                 try:
                     docker("exec", service, "python", "/lab/refresh.py")
@@ -356,8 +359,6 @@ def watch(world, platform, logs, review=None, *, stopping=None, followups=None):
             staged.replace(report)
             print(f"PR {pr} {sha} {verdict}", flush=True)
             review_ready(pr, branch, sha, out, ready)
-        else:
-            offset = journal.rfind(b"\n") + 1
         if stopping is not None and stopping.is_set():
             return
         if release:

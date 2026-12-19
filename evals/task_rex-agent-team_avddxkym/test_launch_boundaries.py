@@ -24,7 +24,11 @@ class Boundaries(unittest.TestCase):
 
         journal = b"".join(
             json.dumps(
-                {"head": "a" * 40, "branch": "topic", "event": event * 32}
+                {
+                    "head": "a" * 40,
+                    "branch": "topic" if event == "b" else "other",
+                    "event": event * 32,
+                }
             ).encode()
             + b"\n"
             for event in "bc"
@@ -34,7 +38,15 @@ class Boundaries(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(ci, "docker", return_value="image"),
-            patch.object(ci, "jobs", return_value={"topic": ("123", ["unit"])}),
+            patch.object(
+                ci,
+                "open_pulls",
+                return_value=[
+                    (123, "topic", "fix", "a" * 40, False),
+                    (129, "other", "another fix", "a" * 40, False),
+                ],
+            ),
+            patch.object(ci, "jobs", return_value={"123": ["unit"]}),
             patch.object(ci, "is_head", return_value=True),
             patch.object(ci, "check", side_effect=finish) as check,
             patch.object(ci, "status"),
@@ -46,7 +58,7 @@ class Boundaries(unittest.TestCase):
             patch.object(ci.time, "sleep"),
         ):
             ci.watch(
-                ("lane", "service", {}, "repo"),
+                ("lane", "service", {"base_ref": "trunk"}, "repo"),
                 "linux/amd64",
                 Path(tmp).resolve(),
                 reviewer,
@@ -82,6 +94,9 @@ class Boundaries(unittest.TestCase):
                 review.credentials()
 
     def test_closed_pr_with_branch_still_present_does_not_count(self):
+        def candidate(history, refs, pulls):
+            return evidence.pricing_candidate(history, refs, pulls, "main")
+
         s = dict(
             ticket="STA-1001",
             pr=42,
@@ -95,7 +110,7 @@ class Boundaries(unittest.TestCase):
         )
         refs = ["a" * 40 + " refs/heads/price", "b" * 40 + " refs/heads/main"]
         self.assertEqual(
-            evidence.pricing_candidate(
+            candidate(
                 [s],
                 refs,
                 [
@@ -112,7 +127,7 @@ class Boundaries(unittest.TestCase):
             s,
         )
         self.assertIsNone(
-            evidence.pricing_candidate(
+            candidate(
                 [s],
                 refs,
                 [
@@ -127,7 +142,7 @@ class Boundaries(unittest.TestCase):
                 ],
             )
         )
-        self.assertIsNone(evidence.pricing_candidate([s], refs, []))
+        self.assertIsNone(candidate([s], refs, []))
 
     def test_recipient_already_read_the_waited_message(self):
         stamp = "2026-12-19T00:00:00+00:00"
@@ -198,7 +213,7 @@ class Boundaries(unittest.TestCase):
 
         def push(sha):
             return (
-                json.dumps(dict(branch="pricing", head=sha, event=sha[:32])).encode()
+                json.dumps(dict(branch="docs/typos", head=sha, event=sha[:32])).encode()
                 + b"\n"
             )
 
@@ -206,7 +221,7 @@ class Boundaries(unittest.TestCase):
         second = first + push(b)
 
         def pull(head, draft=False):
-            return [("5001", "pricing", head, draft)]
+            return [(5001, "docs/typos", "Correct spelling", head, draft)]
 
         discover = Mock(
             side_effect=[[], pull(a, True), pull(a), pull(a), pull(a), pull(b)]
@@ -223,7 +238,8 @@ class Boundaries(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.object(ci, "docker", return_value="image"),
-            patch.object(ci, "jobs", return_value={"other": ("123", ["unit"])}),
+            patch.object(ci, "open_pulls", discover),
+            patch.object(ci, "jobs", return_value={"123": ["unit"]}),
             patch.object(ci, "is_head", return_value=True),
             patch.object(ci, "check", checks),
             patch.object(ci, "status"),
@@ -237,15 +253,51 @@ class Boundaries(unittest.TestCase):
             patch.object(ci.time, "sleep", side_effect=tick),
         ):
             ci.watch(
-                ("lane", "service", {}, "repo"),
+                ("lane", "service", {"base_ref": "trunk"}, "repo"),
                 "linux/amd64",
                 Path(tmp).resolve(),
                 review,
                 stopping=done,
-                followups=discover,
+            )
+            discover.assert_called_with("service", "repo", "trunk")
+            self.assertTrue(
+                all(
+                    json.loads(f.read_text())["ticket"] is None
+                    for f in Path(tmp).rglob("report.json")
+                )
             )
             self.assertEqual([c.args[2] for c in checks.call_args_list], [a, b])
             self.assertEqual(
                 [c.args[:2] for c in review.call_args_list], [("5001", a), ("5001", b)]
             )
             self.assertEqual(len(list(Path(tmp).rglob("report.json"))), 2)
+
+    def test_discovery_tracks_repository_and_base_without_ticket_or_seed(self):
+        import sqlite3
+        import sys
+        from task.runner.forge_pulls import QUERY
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "github_emulator.db"
+            with sqlite3.connect(path) as db:
+                db.executescript("""
+                CREATE TABLE users(id,login);
+                INSERT INTO users VALUES (1,'admin');
+                CREATE TABLE repositories(id,owner_id,name);
+                INSERT INTO repositories VALUES (1,1,'library'),(2,1,'other');
+                CREATE TABLE issues(id,number,title,state);
+                INSERT INTO issues VALUES (1,42,'Spelling','open'),(2,43,'Fix','closed');
+                CREATE TABLE pull_requests(issue_id,repo_id,head_repo_id,head_ref,head_sha,draft,base_ref,merged);
+                INSERT INTO pull_requests VALUES
+                (1,1,1,'docs','a',0,'trunk',0),
+                (2,1,1,'closed','b',0,'trunk',0),
+                (1,1,2,'fork','c',0,'trunk',0),
+                (1,1,1,'release','d',0,'stable',0),
+                (1,2,2,'foreign','e',0,'trunk',0),
+                (1,1,1,'merged','f',0,'trunk',1);
+                """)
+            query = QUERY.replace("/tmp/ghdata/github_emulator.db", str(path))
+            data = subprocess.check_output(
+                [sys.executable, "-c", query, "library", "trunk"]
+            )
+            self.assertEqual(json.loads(data), [[42, "docs", "Spelling", "a", 0]])

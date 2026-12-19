@@ -3,12 +3,9 @@
 import asyncio
 from hashlib import sha256
 import json
-from pathlib import Path
 import time
 
 from runtime_world import docker, ENV
-
-HERE = Path(__file__).resolve().parent
 
 
 def deliver(watcher, change):
@@ -25,7 +22,7 @@ def deliver(watcher, change):
             .strip()
         )
 
-    ref = "refs/heads/main"
+    ref = "refs/heads/" + watcher.base_ref
     if git("rev-parse", ref) != change["base"]:
         raise RuntimeError("Refusing to replace an already advanced main")
     git("index-pack", "--stdin", "--strict", data=pack)
@@ -41,19 +38,7 @@ def deliver(watcher, change):
         data=(ENV / "services/refresh.py").read_bytes(),
     )
     for pr, pull in watcher.opening.items():
-        observed = json.loads(
-            docker(
-                "exec",
-                "-i",
-                watcher.forge,
-                "python",
-                "-",
-                watcher.disk,
-                pr,
-                pull["head"],
-                data=(HERE / "snapshot.py").read_bytes(),
-            )
-        )
+        observed = watcher.read_pull(pr, pull["head"])
         if observed["main"] != change["tip"] or observed["base"] != change["tip"]:
             raise RuntimeError("The forge and pull API disagree on the new main")
 

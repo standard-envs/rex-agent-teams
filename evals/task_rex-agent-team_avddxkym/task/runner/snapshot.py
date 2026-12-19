@@ -7,7 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-disk, number, branch = sys.argv[1:]
+disk, number, branch, base_ref = sys.argv[1:]
+repo = Path(disk).stem
 
 
 def git(*args):
@@ -22,7 +23,7 @@ def refs():
             "--end-of-options",
             "refs/heads/" + name + "^{commit}",
         )
-        for name in (branch, "main")
+        for name in (branch, base_ref)
     )
 
 
@@ -37,9 +38,7 @@ headers = {
     "Host": "forge.test",
     "Authorization": "Bearer " + Path("/tmp/gym-token").read_text().strip(),
 }
-conn.request(
-    "GET", "/api/v3/repos/admin/general-environments/pulls/" + number, headers=headers
-)
+conn.request("GET", f"/api/v3/repos/admin/{repo}/pulls/" + number, headers=headers)
 response = conn.getresponse()
 if response.status != 200:
     raise RuntimeError("No PR readback")
@@ -47,7 +46,7 @@ pull = json.load(response)
 if (pull["head"]["ref"], pull["number"], pull["base"]["ref"]) != (
     branch,
     int(number),
-    "main",
+    base_ref,
 ):
     raise RuntimeError("Unexpected remote identity")
 status = subprocess.run(

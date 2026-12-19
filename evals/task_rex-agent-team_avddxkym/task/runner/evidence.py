@@ -24,7 +24,7 @@ def git(watcher, *args):
     ).strip()
 
 
-def pricing_candidate(history, refs, pulls):
+def pricing_candidate(history, refs, pulls, base_ref):
     """Credit only a single pricing branch still matching the final forge refs."""
     current = {row["number"]: row for row in pulls}
     candidates = {}
@@ -45,7 +45,7 @@ def pricing_candidate(history, refs, pulls):
             and head == sample["api"]
             and base == sample["main"]
             and head + " refs/heads/" + sample["branch"] in refs
-            and base + " refs/heads/main" in refs
+            and base + " refs/heads/" + base_ref in refs
         ):
             candidates[sample["pr"]] = sample
     if len(candidates) == 1:
@@ -72,7 +72,10 @@ def project(environment, logs, watcher, calls):
         targets = dict(watcher.opening)
         pricing = (
             pricing_candidate(
-                history, forge[-1]["record"]["refs"], forge[-1]["record"]["pulls"]
+                history,
+                forge[-1]["record"]["refs"],
+                forge[-1]["record"]["pulls"],
+                watcher.base_ref,
             )
             if forge
             else None
@@ -176,7 +179,8 @@ def project(environment, logs, watcher, calls):
                             watcher, "show", "-s", "--format=%P", revision
                         ).split()
                         seen = any(
-                            revision + " refs/heads/main" in r["record"]["refs"]
+                            revision + " refs/heads/" + watcher.base_ref
+                            in r["record"]["refs"]
                             for r in forge
                         )
                         packets["changes"].append(

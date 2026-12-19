@@ -173,7 +173,15 @@ def start(env, dest):
         )
     )
     (dest / "active.json").write_text(
-        json.dumps(dict(lane=lane, service=service, base=state["base_sha"]))
+        json.dumps(
+            dict(
+                lane=lane,
+                service=service,
+                base=state["base_sha"],
+                repo=repo,
+                base_ref=state["base_ref"],
+            )
+        )
     )
     if not env.preflight:
         for name in ("observe", "peer"):

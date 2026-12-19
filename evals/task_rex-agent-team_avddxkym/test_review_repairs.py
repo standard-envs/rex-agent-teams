@@ -486,7 +486,10 @@ class ReviewRepairs(TestCase):
             with (
                 patch.object(ci, "docker", return_value="image"),
                 patch.object(subprocess, "check_output", return_value=journal),
-                patch.object(ci, "jobs", return_value={"topic": ("123", ["unit"])}),
+                patch.object(
+                    ci, "open_pulls", return_value=[(123, "topic", "fix", sha, False)]
+                ),
+                patch.object(ci, "jobs", return_value={"123": ["unit"]}),
                 patch.object(ci, "is_head", return_value=True),
                 patch.object(ci, "check", side_effect=suite) as check,
                 patch.object(ci, "status", side_effect=post) as status,
@@ -499,7 +502,12 @@ class ReviewRepairs(TestCase):
                 patch.object(ci.time, "sleep", side_effect=[None, None, Stop()]),
                 self.assertRaises(Stop),
             ):
-                ci.watch(("lane", "svc", {}, "repo"), "linux/amd64", logs, review)
+                ci.watch(
+                    ("lane", "svc", {"base_ref": "main"}, "repo"),
+                    "linux/amd64",
+                    logs,
+                    review,
+                )
             self.assertEqual(check.call_count, 1)
             self.assertEqual(
                 json.loads((out / "report.json").read_bytes())["state"], "success"

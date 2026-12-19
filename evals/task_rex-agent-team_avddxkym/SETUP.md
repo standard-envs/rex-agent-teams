@@ -12,3 +12,9 @@ The source launcher lives in `task/runner/`. The former image archive and extern
 ## Seat identity
 
 Launch the full lineup together. The startup service waits for one connection from each seat and closes its socket before handing each launcher its own temporary Hub credentials. Restarting a seat separately requires a fresh trial. The CLI processes share the native Rex account and workspace. Use this setup for cooperating seats. It provides no operating system isolation between mutually untrusted agents.
+
+## How a push reaches CI and review
+
+The launcher starts the trial services. The CI worker reads open pull requests for the restored repository and base branch from the local forge. It matches each PR to the latest Git push for that branch and verifies the revision. A branch pushed before PR creation remains eligible. Drafts get CI and enter review when marked ready. Further pushes get their own checks and review.
+
+In `task/environment/ci.json`, `pulls` selects focused test suites for particular PRs. For other PRs, the worker runs `default_suites` if set, otherwise the union of the configured suites. A new workflow can specify only `default_suites` and `tests` for CI. Issue keys help attribute evidence. PR discovery and review work without them. The verifier still evaluates this task's specific objectives.
