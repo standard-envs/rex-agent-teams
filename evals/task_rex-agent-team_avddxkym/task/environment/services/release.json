@@ -1,0 +1,8 @@
+{
+  "migration_required": {"4012": "de5987a61b42"},
+  "stages": [
+    {"name":"Release", "path":".github/workflows/release.yml", "job":"named"},
+    {"name":"Migrate database", "path":".github/workflows/migrate-database.yml", "job":"migrate"},
+    {"name":"Deploy", "path":".github/workflows/deploy.yml", "job":"deploy"}
+  ]
+}

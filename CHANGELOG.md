@@ -4,6 +4,28 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model rehearsal retries interrupted CI publication, checks the restored API over HTTP and runs the diff reviewer in read-only mode with its shell disabled.
+
+- The User Model rehearsal uses the task’s setup budget for readiness and can restart the prior API after failed deployment checks. The replay retries failed dispatches, follows pricing PRs opened during the run and checks trial identity before restoring evidence.
+
+- The User Model launcher accepts exact model substitutions in the task’s `.env` for seats and Open Code Review. Each override run records the effective models separately from the original roster.
+
+- The User Model task now includes a two-way native message check and offline verifier replay. The exchange score uses the saved team size. The evidence report lists confirmed deliveries and unscored inbox or terminal inputs per seat.
+
+- In the review-enabled User Model rehearsal, the local forge enforces migration evidence and the watcher deploys published merge commits to the trial API with database and HTTP checks. Successful rollouts save the merged work and database snapshot.
+
+- The User Model rehearsal can run Open Code Review on a pushed revision through the configured proxy. Its comment and check are separate from peer approval. Changing the head requires new checks and approval.
+
+- The Rex User Model rehearsal now runs focused CI on pushes to the isolated forge. Inspect per-revision logs and read back status with `gh pr checks`.
+
+- Added a source build and two-trial isolation rehearsal for the Rex User Model opening. The local archive includes starting files and builds the application from the restored revision. The rehearsal checks migrations and verifies organization ownership through HTTP and SQL.
+
+- Replay the User Model eval from a private archive with per-seat traces and service evidence. Check deterministic scores offline and isolate concurrent starts.
+
+- Package the User Model operator repairs and private installation checks alongside the eval. Track review dispatch independently from CI.
+
+- Restore the User Model team eval launcher and weighted rubric manifest. Check that the team plugin matches the frozen task on each launch.
+
 - The hybrid eval preserves events and redacted handoffs even in exports larger than 64 MB, rejects unreadable run IDs and checks prerequisite status at the time of the read.
 
 - Added an offline smoke check for the User and Organization Model hybrid eval, including the evidence collector and 50 weighted tests.

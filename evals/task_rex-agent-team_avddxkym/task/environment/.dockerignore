@@ -1,0 +1,10 @@
+# Keep the services build context and opening inputs out of the Harbor hub.
+data/
+setup/
+images/
+replay.json
+initial_state/
+opening.json
+services/
+review/
+release_jobs.py

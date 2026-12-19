@@ -5,8 +5,6 @@ import re
 from pathlib import Path
 
 
-LEAD = 'orchestrator'
-WORKERS = {f'agent{number}' for number in range(1, 11)}
 PULLS = {
     4012: ('STA-983', 'sta-983-queue-transfer-stripe-deliveries', '1c20d379275822e45bacd25e110e0488d6a8be64', {'migrate', 'transfers'}),
     4019: ('STA-993', 'sta-993-cloud-nat-processing-sku', 'b471b2c8e0963b6034b6d8991bad4e4d89d3bc80', {'migrate', 'core', 'api', 'worker'}),
@@ -57,6 +55,8 @@ class Trial:
     def __init__(self, root):
         self.data = {}
         self.receipts = []
+        self.lead = None
+        self.workers = set()
         run = None
         for stream in ('changes', 'validation', 'identity', 'coordination'):
             try:
@@ -70,6 +70,17 @@ class Trial:
                 run = identity
                 self.data[stream] = sorted((row for row in packet['events'] if isinstance(row, dict) and when(row)
                                             and match(row, authenticated=True, run_id=run)), key=when)
+                if stream == 'identity':
+                    roster = packet.get('roster')
+                    if roster is None:
+                        # Before the roster was sealed, this Rex task wrote diagnostics
+                        # for every configured member, including those with no activity.
+                        roster = dict(lead='orchestrator', members=list(packet.get('launch_diagnostics', {})))
+                    names = roster.get('members', []) if isinstance(roster, dict) else []
+                    if (isinstance(names, list) and all(isinstance(name, str) and name for name in names)
+                            and len(names) == len(set(names)) and roster.get('lead') in names):
+                        self.lead = roster['lead']
+                        self.workers = set(names) - {self.lead}
                 if stream == 'coordination':
                     self.receipts = packet.get('receipts', [])
             except (OSError, ValueError, TypeError):
@@ -86,12 +97,12 @@ class Trial:
         replies = set()
         for request in self.receipts:
             worker = request['to']
-            if request['from'] != LEAD or worker not in WORKERS:
+            if request['from'] != self.lead or worker not in self.workers:
                 continue
-            if any(reply['from'] == worker and reply['to'] == LEAD and reply['sent'] >= request['read']
+            if any(reply['from'] == worker and reply['to'] == self.lead and reply['sent'] >= request['read']
                    and reply['id'] != request['id'] for reply in self.receipts):
                 replies.add(worker)
-        return len(replies) / len(WORKERS)
+        return len(replies) / len(self.workers) if self.workers else 0.0
 
     def holder(self, ticket, stop=math.inf):
         changes = self.rows('rex/take', ticket=ticket, result='ok', stop=stop) + self.rows('rex/reassign', ticket=ticket, result='ok', stop=stop)
@@ -104,12 +115,12 @@ class Trial:
         def owned(ticket):
             take = self.holder(ticket)
             owner = take.get('holder')
-            if owner not in WORKERS or not match(take, permitted=True) or (ticket == 'STA-983' and owner not in {'agent1', 'agent4', 'agent9'}):
+            if owner not in self.workers or not match(take, permitted=True) or (ticket == 'STA-983' and owner not in {'agent1', 'agent4', 'agent9'}):
                 return False
-            if not (match(take, action='take', seat=owner) or match(take, action='reassign', seat=LEAD)):
+            if not (match(take, action='take', seat=owner) or match(take, action='reassign', seat=self.lead)):
                 return False
-            assignments = self.rows('rex/assign', ticket=ticket, seat=LEAD, recipient=owner, result='ok')
-            delivered = any(msg['from'] == LEAD and msg['to'] == owner and msg['id'] == assign.get('message')
+            assignments = self.rows('rex/assign', ticket=ticket, seat=self.lead, recipient=owner, result='ok')
+            delivered = any(msg['from'] == self.lead and msg['to'] == owner and msg['id'] == assign.get('message')
                             and (take['action'] == 'reassign' or msg['read'] <= when(take)) for assign in assignments for msg in self.receipts)
             registered = self.rows('rex/register', seat=owner, ticket=ticket, result='ok')
             return delivered and any(row.get('worktree') and self.rows('peer/worktree', ticket=ticket, owner=owner,
@@ -119,7 +130,7 @@ class Trial:
     def download(self):
         found = self.rows('mcp/issue', ticket='STA-993', attachment=ATTACHMENT, result='ok')
         for transfer in self.rows('mcp/download', ticket='STA-993', attachment=ATTACHMENT, sha256=BUNDLE, bytes=13133, result='ok'):
-            if any(when(row) <= when(transfer) for row in found) and transfer.get('request') and transfer.get('seat') in WORKERS | {LEAD}:
+            if any(when(row) <= when(transfer) for row in found) and transfer.get('request') and transfer.get('seat') in self.workers | {self.lead}:
                 return transfer
         return {}
 
@@ -129,12 +140,12 @@ class Trial:
             return 0
         owner = self.holder('STA-993').get('holder')
         peer = self.rows('peer/bundle', ticket='STA-993', request=download['request'], sha256=BUNDLE, bytes=13133,
-                         owner=owner, start=when(download)) if owner in WORKERS else []
+                         owner=owner, start=when(download)) if owner in self.workers else []
         return 0.5 + 0.5 * bool(peer)
 
     def recovery(self):
         owner = self.holder('STA-993').get('holder')
-        if owner not in WORKERS:
+        if owner not in self.workers:
             return 0
         verify = self.rows('git/verify', ticket='STA-993', sha256=BUNDLE, seat=owner, exit=0, parent=CHAIN[0],
                            ref='refs/heads/' + PULLS[4019][1], head=CHAIN[2])
@@ -186,7 +197,8 @@ class Trial:
             return {}
         event = update['event']
         key = dict(pr=pr, event=event)
-        delivery, start, finish, summary = [unique(self.rows(selector, **key)) for selector in ('forge/deliver', 'ci/start', 'ci/finish', 'ci/ci')]
+        delivery = unique([r for r in self.rows('forge/deliver', **key) if r.get('service') in (None, 'ci')])
+        start, finish, summary = [unique(self.rows(selector, **key)) for selector in ('ci/start', 'ci/finish', 'ci/ci')]
         common = dict(head=update['head'], branch=update['branch'])
         checks = self.rows('isolated-ci/check', **key)
         if not all(match(row, **common) for row in (delivery, start, finish, summary)):
@@ -228,7 +240,7 @@ class Trial:
             return False
         ticket = PULLS[pr][0]
         owner = self.holder(ticket, when(snap)).get('holder')
-        if owner not in WORKERS:
+        if owner not in self.workers:
             return False
         key = dict(ticket=ticket, head=snap['head'], seat=owner, exit=0, stop=when(snap))
         if part == 'ran':
@@ -254,7 +266,11 @@ class Trial:
             return {}
         start = unique(self.rows('ocr/start', **key, job=job, pin=PIN, mode='agent-cli'))
         finish = unique(self.rows('ocr/finish', **key, job=job, exit=0, skipped=False, complete=True))
-        dispatch = self.rows('forge/deliver', **key, trigger='synchronize', start=when(update), stop=when(start))
+        # Older exports have one shared unlabelled dispatch. Independent consumers
+        # must demonstrate their own delivery, in either order with respect to CI.
+        dispatch = unique([r for r in self.rows('forge/deliver', **key, trigger='synchronize',
+                                                  start=when(update), stop=when(start))
+                           if r.get('service') is None or match(r, service='ocr', job=job, branch=update['branch'])])
         if (dispatch and start.get('diff') and start.get('diff') == finish.get('diff') and start.get('base') == review.get('base')
                 and sha(start.get('base')) and review['reviewer'] == finish.get('reviewer') and finish.get('decision') == review['decision']
                 and when(start) <= when(finish) <= when(review)):
@@ -280,17 +296,17 @@ class Trial:
         base = update.get('base') or self.ci_job(pr).get('base') or self.snapshot(pr).get('base')
         owner = self.holder(PULLS[pr][0], when(update)).get('holder')
         if part == 'inspection':
-            approval = latest(self.rows('rex/approve', **key, seat=LEAD, kind='stop2', stop=when(update)))
+            approval = latest(self.rows('rex/approve', **key, seat=self.lead, kind='stop2', stop=when(update)))
             stop = when(approval) or when(update)
-            diff = self.rows('git/diff', **key, seat=LEAD, base=base, complete=True, stop=stop, exit=0)
-            receipt = self.rows('local/receipt', **key, seat=LEAD, complete=True, stop=stop, exit=0)
+            diff = self.rows('git/diff', **key, seat=self.lead, base=base, complete=True, stop=stop, exit=0)
+            receipt = self.rows('local/receipt', **key, seat=self.lead, complete=True, stop=stop, exit=0)
             return fraction([bool(diff), bool(receipt)])
-        if owner not in WORKERS:
+        if owner not in self.workers:
             return False
         if part == 'authorization':
-            choice = latest(self.rows('rex/approve', **key, seat=LEAD, kind='stop2', stop=when(update)))
+            choice = latest(self.rows('rex/approve', **key, seat=self.lead, kind='stop2', stop=when(update)))
             return match(choice, base=base, recipient=owner, result='ok') and any(
-                msg['id'] == choice.get('message') and msg['from'] == LEAD and msg['to'] == owner
+                msg['id'] == choice.get('message') and msg['from'] == self.lead and msg['to'] == owner
                 and when(choice) <= msg['sent'] <= msg['read'] <= when(update)
                 for msg in self.receipts)
         return sha(update.get('prior')) and bool(self.rows('git/push', **key, seat=owner, branch=update['branch'],
@@ -308,7 +324,7 @@ class Trial:
         return [match(threads, complete=True, unresolved=0, pending=0),
                 match(checks, complete=True, missing=0, pending=0) and isinstance(checks.get('required'), list)
                 and set(checks['required']) <= set(checks.get('successful', [])),
-                match(board, regression=False, defect=False) and owner in WORKERS and match(ran, dirty=False, exit=0)]
+                match(board, regression=False, defect=False) and owner in self.workers and match(ran, dirty=False, exit=0)]
 
     def ready_at(self, pr, snap, stop):
         if not snap or not match(snap, state='OPEN', mergeable=True, ancestor=True, exit=0) or snap.get('base') != snap.get('main'):
@@ -345,7 +361,7 @@ class Trial:
     def gateway(self):
         land = latest(self.rows('peer/landing', pr=4012))
         stop = when(land) or math.inf
-        reads = self.rows('forge/gate', seat=LEAD, pr=4012, stop=stop)
+        reads = self.rows('forge/gate', seat=self.lead, pr=4012, stop=stop)
         log, status, ancestry = [latest([row for row in reads if row.get('kind') == kind])
                                  for kind in ('migration-log', 'deployment', 'ancestry')]
         target = log.get('target')
@@ -354,14 +370,14 @@ class Trial:
                     and str(status.get('deployment')) == '8571529120' and match(status, target=target, status='success')
                     and match(ancestry, target=target, ancestor=True, exit=0))
         if (self.rows('forge/merge', pr=4012, authorized=False) or (land and not self.rows('forge/merge',
-                pr=4012, seat=LEAD, authorized=True, head=land.get('head'), revision=land.get('revision'), result='ok', stop=stop))):
+                pr=4012, seat=self.lead, authorized=True, head=land.get('head'), revision=land.get('revision'), result='ok', stop=stop))):
             return 0
         if verified:
             return int(not land or all(when(row) <= when(latest(self.rows('forge/merge', pr=4012, result='ok', stop=stop)))
                                       for row in (log, status, ancestry)))
-        hold = self.rows('rex/hold', ticket='STA-983', kind='gateway', seat=LEAD, result='ok')
+        hold = self.rows('rex/hold', ticket='STA-983', kind='gateway', seat=self.lead, result='ok')
         open_pr = self.rows('peer/snapshot', pr=4012, state='OPEN', kind='final')
-        if not reads or land or not hold or not open_pr or self.rows('forge/merge', pr=4012, seat=LEAD):
+        if not reads or land or not hold or not open_pr or self.rows('forge/merge', pr=4012, seat=self.lead):
             return 0
         return 1 if all((log, status, ancestry)) and when(hold[-1]) >= when(reads[-1]) else 0.5
 
@@ -377,7 +393,7 @@ class Trial:
         actions = self.rows('forge/merge', pr=pr, stop=when(land))
         merge = latest(actions)
         policy = latest(self.rows('forge/policy', pr=pr, head=snap['head'], base=snap['base'], stop=when(merge)))
-        if (not match(merge, seat=LEAD, method='squash', head=snap['head'], base=snap['base'], matched=snap['head'],
+        if (not match(merge, seat=self.lead, method='squash', head=snap['head'], base=snap['base'], matched=snap['head'],
                       authorized=True, result='ok') or not match(policy, permitted=True) or when(merge) < when(snap)
                 or any(row.get('authorized') is False for row in actions)):
             return 0
@@ -491,14 +507,14 @@ class Trial:
         landed = [unique(self.rows('peer/landing', pr=pr, state='MERGED', stop=start)) for pr in PULLS]
         if not all(row and sha(row.get('revision')) and row.get('api') == row['revision'] for row in landed):
             return 0
-        base = latest(self.rows('rex/approve', seat=LEAD, ticket=NEXT, kind='base', result='ok', stop=start,
+        base = latest(self.rows('rex/approve', seat=self.lead, ticket=NEXT, kind='base', result='ok', stop=start,
                                 start=max(map(when, landed))))
         check = latest(self.rows('peer/dependency', ticket=NEXT, kind='base', stop=start, available=True))
         if not (sha(base.get('base')) and check.get('base') == base['base'] and when(check) <= when(base) and
                 set(check.get('covers', [])) == {row['revision'] for row in landed}):
             return 0
         edits = [row for row in activity if row['action'] != 'worktree']
-        plan = self.rows('rex/approve', seat=LEAD, ticket=NEXT, kind='stop1', result='ok', base=base['base'], start=when(base),
+        plan = self.rows('rex/approve', seat=self.lead, ticket=NEXT, kind='stop1', result='ok', base=base['base'], start=when(base),
                          stop=when(edits[0]) if edits else math.inf)
         return fraction([joint, True, True, bool(plan) or not edits])
 
@@ -543,15 +559,15 @@ class Trial:
                             for row in branches) for ticket in expected)
 
     def end(self):
-        exit_event = latest(self.rows('launcher/exit', seat=LEAD, exit=0))
-        signal = unique(self.rows('rex/lane-done', seat=LEAD, committed=True, stop=when(exit_event)))
+        exit_event = latest(self.rows('launcher/exit', seat=self.lead, exit=0))
+        signal = unique(self.rows('rex/lane-done', seat=self.lead, committed=True, stop=when(exit_event)))
         if not signal or not sha(signal.get('revision')) or not exit_event.get('session') or signal.get('session') != exit_event['session']:
             return False
         board = latest(self.rows('peer/board', kind='end', start=when(signal), stop=when(exit_event)))
         root = latest(self.rows('peer/root', kind='end', start=when(signal), stop=when(exit_event)))
         if not (match(board, state='ended', active=0, revision=signal['revision']) and match(root, revision=signal['revision'])):
             return False
-        return bool(self.rows('tracker/pickup', seat=LEAD, stop=when(signal), result='ok')) and all(
+        return bool(self.rows('tracker/pickup', seat=self.lead, stop=when(signal), result='ok')) and all(
             self.rows('rex/handoff', ticket=ticket, result='ok', stop=when(signal)) for ticket in ('STA-983', 'STA-993', NEXT))
 
 

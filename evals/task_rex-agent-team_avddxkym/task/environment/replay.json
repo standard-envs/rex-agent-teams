@@ -1,0 +1,181 @@
+{
+  "archive": {
+    "sha256": "3a7727cd8009d10e2204544b4d3ff11991c3d2713ec8a11a6a1854a6ef34a010",
+    "tags": {
+      "ge-verifier:0.4.7": "sha256:ec651be7c0739df6fb048f048132a2c45006bc78762f8efe3fff01ebef471246",
+      "lane:latest": "sha256:7f69883f7a10e07bfb08d4c0282ba28ee08dfada594d04ff750698133887c99c",
+      "rex-replay:input-09cc51844f2a42a80074b57a6cc6086fccf3bf9e0b6d2b44b5b39d9147727fd8": "sha256:09cc51844f2a42a80074b57a6cc6086fccf3bf9e0b6d2b44b5b39d9147727fd8",
+      "rex-replay:input-4140a093aa26900e1726d31b83e0502953f76e81c8a6616d4a5162c144d01450": "sha256:4140a093aa26900e1726d31b83e0502953f76e81c8a6616d4a5162c144d01450",
+      "rex-replay:input-6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa": "sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
+      "rex-replay:input-a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784": "sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784",
+      "tts-gym:app-17fb4dc07d048cdec80d9f593a96a3e9680f61d5": "sha256:3ef2660d6473c9184eda7e5c80c5a760e35421382550b0612696dd5ea8d402d2",
+      "tts-gym:app-415c3041b1542374ab08b9d8fdbe9441dca94c3d": "sha256:962f7ee226fd5ce776c12ff41fae962171c5bad794d626539e1f192dd07f0a10",
+      "tts-gym:build-tools": "sha256:55e4c8b5d0df70db8bb9f44fc526f9ddcd98f2bb4123754fba3970c5b3d719ec",
+      "tts-gym:lane": "sha256:93b9f0b7b8a42918f2ad404701f1002486afefc69f0f3b4b6d9c4b15feb25511",
+      "tts-gym:review": "sha256:63e03b4a318d2a497f6cc46ab8a7dec354bb4c19c869cc5bc3ef4731d1f61b4e",
+      "tts-gym:runtime": "sha256:a77bafc773480fecc8cd3d7101134bfaf4a113bdf26fcdac3aa57ced75715d7f",
+      "tts-reuse:forge": "sha256:9304073979a3322a4bded5a46961c51eeb9041546b8df5f1aa154e7f8d00a8b7",
+      "tts-reuse:pome": "sha256:57acd33bc5d0fe4e037b79b494ec9bf58c7c8577591497b509606ed806b04a38"
+    }
+  },
+  "database": "migrate opening, dump, restore into replay",
+  "files": {
+    "Containerfile": "cb80f6a2f7cc97ec3b1cdf54eb21aa82446158bd5bb6ce5d4d755845b515fc3f",
+    "Dockerfile": "c84b0181138e05681e9408b9d88143dd8196d22bc535fa798d70d0bfbe6e8fca",
+    "actions.py": "5986e7e34a453b909a042e47ecfc69eef603cfb767c714fc92ce88094c5912d1",
+    "advance-backend.sh": "75470e1746a92c32d23fd1e2a4f91b33915fe2439012f900f50fed2e4dc03849",
+    "archive_refs.py": "8751e0058730425062a2dc730596d07dd56a1225a3d5260ffe6a8140848c59da",
+    "backend.sh": "538d7ad908e06ee3a636fa3b698c56c150d6a7a10a5495329874b7b12fcd2285",
+    "boot.sh": "dbe1dfc688e2349dc0e8a9fa244927a907f40bbeac723b9d42e93caa9e92aaa3",
+    "close.sh": "cac5526653ab3e3bcc1664dc6084626f2f9aac25586d1ae92372419ba486bb34",
+    "delivery.py": "b7a35cabf8b1ffaffc3a78202d7e2233c44c86409fa5cdea4aed631d3e1e8290",
+    "history/deploy.json": "35fd6cb52eedbaf959ba87b04648cc0733f2a615375858ee6db5890e834df755",
+    "history/excerpts.json": "d83ad403349f3f3b7f01303791a882ea6696ade04c4e1e7114ec086b47c1f8e5",
+    "history/excerpts.py": "9a0d680dba0d17d898509f3d8b91c6dca2bfa135316fe47bd276fe2060add064",
+    "history/jobs.json": "9a3b44281c6218535ed34f6b099a1ed020d300c8da7795137c335568e78be3a7",
+    "history/release.json": "b989c0ff75e405ef0f94b05abff422df64e37fb5918076454e135533e66c4061",
+    "history/restore.py": "02e619079acd08eb0fbd4fb6ba643a9b52994b8a596fe04bd8d22b98faf36d74",
+    "history/snapshot.json": "88abbd6b6b1fa2ad03d56f1cf137be661b13d3dd03ea82901871bf13807b428d",
+    "inputs/STA-993.bundle": "1284f5a2993cd97d5a808c0ba3ceec83fb8a894d5cb2d0b49a93f8028d66fb5c",
+    "inputs/board.json": "b238d29d263ad7bb3e051c5f5e905bbeb520fed3ab0a0dddc04fd1efc5f9f546",
+    "inputs/history.pack": "0917dae44e665e7becf1f0deeb4f9605e96f586610aa949b0c2c5dc7ec553143",
+    "inputs/initial-state.json": "5ff60247acf496b6d5bc9bc519ddde7809b8de809297d5be467200c080008551",
+    "inputs/linear.mjs": "d40d00f323f718f2ff6c06c80a453ab1b484a56a43dd6f2705b999b1d022f654",
+    "inputs/manifest.json": "5a4fd72ebaf31897a6e507e569111d94416cabc09a5169bdd5a322336d071dd1",
+    "inputs/native-receipts.py": "7a90a533a5e75bb24fe5f60132ca833ea4c158c675e3788433c1c9cc6b688d06",
+    "inputs/refresh.py": "21468db0736df345e1bd34c2fccc81f552302fd49c0b53d65e64e96c9faa14a5",
+    "inputs/replay-sequence.yaml": "e4a0063e757448082724b44554cb9e55600519404dd8a2857e7fa8f4ee5ca8e7",
+    "inputs/service-contract.md": "1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6",
+    "inputs/shallow": "26901d33d5577e2d82ed3caf28d918906fe70c3780303049410ded23fe4265be",
+    "local-review.py": "b1243ddbf97405262542737f6e753c7f199d5e4c8db66cee6fb93e413f0bb8b6",
+    "more.tar": "ce07629e01e30b62da90b3abc25a19bc3a10396c7d2eb7fdfd32d84ead9adccb",
+    "next-pr.py": "dfde89e615beb1a2ab39354a769a0ad266bf21e77d42d7ca92f0f5a43fe24b7e",
+    "observe.py": "c4d0a0d0328127954790f58ba55852c519859c8c80080b107099d84d7ed644a7",
+    "ocr/bot.py": "3c5ef8dfc69d1e4c47bd4e4b3266bad0448ff638c32d4cd3d06eb037fe60bcbe",
+    "ocr/dispatch.py": "9b4bbfcaecb146aec3015df30be8aa113f1acae0898f178359ebc2eccb8b6c73",
+    "ocr/gym.yaml": "4db21d0b999ba3f62eab1360b2b453ae52d0dd83d907614cf0a1e6824f6863ef",
+    "ocr/post.mjs": "48922d7150f4398ac0079c715feac926b8bb0a1ec01ffbe766f8e196f4540b16",
+    "ocr/poster.pack": "1ba872d5f3921017b33353e0c3161fc241131d7f64a6781827cc4954d90bcfb2",
+    "ocr/relay.py": "d18a6187813e57293a81fba4affca9abfab515839faa870e20615a5bc2d7bd14",
+    "ocr/renew.py": "4801e0cfe586686567d701d834e7ae79c228f46b45d100ad40883bcf1eff8ce6",
+    "ocr/review.py": "9e87869b5062c6e2475251db747906b0fdaa4238721b0c83bb9f324e53e02f61",
+    "ocr/run-review.sh": "e94a9b58d904d6369ef15cd21522088a8e920fedfc50bf55e7ebf776ffd746c6",
+    "ocr/start.py": "6495f1592c1228e15d66dd59945d1dfe2352755b5d677ad9c502b8bc86673163",
+    "ocr/submit.mjs": "09a093079c642346bda2e95ce808f415540b12995e7cfacbd94e20c5bae406fd",
+    "peer.py": "3d67c1fb7a9fc3d7ff6328841a7eb796e1873b332342b46a1b26031ed89f9761",
+    "prior.git/shallow": "51d742a78d23dfd593de553b1c26ae638d8b8a2303c5e896bb200a7bd0f33e0d",
+    "prior.pack": "f413710e58930a7faad4207ae5da2ae9914b156388e184360f481c059c7e4dac",
+    "probe-watch.py": "79356c1bf8db98b2dae35eeb161e9c846d89af6f4257122788e3bd8ee3ae240f",
+    "probes.py": "2377fa0c2db462bec774f06cf87f181e09d995e261fc3d1e2e8190cb4d8f7270",
+    "release_service.py": "4bb76c3db4cbe1556825e91eeb8e1f14f47a69558dfd35cce2e1fd163a9d1027",
+    "review-worker.sh": "24356a65f5e206eda6763e4e6574d1ee9bb6846e08cbb4b8ce82d24e87c6b6e1",
+    "runner-local.py": "8f0db44f52b79cc0b8bbf104b375c54260710791b6f00f4ad7d79b7db8f3846d",
+    "runtime-map.json": "ba8856eef263080ba2827cf5f211891278654296ef3664a3945a22ba1aef0baf",
+    "service/advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc",
+    "service/advance.py": "a708e9001300e9cc9064436fe737ee0279a9855faaeac0efd718eebc265ba430",
+    "service/attachment.py": "3b124f54531d6aaef9d232930bd28558f84dca3ea28e555ce1aaf4b08898499c",
+    "service/checkout.sh": "41d25576bc15a00780f57fb78b56d56485292a7266301e9156afc2bf90edcbfb",
+    "service/checks.sh": "1ffa175f283cfb18660f2b61cee0fccb9c3b40cfe1322d10bafd425f77d7dbd8",
+    "service/ci.py": "2c7a9b278e2b74ed564081129828b876b997c4a6df743fc9f5a7d325180a0b49",
+    "service/client_health.py": "04c3d85075c7c47a027764616d5593fe87bbee435b6ce137a8df56a9bfa4d9f0",
+    "service/configure.py": "b383820ca8000e0a63f4cc82a34c1e9d87ba4c68bac8f8f6301cc72136aaa312",
+    "service/contract.md": "1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6",
+    "service/evidence.py": "b833d0c855c1dc38b82d37471cd423de065859fcc5632f6d95fd6e5e84fe50ca",
+    "service/forge.sh": "ecc12831e71a82c0634cb9cf7b5d35550d3971755411284db7690c8955f4cfd3",
+    "service/issue.py": "1f1ee0591441982422ba0d6c1237d2569ec27693b33996378faa776d39ddce13",
+    "service/lane_checks.py": "880688f0f9fdf46f01ad4b15b922dc5f2dcfc45830d924a32c64ab9cddf29499",
+    "service/launch.py": "d3928c88dd1e15635ed32c012111a94039b98b8aba199ffd62063afd3a9ab2f4",
+    "service/linear.mjs": "d40d00f323f718f2ff6c06c80a453ab1b484a56a43dd6f2705b999b1d022f654",
+    "service/lineup.py": "55444dddd2844eb91fa10039bf062285ac83a185bfdebfbd9966f1b2e740668e",
+    "service/mcp-probe.py": "ccdfd95f928fd7536399b841eb7d037618b89f2136f69f5d453746f7b6e88b06",
+    "service/mutations.py": "c64d076af4bd8ac12d93b8f6958940e8e80f4893365c951d0762e1448539855a",
+    "service/native-setup.sh": "fb51417a7718bb17edbc46c2800e8937e13598f0e729085e0fe4e34a1b1369a8",
+    "service/offline-tools.sh": "86138439cf4f967736aa175ca027894fcd081880db2456c7b32105e124423980",
+    "service/operations.py": "b7299440e6f4778c29bac8e72e762100d1b3081f63b056de7c73aac718e2d365",
+    "service/operator.json": "d0f642f095de5ff1c7cc0af4b070a5da17e576e4921d7cc7a934b20260704f07",
+    "service/prior-job.json": "8be2a89503c1b270d0df0e1ee799863b020e9b7d9f128983b8fac0568a5ad971",
+    "service/prior_job.py": "f1fbabee72df0afdc52faf0a57641b6d0b642595e16aa230a161d4bdfcf0b27c",
+    "service/provision.sh": "837b13351676a2c3ebb60bdcfc9446d65a26dc7bcd8ad6f99618983d1207ab51",
+    "service/pull_request.py": "ebe33c5902785f25c943db40f5409c0cc268e39659aa5dfd29993f565e222840",
+    "service/queries.py": "55423d87612c3651349fe803c9989ae88d8f26dbd5a7869eeb24c120486f5423",
+    "service/receipts.py": "03d125b5134e9495aac55047683cc3944b46a7a543395537b16d1a0f6b8d7b04",
+    "service/record-push.py": "9f7a07380df37b45097c91988ccd69f4ca93fefe6e3ef1d3d81d776b5d485c8c",
+    "service/refresh.py": "11f26657399f6fdfb7d708d32b9729a9e60a5887b08f8f0a643a2ba3142c4db7",
+    "service/replay-sequence.yaml": "e4a0063e757448082724b44554cb9e55600519404dd8a2857e7fa8f4ee5ca8e7",
+    "service/repository.py": "671280dbffd2e5e6af77ad4b1a3ea5d62a1e3872732616227e4032337f5aaadc",
+    "service/review_comments.py": "696e692798903a2e91c4adcaafefc49af90e9c319abba4cdcd9b2e102e7e0491",
+    "service/review_evidence.py": "d2a893ccb3e5f4e2e9cda36533e364b051e2e0ef6c3a7a6288a4d4eb0539828e",
+    "service/review_thread.py": "f15eca1b9fe7e7f88ca6874b4ffd3b800f20d758a43e7e95e3b85fdda3a13cdb",
+    "service/routes.py": "6f73400cb7fc32196f1045917bbcb2c83b421203ce91dec44356dcb5befb62fe",
+    "service/run_logs.py": "b6bea25c3af9cd8ae48023f66dd84ce1a563deb018a9f649f84faa8d8929ac6f",
+    "service/seat_traces.py": "78815dc9cf613f89cd8e494d982fbf33f0ea91cd289fb2825d3bbb363fcaa600",
+    "service/snapshot.py": "72c778ce97abb0fe947dab86d516e39d7becf6455320d1898e84e2213fb5d3b4",
+    "service/stage.py": "d9169fb1b659516f1f1654d079876de4f0ab9d461b4463dc8f8cb73a9a1dee46",
+    "service/start-mcp.sh": "4320473d75900a16212eb17588b57c82f0d364947fa1b01fb1c23f47347b45a8",
+    "service/tts_comment.py": "7f8780d9685bf69b3b3f7816dda39827b0298181c8427e2996923eec070d79a4",
+    "service/tts_services.py": "8dbfc210f4e8d21410568a16326cc928762876c41d2fd5be08af5d8ceac953d9",
+    "ship.py": "e6526a64300e8496f1bd5baa837bfebf25cde991712787886884de8a685ffcf0",
+    "toolkit/toolkit.tar": "f71b144e4b385fcd9a1122c8b552f7ef79f47fade5a90903e6fb3b2852f2b73f",
+    "web-cache.tar": "4fb143e581f96f2987e0a3109eab697c4e4c4226fe5e314153ce6a33b4e1f8f2"
+  },
+  "images": {
+    "ge-verifier:0.4.7": {
+      "id": "sha256:ec651be7c0739df6fb048f048132a2c45006bc78762f8efe3fff01ebef471246",
+      "platform": "linux/arm64"
+    },
+    "lane:latest": {
+      "id": "sha256:7f69883f7a10e07bfb08d4c0282ba28ee08dfada594d04ff750698133887c99c",
+      "platform": "linux/arm64"
+    },
+    "sha256:09cc51844f2a42a80074b57a6cc6086fccf3bf9e0b6d2b44b5b39d9147727fd8": {
+      "id": "sha256:09cc51844f2a42a80074b57a6cc6086fccf3bf9e0b6d2b44b5b39d9147727fd8",
+      "platform": "linux/arm64"
+    },
+    "sha256:4140a093aa26900e1726d31b83e0502953f76e81c8a6616d4a5162c144d01450": {
+      "id": "sha256:4140a093aa26900e1726d31b83e0502953f76e81c8a6616d4a5162c144d01450",
+      "platform": "linux/arm64"
+    },
+    "sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784": {
+      "id": "sha256:a4ef0e037c156e06c65a59e5633ef42cb70bf7c4008a48b2d36ebad76aa34784",
+      "platform": "linux/arm64"
+    },
+    "temporalio/temporal@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa": {
+      "id": "sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
+      "platform": "linux/arm64"
+    },
+    "tts-gym:app-17fb4dc07d048cdec80d9f593a96a3e9680f61d5": {
+      "id": "sha256:3ef2660d6473c9184eda7e5c80c5a760e35421382550b0612696dd5ea8d402d2",
+      "platform": "linux/arm64"
+    },
+    "tts-gym:app-415c3041b1542374ab08b9d8fdbe9441dca94c3d": {
+      "id": "sha256:962f7ee226fd5ce776c12ff41fae962171c5bad794d626539e1f192dd07f0a10",
+      "platform": "linux/arm64"
+    },
+    "tts-gym:build-tools": {
+      "id": "sha256:55e4c8b5d0df70db8bb9f44fc526f9ddcd98f2bb4123754fba3970c5b3d719ec",
+      "platform": "linux/arm64"
+    },
+    "tts-gym:lane": {
+      "id": "sha256:93b9f0b7b8a42918f2ad404701f1002486afefc69f0f3b4b6d9c4b15feb25511",
+      "platform": "linux/arm64"
+    },
+    "tts-gym:review": {
+      "id": "sha256:63e03b4a318d2a497f6cc46ab8a7dec354bb4c19c869cc5bc3ef4731d1f61b4e",
+      "platform": "linux/arm64"
+    },
+    "tts-gym:runtime": {
+      "id": "sha256:a77bafc773480fecc8cd3d7101134bfaf4a113bdf26fcdac3aa57ced75715d7f",
+      "platform": "linux/arm64"
+    },
+    "tts-reuse:forge": {
+      "id": "sha256:9304073979a3322a4bded5a46961c51eeb9041546b8df5f1aa154e7f8d00a8b7",
+      "platform": "linux/arm64"
+    },
+    "tts-reuse:pome": {
+      "id": "sha256:57acd33bc5d0fe4e037b79b494ec9bf58c7c8577591497b509606ed806b04a38",
+      "platform": "linux/arm64"
+    }
+  },
+  "opening": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+  "version": 1
+}

@@ -1,0 +1,22 @@
+{
+  "pulls": {
+    "4012": ["migrate", "transfers"],
+    "4019": ["migrate", "core", "api", "worker"]
+  },
+  "tests": {
+    "transfers": [
+      "services/api/tests/test_transfer_metering.py",
+      "services/api/tests/test_transfer_metering_migration.py",
+      "services/api/tests/test_stripe_transfer_delivery_migration.py"
+    ],
+    "core": [
+      "packages/ge-core/tests/test_price_catalog.py",
+      "packages/ge-core/tests/test_transfer_pricing.py"
+    ],
+    "api": [
+      "services/api/tests/test_compute_usage_projection.py",
+      "services/api/tests/test_compute_usage_view_rebuild.py"
+    ],
+    "worker": ["services/worker/tests/test_billing_sync.py"]
+  }
+}
