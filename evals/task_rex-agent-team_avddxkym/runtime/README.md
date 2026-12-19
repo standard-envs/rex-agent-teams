@@ -48,3 +48,7 @@ A dry run validates the launch configuration. It does not run Docker services, t
 | `service/launch.py`, `seat_traces.py` | The lead signs off. Check `agent/<seat>/trajectory.json` for every activated seat, including the ones that only answered the roll call. |
 
 Inspect `native/delivery.log` for build, migration and deployment separately. Confirm actual health and the final revision before claiming a release. Keep the private session archives and unredacted logs out of PRs. See [the trial log](../TRIAL-LOG.md) for observed failures and remaining gaps.
+
+## Retain the code for offline inspection
+
+`archive_refs.py` saves a private Git bundle under `native/commits/<head>.bundle` for each distinct observed local head descended from the opening commit. It checks the advertised SHA before moving a bundle into place. A branch that disappears between samples, edits never committed and history outside that ancestry are not covered. Each bundle needs the original repository at the recorded base. Treat all trial content as untrusted. Use a disposable network-isolated checkout of the starting image for `git bundle verify` and `git fetch`. A local commit proves neither publication nor landing.

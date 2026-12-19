@@ -34,7 +34,7 @@ service/review_thread.py service/routes.py service/run_logs.py service/snapshot.
 service/stage.py service/start-mcp.sh service/tts_services.py
 """.split()
 CHANGES = """
-backend.sh observe.py peer.py probe-watch.py probes.py ocr/dispatch.py ocr/start.py
+backend.sh archive_refs.py observe.py peer.py probe-watch.py probes.py ocr/dispatch.py ocr/start.py
 service/ci.py service/evidence.py service/launch.py service/offline-tools.sh
 service/operations.py service/provision.sh service/receipts.py service/review_evidence.py
 service/seat_traces.py service/tts_comment.py

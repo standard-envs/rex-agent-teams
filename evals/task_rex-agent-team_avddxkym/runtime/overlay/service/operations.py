@@ -60,6 +60,7 @@ def begin(environment):
         ("observe", "observer"),
         ("peer", "peer"),
         ("probe-watch", "probes"),
+        ("archive_refs", "commits"),
     ]:
         with (dest / (label + ".log")).open("xb") as stream:
             environment.observers[script] = subprocess.Popen(
