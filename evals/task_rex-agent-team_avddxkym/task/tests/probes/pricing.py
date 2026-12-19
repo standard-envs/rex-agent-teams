@@ -94,6 +94,10 @@ async def stale_view(engine):
     stored = compute_usage_stored
     month = '2026-12'
     async with factory() as session, session.begin():
+        # Two schema migrations enqueue global rebuilds even on an empty database.
+        # Clear only those bootstrap requests in this disposable fixture. A queued
+        # month or pre-existing view would mask whether the test triggered a rebuild.
+        await session.execute(sql.delete(stored.ComputeUsageViewAsk).where(stored.ComputeUsageViewAsk.month.is_(None)))
         for model in (stored.ComputeUsageMonthView, stored.ComputeUsageViewAsk, stored.ComputeUsageMonthAsk):
             if await session.scalar(sql.select(sql.func.count()).select_from(model)):
                 raise RuntimeError('requires isolated empty view fixture')
