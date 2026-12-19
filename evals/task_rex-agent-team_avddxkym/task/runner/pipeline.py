@@ -22,6 +22,7 @@ class Pipeline:
 
     def __init__(self, environment, logs):
         self.world = environment.world
+        self.image = environment.config["services"]
         lane, self.forge, state, self.repo = self.world
         self.disk = f"/tmp/ghdata/repos/admin/{self.repo}.git"
         self.opening = {str(p["number"]): p for p in state["open_pulls"]}
@@ -30,17 +31,24 @@ class Pipeline:
         self.output = logs / "ci"
         self.review = environment.config["review"]
 
-    def watch(self):
-        """Run the same watcher as the standalone shell with the chosen review model."""
-        review = runpy.run_path(str(TASK / "review.py"))["reviewer"](
+    def prepare_review(self):
+        """Install the reviewer before a native client can start billing."""
+        self.reviewer = runpy.run_path(str(TASK / "review.py"))["reviewer"](
             self.world,
             "linux/amd64",
             self.review["model"],
             self.review["effort"],
             API["timeout_seconds"](),
         )
+
+    def watch(self):
+        """Serve the same CI and review pipeline as the interactive rehearsal."""
         runpy.run_path(str(TASK / "ci.py"))["watch"](
-            self.world, "linux/amd64", self.output, review, stopping=self.stopping
+            self.world,
+            "linux/amd64",
+            self.output,
+            self.reviewer,
+            stopping=self.stopping,
         )
 
     def events(self, run):

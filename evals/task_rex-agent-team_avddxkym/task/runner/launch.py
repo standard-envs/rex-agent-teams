@@ -10,7 +10,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 from runtime_world import digest as sha
 from receipts import publish
-from pipeline import configured
+from probes import watch as watch_probes
 from advance import schedule
 
 
@@ -326,12 +326,16 @@ async def supervise(environment, logs, context):
     started = time.monotonic()
     done = False
     stop = asyncio.Event()
-    watcher = work = advance = None
+    watcher = work = advance = probes = None
     try:
         query = completion_query(environment.native_lineup)
-        watcher = configured(environment, logs)
+        watcher = environment.pipeline
         if watcher:
             work = asyncio.create_task(asyncio.to_thread(watcher.watch))
+            native = Path(environment.trial_paths.trial_dir) / "native"
+            probes = asyncio.create_task(
+                asyncio.to_thread(watch_probes, watcher, native)
+            )
         if environment.config.get("advance"):
             advance = asyncio.create_task(schedule(environment, watcher, logs, stop))
         while not done:
@@ -391,7 +395,7 @@ async def supervise(environment, logs, context):
             )
         finally:
             outcomes = await asyncio.gather(
-                *(job for job in (work, advance) if job), return_exceptions=True
+                *(job for job in (work, advance, probes) if job), return_exceptions=True
             )
             for outcome in outcomes:
                 if isinstance(outcome, BaseException):

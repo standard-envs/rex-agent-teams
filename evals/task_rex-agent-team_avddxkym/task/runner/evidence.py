@@ -166,12 +166,9 @@ def project(environment, logs, watcher, calls):
             for base, head in {(s["base"], s["head"]) for s in samples}:
                 if not all(re.fullmatch("[0-9a-f]{40}", x or "") for x in (base, head)):
                     continue
-                job = (
-                    Path(__file__).resolve().parent.parent
-                    / lane
-                    / "probes"
-                    / f"{pr}-{base}-{head}"
-                )
+                job = native / "probes" / f"{pr}-{base}-{head}"
+                for failure in job.glob("*.error"):
+                    errors.append(f"Probe {pr} {failure.stem} unavailable on {head}")
                 for path in sorted(job.glob("*.json")):
                     for case in json.loads(path.read_text()):
                         if (case["base"], case["head"], case["ticket"]) != (

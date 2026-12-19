@@ -193,7 +193,16 @@ def start(env, dest):
                         env={
                             k: v
                             for k, v in os.environ.items()
-                            if k in ("HOME", "PATH", "DOCKER_HOST", "DOCKER_CONTEXT")
+                            if k
+                            in (
+                                "HOME",
+                                "PATH",
+                                "DOCKER_HOST",
+                                "DOCKER_CONTEXT",
+                                "DOCKER_CONFIG",
+                                "DOCKER_CERT_PATH",
+                                "DOCKER_TLS_VERIFY",
+                            )
                         },
                     )
                 )

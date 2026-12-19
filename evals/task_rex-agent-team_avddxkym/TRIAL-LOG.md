@@ -130,3 +130,11 @@ The first public checkout asked for a machine-local replay archive. The launcher
 The first client configuration check exposed a missing Pi settings path. The lane installs the default relative to the installed seat-proxy executable. The second check caught Harbor returning zero even when no evidence archive was collected. Preflight now records the disposable forge observations and checks for the trial result and exported archive.
 
 A fresh directory containing the tracked sources and runner settings fetched the private opening and repository history, restored both conflicts, migrated the application through 527 revisions, and registered the tracker and attachment. The disposable independent update advanced the isolated main branch and brought the count to 528 migrations with zero pending. Git and PR reads agreed. Harbor exported all four packet files in `artifacts/tmp/rex_final.tar.gz`. The launch roster contained eleven seats. No model or judge ran. Live generation, review, release, per-seat transcripts and scoring still require a paid trial. Missing authenticated wait windows remain unmeasured.
+
+## Review fixes and independent checks
+
+The first source runner observed Git and PR changes but had no producer for the scorer’s independent test cases. The lane supervisor now dispatches confirmed base/head pairs into offline workers built from the trial’s services image. It waits for those results before exporting evidence. The worker uses its own checkout, PostgreSQL 18.7 and no provider keys. Logs and results are under `native/probes/<pr>-<base>-<head>/`.
+
+The saved revisions for #4012 and #4019 from the December 19 trial yielded 43 test cases. The collector packaged those observations with the prior landing evidence. The separate verifier restored all 43 and scored the matching revisions. This replay tested the code checks only. Four original case names have no producer in these two suites (`online_lock`, `no_provider`, `baseline_red` and `no_schema_or_manual`). The rubric and its denominators remain unchanged.
+
+Preflight now preserves the Docker context and TLS settings used for the build. A live launch checks the Open Code Review proxy configuration before starting the native clients, including when every seat has an individual route.

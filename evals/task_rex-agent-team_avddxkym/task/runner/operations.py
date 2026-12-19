@@ -127,6 +127,8 @@ def stage_evidence(logs, native, output):
                 "*-observations.jsonl",
                 "commits.jsonl",
                 "commits/*.bundle",
+                "probes/*/*.json",
+                "probes/*/*.error",
                 "ci/**/report.json",
                 "review-retry/ci/**/report.json",
                 "delivery.log",

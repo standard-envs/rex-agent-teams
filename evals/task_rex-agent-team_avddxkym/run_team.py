@@ -89,12 +89,21 @@ def installer_env():
                              if k in names or k.startswith("GIT_CONFIG_")}}
 
 
+DOCKER_FIELDS = {"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"}
+
+
+def preflight_env():
+    """Keep Docker on the same daemon as setup while excluding billing routes."""
+    return {**base_env(), **{k: os.environ[k] for k in DOCKER_FIELDS if k in os.environ},
+            "REX_PREFLIGHT": "1", "PYTHON_DOTENV_DISABLED": "1"}
+
+
 def harbor_env(judge):
     names = {
         "TEAM_MODEL_UPSTREAM", "TEAM_MODEL_UPSTREAM_KEY", "TEAM_MODEL_UPSTREAM_AUTH",
         "REWARDKIT_JUDGE", "REWARDKIT_MODEL", "REWARDKIT_JUDGE_EFFORT", "REWARDKIT_REASONING_EFFORT",
         "CLAUDE_CODE_MODEL_EFFORT", "AGY_MODEL_EFFORT", "CODEX_MODEL_EFFORT",
-        "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY",
+        *DOCKER_FIELDS,
     }
     # The normalized verifier expands each provider variable it can see.
     provider = judge.split("/", 1)[0]
@@ -359,7 +368,7 @@ def source_env():
 def build_source(python):
     """Resolve inputs and build immutable image IDs before Harbor starts its clock."""
     env=installer_env()
-    env.update({k:v for k,v in os.environ.items() if k in {"DOCKER_HOST","DOCKER_CONTEXT","DOCKER_CONFIG","DOCKER_CERT_PATH","DOCKER_TLS_VERIFY"}})
+    env.update({k:v for k,v in os.environ.items() if k in DOCKER_FIELDS})
     subprocess.run([python,"-I",str(HERE/"task/bootstrap.py")],check=True,env=source_env())
     prefix="rex-source-"+secrets.token_hex(8)
     try:
@@ -430,8 +439,8 @@ With no arguments, run a live trial. See README.md for configuration.""")
         if not (url and key):
             sys.exit("Set LANE_PROXY and LANE_PROXY_KEY in .env before checking the proxy.")
         return check_proxy(endpoint, key)
-    if not routes and not (url and key) and "--dry-run" not in args and not preflight:
-        sys.exit("Missing proxy URL or key. Copy .env.example to .env and configure the team.")
+    if not (url and key) and "--dry-run" not in args and not preflight:
+        sys.exit("Open Code Review needs LANE_PROXY and LANE_PROXY_KEY even with direct seat routes. See README.md.")
     if not judge and any((HERE / "task/tests").rglob("judge.toml")) and "--dry-run" not in args and not preflight:
         sys.exit("Set REWARDKIT_JUDGE in .env for this task's judge.")
     print("Team proxy", "configured" if url and key else "missing",
@@ -454,7 +463,7 @@ With no arguments, run a live trial. See README.md for configuration.""")
     env = harbor_env(judge) if not preflight else harbor_env("")
     env.update(images)
     if preflight:
-        env={**base_env(),**images,"REX_PREFLIGHT":"1","PYTHON_DOTENV_DISABLED":"1"}
+        env={**preflight_env(), **images}
         judge=""
         routes={}
         url=key=""

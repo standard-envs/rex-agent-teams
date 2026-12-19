@@ -32,6 +32,8 @@ Each exact ID swap applies once across matching seats and Open Code Review. The 
 
 ## Choose who pays for model calls
 
+Open Code Review requires the shared HTTPS proxy even if every seat has a direct route. Set `LANE_PROXY` and `LANE_PROXY_KEY` together or configure `LANE_PROXY_ENV_FILE`. Review runs on the operator. A direct seat credential stays with its assigned route.
+
 Review the roster, commands and task code before supplying credentials. A
 workload registered under a member's name can bill the account assigned to it.
 

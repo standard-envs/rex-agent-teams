@@ -147,6 +147,10 @@ class TeamAgent(BaseAgent):
 
             await asyncio.to_thread(verify, environment)
             return
+        from pipeline import configured
+
+        environment.pipeline = configured(environment, self.logs_dir)
+        await asyncio.to_thread(environment.pipeline.prepare_review)
         environment.native_started = time.monotonic()
         result = await environment.lane.exec(
             (HERE / "native-setup.sh").read_text(), user="agent", timeout_sec=240

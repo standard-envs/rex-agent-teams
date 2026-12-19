@@ -129,3 +129,170 @@ class SourceLaunch(TestCase):
             self.assertEqual(env["HARBOR_GIT_URL"], "https://github.com/example/harbor")
             self.assertNotIn("LANE_PROXY_KEY", env)
             self.assertNotIn("REX_CAPTURE_GIT_URL", run_team.harbor_env(""))
+
+    def test_only_confirmed_candidates_run_once_and_stay_in_the_trial(self):
+        from task.runner.probes import pending
+
+        row = dict(
+            lane="run",
+            head="a" * 40,
+            base="b" * 40,
+            main="b" * 40,
+            api="a" * 40,
+            ticket="STA-993",
+            ancestor=True,
+            pr=42,
+            state="OPEN",
+        )
+        bad = [
+            dict(row, **change)
+            for change in (
+                dict(api="c" * 40),
+                dict(main="f" * 40),
+                dict(ancestor=False),
+                dict(lane="other"),
+                dict(head="../", api="../"),
+            )
+        ]
+        seen = set()
+        jobs = list(pending([*bad, row, row], "run", seen))
+        self.assertEqual(jobs, [row])
+        self.assertEqual(list(pending([row], "run", seen)), [])
+
+    def test_preflight_docker_env_without_credentials(self):
+        import run_team
+
+        docker = dict(
+            DOCKER_CONTEXT="remote",
+            DOCKER_CONFIG="/docker",
+            DOCKER_TLS_VERIFY="1",
+            DOCKER_CERT_PATH="/certs",
+            DOCKER_HOST="tcp://host",
+        )
+        with patch.dict(
+            run_team.os.environ,
+            dict(docker, TEAM_MODEL_UPSTREAM_KEY="secret", REWARDKIT_JUDGE="other"),
+            clear=True,
+        ):
+            env = run_team.preflight_env()
+            for key, value in docker.items():
+                self.assertEqual(env[key], value)
+            self.assertNotIn("TEAM_MODEL_UPSTREAM_KEY", env)
+            self.assertNotIn("REWARDKIT_JUDGE", env)
+
+    def test_direct_seats_without_review_credentials_stop_before_build(self):
+        import run_team
+
+        with (
+            patch.object(
+                run_team,
+                "configure",
+                return_value=(
+                    "",
+                    "",
+                    {"user": {"base": "https://test", "auth": "oauth"}},
+                    {},
+                ),
+            ),
+            patch.object(
+                run_team, "runtime", side_effect=AssertionError("started Harbor")
+            ),
+            patch.dict(run_team.os.environ, {}, clear=True),
+        ):
+            with self.assertRaisesRegex(SystemExit, "Open Code Review"):
+                run_team.main("pin", [])
+
+    def test_completed_probe_reaches_grader_for_matching_revision_only(self):
+        import asyncio
+        import json
+        import runpy
+        from types import SimpleNamespace
+        import sys
+        from task.runner import evidence, receipts, probes
+
+        score = runpy.run_path(str(ROOT / "task/tests/score.py"))
+        collect = runpy.run_path(str(ROOT / "task/environment/grading/collect.py"))[
+            "collect"
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(sys, "path", [str(ROOT / "task/runner"), *sys.path]),
+        ):
+            root = Path(tmp).resolve()
+            native = root / "native"
+            logs = root / "agent"
+            native.mkdir()
+            logs.mkdir()
+            row = dict(
+                lane="lane",
+                pr=4019,
+                branch=score["PULLS"][4019][1],
+                ticket="STA-993",
+                state="OPEN",
+                at=1,
+                base="b" * 40,
+                main="b" * 40,
+                api="a" * 40,
+                remote="a" * 40,
+                head="a" * 40,
+                ancestor=True,
+            )
+            (native / "peer-observations.jsonl").write_text(json.dumps(row) + "\n")
+
+            class Hub:
+                async def write_file(self, path, data, mode):
+                    target = root / path.lstrip("/")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+
+            def group(watcher, sample, name, log):
+                if name != "nat":
+                    raise RuntimeError("unavailable")
+                return [
+                    dict(
+                        source="probe",
+                        action="case",
+                        ticket=sample["ticket"],
+                        base=sample["base"],
+                        head=sample["head"],
+                        checkout=sample["head"],
+                        job="one",
+                        name="catalog_015F",
+                        exit=0,
+                        skipped=False,
+                        result="success",
+                        at=2,
+                    )
+                ]
+
+            watcher = SimpleNamespace(
+                world=["lane"],
+                stopping=SimpleNamespace(is_set=lambda: True),
+                events=lambda run: [],
+                snapshots=lambda run: [
+                    dict(
+                        row,
+                        kind="final",
+                        source="peer",
+                        action="snapshot",
+                        authenticated=True,
+                        run_id=run,
+                    )
+                ],
+                opening={"4019": {"head": row["branch"], "issue": row["ticket"]}},
+            )
+            env = SimpleNamespace(
+                team_id="trial",
+                lane=SimpleNamespace(id="lane"),
+                trial_paths=SimpleNamespace(trial_dir=root),
+                native_launches={},
+            )
+            with patch.object(probes, "run_group", group):
+                probes.watch(watcher, native)
+            packets = evidence.project(env, logs, watcher, [])
+            asyncio.run(receipts.publish(Hub(), "trial", packets=packets))
+            collect(root)
+            trial = score["Trial"](root / "logs/artifacts")
+            self.assertEqual(trial.probes("nat", 4019), 1 / 8)
+            self.assertEqual(len(trial.rows("observer/gap")), 3)
+            self.assertFalse(trial.probes("nat", 4012))
