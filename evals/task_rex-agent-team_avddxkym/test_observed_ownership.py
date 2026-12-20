@@ -13,6 +13,26 @@ from task.tests.score import PULLS, Trial
 
 
 class ObservedOwnership(unittest.TestCase):
+    def test_registration_is_observed_before_signoff_in_one_batch(self):
+        """A single Linux inotify read can contain both writes."""
+        import struct
+        import sys
+        from unittest.mock import patch
+        from task.runner.board_events import board_writes
+
+        batch = struct.pack("iIII16s", 2, 8, 0, 16, b"board.lock")
+        batch += struct.pack("iIII", 1, 16, 0, 0)
+        with (
+            patch("ctypes.CDLL") as libc,
+            patch("os.close"),
+            patch("os.read", return_value=batch),
+            patch("select.select", side_effect=[([9], [], []), ([sys.stdin], [], [])]),
+        ):
+            libc.return_value.inotify_init1.return_value = 9
+            libc.return_value.inotify_add_watch.side_effect = [1, 2]
+            events = list(board_writes(self.root / "board.lock"))
+        assert events == ["board", "finish"]
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -54,7 +54,7 @@ def board_writes(lock):
                     return
                 data = os.read(fd, 65536)
                 offset = 0
-                changed = False
+                changed = finished = False
                 while offset < len(data):
                     wd, mask, _, size = struct.unpack_from("iIII", data, offset)
                     offset += 16
@@ -63,15 +63,18 @@ def board_writes(lock):
                     if mask & overflow or (wd in (watch, signoff) and mask & ignored):
                         raise RuntimeError("Native board watch interrupted")
                     if wd == signoff:
-                        yield "finish"
+                        finished = True
                     if wd == watch and name == lock.name and mask & close_write:
                         changed = True
-                if parent != lock.parent:
-                    if child.is_dir():
-                        parent = child
-                        break
-                elif changed:
+                # The host stops reading on verified sign-off. Drain registrations
+                # first, including a lock created before we attached to its directory.
+                if (parent == lock.parent and changed) or (finished and lock.exists()):
                     yield "board"
+                if finished:
+                    yield "finish"
+                if parent != lock.parent and child.is_dir():
+                    parent = child
+                    break
     finally:
         os.close(fd)
 
