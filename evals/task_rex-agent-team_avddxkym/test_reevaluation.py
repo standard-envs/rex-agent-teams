@@ -42,6 +42,32 @@ class PeerEvents(unittest.TestCase):
 
 
 class Readiness(unittest.TestCase):
+    def test_first_seat_loses_login_while_second_starts(self):
+        """Replay the lane check across two startup samples."""
+        from pathlib import Path
+        import json
+        import runpy
+        from io import StringIO
+        from unittest.mock import patch
+
+        def screen(cmd, **kwargs):
+            if cmd[3] == "agent1":
+                return b"Gemini API key" if not pause.called else b"Select login method"
+            return b"Starting" if not pause.called else b"Gemini API key"
+
+        marker = '{"cli":"agy","pid":1}'
+        seats = json.dumps({"agent1": "agy", "agent2": "agy"})
+        with (
+            patch("sys.argv", ["-c", seats]),
+            patch("sys.stdout", new_callable=StringIO) as output,
+            patch("time.sleep") as pause,
+            patch("time.monotonic", side_effect=[0, 1, 26]),
+            patch.object(Path, "read_text", side_effect=[marker, "agy", "1 (agy) S"] * 4),
+            patch("subprocess.check_output", side_effect=screen),
+        ):
+            runpy.run_path(str(Path(__file__).parent / "task/runner/client_health.py"), run_name="__main__")
+        assert json.loads(output.getvalue()) == {"agent1": "login required"}
+
     def test_failed_capture_is_not_a_login_diagnosis(self):
         from unittest.mock import patch
         import subprocess

@@ -67,15 +67,15 @@ def diagnose(seat, cli):
 if __name__ == "__main__":
     expected = json.loads(sys.argv[1])
     until = time.monotonic() + 25
-    pending = set(expected)
-    while pending:
+    # A previously ready client can exit or lose its login during another seat's startup.
+    # Report success only when the entire lineup is ready in a single sweep.
+    while True:
         issues = {}
-        for name in sorted(pending):
-            reason = diagnose(name, expected[name])
+        for name, cli in expected.items():
+            reason = diagnose(name, cli)
             if reason:
                 issues[name] = reason
-        pending = set(issues)
-        if not pending or time.monotonic() >= until:
+        if not issues or time.monotonic() >= until:
             break
         time.sleep(1)
-    print(json.dumps(issues if expected else {}))
+    print(json.dumps(issues))
