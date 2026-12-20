@@ -52,13 +52,16 @@ async def consume_events(environment, reader, trees):
     if not hasattr(environment, 'startup_worktrees'):
         environment.startup_worktrees = trees, 0
     while True:
+        # Keep the outstanding read visible through EOF, cancellation and errors.
+        # A completed sample or a clean finish releases only this read's gap.
+        _, missed = environment.startup_worktrees
+        environment.startup_worktrees = trees, missed + 1
         event = await reader.readline()
         if event == b"finish\n":
+            environment.startup_worktrees = trees, missed
             return
         if event != b"registration\n":
             raise RuntimeError("Native board event stream interrupted")
-        _, missed = environment.startup_worktrees
-        environment.startup_worktrees = trees, missed + 1
         if await observe_trees(environment.lane, trees):
             environment.startup_worktrees = trees, missed
 

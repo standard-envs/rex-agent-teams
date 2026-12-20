@@ -5,6 +5,22 @@ from task.runner import peer
 
 
 class PeerEvents(unittest.TestCase):
+    def test_snapshot_refreshes_for_completion_on_the_current_head(self):
+        start = dict(refs=["aa refs/heads/main", "bb refs/heads/topic"],
+                     pulls=[dict(number=3, pull_request_id=10, state="open",
+                                 head_ref="topic", head_sha="bb")])
+        queued = dict(start, checks=[dict(id=1, head_sha="bb", status="queued")])
+        passed = dict(start, checks=[dict(id=1, head_sha="bb", status="completed",
+                                         conclusion="success")])
+        self.assertEqual(peer.changed_pulls(queued, passed, "main"), {3})
+        review = dict(id=2, commit_id="bb", pull_request_id=10, submitted_at=4)
+        reviewed = dict(passed, reviews=[review])
+        self.assertEqual(peer.changed_pulls(passed, reviewed, "main"), {3})
+        self.assertEqual(peer.changed_pulls(reviewed, reviewed, "main"), set())
+        for stale in [dict(review, commit_id="old"), dict(review, pull_request_id=80)]:
+            other = dict(passed, reviews=[stale])
+            self.assertEqual(peer.changed_pulls(passed, other, "main"), set())
+
     def test_ignore_opening_idle_duplicate_and_unrelated_changes(self):
         initial = {
             "refs": ["aa refs/heads/main", "bb refs/heads/topic"],

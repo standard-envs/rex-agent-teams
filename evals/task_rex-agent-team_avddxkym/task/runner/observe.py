@@ -21,7 +21,7 @@ c.row_factory=sqlite3.Row
 refs=subprocess.check_output(['git','-C','/tmp/ghdata/repos/admin/'+sys.argv[1]+'.git','for-each-ref','--format=%(objectname) %(refname)','refs/heads/'],text=True)
 result={'refs':refs.splitlines()}
 for key,q in {
-'pulls':'select i.number,i.state,p.head_ref,p.head_sha,p.base_sha,p.merged,p.mergeable,p.merged_at,p.merge_commit_sha,p.draft from pull_requests p join issues i on i.id=p.issue_id',
+'pulls':'select i.number,p.id as pull_request_id,i.state,p.head_ref,p.head_sha,p.base_sha,p.merged,p.mergeable,p.merged_at,p.merge_commit_sha,p.draft from pull_requests p join issues i on i.id=p.issue_id',
 'checks':'select * from check_runs',
 'reviews':'select * from reviews',
 'workflows':'select * from workflow_runs'}.items():

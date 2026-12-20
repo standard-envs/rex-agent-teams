@@ -50,6 +50,17 @@ class EvidenceTests(unittest.TestCase):
             digest = hashlib.sha256(data).hexdigest()
             a = object.__new__(audit["Audit"])
             a.initial = a.final = root
+            base = root / "base"
+            audit["load_objects"](base, root / "history.pack")
+            (base / "shallow").touch()
+            a.remote, a.gaps = {"refs/heads/main": prior}, []
+            objects = audit["native"]["forge_objects"]
+            self.assertEqual(objects(a, root, base), base)
+            self.assertFalse(a.gaps)
+            a.remote["refs/heads/topic"] = head
+            self.assertIsNone(objects(a, root, base))
+            self.assertTrue(any("forge.bundle" in gap for gap in a.gaps))
+
             a.owner = lambda ticket: ("worker", 1, "claim")
             a.lead = "lead"
             a.lane = a.initial_lane = {}

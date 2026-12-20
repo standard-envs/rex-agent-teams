@@ -13,15 +13,31 @@ pulls = runpy.run_path(str(root / "forge_pulls.py"))
 
 
 def changed_pulls(previous, current, base):
-    """A PR, its Git head or its target branch changed since the last read."""
+    """Refresh pre-landing evidence on PR, ref, CI and review transitions."""
 
     def identities(snapshot):
         refs = dict(line.split(" refs/heads/", 1)[::-1] for line in snapshot["refs"])
-        return {
-            row["number"]: (row, refs.get(row["head_ref"]), refs.get(base))
-            for row in snapshot["pulls"]
-            if row["state"].lower() == "open" and not row.get("merged")
-        }
+        result = {}
+        for row in snapshot["pulls"]:
+            if row["state"].lower() != "open" or row.get("merged"):
+                continue
+            head = row["head_sha"]
+            # The Git refs can stay fixed while a check finishes or a reviewer
+            # publishes. Compare only this revision, ignoring SQLite row order.
+            jobs = {
+                (kind, job["id"]): job
+                for kind in ("checks", "workflows")
+                for job in snapshot.get(kind, ())
+                if head and job.get("head_sha") == head
+            }
+            reviews = {
+                review["id"]: review
+                for review in snapshot.get("reviews", ())
+                if head and review.get("commit_id") == head
+                and review.get("pull_request_id") == row.get("pull_request_id")
+            }
+            result[row["number"]] = (row, refs.get(row["head_ref"]), refs.get(base), jobs, reviews)
+        return result
 
     old = identities(previous)
     return {

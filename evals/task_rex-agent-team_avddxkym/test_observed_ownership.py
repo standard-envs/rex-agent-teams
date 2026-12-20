@@ -413,6 +413,7 @@ class ObservedOwnership(unittest.TestCase):
             events.feed_eof()
             with self.assertRaisesRegex(RuntimeError, "board event"):
                 await receipts.consume_events(env, events, {})
+            assert receipts.startup_samples(env) == ({}, 1)
 
         asyncio.run(run())
 
