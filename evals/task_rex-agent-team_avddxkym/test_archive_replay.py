@@ -167,9 +167,37 @@ class ArchiveTests(unittest.TestCase):
             (repo / "a").write_text("change")
             (repo / "new").write_text("new work")
             (repo / ".env").write_text("excluded")
+            (repo / "binary").write_bytes(b"data\0seat-token-0001")
             before = git("status", "--porcelain")
             diff = edits(repo)
+            self.assertIn(b"data\0seat-token-0001", diff)
             self.assertIn(b"+new work", diff)
             self.assertIn(b"+change", diff)
             self.assertNotIn(b"excluded", diff)
             self.assertEqual(before, git("status", "--porcelain"))
+
+    def test_patch_export_keeps_edits_but_omits_hub_credentials(self):
+        import io
+        import tarfile
+        from task.runner.world_archive import safe_edits
+
+        private = b"seat-token-0001"
+        with tempfile.TemporaryDirectory() as tmp:
+            source = io.BytesIO()
+            with tarfile.open(fileobj=source, mode="w") as archive:
+                for name, data in (
+                    ("0.patch", b"diff --git a/output b/output\n+" + private + b"\n"),
+                    ("0.ref", b"abc refs/heads/" + private),
+                    ("1.patch", b"+other work\n"),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
+            output = Path(tmp) / "lane-edits.tar"
+            source.seek(0)
+            safe_edits(source, output, ["seat-token-0001", "seat-token-0002"])
+            self.assertNotIn(private, output.read_bytes())
+            with tarfile.open(output) as result:
+                self.assertEqual(result.extractfile("1.patch").read(), b"+other work\n")
+                self.assertIn(b"[redacted]", result.extractfile("0.patch").read())
+                self.assertIn(b"[redacted]", result.extractfile("0.ref").read())
