@@ -2615,11 +2615,12 @@ def test_cookie_values_stay_out_of_checker_rows_and_old_warnings(run, monkeypatc
     assert len(sent) == 1 and "mistake 2" in sent[0] and "opaque" not in sent[0] and "private" not in sent[0]
 
 
-def test_an_old_events_cookie_stays_out_of_every_board_output(run, capsys):
+def test_an_old_events_secret_stays_out_of_every_board_output(run, capsys):
     assert b(run, "add", "login", "--seat", "user") == 0
     assert b(run, "take", "T1", "--seat", "agent1") == 0
-    said = "curl -H 'Cookie: sid=opaque41; x=private42' failed"
-    old = [board.event("agent1", "note", "T1") | {"text": said},  # written before cookies were hidden
+    key = "ghp_" + "a1" * 18  # a key and a cookie, in events written before either was hidden
+    said = f"curl -H 'Cookie: sid=opaque41; x=private42' -H 'Authorization: {key}' failed"
+    old = [board.event("agent1", "note", "T1") | {"text": said},
            board.event("agent1", "block", "T1") | {"text": "is " + said + "?", "keep": True, "human": True}]
     with (run / "tickets.jsonl").open("a") as f:
         f.writelines(json.dumps(e) + "\n" for e in old)
@@ -2627,7 +2628,7 @@ def test_an_old_events_cookie_stays_out_of_every_board_output(run, capsys):
     md, page = board.views(run, events)
     assert b(run, "show", "T1") == 0
     shown = md + page + capsys.readouterr().out + str(board.alerts(board.board_view(run, events)))
-    assert "failed" in shown and "opaque41" not in shown and "private42" not in shown
+    assert "failed" in shown and "opaque41" not in shown and "private42" not in shown and key not in shown
 
 
 @pytest.mark.parametrize("verb", ["put", "note"])

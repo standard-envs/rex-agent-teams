@@ -384,13 +384,10 @@ def read_events(run: Path) -> tuple[list[dict[str, Any]], int]:
             and e["op"] in OP_TEXT
             and e.get("id")
         ):
-            # an event written before cookie values were hidden on the way in shows them hidden
-            if any(isinstance(v, str) and "cookie" in v.lower() for v in e.values()):
-                e = {k: secrets_hidden.cookies_hidden(v) if isinstance(v, str) else v for k, v in e.items()}
             events.append(e)
         else:
             bad += 1
-    return events, bad
+    return secrets_hidden.hide(events), bad  # events written before a kind of secret was hidden show it hidden
 
 
 @contextlib.contextmanager

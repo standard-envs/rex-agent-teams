@@ -911,6 +911,9 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         (json.dumps(json.dumps({"Set-Cookie": ["a=b1", "c=d2"], "ok": 1})), json.dumps('{"Set-Cookie": [[secret hidden]], "ok": 1}')),
         # A raw header whose value only starts with `[` is no array: it goes to the end of its line.
         ("Cookie: [sid]=opaque; x=private\nnext", "Cookie: [secret hidden]\nnext"),
+        # Only a value that is the hidden mark alone reads as hidden already.
+        ("Cookie: [secret hidden]x; sid=opaque\nnext", "Cookie: [secret hidden]\nnext"),
+        ('{"Cookie": "[secret hidden]; sid=opaque", "ok": 1}', '{"Cookie": "[secret hidden]", "ok": 1}'),
         # A pretty-printed array runs over lines, through its `]`.
         ('{\n  "Set-Cookie": [\n    "session=opaque",\n    "refresh=private"\n  ],\n  "ok": 1\n}',
          '{\n  "Set-Cookie": [[secret hidden]],\n  "ok": 1\n}'),

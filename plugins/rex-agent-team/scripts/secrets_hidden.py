@@ -73,6 +73,20 @@ def closing(text: str, i: int, q: str) -> int:
     return len(text)
 
 
+def hidden_already(text: str, start: int, around: str | None) -> bool:
+    """Whether the value at `start` is the hidden mark alone, as `cookies_hidden` wrote it: text read
+    back stays as it was, and a value that only starts with the mark is still hidden."""
+    if text.startswith("[" + HIDDEN, start):
+        return bool(ARRAY_END.match(text, start + 1 + len(HIDDEN)))
+    q = QUOTE.match(text, start)
+    i = q.end() if q else start
+    if not text.startswith(HIDDEN, i):
+        return False
+    i += len(HIDDEN)
+    close = q[0] if q else around
+    return text.startswith(close, i) if close else i == len(text) or bool(LINE_END.match(text, i))
+
+
 def cookies_hidden(text: str) -> str:
     """`text` with each cookie header's value hidden. A value ends at the closing quote of its own
     string, at the `]` of its JSON array, or at the closing quote of the string the header sits in (a
@@ -82,8 +96,7 @@ def cookies_hidden(text: str) -> str:
         start = m.end()
         if m.start() < at:
             continue
-        q = QUOTE.match(text, start)
-        if text.startswith((HIDDEN, "[" + HIDDEN), q.end() if q else start):  # hidden already: read back
+        if hidden_already(text, start, m[1]):
             continue
         if text.startswith("[", start):  # Set-Cookie as an array: its elements, string by string, over lines
             start = end = start + 1
@@ -113,18 +126,21 @@ def cookies_hidden(text: str) -> str:
     return "".join(out) + text[at:]
 
 
-def hide(value: Any) -> Any:
-    """`value`, of any JSON shape, with the secrets in its text hidden."""
+def hide(value: Any, mine: list[str] | None = None) -> Any:
+    """`value`, of any JSON shape, with the secrets in its text hidden. The environment is read once
+    per call (`mine`), not once per string: a run's events hold thousands of strings."""
+    if mine is None:
+        mine = own()
     if isinstance(value, str):
-        for secret in own():
+        for secret in mine:
             value = value.replace(secret, HIDDEN)
         value = PASSWORD.sub(rf"\1{HIDDEN}\3", TOKENS.sub(lambda m: (m["is"] or m["eq"] or "") + HIDDEN, value))
         return cookies_hidden(value)
     if isinstance(value, list):
-        return [hide(v) for v in value]
+        return [hide(v, mine) for v in value]
     if isinstance(value, dict):
         return {
-            hide(k): HIDDEN if isinstance(k, str) and k.lower() in ("cookie", "set-cookie") else hide(v)
+            hide(k, mine): HIDDEN if isinstance(k, str) and k.lower() in ("cookie", "set-cookie") else hide(v, mine)
             for k, v in value.items()
         }
     return value
