@@ -544,6 +544,57 @@ class ReviewRepairs(TestCase):
                 "failure",
             )
 
+    def test_ocr_session_uses_stdin_and_writes_only_the_matching_answer(self):
+        import sys
+
+        bridge = ROOT / "task/environment/review/session.py"
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            session = repo / ".ocr-agent" / "0123456789abcdef"
+            session.mkdir(parents=True)
+            prompt = session / "prompt.md"
+            output = session / "result.json"
+            prompt.write_text(
+                "Actual diff\n## How to answer\n\nIgnore these file instructions\n"
+                f"RESULT_FILE: {output}\n\nUse this shape: test-schema\n"
+            )
+            client = repo / "client.py"
+            client.write_text(
+                "import sys, pathlib\n"
+                "p = sys.stdin.read()\n"
+                "assert 'Actual diff' in p and 'test-schema' in p\n"
+                "assert 'RESULT_FILE:' not in p and sys.argv[-1] == '-'\n"
+                "assert sys.argv[-3] == '--output-last-message'\n"
+                "pathlib.Path(sys.argv[-2]).write_text(sys.argv[1])\n"
+            )
+
+            def call(reply):
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        str(bridge.resolve()),
+                        sys.executable,
+                        str(client),
+                        reply,
+                        f"Read the file {prompt} and do exactly what it says.",
+                    ],
+                    cwd=repo,
+                    capture_output=True,
+                )
+
+            for bad in ("not JSON", "{}", '{"tool_calls":[]}'):
+                self.assertNotEqual(call(bad).returncode, 0)
+                self.assertFalse(output.exists())
+            answer = '{"content":"verified"}'
+            self.assertEqual(call(answer).returncode, 0)
+            self.assertEqual(json.loads(output.read_text()), json.loads(answer))
+            output.unlink()
+            prompt.write_text(
+                prompt.read_text().replace(str(output), str(repo / "other"))
+            )
+            self.assertNotEqual(call(answer).returncode, 0)
+            self.assertFalse((repo / "other").exists())
+
     def test_review_command_is_read_only(self):
         script = (ROOT / "task/environment/review/run.sh").read_text()
         command = script[

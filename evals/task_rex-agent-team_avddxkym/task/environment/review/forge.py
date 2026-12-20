@@ -47,6 +47,7 @@ with httpx.Client(
         Path("/tmp/reviewer.id").write_text(str(install["id"]))
         from urllib.parse import quote
 
+        approvals = int(args[1])
         api(
             "PUT",
             root + "branches/" + quote(args[0], safe="") + "/protection",
@@ -55,8 +56,10 @@ with httpx.Client(
                 strict=True, contexts=["focused-ci", "Open Code Review"]
             ),
             required_pull_request_reviews=dict(
-                dismiss_stale_reviews=True, required_approving_review_count=1
-            ),
+                dismiss_stale_reviews=True, required_approving_review_count=approvals
+            )
+            if approvals
+            else None,
             restrictions=None,
         )
     elif action == "issue":

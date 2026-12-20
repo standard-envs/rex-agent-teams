@@ -3,6 +3,6 @@
   "stages": [
     {"name":"Release", "path":".github/workflows/release.yml", "job":"named"},
     {"name":"Migrate database", "path":".github/workflows/migrate-database.yml", "job":"migrate"},
-    {"name":"Deploy", "path":".github/workflows/deploy.yml", "job":"deploy"}
+    {"name":"Deploy", "path":".github/workflows/deploy.yml", "job":"apply"}
   ]
 }

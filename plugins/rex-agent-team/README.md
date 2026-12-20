@@ -426,7 +426,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 
 ## Team evals (se.toml)
 
-The [User and Organization Model replay](../../evals/task_rex-agent-team_avddxkym/SETUP.md) runs the sprint against isolated services. Run `./start.sh --setup` to fetch the pinned private inputs and build both images from source. Check the disposable world with `./start.sh --preflight` before launching the team. This includes a local check of Pi’s credential lookup without making a paid request.
+The [User and Organization Model replay](../../evals/task_rex-agent-team_avddxkym/SETUP.md) runs the sprint against isolated services. Run `./start.sh --setup` to fetch the pinned private inputs and build both images from source. Check the disposable world with `./start.sh --preflight` before launching the team. This checks Pi’s credential lookup and parses Open Code Review options without a paid request. [Compare the local jobs with their source workflows](../../evals/task_rex-agent-team_avddxkym/SETUP.md#compare-automation-with-the-opening-commit).
 
 [Follow a running trial](../../evals/task_rex-agent-team_avddxkym/README.md#watch-a-running-trial) in `jobs/<job>/<trial>/live/combined.log`. The same directory holds separate logs for each active seat and the environment.
 

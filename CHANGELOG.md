@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model trials resolve review options from the captured workflow and pinned action, check the OCR command at startup and report how the isolated workers map to source jobs.
+
 - The User Model trial checks that Pi can read its Hub key before the team starts.
 
 - User Model trials stream native agent messages, tool activity and local service output to private logs under each trial’s `live/` directory.

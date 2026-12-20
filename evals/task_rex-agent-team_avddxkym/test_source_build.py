@@ -204,6 +204,7 @@ class PortableArchive(unittest.TestCase):
                     "environment/services/release_gate.py",
                     "environment/services/release.json",
                     "environment/review/run.sh",
+                    "environment/review/session.py",
                     "environment/review/forge.py",
                     "environment/review/relay.py",
                     "environment/services/post.mjs",
@@ -308,6 +309,29 @@ class PushTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pending(push("feature", "."), {"feature"})
 
+    def test_followup_never_requires_an_unmerged_sibling_test_or_ignores_a_deletion(
+        self,
+    ):
+        from task import ci
+        from unittest.mock import patch
+
+        state = dict(base_ref="trunk", open_pulls=[dict(number=2, sha="a" * 40)])
+        world = ("lane", "service", state, "repo")
+        paths = {"api": ["base.py", "new.py", "sibling.py", "missing.py"]}
+        trees = {
+            "refs/heads/trunk": "base.py",
+            "b" * 40: "new.py",
+            "a" * 40: "sibling.py",
+        }
+        with patch.object(
+            ci,
+            "docker",
+            side_effect=lambda *cmd: trees[cmd[cmd.index("--name-only") + 1]],
+        ):
+            result = ci.followup_tests(world, "b" * 40, paths)
+        self.assertEqual(result["api"], ["base.py", "new.py", "missing.py"])
+        self.assertEqual(len(paths["api"]), 4)
+
     def test_suite_selection_does_not_require_startup_prs(self):
         from task.ci import jobs
 
@@ -392,6 +416,178 @@ class ToolExitCodes(unittest.TestCase):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_only_captured_forge_approval_policy_is_applied(self):
+        from task import review
+        from unittest.mock import patch
+
+        world = ("lane", "sidecar", {"base_ref": "trunk"}, "repo")
+        with patch.object(review, "forge") as forge:
+            for count in (0, 2):
+                review.setup_forge(world, {"required_approving_review_count": count})
+                forge.assert_called_with(
+                    "sidecar", "repo", "setup", "trunk", str(count)
+                )
+            for invalid in (
+                {},
+                {"required_approving_review_count": -1},
+                {"required_approving_review_count": False},
+            ):
+                with self.assertRaises(ValueError):
+                    review.setup_forge(world, invalid)
+
+    def test_review_policy_follows_the_selected_job_and_action_defaults(self):
+        from task import review
+        from unittest.mock import patch
+
+        defaults = {
+            "llm_timeout": {"default": "300"},
+            "review_task_timeout": {"default": "23"},
+            "llm_protocol": {},
+            "llm_model": {},
+            "github_token": {},
+            "stream_progress": {"default": "false"},
+            "review_concurrency": {},
+        }
+        inputs = {
+            "llm_protocol": "agent-cli",
+            "llm_timeout": "27",
+            "llm_model": "${{ steps.card.outputs.model }}",
+            "github_token": "${{ github.token }}",
+            "review_concurrency": "2",
+        }
+        step = {"uses": "example/check@abc", "with": inputs}
+        job = {"timeout-minutes": "44", "steps": [{"uses": "other/action@abc"}, step]}
+        with patch.dict(os.environ, REX_REHEARSAL_TIMEOUT_SECONDS="0.75"):
+            result = review.resolve_options(job, defaults, step["uses"])
+        self.assertEqual(result["llm_timeout"], "27")
+        self.assertEqual(result["review_task_timeout"], "23")
+        self.assertEqual(result["review_concurrency"], "2")
+        self.assertNotIn("github_token", result)
+        self.assertNotIn("llm_model", result)
+        del inputs["llm_timeout"]
+        inputs["review_task_timeout"] = "8"
+        inherited = review.resolve_options(job, defaults, step["uses"])
+        self.assertEqual(inherited["llm_timeout"], "300")
+        self.assertEqual(inherited["review_task_timeout"], "8")
+        self.assertEqual(
+            review.resolve_options(job, defaults, step["uses"], 19)["llm_timeout"], "19"
+        )
+        with self.assertRaises(ValueError):
+            review.resolve_options(job, defaults, "example/check@other")
+        for bad in ("0", "121", "1.5", "${{ vars.VALUE }}", "yes"):
+            inputs["review_task_timeout"] = bad
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                review.resolve_options(job, defaults, step["uses"])
+
+    def test_automation_checks_job_ids_and_keeps_values_private(self):
+        import json
+        from task import review
+
+        doc = {
+            "name": "Ship",
+            "on": {"release": {}},
+            "env": {"REGISTRY": "private-value"},
+            "jobs": {
+                "apply": {
+                    "steps": [
+                        {
+                            "with": {"key": "private-value"},
+                            "env": {"KEY": "private-value"},
+                        }
+                    ]
+                }
+            },
+        }
+        stage = {"name": "Ship", "path": "ship.yml", "job": "apply"}
+        data = review.automation(doc, stage)
+        self.assertEqual(data["jobs"]["apply"]["parameters"], ["key"])
+        self.assertEqual(
+            data["jobs"]["apply"]["environment_names"], ["KEY", "REGISTRY"]
+        )
+        self.assertNotIn("private-value", json.dumps(data))
+        for change in ({"job": "missing"}, {"name": "Different"}):
+            with self.assertRaises(ValueError):
+                review.automation(doc, dict(stage, **change))
+
+    def test_review_inventory_accounts_for_every_input_without_secret_values(self):
+        import json
+        from task import review
+
+        action = {
+            "inputs": {
+                "llm_timeout": {},
+                "llm_model": {},
+                "github_token": {},
+                "new_option": {"default": "private-value"},
+            },
+            "runs": {
+                "steps": [
+                    {
+                        "env": {
+                            "OCR_LLM_TOKEN": "private-value",
+                            "OCR_LLM_TIMEOUT": "${{ inputs.llm_timeout }}",
+                        }
+                    }
+                ]
+            },
+        }
+        job = {
+            "env": {"OPERATOR": "private-value"},
+            "steps": [
+                {
+                    "uses": "org/ocr@ref",
+                    "with": {"github_token": "private-value", "llm_timeout": "8"},
+                },
+                {"env": {"KEY": "private-value"}},
+            ],
+        }
+        report = review.inventory(job, action, "org/ocr@ref", {"llm_timeout": "8"})
+        self.assertEqual(set(report["inputs"]), set(action["inputs"]))
+        self.assertEqual(report["inputs"]["new_option"]["handling"], "unmapped")
+        self.assertEqual(report["inputs"]["llm_timeout"]["source"], "workflow")
+        self.assertEqual(
+            report["environment_names"],
+            ["KEY", "OCR_LLM_TIMEOUT", "OCR_LLM_TOKEN", "OPERATOR"],
+        )
+        self.assertEqual(report["bindings"]["OCR_LLM_TIMEOUT"], ["inputs.llm_timeout"])
+        self.assertNotIn("private-value", json.dumps(report))
+
+    def test_preflight_checks_the_real_review_flags_without_model_access(self):
+        from task import review
+        from unittest.mock import patch
+
+        with patch.object(review, "docker") as docker:
+            review.check_options(
+                "service",
+                {
+                    "llm_timeout": "1200",
+                    "review_task_timeout": "15",
+                    "stream_progress": "true",
+                },
+            )
+        args = docker.call_args.args
+        self.assertIn("OCR_LLM_TIMEOUT=1200", args)
+        self.assertIn("REVIEW_TASK_TIMEOUT=15", args)
+        self.assertIn("--check-options", args)
+        script = docker.call_args.kwargs["data"]
+        self.assertEqual(script, (review.HERE / "run.sh").read_bytes())
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "ocr"
+            binary.write_text('#!/bin/sh\necho "$@"\n')
+            binary.chmod(0o700)
+            result = subprocess.check_output(
+                ["bash", "-s", "--", "--check-options"],
+                input=script,
+                env={
+                    "PATH": tmp + os.pathsep + os.environ["PATH"],
+                    "REVIEW_TASK_TIMEOUT": "15",
+                    "OCR_LLM_TIMEOUT": "1200",
+                    "STREAM_PROGRESS": "true",
+                },
+            )
+            self.assertIn(b"--timeout 15", result)
+            self.assertIn(b"--help", result)
+
     def test_review_needs_explicit_credentials(self):
         from task.review import credentials
         from unittest.mock import patch
@@ -461,6 +657,15 @@ class ReviewTests(unittest.TestCase):
                 self.subTest(failure=failure),
                 tempfile.TemporaryDirectory() as temp,
                 patch.object(review, "credentials"),
+                patch.object(
+                    review,
+                    "source_options",
+                    return_value={
+                        "llm_timeout": "32",
+                        "review_task_timeout": "10",
+                        "stream_progress": "true",
+                    },
+                ),
                 patch.object(review, "forge", forge),
                 patch.object(review, "docker"),
                 patch.object(

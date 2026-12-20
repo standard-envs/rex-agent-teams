@@ -36,8 +36,13 @@
     "sha256": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc",
     "tip": "17fb4dc07d048cdec80d9f593a96a3e9680f61d5"
   },
+  "forge": {
+    "required_approving_review_count": 0
+  },
   "review": {
     "model": "gpt-6.3-astra",
-    "effort": "medium"
+    "effort": "medium",
+    "workflow": ".github/workflows/open-code-review.yml",
+    "job": "review"
   }
 }

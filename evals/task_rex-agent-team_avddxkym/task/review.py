@@ -19,6 +19,268 @@ def docker(*args, data=b""):
     return subprocess.check_output(["docker", *args], input=data)
 
 
+def resolve_options(job, definitions, action, seconds=None):
+    """Resolve the pinned action's inputs as data. Never evaluate workflow code or secrets."""
+    steps = [step for step in job["steps"] if step.get("uses") == action]
+    if len(steps) != 1:
+        raise ValueError(f"Expected one review step pinned to {action}")
+    supplied = steps[0].get("with", {})
+    supported = {
+        "llm_protocol",
+        "llm_timeout",
+        "review_task_timeout",
+        "language",
+        "stream_progress",
+        "review_concurrency",
+        "effort",
+        "max_tokens_budget",
+        "background",
+        "ocr_version",
+        "github_token",
+        "llm_model",
+    }
+    unknown = supplied.keys() - (supported & definitions.keys())
+    if unknown:
+        raise ValueError("Unmapped OCR workflow inputs: " + ", ".join(sorted(unknown)))
+    # Model routing belongs to the operator's card and credentials to the local
+    # relay and forge. Never propagate a workflow expression into a subprocess.
+    options = {}
+    for key in sorted(supported - {"github_token", "llm_model"}):
+        value = supplied.get(key, definitions.get(key, {}).get("default"))
+        if value not in (None, ""):
+            if not isinstance(value, str) or "${{" in value or "\x00" in value:
+                raise ValueError("Unresolved OCR input: " + key)
+            options[key] = value
+    if (
+        options.get("llm_protocol") != "agent-cli"
+        or options.get("ocr_version", "source") != "source"
+    ):
+        raise ValueError("This reviewer needs the pinned source and agent-cli protocol")
+    if seconds is not None:
+        options["llm_timeout"] = str(seconds)
+    for name in (
+        "llm_timeout",
+        "review_task_timeout",
+        "review_concurrency",
+        "max_tokens_budget",
+    ):
+        if name not in options and name in ("review_concurrency", "max_tokens_budget"):
+            continue
+        raw = options.get(name, "")
+        if not re.fullmatch("[0-9]+", raw) or (
+            int(raw) == 0 and name != "max_tokens_budget"
+        ):
+            raise ValueError("Expected positive whole units for OCR " + name)
+        options[name] = str(int(raw))
+    if int(options["review_task_timeout"]) > 120:
+        raise ValueError("Pinned action accepts at most 120 minutes per review task")
+    if options.get("stream_progress", "").lower() not in ("true", "false"):
+        raise ValueError("Unresolved OCR stream_progress")
+    options["stream_progress"] = options["stream_progress"].lower()
+    if "timeout-minutes" in job:
+        raw = job["timeout-minutes"]
+        if not re.fullmatch("[0-9]+", raw) or int(raw) <= 0:
+            raise ValueError("Unresolved review job timeout")
+        options["job_timeout_minutes"] = raw
+    return options
+
+
+def inventory(job, metadata, action, options):
+    """Compare every declared input by name and origin. Never serialize raw workflow values."""
+    step = next(s for s in job["steps"] if s.get("uses") == action)
+    supplied = step.get("with", {})
+    sources = {
+        "runtime model route": {"llm_model"},
+        "isolated forge": {"github_token", "base_ref", "head_sha", "pr_number"},
+        "operator relay": {
+            "llm_url",
+            "llm_auth_token",
+            "llm_auth_header",
+            "llm_extra_headers",
+            "llm_extra_body",
+            "llm_use_anthropic",
+            "llm_reasoning_effort",
+        },
+        "local artifact storage": {"upload_artifacts"},
+        "local poster": {"sticky_summary", "review_comment_batch_size", "node_version"},
+        "inactive action feature": {
+            "rule",
+            "incremental",
+            "incremental_overlap_threshold",
+            "resolve_outdated",
+            "route_severity_below",
+            "route_categories",
+            "checkpoint_range",
+            "full_review",
+        },
+        "unset": {"background", "effort", "review_concurrency", "max_tokens_budget"},
+    }
+    inputs = {}
+    for key, definition in metadata["inputs"].items():
+        origin = (
+            "workflow"
+            if key in supplied
+            else "default"
+            if "default" in definition
+            else "unset"
+        )
+        handling = next(
+            (label for label, keys in sources.items() if key in keys), "unmapped"
+        )
+        if key in options:
+            handling = "worker"
+        inputs[key] = {"source": origin, "handling": handling}
+    scopes = [job, *job["steps"], *metadata["runs"]["steps"]]
+    bindings = {}
+    for scope in scopes:
+        for name, value in scope.get("env", {}).items():
+            references = bindings.setdefault(name, set())
+            for expression in re.findall(r"\$\{\{(.*?)\}\}", value):
+                references.update(
+                    re.findall(
+                        r"\b(?:inputs|env|steps|github|secrets|vars)\.[a-zA-Z0-9_.-]+",
+                        expression,
+                    )
+                )
+    return {
+        "action": action,
+        "inputs": inputs,
+        "environment_names": sorted(bindings),
+        "bindings": {name: sorted(refs) for name, refs in sorted(bindings.items())},
+        "effective": options,
+    }
+
+
+def automation(doc, stage):
+    """Inventory source job interfaces, without running workflow steps or recording values."""
+    jobs = doc["jobs"]
+    if doc["name"] != stage["name"] or ("job" in stage and stage["job"] not in jobs):
+        raise ValueError(
+            "Workflow or job differs from the selected source: " + stage["path"]
+        )
+    summary = {}
+    for name, job in jobs.items():
+        steps = job.get("steps", [])
+        summary[name] = {
+            "parameters": sorted(
+                {key for step in [job, *steps] for key in step.get("with", {})}
+            ),
+            "environment_names": sorted(
+                {key for scope in [doc, job, *steps] for key in scope.get("env", {})}
+            ),
+            "outputs": sorted(job.get("outputs", {})),
+            "secrets": sorted(job["secrets"])
+            if isinstance(job.get("secrets"), dict)
+            else [],
+        }
+    return {"path": stage["path"], "local_job": stage.get("job"), "jobs": summary}
+
+
+def source_options(world, seconds=None, *, report=None):
+    """Read the opening workflow and the action metadata verified at bootstrap."""
+    import hashlib
+    import yaml
+
+    _, service, state, repo = world
+    env = HERE.parent
+    spec = json.loads((env / "sources.json").read_bytes())
+    lock = json.loads((env / "services/api-lock.json").read_bytes())
+    action = (
+        spec["ocr"]["repository"].removeprefix("https://github.com/")
+        + "@"
+        + lock["ocr_revision"]
+    )
+    metadata = (env / "operator_inputs/ocr-action.yml").read_bytes()
+    if hashlib.sha256(metadata).hexdigest() != lock["ocr_action"]:
+        raise ValueError("Changed OCR action metadata")
+    selector = spec["review"]
+    revision = state["base_sha"]
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("Invalid review source revision")
+
+    def read_workflow(path):
+        if not re.fullmatch(r"\.github/workflows/[\w.-]+\.ya?ml", path):
+            raise ValueError("Expected a workflow under .github/workflows")
+        data = docker(
+            "exec",
+            service,
+            "git",
+            "-C",
+            f"/tmp/ghdata/repos/admin/{repo}.git",
+            "show",
+            revision + ":" + path,
+        )
+        return yaml.load(data, Loader=yaml.BaseLoader)
+
+    workflow = read_workflow(selector["workflow"])
+    job = workflow["jobs"][selector["job"]]
+    metadata = yaml.load(metadata, Loader=yaml.BaseLoader)
+    options = resolve_options(job, metadata["inputs"], action, seconds)
+    if report is not None:
+        summary = inventory(job, metadata, action, options)
+        ci = json.loads((env / "ci.json").read_bytes())["workflow"]
+        stages = json.loads((env / "services/release.json").read_bytes())["stages"]
+        summary["automation"] = [
+            automation(
+                workflow,
+                dict(
+                    name=workflow["name"],
+                    path=selector["workflow"],
+                    job=selector["job"],
+                ),
+            ),
+            *(
+                automation(read_workflow(stage["path"]), stage)
+                for stage in [ci, *stages]
+            ),
+        ]
+        summary.update(
+            workflow=selector["workflow"],
+            job=selector["job"],
+            revision=revision,
+            approval_count=spec["forge"]["required_approving_review_count"],
+        )
+        if seconds is not None:
+            summary["inputs"]["llm_timeout"]["source"] = "operator"
+        report.write_text(json.dumps(summary, indent=2) + "\n")
+    return options
+
+
+def option_args(options):
+    """Use identical, separate Docker arguments for preflight and live workers."""
+    names = {
+        "llm_timeout": "OCR_LLM_TIMEOUT",
+        "review_task_timeout": "REVIEW_TASK_TIMEOUT",
+        "stream_progress": "STREAM_PROGRESS",
+        "language": "OCR_LANGUAGE",
+        "review_concurrency": "OCR_REVIEW_CONCURRENCY",
+        "effort": "OCR_REVIEW_EFFORT",
+        "max_tokens_budget": "MAX_TOKENS_BUDGET",
+        "background": "OCR_BACKGROUND",
+    }
+    return [
+        arg
+        for key, name in names.items()
+        if key in options
+        for arg in ("-e", f"{name}={options[key]}")
+    ]
+
+
+def check_options(service, options):
+    """Parse the worker's flags with the pinned OCR binary before any model call."""
+    docker(
+        "exec",
+        "-i",
+        *option_args(options),
+        service,
+        "bash",
+        "-s",
+        "--",
+        "--check-options",
+        data=(HERE / "run.sh").read_bytes(),
+    )
+
+
 def credentials():
     """Only the trusted relay receives this operator-supplied HTTPS credential."""
     for source in ("LANE_PROXY", "TEAM_MODEL_UPSTREAM"):
@@ -62,7 +324,7 @@ def valid(result, base, head, paths, statuses):
         raise ValueError("Incomplete review or wrong revision")
 
 
-def run(world, platform, base, head, model, effort, timeout, output):
+def run(world, platform, base, head, model, effort, options, output):
     """Review just the two Git trees and intervening commits. No live lane mounts."""
     lane, service, state, repo = world
     url, key = credentials()
@@ -136,12 +398,19 @@ def run(world, platform, base, head, model, effort, timeout, output):
         docker("exec", worker, "mkdir", "/tmp/tools")
         # Copy the binary and command templates from trusted sources only.
         source = state["base_sha"] + ":packages/plugins/open-code-review/"
-        for name in ("agent_cli.py", "agent-cli.toml", "report-unreviewed.sh", "ocr"):
-            data = (
-                docker("exec", service, "cat", "/usr/local/bin/ocr")
-                if name == "ocr"
-                else docker(*git, "show", source + name)
-            )
+        for name in (
+            "agent_cli.py",
+            "agent-cli.toml",
+            "report-unreviewed.sh",
+            "ocr",
+            "session.py",
+        ):
+            if name == "ocr":
+                data = docker("exec", service, "cat", "/usr/local/bin/ocr")
+            elif name == "session.py":
+                data = (HERE / name).read_bytes()
+            else:
+                data = docker(*git, "show", source + name)
             docker(
                 "exec",
                 "-i",
@@ -162,7 +431,13 @@ def run(world, platform, base, head, model, effort, timeout, output):
             "cat >/tmp/run.sh",
             data=(HERE / "run.sh").read_bytes(),
         )
-        config = dict(url=url, key=key, model=model, bind=bind, timeout_seconds=timeout)
+        config = dict(
+            url=url,
+            key=key,
+            model=model,
+            bind=bind,
+            timeout_seconds=int(options["llm_timeout"]),
+        )
         # Drain the relay during inference. A long review must never block on
         # a full pipe while the CLI waits for the next response.
         statuses = []
@@ -209,8 +484,7 @@ def run(world, platform, base, head, model, effort, timeout, output):
             "EFFORT=" + effort,
             "-e",
             "OCR_LLM_MODEL=" + model,
-            "-e",
-            "OCR_LLM_TIMEOUT=" + str(timeout),
+            *option_args(options),
             worker,
             "bash",
             "/tmp/run.sh",
@@ -229,7 +503,13 @@ def run(world, platform, base, head, model, effort, timeout, output):
             )
             pack.seek(0)
             completed = subprocess.run(
-                cmd, stdin=pack, stderr=log, stdout=subprocess.PIPE
+                cmd,
+                stdin=pack,
+                stderr=log,
+                stdout=subprocess.PIPE,
+                timeout=int(options["job_timeout_minutes"]) * 60
+                if "job_timeout_minutes" in options
+                else None,
             )
         docker("rm", "-fv", relay)
         reader.join()
@@ -284,11 +564,26 @@ def publish(service, repo, pr, job, result):
         docker("exec", service, "rm", "-f", "/tmp/bot-token")
 
 
-def reviewer(world, platform, model, effort, timeout):
+def setup_forge(world, policy=None):
+    """Restore the captured approval requirement independently of bot comments and Rex stops."""
+    _, service, state, repo = world
+    if policy is None:
+        policy = json.loads((HERE.parent / "sources.json").read_bytes()).get(
+            "forge", {}
+        )
+    count = policy.get("required_approving_review_count")
+    if type(count) is not int or count < 0:
+        raise ValueError("Missing or invalid captured forge approval policy")
+    forge(service, repo, "setup", state["base_ref"], str(count))
+
+
+def reviewer(world, platform, model, effort, timeout=None, *, report=None):
     """Attach one reviewer to a fresh world. Only an explicit opt-in spends credits."""
     credentials()
     _, service, state, repo = world
-    forge(service, repo, "setup", state["base_ref"])
+    options = source_options(world, timeout, report=report)
+    check_options(service, options)
+    setup_forge(world)
 
     def process(pr, head, output):
         """Keep CI, reviewer completion, and independent approval as separate records."""
@@ -298,6 +593,7 @@ def reviewer(world, platform, model, effort, timeout):
             "head": head,
             "model": model,
             "effort": effort,
+            "options": options,
             "state": "error",
         }
         try:
@@ -306,7 +602,7 @@ def reviewer(world, platform, model, effort, timeout):
             report.update(job=job, base=base, started=time.time())
             try:
                 result = run(
-                    world, platform, base, head, model, effort, timeout, output
+                    world, platform, base, head, model, effort, options, output
                 )
                 report["finished"] = time.time()
                 record = publish(service, repo, pr, job, result)

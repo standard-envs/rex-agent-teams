@@ -134,6 +134,13 @@ def prepare():
     )
     services = ENV / "services"
     lock = json.loads((services / "api-lock.json").read_text())
+
+    def action_metadata(target):
+        with tempfile.TemporaryDirectory() as repo:
+            fetch(repo, spec["ocr"]["repository"], [lock["ocr_revision"]])
+            target.write_bytes(git(repo, "show", lock["ocr_revision"] + ":action.yml"))
+
+    install(ENV / "operator_inputs/ocr-action.yml", lock["ocr_action"], action_metadata)
     for key in ("harbor", "ocr"):
         source = spec[key]
         rev = lock[key + "_revision"]

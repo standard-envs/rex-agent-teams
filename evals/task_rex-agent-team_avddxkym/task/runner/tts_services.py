@@ -145,7 +145,7 @@ class TeamAgent(BaseAgent):
         if environment.preflight:
             from pipeline import verify
 
-            await asyncio.to_thread(verify, environment)
+            await asyncio.to_thread(verify, environment, self.logs_dir)
             return
         from pipeline import configured
 
