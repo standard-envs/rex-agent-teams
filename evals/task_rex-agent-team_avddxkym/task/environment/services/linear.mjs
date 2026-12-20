@@ -22,7 +22,7 @@ const seed=parseSeed({
  comments:comments.map(c=>({id:c.id,issue:c.issue,user:c.author||undefined,createdAt:c.createdAt,body:c.body}))
 })
 function restore(){
- const db=openLinearTwinDatabase(':memory:')
+ const db=openLinearTwinDatabase('/tmp/rex-linear.db')
  const app=createLinearTwinApp({db,seed})
  // Preserve Linear's sparse issue numbers, full descriptions and reply links before serving any read.
  db.exec("BEGIN;UPDATE issues SET identifier='tmp-'||id, number=-number;")

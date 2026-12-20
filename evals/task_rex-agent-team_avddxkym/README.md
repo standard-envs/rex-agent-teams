@@ -162,7 +162,7 @@ To work inside the sandbox with focused CI, use `python3.14 -I -u rehearse.py --
 
 Add `--review-model deepseek-flash` to opt into paid Open Code Review through the proxy. See the [review instructions](task/REHEARSAL.md#add-open-code-review-to-the-same-push) for credentials and evidence. The paid team launch uses the same lane and services build recipes. The review-enabled watcher supports [isolated release, migration and API QA](task/REHEARSAL.md#rehearse-a-local-release). Successful local rollouts save a private Git bundle and database dump under the release report directory. Full upstream CI and grading remain separate.
 
-Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and unscored inputs. The exchange denominator uses the full roster saved at launch. A missing wait window leaves delivery unmeasured.
+Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and recipient inputs. The exchange denominator uses the full roster saved at launch. [Replay the private trial archive](task/REHEARSAL.md#replay-a-private-trial) to inspect trace-backed round trips separately from authenticated deliveries.
 
 ## Inspect and replay a trial
 

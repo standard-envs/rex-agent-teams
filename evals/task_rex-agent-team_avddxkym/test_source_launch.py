@@ -105,7 +105,8 @@ class SourceLaunch(TestCase):
                     archive = trial / "artifacts/tmp/rex_final.tar.gz"
                     archive.parent.mkdir(parents=True)
                     archive.write_bytes(b"data")
-                    check_preflight(root)
+                    with self.assertRaises(SystemExit):
+                        check_preflight(root)
 
     def test_private_git_sources_stay_in_operator_settings(self):
         import json

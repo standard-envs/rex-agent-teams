@@ -11,6 +11,8 @@ import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from urllib.parse import urlsplit
 
 JUDGE_ROUTES = {
@@ -393,6 +395,15 @@ def check_preflight(job):
         archive = reports[0].parent / "artifacts/tmp/rex_final.tar.gz"
         if (result.get("exception_info") is None and metadata.get("preflight") is True
                 and archive.is_file() and archive.stat().st_size):
+            restore = runpy.run_path(str(HERE / "task/tests/restore.py"))["restore"]
+            try:
+                with tempfile.TemporaryDirectory(dir=job) as tmp:
+                    root = Path(tmp)
+                    restore(archive, root / "packets", root / "evidence")
+                    if not (root / "evidence/native/state").is_dir():
+                        raise ValueError("Missing state snapshots")
+            except (OSError, EOFError, KeyError, ValueError, tarfile.TarError) as exc:
+                raise SystemExit("Preflight could not restore the world snapshots") from exc
             print("Harbor preflight passed. No models or judge started.")
             return
     sys.exit(f"Preflight failed. Inspect {job}/job.log and the trial exception.")

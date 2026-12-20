@@ -439,6 +439,9 @@ async def export_to_hub(environment, logs, packets, claims=None, roster=None):
     # Harbor collects from the hub. The CLI transcripts and services live elsewhere.
     with TemporaryDirectory() as tmp:
         native = Path(environment.trial_paths.trial_dir) / "native"
+        from world_archive import capture
+
+        await asyncio.to_thread(capture, environment, native, "final")
         await asyncio.to_thread(stage_evidence, logs, native, Path(tmp))
         await environment.hub.sandbox.upload(Path(tmp), "/run/rex-observer/replay")
     await publish(

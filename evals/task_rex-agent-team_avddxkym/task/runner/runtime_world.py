@@ -227,6 +227,9 @@ def start(env, dest):
             )
         )
     )
+    from world_archive import capture
+
+    capture(env, dest, "initial")
     if not env.preflight:
         for name in ("observe", "peer"):
             with (dest / (name + ".log")).open("xb") as log:
