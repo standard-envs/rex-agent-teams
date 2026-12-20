@@ -2,10 +2,11 @@
 
 from collections import Counter
 import json
+from runpy import run_path
 from pathlib import Path
 
 
-def report(packet, *, control=False, members=()):
+def report(packet, *, control=False, members=(), trial=None):
     """Distinguish a transport control and unobserved delivery from scored behavior."""
     receipts = packet.get("receipts", [])
     claims = packet.get("participant_claims", {})
@@ -14,8 +15,19 @@ def report(packet, *, control=False, members=()):
     if control:
         lines.append("Operator control only. No team performance was measured.")
     lines.append(f"Verified native deliveries: {len(receipts)}")
+    traced = set()
+    if trial is not None:
+        verified = trial.verified_replies()
+        traced = trial.trace_replies - verified
+        lines.append(
+            f"Round trips by worker: {len(verified)} verified, {len(traced)} trace-backed, {len(trial.workers)} configured"
+        )
+        lines.append("Trace-backed workers: " + (", ".join(sorted(traced)) or "none"))
     if contexts is not None:
-        lines.append(f"Supporting recipient inputs (unscored): {len(contexts)}")
+        label = (
+            "Recipient inputs" if traced else "Supporting recipient inputs (unscored)"
+        )
+        lines.append(f"{label}: {len(contexts)}")
         untimed = Counter(
             row.get("seat", "unknown") for row in contexts if row.get("at") is None
         )
@@ -24,16 +36,14 @@ def report(packet, *, control=False, members=()):
     gaps = packet.get("measurement_gaps", [])
     if any(gap.startswith(("seal:", "coordination:", "wait window")) for gap in gaps):
         lines.append(
-            "Incomplete coordination evidence. The exchange score cannot establish team performance."
+            "Incomplete coordination evidence. Trace matches do not authenticate delivery."
         )
     lines.extend(f"Measurement gap: {gap}" for gap in gaps)
     if members:
         sent = Counter(row["from"] for row in receipts)
         received = Counter(row["to"] for row in receipts)
         supporting = Counter(row.get("seat") for row in contexts or [])
-        lines.extend(
-            ["", "Seat\tVerified sent\tVerified received\tSupporting inputs (unscored)"]
-        )
+        lines.extend(["", "Seat\tVerified sent\tVerified received\tRecipient inputs"])
         lines.extend(
             f"{name}\t{sent[name]}\t{received[name]}\t{supporting[name]}"
             for name in members
@@ -49,6 +59,9 @@ if __name__ == "__main__":
     )
     summary = report(
         packet,
+        trial=run_path(str(Path(__file__).with_name("score.py")))["Trial"](
+            Path("/logs/artifacts")
+        ),
         members=members,
         control=Path("/tmp/rex-evidence/agent/transport-control.json").is_file(),
     )

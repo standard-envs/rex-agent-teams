@@ -385,12 +385,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--review-timeout",
         type=int,
-        default=1200,
-        help="OCR timeout in seconds, default from the recorded workflow.",
+        help="OCR model session timeout in seconds, default from the recorded workflow.",
     )
     args = parser.parse_args()
     if args.review_model:
-        if not args.ci_logs or args.review_timeout <= 0:
+        if not args.ci_logs or (
+            args.review_timeout is not None and args.review_timeout <= 0
+        ):
             parser.error("Review needs --ci-logs and a positive OCR timeout")
         review = runpy.run_path(str(TASK / "review.py"))
         review["credentials"]()

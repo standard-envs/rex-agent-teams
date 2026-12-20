@@ -36,6 +36,49 @@ def configuration():
     )
 
 
+def observer_env():
+    """Give read-only observers Docker access without forwarding provider keys."""
+    allowed = (
+        "HOME",
+        "PATH",
+        "DOCKER_HOST",
+        "DOCKER_CONTEXT",
+        "DOCKER_CONFIG",
+        "DOCKER_CERT_PATH",
+        "DOCKER_TLS_VERIFY",
+    )
+    return {k: os.environ[k] for k in allowed if k in os.environ}
+
+
+def start_logs(env, dest, service):
+    """Keep log capture independent from startup success and verifier artifacts."""
+    live = dest.parent / "live"
+    try:
+        live.mkdir(mode=0o700)
+        (live / "combined.log").touch(mode=0o600, exist_ok=False)
+        with (live / "reader.log").open("xb") as log:
+            seats = [] if env.preflight else [seat["name"] for seat in env.team_seats]
+            cmd = [
+                sys.executable,
+                "-I",
+                "-u",
+                str(HERE / "live_host.py"),
+                str(live),
+                env.lane.id,
+                env.hub.sandbox.id,
+                service,
+                json.dumps(seats),
+            ]
+            env.observers.append(
+                subprocess.Popen(
+                    cmd, stdout=log, stderr=subprocess.STDOUT, env=observer_env()
+                )
+            )
+        print(f"Live trial output: {live / 'combined.log'}", flush=True)
+    except OSError as exc:
+        print(f"Live logs unavailable ({type(exc).__name__})", flush=True)
+
+
 def start(env, dest):
     """Inject the board, PRs and repository after creating a trial-specific sidecar."""
     paths = REHEARSE["validate"](ENV)
@@ -80,6 +123,7 @@ def start(env, dest):
     )
     REHEARSE["inject"](service, paths)
     docker("start", service)
+    start_logs(env, dest, service)
     REHEARSE["wait_for_services"](service, API["timeout_seconds"]())
     API["launch"](service, state["base_sha"], repo)
     REHEARSE["check_worker"](lane, service, state, repo, live=True)
@@ -183,6 +227,9 @@ def start(env, dest):
             )
         )
     )
+    from world_archive import capture
+
+    capture(env, dest, "initial")
     if not env.preflight:
         for name in ("observe", "peer"):
             with (dest / (name + ".log")).open("xb") as log:
@@ -198,30 +245,18 @@ def start(env, dest):
                         ],
                         stdout=log,
                         stderr=subprocess.STDOUT,
-                        env={
-                            k: v
-                            for k, v in os.environ.items()
-                            if k
-                            in (
-                                "HOME",
-                                "PATH",
-                                "DOCKER_HOST",
-                                "DOCKER_CONTEXT",
-                                "DOCKER_CONFIG",
-                                "DOCKER_CERT_PATH",
-                                "DOCKER_TLS_VERIFY",
-                            )
-                        },
+                        env=observer_env(),
                     )
                 )
 
 
-def stop(env):
-    """Clean up only processes and containers owned by this trial."""
+def stop(env, *, delete=True):
+    """Always reap host readers. Only remove the forge on a destructive teardown."""
     for process in env.observers:
         if process.poll() is None:
             process.terminate()
         process.wait()
-    if getattr(env, "sidecar", None):
+    env.observers.clear()
+    if delete and getattr(env, "sidecar", None):
         docker("rm", "-fv", env.sidecar)
         env.sidecar = None

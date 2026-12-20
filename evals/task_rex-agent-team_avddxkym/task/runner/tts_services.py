@@ -20,10 +20,15 @@ HERE = Path(__file__).resolve().parent
 class TeamEnvironment(BaseEnvironment):
     lane = None
 
+    def __init__(self, *args, keep_containers=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.keep_world = str(keep_containers).lower() == "true"
+        self.retained = False
+        self.observers = []
+
     async def _start(self):
         if self.backend_name != "docker":
             raise ValueError("The shared Rex recipe requires Docker")
-        self.observers = []
         self.config = world.configuration()
         self.preflight = os.environ.get("REX_PREFLIGHT") == "1"
         # Keep the normal hub, one token per seat, and no per-seat workspaces.
@@ -67,7 +72,40 @@ class TeamEnvironment(BaseEnvironment):
         if self.lane:
             await self.lane.set_network(NetworkPolicy("none"))
 
+    async def _retain(self):
+        """End billing and host logging while leaving this exact world inspectable."""
+        if self.retained:
+            return
+        try:
+            if self.hub:
+                await self.seal()
+        finally:
+            await asyncio.to_thread(world.stop, self, delete=False)
+        enter = (
+            f"docker exec -it -u agent -w /workspace {shlex.quote(self.lane.id)} bash"
+            if self.lane
+            else None
+        )
+        self._ledger(
+            enter=enter,
+            event="retained",
+            lane=self.lane.id if self.lane else None,
+            hub=self.hub.sandbox.id if self.hub else None,
+            services=getattr(self, "sidecar", None),
+        )
+        self.retained = True
+        if enter:
+            print(f"Enter retained Rex lane: {enter}", flush=True)
+
+    async def stop(self, delete):
+        if not delete or self.keep_world:
+            return await self._retain()
+        await super().stop(delete)
+
     async def _delete_all(self):
+        # Team Harness calls this directly when startup raises, bypassing stop.
+        if self.keep_world:
+            return await self._retain()
         try:
             if self.lane:
                 await asyncio.to_thread(world.stop, self)
@@ -145,7 +183,7 @@ class TeamAgent(BaseAgent):
         if environment.preflight:
             from pipeline import verify
 
-            await asyncio.to_thread(verify, environment)
+            await asyncio.to_thread(verify, environment, self.logs_dir)
             return
         from pipeline import configured
 

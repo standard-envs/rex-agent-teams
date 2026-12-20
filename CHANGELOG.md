@@ -4,6 +4,18 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Local User Model launches keep the trial containers for inspection and record their IDs in the sandbox ledger. The separate Docker grader stops in place.
+
+- Live Cursor logs follow updated sessions. The rehearsal export carries pinned review metadata, the service parses workflow settings, and CI checks sibling branches discovered during the trial.
+
+- User Model trials save initial and final state for offline grading. The exchange report distinguishes verified deliveries from ordered round trips matched to recipient inputs.
+
+- User Model trials resolve review options from the captured workflow and pinned action, check the OCR command at startup and report how the isolated workers map to source jobs.
+
+- The User Model trial checks that Pi can read its Hub key before the team starts.
+
+- User Model trials stream native agent messages, tool activity and local service output to private logs under each trial’s `live/` directory.
+
 - The User Model launcher fetches pinned inputs, builds the native lane and shared services from source and adds a Harbor preflight without model calls.
 
 - The User Model rehearsal retries interrupted CI publication, checks the restored API over HTTP and runs the diff reviewer in read-only mode with its shell disabled.

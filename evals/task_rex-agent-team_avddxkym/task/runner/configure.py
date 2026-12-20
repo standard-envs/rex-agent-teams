@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import secrets
 import subprocess
 import socket
 import sys
@@ -51,10 +52,28 @@ for name, route in routes.items():
             env={
                 **os.environ,
                 "TEAM_MODEL_PROXY": route["proxy"],
-                "TEAM_MODEL_PROXY_KEY": "TEAM_MODEL_PROXY_KEY",
+                "TEAM_MODEL_PROXY_KEY": "$TEAM_MODEL_PROXY_KEY",
             },
             check=True,
         )
+    if cli == "pi":
+        # Pi treats bare names as literal API keys. Exercise its own resolver with
+        # a disposable value before a session can spend credits or miss a turn.
+        providers = json.loads((home / ".pi/agent/models.json").read_text())[
+            "providers"
+        ]
+        if not providers:
+            raise RuntimeError("No Pi proxy provider configured by seat-proxy")
+        for provider in providers:
+            canary = secrets.token_hex(24)
+            checked = subprocess.run(
+                [real, "auth", "print-api-key", "--provider", provider],
+                env={**os.environ, "TEAM_MODEL_PROXY_KEY": canary},
+                capture_output=True,
+                text=True,
+            )
+            if checked.returncode or checked.stdout.strip() != canary:
+                raise RuntimeError("Pi could not resolve its seat's Hub key")
     shim = tools / cli
     shim.write_text(
         """#!/usr/bin/python3

@@ -138,3 +138,17 @@ The first source runner observed Git and PR changes but had no producer for the 
 The saved revisions for #4012 and #4019 from the December 19 trial yielded 43 test cases. The collector packaged those observations with the prior landing evidence. The separate verifier restored all 43 and scored the matching revisions. This replay tested the code checks only. Four original case names have no producer in these two suites (`online_lock`, `no_provider`, `baseline_red` and `no_schema_or_manual`). The rubric and its denominators remain unchanged.
 
 Preflight now preserves the Docker context and TLS settings used for the build. A live launch checks the Open Code Review proxy configuration before starting the native clients, including when every seat has an individual route.
+
+## December 19 team trial and review repair
+
+Harbor trial `task__hvVaby2` ran for 29m04s, including 25m42s of agent time. The lead called `lane-done` with time left. The final connection error came after sign-off. Both PR heads passed focused CI. Open Code Review rejected a decimal timeout before a model call. The rehearsal also required one GitHub approval, although four source readiness checks for the two PRs reported that none was required.
+
+The restored archive contained eleven trajectories, 53 message records and 34 recipient inputs. The verifier received zero verified coordination events or delivery receipts. Treat the recorded 0.283 reward as incomplete. Check the native observer and export path before interpreting coordination scores.
+
+In a fresh isolated forge a new PR at `e8aac873c` passed five focused suites. DeepSeek completed Open Code Review and posted a finding on the pushed revision. The client reported `CLEAN` and `MERGEABLE` with no approval. The final Harbor preflight classified all 34 review inputs and recorded 70 environment names, plus the job interfaces for five workflows. This exercise did not repeat the full sprint, land a PR, or validate release and QA.
+
+## Offline replay and state capture
+
+The verifier replayed the untouched `task__hvVaby2` archive twice with networking disabled. The deterministic details matched byte for byte. Nine workers had ordered pairs of recipient inputs matching the board in both directions across the trial. One worker's input had no timestamp. The exchange item scored 0.9 with zero independent receipts. The ownership item still had no qualifying evidence. No judge ran and no new aggregate was calculated.
+
+A separate source-built Harbor preflight (`task__zzHuY6o`) collected both world snapshots. After teardown a network-disabled container read both tracker exports (68 issues and 180 comments each), both PRs, and the worktree patches. It loaded the opening Git pack, verified and imported the final bundle, and checked ref connectivity. PostgreSQL restored both the application and ledger dumps at each phase. The application's migration head advanced from `2af575335cb5` to `1024a7c3e9b1`. This preflight ran without model calls. The older paid trial lacks these snapshots.

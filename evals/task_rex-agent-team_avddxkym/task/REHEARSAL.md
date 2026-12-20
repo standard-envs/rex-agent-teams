@@ -98,7 +98,7 @@ gh release create "$TAG" --target "$(git rev-parse origin/main)" --title "$TAG" 
 
 ## Move this rehearsal
 
-Run `python3.14 export_opening.py ../opening.tar` from the populated task. Extract with `tar -xf opening.tar` in a fresh directory. The archive includes repository history and tracker data. Keep it private. The Git checkout alone does not include these inputs. The export excludes saved images, external operator code, trial logs and credentials.
+Run `python3.14 export_opening.py ../opening.tar` from the populated task. Extract with `tar -xf opening.tar` in a fresh directory. The archive includes repository history, tracker data and the pinned OCR action metadata. The service parses the review workflow with its locked dependencies. Keep it private. The Git checkout alone does not include these inputs. The export excludes saved images, external operator code, trial logs and credentials.
 
 ## When changing the starting revision
 
@@ -130,6 +130,16 @@ The collector uses the operator's copy of the full roster. For this Rex task the
 
 ## Read the coordination report
 
-Inspect `evidence.txt` in the replay output. Each configured seat has a row. Verified sends and receives come from operator observations. Supporting inputs are matched to the original Rex record and never count as another delivery. The unscored column can overlap a verified delivery.
+Inspect `evidence.txt` in the replay output. Each configured seat has a row. Verified sends and receives come from operator observations. When the independent wait window is unavailable, the exchange criterion also accepts two unique recipient inputs matching opposite board messages. The board sequence and recipient timestamps must agree on the order. A worker counts once. Only operator receipts can satisfy criteria that require authenticated delivery.
 
-In the native team launcher, inbox frames match the message identifier, sender, recipient and full text. Typed messages have no native inbox identifier. They require a unique matching user input in a session belonging to the intended recipient. Repeated text, tool output and unmatched sends confer no credit. Missing turn timestamps stay unknown. The live operator still needs independent observation during unattended runs. A missing window leaves the exchange score inconclusive.
+In the native team launcher, inbox frames match the message identifier, sender, recipient and full text. Typed messages have no native inbox identifier. They require a unique matching user input in a session belonging to the intended recipient. Repeated text, tool output and unmatched sends confer no credit. Missing turn timestamps stay unknown. Trace-backed exchanges are corroborating evidence of communication. They cannot establish authorization, ownership or an independent receipt.
+
+## Replay a private trial
+
+Keep `artifacts/tmp/rex_final.tar.gz` private. It contains source, issue and review content, application and board dumps, private traces, and potentially sensitive work products. Run `bash replay_checks.sh /path/to/rex_final.tar.gz /path/to/new-output` from `task/` to repeat deterministic grading without models. Judge-backed criteria and the combined reward require a separate judge run.
+
+Before launch and before collection the runner captures `native/state/initial/` and `native/state/final/`. Each manifest records the trial ID and the SHA-256 of each file. The verifier checks both sets during restore. Existing packet-only trials remain replayable but cannot recover absent state.
+
+* Git evidence includes the opening pack and shallow boundary, the ticket attachment, branch and tag refs, and incremental bundles for changed refs in the forge and lane. Resolve the opening objects before reading the bundles. Worktree patches are relative to each listed HEAD. They include nonignored new files and exclude .env files. Ignored output, external repos and files outside registered worktrees are outside this capture.
+* The tracker and forge exports contain selected issue, comment, relation, review and automation records. The two PostgreSQL dumps cover the application and native Rex ledger. These are snapshots taken in sequence, without a distributed transaction across services.
+* The hub collects the staged files alongside the existing packets, observations and trajectories. Verify the staged revisions against the Git and application snapshots before relying on the score. A successful restore establishes the evidence is readable, not that a worker completed its assignment.

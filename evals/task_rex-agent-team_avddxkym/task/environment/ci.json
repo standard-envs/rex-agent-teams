@@ -1,4 +1,5 @@
 {
+  "workflow": {"name": "CI", "path": ".github/workflows/ci.yml"},
   "pulls": {
     "4012": ["migrate", "transfers"],
     "4019": ["migrate", "core", "api", "worker"]

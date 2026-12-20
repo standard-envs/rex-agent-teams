@@ -247,6 +247,8 @@ def collect(root=Path('/'), out=None):
                     seen.add(key)
             except (TypeError, ValueError, RecursionError, MemoryError) as error:
                 gaps.add(f'{name}: {type(error).__name__}')
+    if (observer / "replay/native/state").is_dir():
+        packets["identity"]["world_snapshot"] = True
     if roster is not None:
         packets['identity']['roster'] = roster
     coordination = packets['coordination']

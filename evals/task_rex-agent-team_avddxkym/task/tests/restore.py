@@ -8,6 +8,35 @@ import tarfile
 import tempfile
 
 
+def check_state(root, run):
+    """Verify both snapshots before any rubric can consume the trial."""
+    for phase in ("initial", "final"):
+        folder = root / phase
+        manifest = json.loads((folder / "manifest.json").read_bytes())
+        if manifest.get("phase") != phase or manifest.get("run_id") != run:
+            raise ValueError("Mismatched world snapshot")
+        required = {
+            "tracker.json",
+            "forge.json",
+            "application.dump",
+            "lane.refs",
+            "forge.refs",
+            "lane-edits.tar",
+            "ledger.dump",
+        }
+        if phase == "initial":
+            required.update({"history.pack", "shallow", "initial-state.json"})
+        supplied = manifest["sha256"]
+        if not required.issubset(supplied) or set(supplied) != {
+            p.name for p in folder.iterdir() if p.name != "manifest.json"
+        }:
+            raise ValueError("Incomplete world snapshot")
+        for name, expected in supplied.items():
+            with (folder / name).open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                    raise ValueError("World snapshot checksum mismatch")
+
+
 def restore(archive, output, supporting):
     """Read regular members only. Never trust archive paths, permissions or links."""
     expected = {"coordination.json", "identity.json", "validation.json", "changes.json"}
@@ -63,6 +92,11 @@ def restore(archive, output, supporting):
             not in (private, "run-" + hashlib.sha256(private.encode()).hexdigest())
         ):
             raise ValueError("Operator export is from a different trial")
+        state = folder / "native/state"
+        # Packet-only archives predate snapshots and remain replayable.
+        identity = json.loads((packets / "identity.json").read_bytes())
+        if state.exists() or identity.get("world_snapshot"):
+            check_state(state, private)
         output.mkdir(parents=True, exist_ok=True)
         for path in packets.iterdir():
             with path.open("rb") as src, (output / path.name).open("xb") as target:

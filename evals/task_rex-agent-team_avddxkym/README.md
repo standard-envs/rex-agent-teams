@@ -11,7 +11,7 @@ chmod 600 .env
 ./start.sh --preflight
 ```
 
-Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a disposable Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
+Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a fresh Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
 
 Edit `.env` beside `start.sh`. Use one literal value per line. No shell commands
 or variable expansion are evaluated. Keep this file and raw job logs private.
@@ -139,6 +139,37 @@ pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 `jobs/<job>/<trial>/agent/<seat>/trajectory.json`.
 
 
+## Enter the actual trial
+
+Local `./start.sh` runs, including preflight, retain the hub, shared lane and application services. The launcher ends model access and stops host log readers at shutdown. Harbor stops the separate Docker grader if it started. These containers can hold private board data, model configuration and credentials. Keep them local. They consume Docker resources until cleaned up.
+
+Use the exact job and trial directory printed by the launcher. These commands use the sandbox ledger written when that lane was created.
+
+```sh
+trial="jobs/<job>/<trial>"   # substitute the actual directory
+lane=$(jq -r 'select(.event=="created" and .member=="lane") | .sandbox' "$trial/sandbox-ledger.jsonl")
+docker exec -it -u agent -w /workspace "$lane" bash
+# From the host, inspect the services sharing that lane's network
+docker exec -it "${lane}-forge" sh
+```
+
+After shutdown the ledger's `retained` entry lists the instance IDs. Use `docker ps -a` to locate the stopped verifier for that trial. Inspect the retained world before editing it. Changes to a container affect that instance only. Save fixes in the task source for future launches. The grader uses the archive collected at the end of the trial.
+
+## Watch a running trial
+
+In a second terminal, open the task directory. Pick the trial you started, especially if several are running.
+
+```sh
+ls -dt jobs/*/task__*/live
+# Follow the newest trial
+live=$(ls -dt jobs/*/task__*/live | head -1)
+tail -n 40 -f "$live/combined.log"
+```
+
+Files are private to each trial. Use `orchestrator.log` or a seat's log for a single conversation. The reader follows native transcripts, so a seat appears when it writes a session record and visible content. It also follows Rex board activity and the hub, lane and services containers. Use `environment.log` for just those events. Docker logs include container output, while the terminal still shows build and launcher output.
+
+The combined file shows events in arrival order. Timestamps use UTC. A delayed transcript can appear after newer messages. These logs can contain private tool data. Keep them local. The verifier uses the exported evidence and the final trajectories remain separate.
+
 ## Test the opening without a model
 
 Follow the [task-only rehearsal](task/REHEARSAL.md) after setup. Inside its task directory run `python3.14 build.py --cold`, then `python3.14 rehearse.py --pair`. This builds the worker sandbox and one shared services container from source. The two-trial check probes Git, Linear MCP, the native board, messaging, Postgres, Temporal and organization creation through the migrated application API.
@@ -147,7 +178,7 @@ To work inside the sandbox with focused CI, use `python3.14 -I -u rehearse.py --
 
 Add `--review-model deepseek-flash` to opt into paid Open Code Review through the proxy. See the [review instructions](task/REHEARSAL.md#add-open-code-review-to-the-same-push) for credentials and evidence. The paid team launch uses the same lane and services build recipes. The review-enabled watcher supports [isolated release, migration and API QA](task/REHEARSAL.md#rehearse-a-local-release). Successful local rollouts save a private Git bundle and database dump under the release report directory. Full upstream CI and grading remain separate.
 
-Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and unscored inputs. The exchange denominator uses the full roster saved at launch. A missing wait window leaves delivery unmeasured.
+Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and recipient inputs. The exchange denominator uses the full roster saved at launch. [Replay the private trial archive](task/REHEARSAL.md#replay-a-private-trial) to inspect trace-backed round trips separately from authenticated deliveries.
 
 ## Inspect and replay a trial
 

@@ -6,7 +6,7 @@ import runpy
 import threading
 import time
 
-from runtime_world import TASK, ENV, docker, API
+from runtime_world import TASK, ENV, docker
 from receipts import ci_events
 
 HERE = Path(__file__).resolve().parent
@@ -44,7 +44,7 @@ class Pipeline:
             "linux/amd64",
             self.review["model"],
             self.review["effort"],
-            API["timeout_seconds"](),
+            report=self.output.parent / "review-inputs.json",
         )
 
     def watch(self):
@@ -142,7 +142,7 @@ class Pipeline:
             )
 
 
-def verify(environment):
+def verify(environment, logs):
     """Check the local review app and the prepared CLI lineup before a billed trial."""
     lane, service, state, repo = environment.world
     lookup = runpy.run_path(str(HERE / "forge_pulls.py"))["open_pulls"]
@@ -154,7 +154,11 @@ def verify(environment):
     ):
         raise RuntimeError("Follow-up discovery cannot see the restored PRs")
     review = runpy.run_path(str(TASK / "review.py"))
-    review["forge"](service, repo, "setup", state["base_ref"])
+    options = review["source_options"](
+        environment.world, report=logs / "review-inputs.json"
+    )
+    review["check_options"](service, options)
+    review["setup_forge"](environment.world)
     docker(
         "exec",
         "-u",
@@ -167,6 +171,6 @@ def verify(environment):
         repo,
     )
     print(
-        "Verified native roster, opening delivery arguments, MCP attachment, local review app and API health.",
+        "Verified native roster, opening delivery arguments, MCP attachment, OCR flags, local review app and API health.",
         flush=True,
     )

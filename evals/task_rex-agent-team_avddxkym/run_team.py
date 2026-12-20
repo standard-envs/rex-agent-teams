@@ -11,6 +11,8 @@ import runpy
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from urllib.parse import urlsplit
 
 JUDGE_ROUTES = {
@@ -393,6 +395,15 @@ def check_preflight(job):
         archive = reports[0].parent / "artifacts/tmp/rex_final.tar.gz"
         if (result.get("exception_info") is None and metadata.get("preflight") is True
                 and archive.is_file() and archive.stat().st_size):
+            restore = runpy.run_path(str(HERE / "task/tests/restore.py"))["restore"]
+            try:
+                with tempfile.TemporaryDirectory(dir=job) as tmp:
+                    root = Path(tmp)
+                    restore(archive, root / "packets", root / "evidence")
+                    if not (root / "evidence/native/state").is_dir():
+                        raise ValueError("Missing state snapshots")
+            except (OSError, EOFError, KeyError, ValueError, tarfile.TarError) as exc:
+                raise SystemExit("Preflight could not restore the world snapshots") from exc
             print("Harbor preflight passed. No models or judge started.")
             return
     sys.exit(f"Preflight failed. Inspect {job}/job.log and the trial exception.")
@@ -402,9 +413,10 @@ def main(pin, args):
     if "-h" in args or "--help" in args:
         print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
   --setup    Fetch the pinned opening and build the lane and services from source.
-  --preflight  Start a disposable Harbor lane and services without models or grading.
+  --preflight  Start a retained Harbor lane and services without models or grading.
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
+Local runs keep the lane, hub, services and stopped grader for inspection.
 With no arguments, run a live trial. See README.md for configuration.""")
         return
     path = HERE / ".env"
@@ -490,6 +502,9 @@ With no arguments, run a live trial. See README.md for configuration.""")
         cmd.extend(["--allow-verifier-host", endpoint.hostname])
     for name, value in route.items():
         cmd.extend(["--ve", f"{name}={value}"])
+    # Team Harness reads delete. Harbor's separate Docker verifier also needs
+    # keep_containers or Compose runs down even when delete is false.
+    args = [*args, "--no-delete", "--ek", "keep_containers=true"]
     if preflight:
         subprocess.run([*cmd, *args], env=env, check=True)
         return check_preflight(jobs / args[1])

@@ -11,6 +11,8 @@ The source launcher lives in `task/runner/`. The former image archive and extern
 
 ## Seat identity
 
+Pi reads its Hub key from the environment at launch. Its provider configuration must contain the reference `$TEAM_MODEL_PROXY_KEY`, including the dollar sign. Startup checks each configured Pi provider with a disposable value using Pi’s own credential resolver. This checks local configuration only. A successful model response through the Hub confirms live access.
+
 Launch the full lineup together. The startup service waits for one connection from each seat and closes its socket before handing each launcher its own temporary Hub credentials. Restarting a seat separately requires a fresh trial. The CLI processes share the native Rex account and workspace. Use this setup for cooperating seats. It provides no operating system isolation between mutually untrusted agents.
 
 ## How a push reaches CI and review
@@ -18,3 +20,17 @@ Launch the full lineup together. The startup service waits for one connection fr
 The launcher starts the trial services. The CI worker reads open pull requests for the restored repository and base branch from the local forge. It matches each PR to the latest Git push for that branch and verifies the revision. A branch pushed before PR creation remains eligible. Drafts get CI and enter review when marked ready. Further pushes get their own checks and review.
 
 In `task/environment/ci.json`, `pulls` selects focused test suites for particular PRs. For other PRs, the worker runs `default_suites` if set, otherwise the union of the configured suites. A new workflow can specify only `default_suites` and `tests` for CI. Issue keys help attribute evidence. PR discovery and review work without them. The verifier still evaluates this task's specific objectives.
+
+## Compare automation with the opening commit
+
+Run `./start.sh --preflight` and inspect `jobs/<job>/<trial>/agent/review-inputs.json`. The operator reads the opening Git tree, checks the review step against the pinned action revision and verifies the action metadata digest. The report lists the source of each input, environment variable names and expression references, effective worker options, and job interfaces for CI, release, migration and deployment. It omits credential values. Use `native/model-routes.json` in a live trial to check model overrides.
+
+| Source | Local behavior |
+| --- | --- |
+| Review workflow and pinned action | Workflow inputs override action defaults. The model session limit uses seconds. The per-file task limit and outer review command budget use minutes. The image build has its own budget. Preflight makes the pinned OCR binary parse the worker flags without calling a model. |
+| Review card and GitHub credentials | The configured model route, restricted relay and isolated forge identity replace online account access. The launcher gives Codex the review prompt and answer schema through stdin and returns the JSON to OCR. The reviewer has no shell or direct file tools. It can evaluate the supplied diff but cannot independently search the tree. |
+| Branch protection | Capture the required GitHub approval count in `task/environment/sources.json` under `forge`. This capture's original readiness reports required none. Bot comments cannot grant approval. Required checks, the lead’s review and release conditions remain separate. |
+| CI selection | The focused suites exercise selected paths rather than all upstream jobs. When taking the union for a new PR, omit a test only if it exists on a captured sibling and is absent from both the live base and candidate. Missing configured paths and deleted base tests still fail. |
+| Delivery | The isolated release, migration and application workers represent selected source jobs. Check `task/environment/services/release.json` against the captured revision. No production deployment occurs. |
+
+A successful preflight establishes local configuration. To check paid review, start a disposable rehearsal with `task/rehearse.py --prefix <image-prefix> --ci-logs <private-directory> --review-model <model>` using the task Python environment and the review proxy variables exported. Use the worker shell it prints. Push a small change and open a PR against the isolated forge. Confirm that the CI report, review coverage, posted thread, check and `gh pr view` refer to the pushed SHA. Check `reviewDecision` and `mergeStateStatus` separately. Repeat with an updated head and confirm a stale result cannot clear it.
