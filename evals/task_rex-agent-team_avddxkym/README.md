@@ -139,6 +139,21 @@ pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 `jobs/<job>/<trial>/agent/<seat>/trajectory.json`.
 
 
+## Watch a running trial
+
+In a second terminal, open the task directory. Pick the trial you started, especially if several are running.
+
+```sh
+ls -dt jobs/*/task__*/live
+# Follow the newest trial
+live=$(ls -dt jobs/*/task__*/live | head -1)
+tail -n 40 -f "$live/combined.log"
+```
+
+Files are private to each trial. Use `orchestrator.log` or a seat's log for a single conversation. The reader follows native transcripts, so a seat appears when it writes a session record and visible content. It also follows Rex board activity and the hub, lane and services containers. Use `environment.log` for just those events. Docker logs include container output, while the terminal still shows build and launcher output.
+
+The combined file shows events in arrival order. Timestamps use UTC. A delayed transcript can appear after newer messages. These logs can contain private tool data. Keep them local. The verifier uses the exported evidence and the final trajectories remain separate.
+
 ## Test the opening without a model
 
 Follow the [task-only rehearsal](task/REHEARSAL.md) after setup. Inside its task directory run `python3.14 build.py --cold`, then `python3.14 rehearse.py --pair`. This builds the worker sandbox and one shared services container from source. The two-trial check probes Git, Linear MCP, the native board, messaging, Postgres, Temporal and organization creation through the migrated application API.

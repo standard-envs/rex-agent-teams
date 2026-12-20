@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model trials stream native agent messages, tool activity and local service output to private logs under each trial’s `live/` directory.
+
 - The User Model launcher fetches pinned inputs, builds the native lane and shared services from source and adds a Harbor preflight without model calls.
 
 - The User Model rehearsal retries interrupted CI publication, checks the restored API over HTTP and runs the diff reviewer in read-only mode with its shell disabled.
