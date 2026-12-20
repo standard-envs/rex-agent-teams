@@ -157,6 +157,10 @@ class ArchiveTests(unittest.TestCase):
                 (packets / (key + ".json")).write_text(
                     json.dumps(dict(run_id="trial", sealed=True, events=[]))
                 )
+            # A packet cannot vouch for its own readback, even in a sealed archive.
+            incoming = packets / "validation.json"
+            forged = dict(json.loads(incoming.read_bytes()), forge_readback={"4012": {"checks": True}})
+            incoming.write_text(json.dumps(forged))
             logs = root / "agent"
             (logs / "seat").mkdir(parents=True)
             (logs / "seat/trajectory.json").write_text("ATIF sample")
@@ -175,6 +179,8 @@ class ArchiveTests(unittest.TestCase):
             package(packets, files, archive)
             support = root / "evidence"
             restore(archive, root / "out", support)
+            self.assertNotIn("forge_readback", json.loads((root / "out/validation.json").read_bytes()))
+            self.assertEqual((support / "packets/validation.json").read_bytes(), incoming.read_bytes())
             self.assertEqual(
                 (support / "agent/seat/trajectory.json").read_text(), "ATIF sample"
             )

@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model verifier recovers dated review and check evidence from the saved forge and lists missing probes separately from failed tests.
+
 - Every roster's Gemini seats change: Neon launches at high effort, down from xhigh, and Gemini Helium (`gemini-helium-high`) replaces Hydrogen on MEDIUM. Neon is now listed on XHIGH alone, so it still takes reviews and HIGH work. The seat's name is `helium`: change `hydrogen` in your own `LANE_WITHOUT` or lineups. Cloud lanes need `./build && ./lane upload`.
 
 - The User Model sidecar runs the opening CI workflow’s base-branch push marker so the next pull request can check the merge through the local forge.

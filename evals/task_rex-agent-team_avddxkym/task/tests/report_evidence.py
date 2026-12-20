@@ -1,9 +1,9 @@
-"""Explain coordination coverage after isolated restore without changing any reward."""
+"""Explain grading coverage after isolated restore without changing any reward."""
 
-from collections import Counter
 import json
-from runpy import run_path
+from collections import Counter
 from pathlib import Path
+from runpy import run_path
 
 
 def report(packet, *, control=False, members=(), trial=None):
@@ -48,6 +48,9 @@ def report(packet, *, control=False, members=(), trial=None):
             f"{name}\t{sent[name]}\t{received[name]}\t{supporting[name]}"
             for name in members
         )
+    if trial is not None and not control:
+        lines.extend(["", "Grading evidence at the scored revisions"])
+        lines.extend(trial.coverage())
     return "\n".join(lines)
 
 
