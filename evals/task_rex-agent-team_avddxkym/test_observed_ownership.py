@@ -262,3 +262,48 @@ class ObservedOwnership(unittest.TestCase):
         trial = Trial(self.root / "logs/artifacts")
         self.assertEqual(trial.observed_ownership(self.root), {self.ticket: "agent1"})
         self.assertEqual(trial.receipts, [])
+
+    def test_single_native_session_falls_back_to_trajectory_id(self):
+        path = self.root / "agent1/trajectory.json"
+        trace = json.loads(path.read_text())
+        trace.update(session_id="s1")
+        trace["extra"]["native_sessions"] = 1
+        del trace["steps"][0]["extra"]
+        path.write_text(json.dumps(trace))
+        self.assertEqual(self.collect().ownership(), 0.5)
+        trace["extra"]["native_sessions"] = 2
+        path.write_text(json.dumps(trace))
+        self.assertFalse(self.collect().ownership())
+
+    def test_typed_assignment_uses_exact_native_status_and_recipient_input(self):
+        event = self.claims["recipient_inputs"][0]
+        event.update(transport="typed", kind="typed_input", message="board-1")
+        for status in (
+            "typed, started",
+            "typed, but it still looks idle: peek to check it started",
+        ):
+            self.claims["messages"][0]["how"] = status
+            self.trace(
+                "lead", 10, "team assign agent1 STA-983", f"sent to agent1 ({status})"
+            )
+            self.assertEqual(self.collect().ownership(), 0.5)
+            self.trace(
+                "lead",
+                10,
+                "team assign agent1 STA-983",
+                "sent to agent1 (typed, failed)",
+            )
+            self.assertFalse(self.collect().ownership())
+            self.trace(
+                "lead", 10, "team assign agent1 STA-993", f"sent to agent1 ({status})"
+            )
+            self.assertFalse(self.collect().ownership())
+
+    def test_direct_shell_adapters_use_their_native_argument(self):
+        path = self.root / "agent1/trajectory.json"
+        trace = json.loads(path.read_text())
+        call = trace["steps"][0]["tool_calls"][0]
+        for name, argument in (("exec_command", "cmd"), ("run_command", "CommandLine")):
+            call.update(function_name=name, arguments={argument: "board take STA-983"})
+            path.write_text(json.dumps(trace))
+            self.assertEqual(self.collect().ownership(), 0.5)

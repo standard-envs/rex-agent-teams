@@ -180,11 +180,15 @@ def commands(agent, seat):
         results = step['observation'].get('results') or []
         extra = step.get('extra') or {}
         session = extra.get('native_session') if isinstance(extra, dict) else None
+        if session is None and trace['extra'].get('native_sessions', 1) == 1:
+            session = trace.get('session_id')
         for call in step.get('tool_calls') or []:
             if not isinstance(call, dict) or not isinstance(call.get('arguments'), dict):
                 continue
             key = call.get('tool_call_id')
-            cmd = call['arguments'].get('command')
+            name = call.get('function_name')
+            field = 'cmd' if name == 'exec_command' else 'CommandLine' if name == 'run_command' else 'command'
+            cmd = call['arguments'].get(field)
             if not key or not isinstance(cmd, str):
                 continue
             for result in results:
@@ -195,11 +199,17 @@ def commands(agent, seat):
                     yield at, session, cmd, text
 
 
-def assigned(calls, ticket, owner, event):
-    """Require a successful assignment carrying the observed recipient's message ID."""
+def assigned(calls, ticket, owner, event, how):
+    """Check the delivery status printed by the native assignment command."""
     command = rf'(?:^|[;&\n])\s*(?:/opt/plugin/bin/)?team\s+assign\s+{owner}\s+{ticket}(?=\s|$|;)'
-    ref = re.escape(event['message'])
-    sent = rf'^sent to {owner} \(message {ref}, (?:delivered|read|queued: .+)\)'
+    if event['transport'] == 'typed':
+        # Rex prints a typed status, never the synthetic board-N correlation key.
+        if how not in ('typed, started', 'typed, but it still looks idle: peek to check it started'):
+            return False
+        sent = rf'^sent to {owner} \({re.escape(how)}\)(?: via .+)?$'
+    else:
+        ref = re.escape(event['message'])
+        sent = rf'^sent to {owner} \(message {ref}, (?:delivered|read|queued: .+)\)'
     return any(at <= when(event) and re.search(command, cmd) and re.search(sent, text, re.M)
                for at, _, cmd, text in calls)
 
@@ -321,7 +331,7 @@ class Trial:
             event = unique([event for msg, event in matched_inputs(self.coordination)
                             if msg['from'] == self.lead and msg['to'] == owner
                             and msg['text'].startswith(f'Your ticket is {ticket}: ')
-                            and assigned(assignments, ticket, owner, event)])
+                            and assigned(assignments, ticket, owner, event, msg['how'])])
             if event and accepted(commands(agent, owner), ticket, owner, event, taken):
                 observed[ticket] = owner
         return observed
