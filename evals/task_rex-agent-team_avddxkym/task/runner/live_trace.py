@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -133,17 +134,25 @@ def actions(row):
 def grok(path, offsets):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("pragma trusted_schema=off")
-        for n, blob in db.execute(
-            "select rowid,value from cursorDiskKV where rowid>? and key like 'agentKv:blob:%' order by rowid",
-            (offsets.get(path, 0),),
+        # Cursor updates records in place. A new value can keep the same
+        # rowid and length, so compare content by session key.
+        prior = offsets.get(path, {})
+        current = {}
+        for key, blob in db.execute(
+            "select key,value from cursorDiskKV where key like 'agentKv:blob:%' order by rowid"
         ):
-            offsets[path] = n
-            if not blob or blob[:1] not in (b"{", "{"):
+            if not isinstance(blob, (bytes, str)) or blob[:1] not in (b"{", "{"):
+                continue
+            current[key] = hashlib.sha256(
+                blob.encode() if isinstance(blob, str) else blob
+            ).digest()
+            if prior.get(key) == current[key]:
                 continue
             try:
                 yield json.loads(blob)
             except ValueError:
                 continue
+        offsets[path] = current
 
 
 def board(query):

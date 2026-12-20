@@ -22,6 +22,11 @@ def stub_dependency(task):
     (services / "harbor.tar.gz").write_bytes(b"fixture")
     (services / "ocr.tar.gz").write_bytes(b"fixture")
     metadata["ocr"] = metadata["harbor"] = hashlib.sha256(b"fixture").hexdigest()
+    inputs = task / "environment/operator_inputs"
+    inputs.mkdir(exist_ok=True)
+    (inputs / "ocr-action.yml").write_bytes(b"fixture")
+    (inputs / "private").write_bytes(b"operator-only")
+    metadata["ocr_action"] = hashlib.sha256(b"fixture").hexdigest()
     lock.write_text(json.dumps(metadata))
 
 
@@ -203,6 +208,7 @@ class PortableArchive(unittest.TestCase):
                     "environment/release_jobs.py",
                     "environment/services/release_gate.py",
                     "environment/services/release.json",
+                    "environment/operator_inputs/ocr-action.yml",
                     "environment/review/run.sh",
                     "environment/review/session.py",
                     "environment/review/forge.py",
@@ -224,8 +230,16 @@ class PortableArchive(unittest.TestCase):
                 self.assertNotIn(
                     "task/environment/images/replay.tar", archive.getnames()
                 )
+                self.assertNotIn(
+                    "task/environment/operator_inputs/private", archive.getnames()
+                )
             with self.assertRaises(FileExistsError):
                 pack(task, target)
+            (task / "environment/operator_inputs/ocr-action.yml").write_bytes(
+                b"changed"
+            )
+            with self.assertRaisesRegex(ValueError, "action metadata"):
+                pack(task, root / "other.tar")
 
 
 class MigratedApplication(unittest.TestCase):
@@ -328,9 +342,43 @@ class PushTests(unittest.TestCase):
             "docker",
             side_effect=lambda *cmd: trees[cmd[cmd.index("--name-only") + 1]],
         ):
-            result = ci.followup_tests(world, "b" * 40, paths)
+            result = ci.followup_tests(world, "b" * 40, paths, ())
         self.assertEqual(result["api"], ["base.py", "new.py", "missing.py"])
         self.assertEqual(len(paths["api"]), 4)
+
+    def test_followup_includes_live_siblings_when_starting_empty(self):
+        from task import ci
+        from unittest.mock import patch
+
+        world = ("lane", "service", dict(base_ref="trunk", open_pulls=[]), "repo")
+        sibling = "c" * 40
+        with (
+            patch.object(
+                ci, "open_pulls", return_value=[[5, "late", "title", sibling, False]]
+            ),
+            patch.object(
+                ci,
+                "docker",
+                side_effect=lambda *cmd: "late.py" if sibling in cmd else "",
+            ),
+        ):
+            with patch.object(
+                ci, "pending", return_value=[dict(branch="late", head=sibling)]
+            ):
+                *_, live_heads = next(ci.dispatches(b"journal", world, {}, {}))
+            tests = ci.followup_tests(
+                world, "b" * 40, {"api": ["late.py", "unknown.py"]}, live_heads
+            )
+        self.assertEqual(tests, {"api": ["unknown.py"]})
+
+    def test_yaml_is_decoded_in_the_service_with_the_original_bytes(self):
+        from task import review
+        from unittest.mock import patch
+
+        with patch.object(review, "docker", return_value=b'{"on":"true"}') as run:
+            self.assertEqual(review.read_yaml("forge", b"on: true"), {"on": "true"})
+        self.assertEqual(run.call_args.args[:3], ("exec", "-i", "forge"))
+        self.assertEqual(run.call_args.kwargs["data"], b"on: true")
 
     def test_suite_selection_does_not_require_startup_prs(self):
         from task.ci import jobs

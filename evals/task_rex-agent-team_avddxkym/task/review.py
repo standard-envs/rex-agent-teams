@@ -176,10 +176,20 @@ def automation(doc, stage):
     return {"path": stage["path"], "local_job": stage.get("job"), "jobs": summary}
 
 
+def read_yaml(service, data):
+    """Use the pinned service parser and preserve workflow strings such as on."""
+    script = (
+        "import json,sys,yaml; "
+        "json.dump(yaml.load(sys.stdin.buffer, Loader=yaml.BaseLoader),sys.stdout)"
+    )
+    return json.loads(
+        docker("exec", "-i", service, "python", "-I", "-c", script, data=data)
+    )
+
+
 def source_options(world, seconds=None, *, report=None):
     """Read the opening workflow and the action metadata verified at bootstrap."""
     import hashlib
-    import yaml
 
     _, service, state, repo = world
     env = HERE.parent
@@ -210,11 +220,11 @@ def source_options(world, seconds=None, *, report=None):
             "show",
             revision + ":" + path,
         )
-        return yaml.load(data, Loader=yaml.BaseLoader)
+        return read_yaml(service, data)
 
     workflow = read_workflow(selector["workflow"])
     job = workflow["jobs"][selector["job"]]
-    metadata = yaml.load(metadata, Loader=yaml.BaseLoader)
+    metadata = read_yaml(service, metadata)
     options = resolve_options(job, metadata["inputs"], action, seconds)
     if report is not None:
         summary = inventory(job, metadata, action, options)

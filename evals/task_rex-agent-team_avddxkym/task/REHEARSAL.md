@@ -98,7 +98,7 @@ gh release create "$TAG" --target "$(git rev-parse origin/main)" --title "$TAG" 
 
 ## Move this rehearsal
 
-Run `python3.14 export_opening.py ../opening.tar` from the populated task. Extract with `tar -xf opening.tar` in a fresh directory. The archive includes repository history and tracker data. Keep it private. The Git checkout alone does not include these inputs. The export excludes saved images, external operator code, trial logs and credentials.
+Run `python3.14 export_opening.py ../opening.tar` from the populated task. Extract with `tar -xf opening.tar` in a fresh directory. The archive includes repository history, tracker data and the pinned OCR action metadata. The service parses the review workflow with its locked dependencies. Keep it private. The Git checkout alone does not include these inputs. The export excludes saved images, external operator code, trial logs and credentials.
 
 ## When changing the starting revision
 

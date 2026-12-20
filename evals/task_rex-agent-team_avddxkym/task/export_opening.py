@@ -1,6 +1,8 @@
 """Pack the local rehearsal with its verified starting files. No images or operator install."""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -16,6 +18,15 @@ def pack(task, target):
     env = task / "environment"
     seeds = runpy.run_path(str(TASK / "rehearse.py"))["validate"](env)
     runpy.run_path(str(TASK / "build.py"))["verify_dependencies"](env / "services")
+    action = env / "operator_inputs/ocr-action.yml"
+    lock = json.loads((env / "services/api-lock.json").read_bytes())
+    if (
+        action.parent.is_symlink()
+        or action.is_symlink()
+        or not action.is_file()
+        or hashlib.sha256(action.read_bytes()).hexdigest() != lock["ocr_action"]
+    ):
+        raise ValueError("Missing or changed OCR action metadata")
     files = [
         task / name
         for name in (
@@ -24,6 +35,7 @@ def pack(task, target):
             "build.py",
             "bootstrap.py",
             "environment/sources.json",
+            "environment/operator_inputs/ocr-action.yml",
             "application.py",
             "ci.py",
             "review.py",

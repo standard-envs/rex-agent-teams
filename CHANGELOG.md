@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Live Cursor logs follow updated sessions. The rehearsal export carries pinned review metadata, the service parses workflow settings, and CI checks sibling branches discovered during the trial.
+
 - User Model trials save initial and final state for offline grading. The exchange report distinguishes verified deliveries from ordered round trips matched to recipient inputs.
 
 - User Model trials resolve review options from the captured workflow and pinned action, check the OCR command at startup and report how the isolated workers map to source jobs.

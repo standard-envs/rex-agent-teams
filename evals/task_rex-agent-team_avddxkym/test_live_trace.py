@@ -7,6 +7,27 @@ from task.runner.live_trace import appended, actions, clean
 
 
 class Live(unittest.TestCase):
+    def test_updated_cursor_blob_appears_once(self):
+        import sqlite3
+        from contextlib import closing
+        from task.runner.live_trace import grok
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cursor.db"
+            offsets = {}
+            with closing(sqlite3.connect(path, isolation_level=None)) as db:
+                db.execute(
+                    "CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB)"
+                )
+                db.execute(
+                    "INSERT INTO cursorDiskKV VALUES ('agentKv:blob:a',?)",
+                    (b'{"text":"one"}',),
+                )
+                self.assertEqual(list(grok(path, offsets)), [{"text": "one"}])
+                db.execute("UPDATE cursorDiskKV SET value=?", (b'{"text":"two"}',))
+                self.assertEqual(list(grok(path, offsets)), [{"text": "two"}])
+                self.assertEqual(list(grok(path, offsets)), [])
+
     def test_only_complete_records_once(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "session"
