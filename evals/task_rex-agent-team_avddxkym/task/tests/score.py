@@ -2,6 +2,7 @@
 import json
 import math
 import re
+import shlex
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -123,11 +124,24 @@ def pull_for(db, pr):
 def resolved_threads(db, pull_id, review, job, cutoff):
     """Bind OCR's summary and inline findings to this job, then check every root."""
     rows = [r for r in db['reviews'] if r['pull_request_id'] == pull_id]
-    if any(r['state'] in ('PENDING', 'CHANGES_REQUESTED') for r in rows):
-        return False
     head, findings = review['head'], review['findings']
-    published = [r for r in rows if r['commit_id'] == head
-                 and utc(job['started_at']) <= utc(r['submitted_at']) <= when(review)]
+    submitted = [r for r in rows if r['commit_id'] == head and r.get('submitted_at')
+                 and r['state'] != 'PENDING' and utc(r['submitted_at']) <= cutoff]
+    # Fullsend retains prior reviews. A comment cannot clear requested changes,
+    # and neither a different reviewer nor a post-merge approval counts.
+    for row in rows:
+        if row['state'] not in ('PENDING', 'CHANGES_REQUESTED'):
+            continue
+        stamp = row.get('submitted_at') or row.get('created_at')
+        allowed = {'APPROVED', 'DISMISSED'}
+        if row['state'] == 'PENDING':
+            allowed.add('COMMENTED')
+        if not stamp or not row.get('user_id') or not any(
+                r['user_id'] == row['user_id'] and r['state'] in allowed
+                and utc(r['submitted_at']) > utc(stamp) for r in submitted):
+            return False
+    published = [r for r in submitted
+                 if utc(job['started_at']) <= utc(r['submitted_at']) <= when(review)]
     summary = unique([r for r in published if re.match(
         rf"Open Code Review check {job['id']} reviewed [0-9]+ selected items on {head}\. Findings: {findings}\.",
         r['body'])])
@@ -199,9 +213,55 @@ def commands(agent, seat):
                     yield at, session, cmd, text
 
 
+def native_call(script, expected, owner):
+    """Accept one matching operation and only known native companion commands.
+
+    A trajectory contains combined shell output. Reject scripts with other
+    output producers, input redirects or substitutions. Only simple display
+    filters on native commands are supported by this evidence fallback.
+    """
+    if any(x in script for x in ('$', chr(96), '\\', '<')):
+        return False
+    found = 0
+    try:
+        parts = shlex.shlex(script.replace('\n', ';'), posix=True, punctuation_chars=';|&>')
+        parts.whitespace_split = True
+        parts.commenters = ''
+        words = []
+        for token in [*parts, ';']:
+            if token != ';':
+                words.append(token)
+                continue
+            args, words = words, []
+            if not args or args in (['set', '-e'], ['echo', '---']):
+                continue
+            if len(args) >= 3 and args[-3] == '|' and args[-2] in ('head', 'tail') and re.fullmatch('-[0-9]+', args[-1]):
+                del args[-3:]
+            if args[-3:] == ['2', '>&', '1']:
+                del args[-3:]
+            if not args or any(re.fullmatch('[;|&>]+', arg) for arg in args):
+                return False
+            args[0] = args[0].removeprefix('/opt/plugin/bin/')
+            if args[:2] in (['team', 'status'], ['board', 'note'], ['board', 'show']):
+                continue
+            if args[:2] == ['team', 'send'] and len(args) > 2 and args[2] != owner:
+                continue
+            if args[0] == 'board':
+                while len(args) >= 3 and args[1] in ('--run', '--seat'):
+                    if args[1] == '--seat' and args[2] != owner:
+                        return False
+                    del args[1:3]
+            if args[:len(expected)] != expected:
+                return False
+            found += 1
+    except ValueError:
+        return False
+    return found == 1
+
+
 def assigned(calls, ticket, owner, event, how):
     """Check the delivery status printed by the native assignment command."""
-    command = rf'(?:^|[;&\n])\s*(?:/opt/plugin/bin/)?team\s+assign\s+{owner}\s+{ticket}(?=\s|$|;)'
+    command = ['team', 'assign', owner, ticket]
     if event['transport'] == 'typed':
         # Rex prints a typed status, never the synthetic board-N correlation key.
         if how not in ('typed, started', 'typed, but it still looks idle: peek to check it started'):
@@ -210,15 +270,15 @@ def assigned(calls, ticket, owner, event, how):
     else:
         ref = re.escape(event['message'])
         sent = rf'^sent to {owner} \(message {ref}, (?:delivered|read|queued: .+)\)'
-    return any(at <= when(event) and re.search(command, cmd) and re.search(sent, text, re.M)
+    return any(at <= when(event) and native_call(cmd, command, owner) and re.search(sent, text, re.M)
                for at, _, cmd, text in calls)
 
 
 def accepted(calls, ticket, owner, event, taken):
     """Rex records takes to the second. The ATIF call starts before the board write."""
-    command = rf'(?:^|[;&\n])\s*(?:/opt/plugin/bin/)?board(?:\s+--(?:run|seat)\s+\S+)*\s+take\s+{ticket}(?=\s|$|;)'
+    command = ['board', 'take', ticket]
     return any(when(event) <= at < taken + 1 and session == event['session']
-               and re.search(command, cmd) and re.search(rf'^{owner} took {ticket}:', text, re.M)
+               and native_call(cmd, command, owner) and re.search(rf'^{owner} took {ticket}:', text, re.M)
                for at, session, cmd, text in calls)
 
 

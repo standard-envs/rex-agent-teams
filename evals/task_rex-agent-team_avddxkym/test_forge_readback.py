@@ -137,6 +137,35 @@ class ForgeReadbackTests(unittest.TestCase):
         self.trial.forge_readback = self.trial.readback(self.initial, final)
         return self.trial.cleared(4012, self.snap, 100)
 
+    def test_prior_review_requires_same_reviewer_and_timely_resolution(self):
+        for state in ("PENDING", "CHANGES_REQUESTED"):
+            final = copy.deepcopy(self.final)
+            earlier = dict(
+                final["reviews"][0],
+                id=5,
+                user_id=8,
+                state=state,
+                submitted_at="1970-01-01 00:00:09",
+                body="",
+            )
+            final["reviews"].append(earlier)
+            self.assertFalse(self.cleared(final)[0])
+            later = dict(
+                earlier, id=6, state="APPROVED", submitted_at="1970-01-01 00:01:10"
+            )
+            final["reviews"].insert(0, later)
+            self.assertTrue(self.cleared(final)[0])
+            for field, invalid in [
+                ("user_id", 9),
+                ("commit_id", "d" * 40),
+                ("submitted_at", "1970-01-01 00:01:31"),
+                ("submitted_at", "1970-01-01 00:00:08"),
+            ]:
+                with self.subTest(field=field, state=state):
+                    changed = copy.deepcopy(final)
+                    changed["reviews"][0][field] = invalid
+                    self.assertFalse(self.cleared(changed)[0])
+
     def test_readback_recovers_only_two_conditions_at_observed_revision(self):
         self.assertEqual(self.cleared(self.final), [True, True, False])
         self.assertAlmostEqual(self.trial.ready(4012), 2 / 9)

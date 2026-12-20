@@ -315,7 +315,9 @@ class ObservedOwnership(unittest.TestCase):
 
         async def run():
             main = "worktree /repo\0HEAD " + "a" * 40 + "\0branch refs/heads/main\0\0"
-            linked = "worktree /repo/w\0HEAD " + "b" * 40 + "\0branch refs/heads/topic\0\0"
+            linked = (
+                "worktree /repo/w\0HEAD " + "b" * 40 + "\0branch refs/heads/topic\0\0"
+            )
             sampled = asyncio.Event()
             opened = False
             reads = []
@@ -324,7 +326,9 @@ class ObservedOwnership(unittest.TestCase):
                 reads.append(opened)
                 if opened:
                     sampled.set()
-                return SimpleNamespace(ok=True, stdout=main + (linked if opened else ""))
+                return SimpleNamespace(
+                    ok=True, stdout=main + (linked if opened else "")
+                )
 
             env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
             async with receipts.observe_startup(env, interval=0):
@@ -339,3 +343,78 @@ class ObservedOwnership(unittest.TestCase):
             assert not (asyncio.all_tasks() - {asyncio.current_task()})
 
         asyncio.run(run())
+
+    def test_cancelled_git_read_records_one_gap(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        async def run():
+            in_flight = asyncio.Event()
+            calls = 0
+
+            async def execute(command, **options):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return SimpleNamespace(ok=True, stdout="worktree /repo\0")
+                in_flight.set()
+                await asyncio.Future()
+
+            env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
+            async with receipts.observe_startup(env, interval=0):
+                await asyncio.wait_for(in_flight.wait(), timeout=1)
+            assert receipts.startup_samples(env) == ({}, 1)
+
+        asyncio.run(run())
+
+    def test_printed_status_cannot_vouch_for_another_command(self):
+        for seat, at, command, line in [
+            ("agent1", 14, "board take STA-983", "agent1 took STA-983: Test"),
+            (
+                "lead",
+                10,
+                "team assign agent1 STA-983",
+                "sent to agent1 (message 123456ab, read)",
+            ),
+        ]:
+            for fake in [
+                f"{command}; printf '{line}'",
+                f"echo '{line}'; {command}",
+                f"{command} | cat fake",
+            ]:
+                with self.subTest(command=fake):
+                    self.trace(seat, at, fake, line)
+                    self.assertFalse(self.collect().ownership())
+            self.trace(seat, at, command, line)
+            self.assertTrue(self.collect().ownership())
+        self.trace(
+            "lead",
+            10,
+            "team status 2>&1 | head -5; /opt/plugin/bin/team assign agent1 STA-983 2>&1 | tail -4; board show STA-983",
+            line,
+        )
+        self.assertTrue(self.collect().ownership())
+
+    def test_sample_time_is_when_git_returns(self):
+        from unittest.mock import patch
+
+        raw = (
+            "worktree /repo\0HEAD "
+            + "b" * 40
+            + "\0branch refs/heads/main\0\0"
+            + "worktree "
+            + self.path
+            + "\0HEAD "
+            + "a" * 40
+            + "\0branch refs/heads/topic\0\0"
+        )
+        trees = {}
+        with patch.object(receipts, "datetime") as clock:
+            clock.now.return_value.timestamp.return_value = 10
+
+            async def execute(*args, **kwargs):
+                clock.now.return_value.timestamp.return_value = 20
+                return Mock(ok=True, stdout=raw)
+
+            asyncio.run(receipts.observe_trees(Mock(exec=execute), trees))
+        self.assertEqual(next(iter(trees.values()))["at"], 20)

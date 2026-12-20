@@ -30,7 +30,6 @@ def linked_trees(raw, at):
 
 async def observe_trees(lane, trees):
     """Retain the most recent observation per tree and branch, even after cleanup."""
-    at = datetime.now().timestamp()
     try:
         result = await lane.exec(
             "/usr/bin/git -C /workspace -c core.fsmonitor=false worktree list --porcelain -z",
@@ -38,6 +37,8 @@ async def observe_trees(lane, trees):
         )
         if not result.ok or not result.stdout.startswith("worktree /") or "\0" not in result.stdout:
             return False
+        # A pending Git query cannot attest to an earlier state.
+        at = datetime.now().timestamp()
         for row in linked_trees(result.stdout, at):
             trees[row["worktree"], row["branch"]] = row
         return True
@@ -56,8 +57,10 @@ async def observe_startup(environment, *, interval=5):
         nonlocal missed
         while True:
             await asyncio.sleep(interval)
-            if not await observe_trees(environment.lane, trees):
-                missed += 1
+            # Count only reads that actually started. Handoff during sleep is normal.
+            missed += 1
+            if await observe_trees(environment.lane, trees):
+                missed -= 1
 
     sampler = asyncio.create_task(sample())
     try:

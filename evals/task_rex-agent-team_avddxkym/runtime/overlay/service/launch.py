@@ -336,6 +336,8 @@ async def supervise(environment, logs, context):
     started = time.monotonic()
     done = False
     stop = asyncio.Event()
+    # This overlay replays legacy operators. Missing startup reads stay a gap.
+    # run_team.service_directory selects task/runner for all source launches.
     trees, missed_samples = startup_samples(environment)
     watcher = work = advance = None
     try:
