@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model trial checks that Pi can read its Hub key before the team starts.
+
 - User Model trials stream native agent messages, tool activity and local service output to private logs under each trial’s `live/` directory.
 
 - The User Model launcher fetches pinned inputs, builds the native lane and shared services from source and adds a Harbor preflight without model calls.

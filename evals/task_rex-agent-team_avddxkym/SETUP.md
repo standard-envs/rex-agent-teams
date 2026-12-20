@@ -11,6 +11,8 @@ The source launcher lives in `task/runner/`. The former image archive and extern
 
 ## Seat identity
 
+Pi reads its Hub key from the environment at launch. Its provider configuration must contain the reference `$TEAM_MODEL_PROXY_KEY`, including the dollar sign. Startup checks each configured Pi provider with a disposable value using Pi’s own credential resolver. This checks local configuration only. A successful model response through the Hub confirms live access.
+
 Launch the full lineup together. The startup service waits for one connection from each seat and closes its socket before handing each launcher its own temporary Hub credentials. Restarting a seat separately requires a fresh trial. The CLI processes share the native Rex account and workspace. Use this setup for cooperating seats. It provides no operating system isolation between mutually untrusted agents.
 
 ## How a push reaches CI and review

@@ -301,3 +301,70 @@ class Boundaries(unittest.TestCase):
                 [sys.executable, "-c", query, "library", "trunk"]
             )
             self.assertEqual(json.loads(data), [[42, "docs", "Spelling", "a", 0]])
+
+    def test_pi_resolves_each_process_key_before_cli_launch(self):
+        import runpy
+        import sys
+
+        setup = Path("task/runner/configure.py").resolve()
+        proxy = Path(
+            "task/environment/plugin/docker-sandbox-environments/bin/seat-proxy"
+        ).resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            paths = {
+                str(Path("/tmp") / s): home / s
+                for s in ("trial-lineup.json", "trial-roster.json")
+            }
+            paths["/tmp/trial-lineup.json"].write_text("{}")
+            paths["/tmp/trial-roster.json"].write_text(
+                json.dumps(
+                    {
+                        "orchestrator": {"cli": "pi", "command": "pi --model deepseek"},
+                        "seats": [],
+                    }
+                )
+            )
+            real_run = subprocess.run
+
+            def command(argv, **options):
+                if argv[0] == "seat-proxy":
+                    return real_run([sys.executable, str(proxy), *argv[1:]], **options)
+                if argv[1:] == ["auth", "print-api-key", "--provider", "deepseek"]:
+                    # Pi 1.10 expands $NAME. Plain NAME is sent literally.
+                    provider = json.loads((home / ".pi/agent/models.json").read_text())[
+                        "providers"
+                    ]["deepseek"]
+                    key = provider["apiKey"]
+                    value = options["env"][key[1:]] if key.startswith("$") else key
+                    return subprocess.CompletedProcess(argv, 0, stdout=value + "\n")
+                self.fail("Unexpected CLI command")
+
+            def local_path(value):
+                return paths.get(str(value), Path(value))
+
+            with (
+                patch.dict(
+                    os.environ, {"HOME": tmp, "TEAM_MODEL_PROXY_KEY": "trial-secret"}
+                ),
+                patch.object(
+                    sys,
+                    "argv",
+                    [
+                        "configure",
+                        json.dumps({"lead": {"cli": "pi", "proxy": "http://hub"}}),
+                    ],
+                ),
+                patch("shutil.which", return_value="/usr/bin/pi"),
+                patch.object(Path, "is_socket", return_value=True),
+                patch.object(subprocess, "run", side_effect=command) as commands,
+            ):
+                import pathlib
+
+                with patch.object(pathlib, "Path", side_effect=local_path) as mapped:
+                    mapped.home.return_value = home
+                    runpy.run_path(str(setup))
+            self.assertEqual(commands.call_count, 2)
+            self.assertNotIn(
+                "trial-secret", (home / ".pi/agent/models.json").read_text()
+            )
