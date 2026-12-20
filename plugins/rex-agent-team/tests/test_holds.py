@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import io
 import json
 import os
@@ -105,14 +104,34 @@ def test_a_compaction_holds_the_seat_until_it_reads_its_skills_again(run, hook, 
     monkeypatch.setenv("TEAM_SEAT", "agent2")
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "source": source})))
     assert team_start.main() == 0
-    assert "until you have" in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"].lower()
+    prompt = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "until you have" in prompt.lower() and "cat <path>" in prompt and "loop over names" in prompt
+    assert all(f in prompt for f in skills)
     why = hook("agent2", "Write", file_path="x.py")
     assert bool(why) == holds_again
     if holds_again:
         assert "you are held" in why and "everyone/seat-basics/SKILL.md" in why
-        for f in skills:
+        for f in skills[:-1]:
             hook("agent2", "Read", file_path=f)
+        assert "builder/review-findings" in hook("agent2", "Bash", command="git push")
+        hook("agent2", "Read", file_path=skills[-1])
         assert hook("agent2", "Write", file_path="x.py") is None
+
+
+@pytest.mark.parametrize("source", ["startup", "clear", "compact"])
+def test_restart_recomputes_skills_and_hides_secrets(run, hook, monkeypatch, capsys, source):
+    started(run)
+    assert b(run, "note", "T1", "new query", "--class", "database", *ORCH) == 0
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setenv("EXAMPLE_TOKEN", "Your ticket is T1")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "new", "source": source})))
+    capsys.readouterr()
+    assert team_start.main() == 0
+    prompt = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "builder/database-work/SKILL.md" in prompt and "cat <path>" in prompt
+    assert "[secret hidden]" in prompt and "Your ticket is T1" not in prompt
+    assert "builder/database-work" in hook("agent2", "Bash", "new", command="git push")
 
 
 def test_a_trace_ticket_needs_only_everyones_skills(run, hook):
@@ -423,6 +442,7 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
         team_start.main()
         out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
         assert out["hookEventName"] == "SessionStart" and says in out["additionalContext"]
+        assert "cat <path>" in out["additionalContext"]
 
 
 def test_a_session_still_gets_its_intro_when_the_store_file_is_unusable(run, monkeypatch, capsys):
@@ -519,22 +539,75 @@ def test_team_prompt_fails_open_on_bad_store_and_retries(run, monkeypatch, capsy
     assert firsts(run) == [("orchestrator", board.NO_TICKET)]
 
 
-@functools.cache
-def node_loads_ts() -> bool:
-    """Whether this machine's node imports a .ts file, as Pi's does: one with types in it, asked once."""
+def pi_loader():
+    """Use native TypeScript first, then the loader shipped with Pi."""
+    pi = shutil.which("pi")
+    if shutil.which("node"):
+        with tempfile.TemporaryDirectory() as at:
+            typed = Path(at) / "typed.ts"
+            typed.write_text("const n: number = 1; export default n;")
+            for native in (True, False):
+                if not native and not pi:
+                    break
+                loader = "import" if native else jiti(Path(pi).resolve())
+                load = f"console.log((await {loader}({json.dumps(typed.as_uri())})).default)"
+                r = subprocess.run(["node", "--input-type=module", "-e", load], capture_output=True, text=True, timeout=20)
+                if r.returncode == 0 and r.stdout.strip() == "1":
+                    return loader
+            assert not pi, r.stderr
+    assert not pi, "Pi installed but node missing"
+    pytest.skip("no native TypeScript or installed Pi")
+
+
+def jiti(pi):
+    current = pi.parents[1] / "install/current-version"
+    if current.is_file():  # managed Pi launcher
+        pi = (current.parent / "releases" / current.read_text().strip() / "node_modules/.bin/pi").resolve()
+    return f'(await import("node:module")).createRequire({json.dumps(str(pi))})("jiti").createJiti(import.meta.url).import'
+
+
+@pytest.fixture(scope="module")
+def loader():
+    return pi_loader()
+
+
+def test_pi_loader_selection(tmp_path, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    with pytest.raises(pytest.skip.Exception):
+        pi_loader()
+    pi = tmp_path / "bin" / "pi"
+    pi.parent.mkdir()
+    pi.touch()
+    monkeypatch.setattr(shutil, "which", lambda name: str(pi) if name == "pi" else "node")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 0, "1"))
+    assert pi_loader() == "import"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 1, "", "broken"))
+    with pytest.raises(AssertionError, match="broken"):
+        pi_loader()
+
+
+def test_pi_uses_the_installed_loader_when_native_types_fail(tmp_path, monkeypatch):
     if not shutil.which("node"):
-        return False
-    with tempfile.TemporaryDirectory() as at:
-        typed = Path(at) / "typed.ts"
-        typed.write_text("const n: number = 1;\nexport default n;\n")
-        load = f"console.log((await import({json.dumps(typed.as_uri())})).default)"
-        r = subprocess.run(["node", "--input-type=module", "-e", load], capture_output=True, text=True, timeout=20)
-    return r.stdout.strip() == "1"
+        pytest.skip("no node")
+    pi = tmp_path / "bin/pi"
+    pi.parent.mkdir()
+    pi.touch(mode=0o755)
+    package = tmp_path / "node_modules/jiti"
+    package.mkdir(parents=True)
+    (package / "index.js").write_text("exports.createJiti = () => ({import: async () => ({default: 1})})")
+    monkeypatch.setenv("PATH", f"{pi.parent}:{os.environ['PATH']}")
+    run = subprocess.run
+
+    def without_native(argv, **kwargs):
+        if argv[-1].startswith("console.log((await import("):
+            return subprocess.CompletedProcess(argv, 1, "", "unknown extension")
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", without_native)
+    assert "createJiti" in pi_loader()
 
 
-def test_pi_takes_a_hidden_result_of_any_size(tmp_path, monkeypatch):
-    if not node_loads_ts():
-        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+def test_pi_takes_a_hidden_result_of_any_size(tmp_path, monkeypatch, loader):
     shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
     big = {"hookSpecificOutput": {"updatedToolOutput": [{"type": "text", "text": "x" * 1_200_000}], "additionalContext": "hid"}}  # past 1 MiB
     (tmp_path / "said.json").write_text(json.dumps(big))
@@ -542,7 +615,7 @@ def test_pi_takes_a_hidden_result_of_any_size(tmp_path, monkeypatch):
     run.write_text(f"#!/bin/sh\ncat >/dev/null\ncat '{tmp_path / 'said.json'}'\n")
     run.chmod(0o755)
     load = (
-        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        f"const pi = (await {loader}({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
         " pi({ on: (name, f) => { on[name] = f; } });"
         " const ctx = { cwd: '/', sessionManager: { getSessionId: () => 's1', getSessionFile: () => '' } };"
         " const got = on.tool_result({ toolName: 'read', input: {}, content: [] }, ctx);"
@@ -553,15 +626,13 @@ def test_pi_takes_a_hidden_result_of_any_size(tmp_path, monkeypatch):
     assert r.stdout.split() == ["1200000", "hid"], r.stderr[-500:]
 
 
-def test_pi_keeps_its_result_when_the_hook_only_hands_over_messages(tmp_path, monkeypatch):
-    if not node_loads_ts():
-        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+def test_pi_keeps_its_result_when_the_hook_only_hands_over_messages(tmp_path, monkeypatch, loader):
     shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
     run = tmp_path / "run"  # stands in for the hooks: says which CLI called, as a message
     run.write_text('#!/bin/sh\ncat >/dev/null\necho "{\\"hookSpecificOutput\\": {\\"additionalContext\\": \\"$TEAM_CLI\\"}}"\n')
     run.chmod(0o755)
     load = (
-        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        f"const pi = (await {loader}({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
         " pi({ on: (name, f) => { on[name] = f; } });"
         " const ctx = { cwd: '/', sessionManager: { getSessionId: () => 's1', getSessionFile: () => '' } };"
         " const got = on.tool_result({ toolName: 'read', input: {}, content: [{ type: 'text', text: 'r' }] }, ctx);"
@@ -572,15 +643,13 @@ def test_pi_keeps_its_result_when_the_hook_only_hands_over_messages(tmp_path, mo
     assert r.stdout.strip() == "r pi", r.stderr[-500:]
 
 
-def test_pi_tells_each_new_session_its_seat_once(tmp_path, monkeypatch):
-    if not node_loads_ts():
-        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+def test_pi_tells_each_new_session_its_seat_once(tmp_path, monkeypatch, loader):
     shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
     run = tmp_path / "run"  # stands in for the hooks: notes each call's session
     run.write_text(f"#!/bin/sh\ncat >>'{tmp_path / 'calls'}'\necho >>'{tmp_path / 'calls'}'\n")
     run.chmod(0o755)
     load = (
-        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        f"const pi = (await {loader}({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
         " pi({ on: (name, f) => { on[name] = f; } });"
         " const ctx = (s) => ({ cwd: '/', sessionManager: { getSessionId: () => s, getSessionFile: () => '' } });"
         " for (const s of ['s1', 's1', 's2', 's2']) on.before_agent_start({}, ctx(s));"
@@ -592,15 +661,13 @@ def test_pi_tells_each_new_session_its_seat_once(tmp_path, monkeypatch):
     assert calls == ["s1", "s2"]
 
 
-def test_pi_hands_the_orchestrators_own_messages_to_team_prompt(tmp_path, monkeypatch):
-    if not node_loads_ts():
-        pytest.skip("no node here that loads a .ts file, as pi.ts needs")
+def test_pi_hands_the_orchestrators_own_messages_to_team_prompt(tmp_path, monkeypatch, loader):
     shutil.copy(PLUGIN / "hooks" / "pi.ts", tmp_path / "pi.ts")
     run = tmp_path / "run"  # stands in for the hooks: notes each script and what it was given
     run.write_text(f"#!/bin/sh\nprintf '%s ' \"$1\" >>'{tmp_path / 'calls'}'\ncat >>'{tmp_path / 'calls'}'\necho >>'{tmp_path / 'calls'}'\n")
     run.chmod(0o755)
     load = (
-        f"const pi = (await import({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
+        f"const pi = (await {loader}({json.dumps((tmp_path / 'pi.ts').as_uri())})).default; const on = {{}};"
         " pi({ on: (name, f) => { on[name] = f; } });"
         " const ctx = { cwd: '/', sessionManager: { getSessionId: () => 's1', getSessionFile: () => '' } };"
         " for (const source of ['interactive', 'extension', 'rpc']) on.input({ type: 'input', text: `from ${source}`, source }, ctx);"

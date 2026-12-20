@@ -43,6 +43,11 @@ def copy_of(files, listed=None, link=None):
 
 def lane_in(tmp):
     """The scripts that run on the Mac, in a folder with no one's own .env."""
+    scripts = tmp.parent / "scripts"
+    scripts.mkdir(exist_ok=True)
+    for f in ("with-python",):
+        if not (scripts / f).exists():
+            shutil.copy(HERE.parent / "scripts" / f, scripts)
     for f in ("lane", "watch", "settings"):
         shutil.copy(HERE / f, tmp)
     shutil.copytree(HERE / "sync", tmp / "sync", ignore=shutil.ignore_patterns("*.log"))
@@ -1177,6 +1182,7 @@ def test_lanes_started_at_once_each_keep_a_row(tmp_path):
     shows = [subprocess.Popen([tmp_path / "lane", "show", n], env=env, stdout=subprocess.DEVNULL) for n in names]
     assert all(p.wait() == 0 for p in shows)
     rows = (tmp_path / "lanes.csv").read_text().splitlines()[1:]
+    assert (tmp_path / "lanes.csv.lock").is_file()
     assert sorted(r.split(",")[:2] for r in rows) == sorted([n, f"ssh://sbx_{n}@sbx_cloud"] for n in names)
 
 
@@ -2900,3 +2906,39 @@ def test_locked_package_respects_scripts_bun_and_tracked_files(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (repo / "script/script-ran").exists() and (repo / "mixed/ready").exists()
     assert (tmp_path / "calls").read_text().count("install") == 1
+
+
+def test_interrupted_list_owner_leaves_a_reusable_lock(tmp_path):
+    lane_in(tmp_path)
+    env = fake(tmp_path, sbx="""echo '[{"name":"x","id":"sbx_1"}]'""", rex="") | {"LANE_LIST": "local.csv"}
+    lock = tmp_path / "local.csv.lock"
+    import fcntl
+
+    with lock.open("w") as fd:
+        owner = subprocess.Popen(["bash", "-c", 'exec 9>&1; "$1" "$2" && echo ready >&2 && read -r x',
+                                  "bash", HERE.parent / "scripts/with-python", HERE / "sync/lock.py"],
+                                 stdin=subprocess.PIPE, stdout=fd, stderr=subprocess.PIPE)
+        assert owner.stderr.readline() == b"ready\n"
+        try:
+            with lock.open("a") as other, pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            owner.kill()
+            owner.wait()
+    subprocess.run([tmp_path / "lane", "show", "x"], cwd=tmp_path, env=env, check=True, timeout=5)
+    assert (tmp_path / "local.csv").read_text().splitlines()[1].startswith("x,ssh://sbx_1@sbx_cloud,ssh sbx_1@sbx_cloud,")
+
+
+def test_lane_image_checks_the_seats_tools():
+    image = (HERE / "lane.dockerfile").read_text()
+    root, seat = image.split("USER agent", 1)
+    assert " file " in root and "command -v uvx" in seat
+    assert "file --version" in seat and "uvx --version" in seat and "uv tool run --help" in seat
+
+def test_a_lock_that_cannot_be_taken_still_lets_the_list_be_written(tmp_path):
+    lane_in(tmp_path)
+    env = fake(tmp_path, sbx="""echo '[{"name":"x","id":"sbx_1"}]'""", rex="")
+    (tmp_path / "lanes.csv.lock").mkdir()  # a lock file nothing can open
+    run = subprocess.run([tmp_path / "lane", "show", "x"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=5)
+    assert run.returncode == 0 and "without its lock" in run.stderr
+    assert (tmp_path / "lanes.csv").read_text().splitlines()[1].startswith("x,ssh://sbx_1@sbx_cloud,")

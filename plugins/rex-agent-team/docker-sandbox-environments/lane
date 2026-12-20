@@ -84,15 +84,12 @@ revoke() {  # <vm id>: its key taken off each host in LANE_SSH_HOSTS
 # lanes.csv: a row for each lane this Mac started, with its addresses, kept up to date (LANE_LIST puts it elsewhere).
 list=${LANE_LIST:-$here/lanes.csv}
 [[ $list == /* ]] || list=$PWD/$list  # end() moves to another folder before it removes a row
+lock() { "$here/../scripts/with-python" "$here/sync/lock.py"; }
 note() (  # <lane> <vm id> [gone]: the lane's row written, or with gone, removed while it is still that VM's
-    lock=$list.lock waited=0
     dir=$(dirname "$list")  # / for /lanes.csv, where ${list%/*} would be empty
     [[ -d $dir && -w $dir ]] || { echo "lane: $list was not updated: $dir is not a folder this can write to" >&2; exit 1; }
-    until mkdir "$lock" 2>/dev/null; do  # two lanes can start or end at once
-        ((++waited != 100)) || echo "lane: waiting for $lock (remove it if no ./lane is running)" >&2
-        sleep 0.1
-    done
-    trap 'rmdir "$lock"' EXIT
+    # two lanes can start or end at once; without a lock (no Python 3.14) the list is still written
+    exec 9>>"$list.lock" && lock || echo "lane: writing $list without its lock" >&2
     if [[ -z ${3-} ]]; then  # a lane deleted while this one was being shown keeps no row: deleting it removes the row after the VM is gone
         vms=$(sbx --cloud ls --json) && now=$(jq -r --arg n "$1" '.[] | select(.name == $n).id' <<<"$vms") ||
             { echo "lane: $list was not updated: Docker did not say which VM $1 is" >&2; exit 1; }

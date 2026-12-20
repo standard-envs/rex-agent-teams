@@ -139,6 +139,9 @@ board? Call a test a flake only after measured repeat runs on main.
 
 ## Assigning
 
+When the spec needs a higher rung, have the holder run `board handoff <id> "<why>"` before work. Correct the spec,
+then as chief run `board note <id> "<why>" --class <class> --spec <path>` before reassigning to a qualified seat.
+
 By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
 free. Nothing is planned before the research it needs is back. A seat's own PR comes first, and so does one
 nobody is on: `board reassign` it, or block it. `team assign` checks what `board take` would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
@@ -155,6 +158,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   minder's free seats work first, never a busy one.
 
 ## The two stops
+
+Before the next approval, inspect any repeated checker warning and its cited output. Use `board hold`
+while a mistake persists, `board release` after verification or `board wrong` with proof of a false alarm.
+Reject failure behavior that conflicts with the brief. Ask what still works if an optional service fails.
 
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than

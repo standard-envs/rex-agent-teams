@@ -14,8 +14,10 @@ from typing import Any
 
 import calls
 import board
+import holds
 import pg
 import roles
+import secrets_hidden
 import store
 
 
@@ -41,13 +43,13 @@ def main() -> int:
         try:
             store.store_for(Path(run)).add_session(seat, call.session)
         except (pg.PgError, OSError) as e:  # the seat is still told who it is
-            print(f"team_start: {seat}'s session {call.session} was not recorded: {e}", file=sys.stderr)
+            print(secrets_hidden.hide(f"team_start: {seat}'s session {call.session} was not recorded: {e}"), file=sys.stderr)
     if call.source == "compact":  # its skill reads are forgotten: holds.unread counts only later ones
         try:
             text = "compacted: reads its skills again"
             board.change(Path(run), lambda _: [board.event(seat, "compacted", board.NO_TICKET, session=call.session, text=text)])
         except (board.BoardError, board.Refused, pg.PgError, OSError) as e:  # an ended board too: the intro is still told
-            print(f"team_start: {seat}'s compaction was not recorded: {e}", file=sys.stderr)
+            print(secrets_hidden.hide(f"team_start: {seat}'s compaction was not recorded: {e}"), file=sys.stderr)
     return calls.tell(call, intro(run, seat))
 
 
@@ -67,10 +69,10 @@ def intro(run: str, seat: str) -> str:
     except (pg.PgError, OSError, ValueError):  # as recorded(): the intro still goes, without this run's own lessons
         run_id = None
     wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat, run_id))
-    return (
+    return secrets_hidden.hide(
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
         "the team works, it wins over the repo's own rules and your CLI's.\n"
-        f"Read these skills, each in full:\n{files}\n"
+        f"Read these skills, each in full:\n{files}\n{holds.HOW_A_READ_COUNTS}\n"
         # a seat with no ticket is held by nothing (board.wanted_skills)
         f"{'Until you have' if t or seat == 'orchestrator' else 'Once you take a ticket, until you have read its skills'}"
         f", a hook refuses your edits, commits and pushes.{more}\n"

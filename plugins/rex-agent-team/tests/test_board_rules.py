@@ -1371,3 +1371,87 @@ def test_the_minder_keeps_a_hold_on_a_server_left_running_in_the_scratch(run, tm
     minder.nag(run)
     assert sent == [f"agent1 still has this running in {scratch}: 41 node. Have it stopped."]
     assert "running" in board.holds_now(run, board.read_events(run)[0]).get("agent1", {})
+
+
+@pytest.mark.parametrize("verb,positionals,options", [
+    ("handoff", ["T1", "correct"], []),
+    ("note", ["T1", "correct"], [("--class", "database")]),
+    ("note", ["T1"], [("--class", "database"), ("--spec", "plan.md")]),
+    ("reassign", ["T1", "agent1", "query"], [("--outside-merged",)]),
+])
+def test_class_transfer_option_orders(run, verb, positionals, options):
+    from itertools import permutations
+
+    parser = board.build_parser()
+    # Optional text must follow its id directly. Reassign has three required positionals.
+    words = [(x,) for x in positionals] if verb == "reassign" else [tuple(positionals)]
+    for order in permutations([(verb,), ("--seat", "orchestrator"), ("--run", str(run)), *options, *words]):
+        if any(order.index(x) < order.index((verb,)) for x in options + words):
+            continue
+        if [x for x in order if x in words] != words:
+            continue
+        args = parser.parse_args([word for group in order for word in group])
+        actor = (args.of or args.seat) if verb == "handoff" else args.seat
+        assert (args.run, actor, args.id) == (str(run), "orchestrator", "T1")
+        if verb == "note":
+            assert args.cls == "database"
+            assert (args.text, args.spec) == (("correct", None) if len(positionals) == 2 else (None, "plan.md"))
+        elif verb == "handoff":
+            assert args.text == "correct"
+        else:
+            assert args.outside_merged and (args.to, args.why) == ("agent1", "query")
+
+
+@pytest.mark.parametrize("case", ["clean", "no handoff", "other handoff", "same rung", "unknown target",
+                                  "unknown holder", "stale", "review", "drop", "prior attempt",
+                                  "worktree", "branch", "ran", "finding", "pr", "on note", "padded"])
+def test_only_verified_class_transfers_are_neutral(run, case, monkeypatch):
+    chief = ("--seat", "orchestrator")
+    assert b(run, "add", "query", "--branch", "planned", "--class", "build", *chief) == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    if case != "no handoff":
+        holder = "agent1" if case == "other handoff" else "agent2"
+        assert b(run, "handoff", "T1", "needs a query plan", "--seat", holder) == 0
+    if case == "prior attempt":
+        assert b(run, "drop", "T1", "retry", "--seat", "agent2") == 0
+        assert b(run, "take", "T1", "--seat", "agent2") == 0
+    if case.startswith("unknown"):
+        lineup = json.loads((run / "lineup.json").read_text())
+        lineup["rungs"]["XHIGH" if case == "unknown target" else "MEDIUM"] = []
+        (run / "lineup.json").write_text(json.dumps(lineup))
+    if case == "same rung":
+        (run / "team.toml").write_text(TEAM.replace('rung = "XHIGH"', 'rung = "MEDIUM"'))
+    if case == "worktree":
+        assert b(run, "note", "T1", "started", "--worktree", str(run), "--seat", "agent2") == 0
+    assert b(run, "note", "--seat", "agent2", "--class", "database", "T1", "change") == 1
+    token = "ghp_" + "a" * 32
+    extra = ["--branch", "changed"] if case == "on note" else []
+    cls = " database " if case == "padded" else "database"  # a chief's class with spaces is the same class
+    assert board.main(["note", *chief, "--class", cls, "T1", token, "--run", str(run), *extra]) == 0
+    note = board.read_events(run)[0][-1]
+    assert note["text"] == "[secret hidden]"
+    if case in ("branch", "pr"):
+        assert b(run, "note", "T1", "work", "--" + case, "2", "--seat", "agent2") == 0
+    if case in ("ran", "finding"):
+        fields = {"code": 1, "text": "false", "scratch": True} if case == "ran" else {"defect": "syntax", "for_seat": "agent2"}
+        board.change(run, lambda _: [board.event("agent2", case, "T1", **fields)])
+    if case == "stale":
+        assert b(run, "note", "T1", "revised", "--class", "build", *chief) == 0
+    if case == "review":
+        assert b(run, "put", "T1", "--seat", "agent2") == 0
+    if case == "drop":
+        assert b(run, "drop", "T1", "unfinished", "--seat", "agent2") == 0
+    assert board.main([*chief, "reassign", "T1", "--run", str(run), "agent1", "--outside-merged", "query"]) == 0
+    events = board.read_events(run)[0]
+    cards = board.cards(events, board.fold(events))
+    for old in (cards["seats"]["agent2"], cards["models"]["sonnet"]):
+        assert [i["grade"] for i in old["items"]] == ([] if case in ("clean", "padded") else ["F"])
+        assert old["dropped"] == {"clean": 0, "padded": 0, "review": 0, "pr": 0, "prior attempt": 2}.get(case, 1)
+    assert cards["seats"]["agent1"]["taken"] == 1
+    if case == "clean":
+        assert note["correction"] == events[-1]["correction"]
+        assert note["correction"]["holder"] == "agent2"
+        monkeypatch.syspath_prepend(str(SCRIPTS.parent / "hooks"))
+        import team_guard
+        assert "builder/database-work/SKILL.md" in team_guard.held(run, "agent1", "fresh")
+        assert "forced push" in team_guard.never("git push --force origin main", str(run))

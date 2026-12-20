@@ -33,12 +33,13 @@ You need an Apple silicon Mac and these, all on your `PATH`:
 | `jq` | `./lane` reads Docker's answers with it | `jq --version` |
 | `gh`, the GitHub CLI | [step 3](#3-github) | `gh --version` |
 | Node | the browser sign-ins of [step 9](#9-browser-sign-ins-optional) run through `npx` | `node --version` |
+| Python 3.14 or newer | lock the lane list while two lanes start or end at once | `../scripts/with-python --version` |
 | Postgres 18 | [step 2](#2-postgres-on-the-mac) | there |
 
 With [Homebrew](https://brew.sh), which a clean Mac does not have: install it first as its page says, and check it with `brew --version`. Then:
 
 ```
-brew install git jq gh node
+brew install git jq gh node python@3.14
 brew install --cask docker-desktop     # or your own Docker engine
 brew install --cask docker/tap/sbx     # or the installer on Docker's page
 ```

@@ -29,6 +29,8 @@ RUN ln -s /usr/lib/postgresql/*/bin/initdb /usr/lib/postgresql/*/bin/pg_ctl /usr
 # both to upgrade. Antigravity's installer takes no version, so both install its newest.
 USER agent
 ENV PATH=/home/agent/.local/bin:/home/agent/.grok/bin:$PATH
+RUN if ! command -v uvx || ! command -v uv; then curl -fsSL https://astral.sh/uv/install.sh -o /tmp/uv.sh && sh /tmp/uv.sh && rm /tmp/uv.sh; fi
+RUN file --version && uvx --version && uv tool run --help >/dev/null
 RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.348 && rm /tmp/i
 RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.178.0 && rm /tmp/i
 RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i

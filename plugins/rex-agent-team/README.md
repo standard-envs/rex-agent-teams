@@ -352,6 +352,14 @@ Seats run the board and the messages as `bin/board` and `bin/team`, which find a
 
 ### Grades, the defect-class stop and the toolkit
 
+Assignments and session starts list required skills. Open each path directly with your read tool or
+`cat <path>`, including after compaction. A loop over names does not count.
+
+A takeover costs the previous holder an F. If an eligible holder hands off before starting work,
+a chief can correct the spec and use `board note <id> "<why>" --class <class> --spec <path>` to raise
+the required rung above the holder's. Reassigning that attempt to a verified qualified seat then
+counts as neither a drop nor an F on its seat and model cards.
+
 The orchestrator records each review round as it ends, with its cause: `board round <id> fix|spec|rebase|note|repeat "<line>"`. Only a `fix` round lowers a grade; a round on GitHub that nobody recorded costs what it always did. The report cards show every PR's rounds and causes, this run's grade apart from all time, and any defect class a seat has had on two or more tickets. `board cards` also lists the PRs whose rounds are missing from the record.
 
 A ticket's grade is measured from its merged PR (`board.py outcome`), then judged deductions come off it, each with its event (`board.py grade <id> "<event>" --deduct <code>`); the codes are in the run's `report-cards.md`, and the orchestrator has a card of its own. For each valid review finding the seat records its defect class (`board.py finding <id>` lists the run's classes, and the seat picks one by number or adds one with `--new "<why it is different>"`); at the second finding of one class the ticket stops until the orchestrator records `board.py ruling <id> redesign "<what changes>"`, and the redesign lands in the same PR. There is no review-round limit. `board.py ready <pr>` and `board.py size <id>` check a PR before merge and a spec before it is built.

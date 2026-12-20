@@ -106,7 +106,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           second finding of one class since the last redesign ruling the ticket is stopped:
           take, reassign, finding and ready refuse it until `ruling ID redesign TEXT` (a chief).
   reassign moves a ticket to another seat (a chief), one in review with its PR; the seat that held
-          it or put it in review scores an F for the attempt, as a drop taken over does. An open
+          it or put it in review scores an F, except when a holder hands off before work and a
+          chief's note --class raises the rung above it before transfer to a qualified seat. An open
           ticket must be ready, as for take (with
           --outside-merged once its outside PRs merged).
   answer  a seat says what it did about a mistake the second AI called out; `wrong N WHY` (the
@@ -418,6 +419,10 @@ def locked(run: Path) -> Iterator[None]:
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def implementation(e: dict[str, Any]) -> bool:
+    return e["op"] in ("ran", "finding") or any(k in e for k in ("worktree", "branch", "pr"))
+
+
 def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The tickets as the events leave them."""
     tickets: dict[str, dict[str, Any]] = {}
@@ -476,6 +481,15 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         t = tickets.get(tid)
         if t is None:
             continue
+        if op in ("take", "reassign"):
+            t.update(worked=False, handed_off=False, correction=None)
+        if t["state"] == "taken":
+            if op == "handoff" and by == t["seat"]:
+                t["handed_off"] = True
+            if e.get("class") and e["class"] != t["class"]:
+                t.update(correction=e.get("correction"), handed_off=False)
+            if implementation(e):
+                t.update(worked=True, correction=None)
         for key in ("spec", "spec_text", "branch", "worktree", "pr", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
@@ -1691,12 +1705,17 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
         must_be_down(run, seat, held)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        ticket(tickets, args.id)
-        if args.cls:  # the class sets the rung a seat needs, so only a chief changes it
-            chief(seat, "set a ticket's class")
+        t = ticket(tickets, args.id)
         note = event(seat, "note", args.id, text=text, **fields)
-        t = tickets[args.id]
-        up = args.pr is not None and t["state"] == "taken" and (args.cls or t["class"]) != "qa"
+        if args.cls:
+            chief(seat, "set a ticket's class")
+            holder = t["seat"]
+            if (t["state"] == "taken" and t.get("handed_off") and not t.get("worked") and not implementation(note)
+                    and class_rung(run, t["class"]) and not above(run, holder, t) and above(run, holder, note)):
+                note["correction"] = secrets_hidden.hide({
+                    "holder": holder, "taken_at": t["taken_at"], "from": t["class"], "to": fields["class"],
+                })
+        up = args.pr is not None and t["state"] == "taken" and (fields["class"] or t["class"]) != "qa"
         if up and (seat == t["seat"] or seat in chiefs()):  # its PR is up: in review
             return [event(seat, "put", args.id, pr=args.pr), note]
         return [note]
@@ -2903,7 +2922,8 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
 def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     """`reassign ID SEAT WHY`: a chief moves an open, taken or in-review ticket to another seat, with
     its branch and PR. The seat that held it, or put it in review, scores an F for the attempt, as a
-    drop taken over by another seat does. An open ticket gets the checks `take` makes: its `needs`
+    drop taken over by another seat does, except for a verified pre-work rung correction.
+    An open ticket gets the checks `take` makes: its `needs`
     done, its outside PRs merged (--outside-merged), and no PR that comes before it."""
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
@@ -2940,7 +2960,12 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
         if why_not:
             raise Refused(why_not)
         model = agents.get(args.to, {}).get("model")
-        return [event(seat, "reassign", t["id"], text=f"to {args.to}: {why}", to=args.to, model=model)]
+        correction = t.get("correction")
+        if not (correction and t["state"] == "taken" and correction["holder"] == t["seat"]
+                and correction["taken_at"] == t["taken_at"] and correction["to"] == t["class"]
+                and above(run, t["seat"], t) and seat_rung(run, args.to)):
+            correction = None
+        return [event(seat, "reassign", t["id"], text=f"to {args.to}: {why}", to=args.to, model=model, correction=correction)]
 
     change(run, build)
     print(f"{args.id}: reassigned to {args.to}")
@@ -3574,10 +3599,12 @@ def cards(
         elif op == "reassign":
             to, model = str(e.get("to")), str(e.get("model") or "?")
             if tid in held:
-                seat, was, _ = held.pop(tid)
-                for card in both(seat, was):
-                    card["dropped"] += 1
-                failed((seat, was), tid, f"reassigned to {to}", e)
+                seat, was, started = held.pop(tid)
+                correction = e.get("correction") or {}
+                if (correction.get("holder"), correction.get("taken_at")) != (seat, started):
+                    for card in both(seat, was):
+                        card["dropped"] += 1
+                    failed((seat, was), tid, f"reassigned to {to}", e)
             elif tid in put and put[tid][0] != to:
                 failed(put[tid], tid, f"reassigned to {to}", e)
             elif tid in dropped and dropped[tid][0] != to:
@@ -5059,7 +5086,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("kind", choices=["redesign"])
     c.add_argument("text", help="what changes")
-    c = command("reassign", "move a ticket to another seat (orchestrator or the person)")
+    c = command("reassign", "move a ticket (chief only, F except for a pre-work rung correction)")
     c.add_argument("id")
     c.add_argument("to", metavar="SEAT")
     c.add_argument("why")
