@@ -38,13 +38,10 @@ PASSWORD = re.compile(  # scheme://user:password@host
     r"[^\s@/]+(@)(?!sha256:)",  # docker://image:tag@sha256:... is no login
     re.IGNORECASE,
 )
-# A cookie header's value: inside its quotes, or its `name=value; ...` pairs. What follows stays, so a
-# one-line JSON log or a message that only names the header keeps the rest of its line.
-COOKIE = re.compile(
-    r"""(?i)(?<![\w-])((?:set-)?cookie(?:\\*["'])?[ \t]*:[ \t]*)"""
-    r"""(?:(?<=["'])|(\\*["']))?"""
-    r"""(?:(?<=["'])[^"'\\\r\n]+|[^\s;="'\\]+=[^\s;"'\\]*(?:;[ \t]*[^\s;="'\\]+(?:=[^\s;"'\\]*)?)*)"""
-)
+# A cookie header, with the quote (escaped or not) of the string it sits in, if any.
+COOKIE = re.compile(r"""(?i)(?<![\w-])(\\*["'])?(?:set-)?cookie(?:\\*["'])?[ \t]*:[ \t]*""")
+QUOTE = re.compile(r"""\\*["']""")
+PAIR = re.compile(r"""[^\s;=,"'\\]+=""")  # a cookie value starts `name=`; prose that names the header does not
 NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
 
 
@@ -55,13 +52,39 @@ def own() -> list[str]:
     return sorted(found, key=len, reverse=True)
 
 
+def cookies_hidden(text: str) -> str:
+    """`text` with each cookie header's value hidden. A value ends at the closing quote of its own
+    string, or of the string the header sits in (a JSON field, a quoted -H argument), else at the end of
+    its line, so what follows it stays."""
+    out, at = [], 0
+    for m in COOKIE.finditer(text):
+        start = m.end()
+        if m.start() < at:
+            continue
+        if q := QUOTE.match(text, start):
+            close, start = q[0], q.end()
+        elif m[1]:
+            close = m[1]
+        elif PAIR.match(text, start):
+            close = None
+        else:
+            continue
+        line = re.compile(r"[\r\n]").search(text, start)
+        end = line.start() if line else len(text)
+        if close and (c := re.compile(r"(?<!\\)" + re.escape(close)).search(text, start, end)):
+            end = c.start()
+        out += [text[at:start], HIDDEN]
+        at = end
+    return "".join(out) + text[at:]
+
+
 def hide(value: Any) -> Any:
     """`value`, of any JSON shape, with the secrets in its text hidden."""
     if isinstance(value, str):
         for secret in own():
             value = value.replace(secret, HIDDEN)
         value = PASSWORD.sub(rf"\1{HIDDEN}\3", TOKENS.sub(lambda m: (m["is"] or m["eq"] or "") + HIDDEN, value))
-        return COOKIE.sub(lambda m: m[1] + (m[2] or "") + HIDDEN, value)
+        return cookies_hidden(value)
     if isinstance(value, list):
         return [hide(v) for v in value]
     if isinstance(value, dict):
