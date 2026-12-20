@@ -1,0 +1,117 @@
+"""Wait for native board commits in the isolated Linux lane. Emit hints, never evidence."""
+
+import ctypes
+import os
+from pathlib import Path
+import re
+import select
+import struct
+import subprocess
+import sys
+
+
+def board_writes(lock):
+    """Watch the nearest existing parent before launch, then the team's board.lock."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "inotify_init1")
+    close_write, moved_to, created, overflow, ignored = 8, 128, 256, 16384, 32768
+    try:
+        # Bash closes the script after its final statement. Earlier opens (e.g.
+        # reading help) can also wake us, so the host always verifies the note.
+        command = Path("/opt/plugin/docker-sandbox-environments/bin/lane-done")
+        signoff = libc.inotify_add_watch(
+            fd, os.fsencode(command), 16
+        )  # IN_CLOSE_NOWRITE
+        if signoff < 0:
+            raise OSError(ctypes.get_errno(), "watching lane-done")
+        parent = lock.parent
+        while not parent.is_dir():
+            parent = parent.parent
+        armed = False
+        while True:
+            watch = libc.inotify_add_watch(
+                fd, os.fsencode(parent), close_write | moved_to | created
+            )
+            if watch < 0:
+                raise OSError(ctypes.get_errno(), "watching native board")
+            if not armed:
+                print("ready", flush=True)
+                armed = True
+            if parent != lock.parent:
+                child = parent / lock.relative_to(parent).parts[0]
+                if child.is_dir():
+                    parent = child
+                    continue
+            else:
+                # A directory and its first lock write can arrive in one batch.
+                if lock.exists():
+                    yield "board"
+            while True:
+                ready, _, _ = select.select([fd, sys.stdin], [], [])
+                if sys.stdin in ready:
+                    return
+                data = os.read(fd, 65536)
+                offset = 0
+                changed = False
+                while offset < len(data):
+                    wd, mask, _, size = struct.unpack_from("iIII", data, offset)
+                    offset += 16
+                    name = os.fsdecode(data[offset : offset + size].rstrip(b"\0"))
+                    offset += size
+                    if mask & overflow or (wd in (watch, signoff) and mask & ignored):
+                        raise RuntimeError("Native board watch interrupted")
+                    if wd == signoff:
+                        yield "finish"
+                    if wd == watch and name == lock.name and mask & close_write:
+                        changed = True
+                if parent != lock.parent:
+                    if child.is_dir():
+                        parent = child
+                        break
+                elif changed:
+                    yield "board"
+    finally:
+        os.close(fd)
+
+
+def main(team):
+    """Read only the registration cursor. Require independent sign-off verification on the host."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", team):
+        raise ValueError("Invalid lineup")
+    state = Path(
+        os.getenv("AGENT_TEAM_STATE") or Path.home() / ".local/state/rex-agent-team"
+    )
+    ended = Path.home() / "runs/probe/ended"
+    last = 0
+    for event in board_writes(state / team / "board.lock"):
+        if event == "finish":
+            if ended.exists():
+                print("finish", flush=True)
+            continue
+        cursor = int(
+            subprocess.check_output(
+                [
+                    "psql",
+                    "-XAt",
+                    "-h",
+                    "/tmp",
+                    "-p",
+                    "5433",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "rex_agent_team",
+                    "-c",
+                    f"select coalesce(max(n),0) from events where team='{team}' and run_id='probe' "
+                    "and body->>'op'='note' and body ? 'worktree'",
+                ]
+            )
+        )
+        if cursor > last:
+            last = cursor
+            print("registration", flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

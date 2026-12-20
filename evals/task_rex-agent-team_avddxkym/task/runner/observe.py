@@ -6,6 +6,8 @@ import json
 import sys
 import time
 import re
+import runpy
+import signal
 
 lane = sys.argv[1]
 assert re.fullmatch("th_task-[a-z0-9]+-env-[a-f0-9]+_lane", lane)
@@ -26,24 +28,47 @@ for key,q in {
  result[key]=[{k:v for k,v in dict(row).items() if k not in ('body','output','text','logs','payload','raw_data','html_url','url','details_url')} for row in c.execute(q)]
 print(json.dumps(result,sort_keys=True,default=str))
 """
-last = None
-while True:
-    result = sp.run(
-        ["docker", "exec", lane + "-forge", "python", "-c", query, repo],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode:
-        print(result.stderr[-210:], flush=True)
-        if "No such container" in result.stderr or "not running" in result.stderr:
-            break
-    elif result.stdout != last:
-        with (folder / "forge-observations.jsonl").open("a") as f:
-            print(
-                json.dumps(
-                    dict(at=time.time(), lane=lane, record=json.loads(result.stdout))
-                ),
-                file=f,
-            )
-        last = result.stdout
-    time.sleep(5)
+
+peer = runpy.run_path(str(Path(__file__).with_name("peer.py")))
+active = json.loads((folder / "active.json").read_text())
+# Capture work already pushed before the first notification. peer.record
+# excludes unchanged seed heads, so opening facts never earn credit.
+last = {"pulls": [], "refs": []}
+with sp.Popen(
+    [
+        "docker",
+        "exec",
+        "-i",
+        lane + "-forge",
+        "python",
+        "-I",
+        "-u",
+        "-c",
+        Path(__file__).with_name("forge_events.py").read_text(),
+        repo,
+        query,
+    ],
+    stdin=sp.PIPE,
+    stdout=sp.PIPE,
+) as child:
+    # EOF also stops the process inside the container retained for inspection.
+    signal.signal(signal.SIGTERM, lambda *_: child.stdin.close())
+    try:
+        for raw in child.stdout:
+            state = json.loads(raw)
+            if last == state:
+                continue
+            with (folder / "forge-observations.jsonl").open("a") as f:
+                print(json.dumps(dict(at=time.time(), lane=lane, record=state)), file=f)
+            changes = peer["changed_pulls"](last, state, active["base_ref"])
+            if changes:
+                peer["record"](lane, folder, active, changes)
+                # The journal has been closed. Wake the verifier without
+                # duplicating any agent or service content on the pipe.
+                sys.stdout.buffer.write(b".")
+                sys.stdout.buffer.flush()
+            last = state
+    finally:
+        child.stdin.close()
+    if child.wait():
+        raise RuntimeError("Forge observation stream stopped unexpectedly")

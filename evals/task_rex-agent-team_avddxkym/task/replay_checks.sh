@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run only the task's programmatic rubric against one saved archive. No model or network.
+# Network-free by default. Optional judge mode reads only the configured judge credentials.
 set -euo pipefail
 umask 077
 tests=$(cd "$(dirname "$0")/tests" && pwd)
@@ -8,14 +8,31 @@ test -f "$archive"
 mkdir "${2:?Expected new output directory}"
 output=$(cd "$2" && pwd)
 image=$(awk '$1 == "FROM" {print $2;exit}' "$tests/Dockerfile")
-docker run --rm --network none --pull=never -e LITELLM_LOCAL_MODEL_COST_MAP=True \
+args=(--network none)
+mode=--offline
+if [[ ${REPLAY_JUDGE:-} == diagnostic ]]; then
+  mode=--diagnostic-judge
+  args=(-e REWARDKIT_JUDGE -e REWARDKIT_MODEL)
+  case "$REWARDKIT_JUDGE" in
+    claude-code) args+=(-e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN) ;;
+    codex) args+=(-e OPENAI_API_KEY -e OPENAI_BASE_URL) ;;
+    agy) args+=(-e GEMINI_API_KEY) ;;
+    *) echo 'Unsupported diagnostic judge route' >&2; exit 1 ;;
+  esac
+fi
+for name in recomputed retained; do
+  value=""
+  if [[ $name == recomputed ]]; then value=${REPLAY_CHECKS:-}; else value=${REPLAY_RETAINED:-}; fi
+  if [[ -n $value ]]; then
+    test -f "$value"
+    args+=(-v "$(cd "$(dirname "$value")" && pwd)/$(basename "$value"):/extra/$name.json:ro")
+  fi
+done
+docker run --rm "${args[@]}" -e MODE="$mode" --pull=never -e LITELLM_LOCAL_MODEL_COST_MAP=True \
   -v "$archive:/tmp/rex_final.tar.gz:ro" -v "$tests:/input:ro" -v "$output:/logs/verifier" \
   --entrypoint /bin/bash "$image" -ec '
-    mkdir -p /workspace /tests/rubric
-    cp /input/{restore.py,report_evidence.py,score.py,test.sh} /tests/
-    for part in /input/rubric/*/; do
-        if [[ ! -f "$part/judge.toml" ]]; then cp -R "$part" /tests/rubric/; fi
-    done
-    # The master reward depends on the omitted judge. Report only measured components.
-    bash /tests/test.sh
+    mkdir -p /workspace /tests
+    cp -R /input/. /tests/
+    if [[ -d /extra ]]; then cp /extra/*.json /tests/; fi
+    python3 -I /tests/audit.py "$MODE"
   '

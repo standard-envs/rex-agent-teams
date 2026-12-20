@@ -82,4 +82,4 @@ out=controls/archives/$(basename "$trial")
 
 The ZIP contains the entire local job including judge logs, launch metadata and original scores. For legacy jobs it also holds the reconstructed tar separately under `replay/`. It can contain sensitive data. Keep both archives local and outside Git. Only the tar goes into the grader. Raw CLI session archives, credentials files, previous verdicts and judge outputs stay outside that tar. Treat traces as private even after redaction.
 
-The replay command uses the local verifier base image with networking off. It writes a new `reward-details.json` and `reward.json` under the requested checks directory. It skips judge dimensions and the dependent aggregate. It never starts the team, sends model requests or edits the original job.
+Replay uses the local verifier with networking off. Open `grading-report.md` for measured points, unavailable criteria and evidence. The machine-readable files are `evidence-coverage.json` and `diagnostic-details.json`. Offline replay skips the judge and never produces a net reward. It leaves the original job unchanged.

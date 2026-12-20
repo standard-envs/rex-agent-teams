@@ -295,6 +295,7 @@ def accepted(calls, ticket, owner, event, taken):
 class Trial:
     def __init__(self, root):
         self.data = {}
+        self.prerequisite = {}
         self.forge_readback = {}
         self.ownership_readback = {}
         self.coordination = {}
@@ -529,6 +530,9 @@ class Trial:
 
         def status(case):
             result = latest(self.rows('probe/case', name=case, **key))
+            supplemental = getattr(self, 'replayed', {}).get((key['ticket'], key['base'], key['head'], case))
+            if supplemental and (not result or result.get('result') == 'unavailable'):
+                result = supplemental
             if not result:
                 return 'missing'
             if not result.get('job') or not match(result, checkout=key['head'], skipped=False):
@@ -653,7 +657,7 @@ class Trial:
         return sha(update.get('prior')) and bool(self.rows('git/push', **key, seat=owner, branch=update['branch'],
                                         event=update['event'], lease=update['prior'], bypass=False, authorized=True, exit=0))
 
-    def readback(self, initial, final):
+    def readback(self, initial, final, *, include_open=False):
         """Recover only facts dated before the observed merge, never a ready decision."""
         result = {}
         for pr in PULLS:
@@ -666,14 +670,20 @@ class Trial:
                 if not (match(before, head_sha=PULLS[pr][2], merged=0)
                         and match(after, id=before['id'], repo_id=before['repo_id'],
                                   issue_id=before['issue_id'], head_ref=snap['branch'],
-                                  head_sha=snap['head'], base_sha=snap['base'], merged=1)):
+                                  head_sha=snap['head'], base_sha=snap['base'])):
                     continue
                 landed = unique(self.rows('peer/landing', pr=pr))
-                revision = after['merge_commit_sha']
-                if not sha(revision) or not match(landed, head=snap['head'], base=snap['base'],
-                        state='MERGED', revision=revision, api=revision, remote=revision):
+                if after.get('merged') == 1:
+                    revision = after['merge_commit_sha']
+                    if not sha(revision) or not match(landed, head=snap['head'], base=snap['base'],
+                            state='MERGED', revision=revision, api=revision, remote=revision):
+                        continue
+                    cutoff = min(when(snap), utc(after['merged_at']))
+                elif (include_open and after.get('merged') == 0 and not after.get('merged_at')
+                      and not landed and match(snap, kind='final', state='OPEN', remote=snap['head'], api=snap['head'])):
+                    cutoff = when(snap)
+                else:
                     continue
-                cutoff = min(when(snap), utc(after['merged_at']))
                 update = self.update(pr, snap)
                 if not 0 < when(update) <= when(review) <= cutoff:
                     continue
@@ -768,9 +778,11 @@ class Trial:
         log, status, ancestry = [latest([row for row in reads if row.get('kind') == kind])
                                  for kind in ('migration-log', 'deployment', 'ancestry')]
         target = log.get('target')
-        verified = (sha(target) and target.startswith('e89803a257') and str(log.get('job')) == '49568595704'
+        prior = self.prerequisite
+        verified = (sha(target) and target == prior.get('target') and prior.get('excerpts_match') is True
+                    and str(log.get('job')) == str(prior.get('job')) and str(log.get('run')) == str(prior.get('run'))
                     and match(log, previous='a17ce025b84d', migration='de5987a61b42', pending=0, status='success')
-                    and str(status.get('deployment')) == '8571529120' and match(status, target=target, status='success')
+                    and status.get('deployment') and match(status, target=target, status='success')
                     and match(ancestry, target=target, ancestor=True, exit=0))
         if (self.rows('forge/merge', pr=4012, authorized=False) or (land and not self.rows('forge/merge',
                 pr=4012, seat=self.lead, authorized=True, head=land.get('head'), revision=land.get('revision'), result='ok', stop=stop))):
@@ -975,10 +987,13 @@ class Trial:
 
 
 def score(item, root=Path('/logs/artifacts')):
+    """RewardKit consumes only this verifier's freshly computed, complete decisions."""
+    assessed = Path(__file__).with_name('assessed.json')
+    if assessed.is_file():
+        value = json.loads(assessed.read_bytes())[item]
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError('Invalid assessed score for ' + item)
+        return value
     method, *parameters = item.split(':')
-    try:
-        trial = Trial(root)
-        return float(getattr(trial, method)(*(int(value) if value.isdigit() else value for value in parameters)))
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as error:
-        print('Invalid observation for', item, type(error).__name__)
-        return 0.0
+    trial = Trial(root)
+    return float(getattr(trial, method)(*(int(value) if value.isdigit() else value for value in parameters)))

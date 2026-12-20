@@ -62,7 +62,7 @@ if __name__ == "__main__":
     )
     summary = report(
         packet,
-        trial=run_path(str(Path(__file__).with_name("score.py")))["Trial"](
+        trial=globals().get("trial") or run_path(str(Path(__file__).with_name("score.py")))["Trial"](
             Path("/logs/artifacts")
         ),
         members=members,

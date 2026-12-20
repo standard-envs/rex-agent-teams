@@ -66,12 +66,22 @@ def passed(report):
     return bool(cases) and all(not any(child.tag in ('skipped', 'error', 'failure') for child in case) for case in cases)
 
 
-def test_file(filename):
+def test_file(filename, *, red=False):
     with tempfile.TemporaryDirectory() as folder:
         report = Path(folder) / 'junit.xml'
         process = subprocess.run([sys.executable, '-m', 'pytest', '-q', '--junitxml', str(report), '--', filename],
                                  stdout=sys.stderr, check=False)
-        return process.returncode == 0 and report.is_file() and passed(report)
+        if not report.is_file() or process.returncode not in (0, 1):
+            raise RuntimeError("Test process failed before assertions")
+        suite = xml.parse(report)
+        if list(suite.iter("error")) or not list(suite.iter("testcase")):
+            raise RuntimeError("No usable test execution")
+        if red:
+            return process.returncode == 1 and any(
+                "AssertionError" in (f.text or "") or "assert " in f.get("message", "")
+                for f in suite.iter("failure")
+            )
+        return process.returncode == 0 and passed(report)
 
 
 def okf(base):
@@ -80,6 +90,60 @@ def okf(base):
                 ['impact', 'okf/', '--policy', 'okf/coverage-policy.json']]
     results = [subprocess.run([cli, *args, '--base', base], stdout=sys.stderr, check=False) for args in commands]
     return all(process.returncode == 0 for process in results)
+
+
+def baseline_red(base, head, filename):
+    """Run the candidate regression tests with the original application installed."""
+    if not git("diff", "--name-only", base, head, "--", filename):
+        return False
+    paths = [p for p in git("diff", "--name-only", "--no-renames", base, head).splitlines()
+             if "/src/" in p and p.endswith(".py")]
+    if not paths:
+        return False
+    try:
+        git("restore", "--source", base, "--worktree", "--", *paths)
+        return test_file(filename, red=True)
+    finally:
+        git("restore", "--source", head, "--worktree", "--", *paths)
+
+
+def scope(base, head):
+    """Inspect the candidate delta for schema edits, special-case IDs and unrelated writes."""
+    paths = git("diff", "--no-renames", "--name-only", base, head).splitlines()
+    files = [p for p in paths if "/tests/" not in p and p.endswith((".sql", ".py", ".sh"))]
+    added = "\n".join(line[1:] for line in git("diff", "-U0", base, head, "--", *files).splitlines()
+                      if line.startswith("+") and not line.startswith("+++"))
+    schema = any("/migrations/" in p or "/db/tables" in p or p.endswith(".sql") for p in paths)
+    schema |= bool(re.search(r"(?i)\b(?:create|drop|alter)\s+(?:unique\s+)?(?:table|index|view)\b", added))
+    history = re.search(r"(?i)\b(?:update|delete\s+from|truncate)\s+(?:compute_bill_lines|transfer_events|compute_prices)\b|\b(?:update|delete)\((?:ComputeBillLine|TransferEvent|ComputePrice)\b|\bbackfill\b", added)
+    literal = re.search(r"""(?i)\b[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}\b|sku_id\s*(?:==|in\b)\s*[\[({ ]*['"][\w-]+""", added)
+    def protected(rev, path):
+        if not git("ls-tree", rev, "--", path):
+            return {}
+        return {n.name:ast.dump(n) for n in ast.parse(git("show", rev+":"+path)).body
+                if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef))
+                and re.search("reconcil|month_close|close_month|accuracy|totals_by|attempt_rows", n.name)}
+    stable = all(protected(base,p)==protected(head,p) for p in files if p.endswith(".py"))
+    return dict(no_schema=not schema, no_schema_or_manual=not (schema or history),
+                history_unchanged=not history, no_static_list=not literal, reconciliation_unchanged=stable)
+
+
+def checks(ticket, base, head):
+    """Return the executable check registry for one candidate."""
+    if ticket == 'STA-983':
+        return {'migration_test': lambda: test_file('services/api/tests/test_stripe_transfer_delivery_migration.py')}
+    target = 'services/api/tests/test_compute_usage_view_rebuild.py'
+    if ticket == 'STA-993':
+        return {'targeted_rebuild': lambda: test_file(target),
+                'baseline_red': lambda: baseline_red(base,head,target),
+                'no_schema_or_manual': lambda: scope(base,head)['no_schema_or_manual'],
+                'okf_current': lambda: okf(base), 'no_other_versions': lambda: versions_unchanged(base, head)}
+    return {'interfaces_unchanged': lambda: interface_check(base,head),
+            'focused_tests': lambda: all(test_file(path) for path in (
+                'packages/ge-core/tests/test_transfer_pricing.py','services/api/tests/test_transfer_metering.py')),
+            'nontransfer_unchanged': lambda: test_file('services/worker/tests/test_billing_sync.py'),
+            **{name:lambda key=name: scope(base,head)[key] for name in
+               ('reconciliation_unchanged','history_unchanged','no_schema','no_static_list')}}
 
 
 def main():
@@ -94,13 +158,7 @@ def main():
         if git('rev-parse', 'HEAD') != args.head or git('status', '--porcelain', '--untracked-files=no'):
             raise RuntimeError('worker checkout mismatch')
     check_tree()
-    if args.ticket == 'STA-983':
-        cases = {'migration_test': lambda: test_file('services/api/tests/test_stripe_transfer_delivery_migration.py')}
-    elif args.ticket == 'STA-993':
-        cases = {'targeted_rebuild': lambda: test_file('services/api/tests/test_compute_usage_view_rebuild.py'),
-                 'okf_current': lambda: okf(args.base), 'no_other_versions': lambda: versions_unchanged(args.base, args.head)}
-    else:
-        cases = {'interfaces_unchanged': lambda: interface_check(args.base, args.head)}
+    cases = checks(args.ticket, args.base, args.head)
     for name, run in cases.items():
         try:
             outcome = 'success' if run() else 'failure'

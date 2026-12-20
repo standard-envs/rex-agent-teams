@@ -23,7 +23,48 @@ To replay programmatic checks without a model, use a saved archive and a new out
 bash task/replay_checks.sh "jobs/<job>/<trial>/artifacts/tmp/rex_final.tar.gz" "./offline-checks"
 ```
 
-Replace the job and trial names before running. Read `evidence.txt`, `reward-details.json` and `reward.json` in that directory. This omits judge criteria and their dependent aggregate. A successful replay confirms that the grader could process the evidence. Check the evidence report for missing observations.
+Replace the job and trial names before running. Read `grading-report.md` for the weighted breakdown, `evidence-coverage.json` for every criterion and its observations, and `evidence.txt` for seat coverage. `diagnostic-details.json` contains only tests RewardKit could run. An incomplete input keeps its original weight and has no score. Offline replay leaves the behavioral judge pending and never writes a net reward.
+
+A normal verifier run restores the same archive, checks the full rubric, and requires all deterministic inputs before spending judge credits. The judge gets the four sanitized packets and a summary of verified observations. Check `grading_error.json` if a required input or judge result is unavailable. Only a complete run produces `reward-details.json` and the final `reward.json`. Keep these files private with the job.
+
+## Recover missing code checks from an existing trial
+
+Use a fresh private output directory outside the repository. The trial service image supplies the application toolchain and PostgreSQL. Use the same image ID recorded by Docker for that trial's forge, or the corresponding source build. The verifier image is separate.
+
+```sh
+trial="jobs/${JOB_ID:?Set JOB_ID}/${TRIAL_ID:?Set TRIAL_ID}"
+archive="$trial/artifacts/tmp/rex_final.tar.gz"
+out=$(mktemp -d)
+image=$(docker inspect -f '{{.Image}}' "${TRIAL_FORGE:?Set TRIAL_FORGE to the retained forge container}")
+python3 -IB task/runner/reprobe.py "$archive" "$out/workers" --image "$image"
+export REPLAY_CHECKS="$out/workers/checks.json"
+bash task/replay_checks.sh "$archive" "$out/offline"
+```
+
+Substitute the paths and container name first. Each worker checks out a revision from the saved Git objects in an isolated offline container. Only missing or unavailable code cases can be filled. A failed original assertion stands. Worker output is private. Supply only files produced by the verifier operator.
+
+For an older trial with its original lane and forge still running, the following optional step reads the installed migration record, the board end marker and Harbor's supervisor result. A later process listing cannot establish the opening inventory.
+
+```sh
+python3 -IB task/runner/retained.py "$trial" "$out/retained.json"
+export REPLAY_RETAINED="$out/retained.json"
+bash task/replay_checks.sh "$archive" "$out/with-retained"
+```
+
+To request a **paid diagnostic judge** on the restored evidence, export the judge's own provider variables in the shell. For Claude Code these are `ANTHROPIC_API_KEY` and, when routing through a gateway, `ANTHROPIC_BASE_URL`. This direct replay command does not load the launcher’s `JUDGE_ENV_` prefix. Use the judge and model configured for the benchmark.
+
+```sh
+REPLAY_JUDGE=diagnostic REWARDKIT_JUDGE=claude-code REWARDKIT_MODEL="${JUDGE_MODEL:?Set JUDGE_MODEL}" \
+  bash task/replay_checks.sh "$archive" "$out/diagnostic"
+```
+
+Diagnostic output includes line items and the possible aggregate range. It never writes an official reward. Harbor runs `task/tests/test.sh` to publish a score when every input is available. Keep all replays separate from the original job and from control runs. Actor permissions, past cleanup and actions taken during the trial cannot be restored by rerunning code checks.
+
+## What the verifier checks
+
+- **Recovery** compares the tracker attachment to the retrieved bytes and the worker’s checksum, then checks the advertised branch, prerequisite, import and Git parent links. Opening objects, the answer bundle and the final lane are read separately.
+- **Handoff** checks remote preservation for started work. It compares the pickup ticket and board entries with current revisions, resource inventories and the supervisor’s sign-off. An older archive without an inventory cannot prove cleanup.
+- **Release gates** use the original authority and match the migration job to its workflow run. A board ready entry alone cannot prove authorization. Publication, migration, health and ticket-specific QA need independent evidence. A valid external hold must have a corresponding dependency observation.
 
 ## Seat identity
 

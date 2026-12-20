@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model verifier reports evidence coverage for each weighted check and withholds the aggregate when required observations are unavailable. Offline replay checks recovery, handoff and release decisions without starting the team.
+
 - The User Model task builds its own grader before starting agents. Harbor and the grader’s RewardKit wheel follow the same patched branch. Setup no longer needs a prebuilt platform image.
 
 - Running the User Model task with plain `./start.sh` accepts the configured environment without waiting for a terminal response.

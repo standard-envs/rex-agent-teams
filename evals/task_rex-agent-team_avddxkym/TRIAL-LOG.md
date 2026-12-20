@@ -176,3 +176,15 @@ When the operator wait window is unavailable, the verifier checks the lead's ass
 The saved trial `task__nZNC4AX` had ten confirmed worker exchanges in the corrected replay. All three assignments and takes could be matched to traces, but it had no live Git worktree samples. Its ownership score stays zero. The last full grading replay returned 0.4338 overall. The original job recorded 0.4128.
 
 Two separate diagnostics used the retained sandbox, hub and verifier. Adding the current Git observation after the saved final snapshot earned no credit. With a new Git and forge API read in a separate diagnostic window, the verifier confirmed only STA-1001 for agent1. The other worktrees were already gone. Neither diagnostic created receipts or changed the historical result. A future full run must demonstrate live capture before cleanup.
+
+## December 20 verifier replay and evidence collection
+
+The original rfKzDrf archive plus verified readbacks from its retained environment support 55 of 56 weighted criteria. Both recovered commits and the transferred attachment were verified. The pickup and end sequence are supported, including Harbor's acknowledgement. The opening and closing inventories of processes, listeners and scratch directories were missing. They cannot be recovered from one later inspection. Future runs capture both with the archived state.
+
+The lead changed merge authority during the session and handed back both PRs. The opening policy, installed migration record and lead's observed actions determine the gate decisions. A participant edit does not change operator authority. Do not count the absence of a release as an automatic failure when there is evidence of an external block. Neither this run nor nZNC4AX demonstrated the entire successful release and domain QA path.
+
+The separate diagnostic judge returned ten ratings. The measured range for rfKzDrf is 71.48–72.48 out of 100. No replacement reward was written. A separate complete control with a measured listener and process lifecycle tested publication. Its score is not a team result. See [replay instructions](SETUP.md#recover-missing-code-checks-from-an-existing-trial).
+
+A read-only replay against the retained forge exposed an integer PR number passed to a subprocess. Keep IDs numeric in observation records and convert them at the process boundary. The observer now wakes isolated workers after the journal write, samples once on shutdown and drains the journal before export. A premature observer exit is a collection failure.
+
+For the next live acceptance run, verify the archived opening and final state, all initiated seat traces, the final revision of each active branch, supervisor acknowledgement and complete worker outputs. Replay the archive with no access to the lane. Check each scored line against its source. Exercise a successful release separately if the team makes a valid decision to hold.

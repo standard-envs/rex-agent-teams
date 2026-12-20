@@ -55,7 +55,7 @@ git merge-base --is-ancestor "$2" "$3"
     target = ["docker", "exec", "-i", "-u", "nobody", "-w", "/candidate", worker]
     subprocess.run([*target, "git", "init", "-q"], check=True)
     with subprocess.Popen(
-        ["docker", "exec", forge, "bash", "-c", script, "--", disk, base, head],
+        [*(["docker", "exec", forge] if forge else []), "bash", "-c", script, "--", str(disk), base, head],
         stdout=subprocess.PIPE,
     ) as proc:
         with proc.stdout:
@@ -239,16 +239,31 @@ def evaluate(watcher, row, native):
                 )
 
 
-def watch(watcher, native):
-    """Drain already observed revisions before the collector seals the trial."""
+def watch(watcher, native, observer=None):
+    """Read a closed journal entry on notification and drain once more on EOF."""
     source = native / "peer-observations.jsonl"
     seen = set()
-    while True:
-        final = watcher.stopping.is_set()
-        if source.exists():
-            rows = (json.loads(line) for line in source.read_bytes().split(b"\n")[:-1])
-            for row in pending(rows, watcher.world[0], seen):
-                evaluate(watcher, row, native)
-        if final:
+    offset = 0
+
+    def drain():
+        nonlocal offset
+        if not source.exists():
             return
-        watcher.stopping.wait(5)
+        with source.open("rb") as journal:
+            journal.seek(offset)
+            for line in journal:
+                if not line.endswith(b"\n"):
+                    break  # The next wakeup follows the writer closing the file.
+                for row in pending([json.loads(line)], watcher.world[0], seen):
+                    evaluate(watcher, row, native)
+                offset += len(line)
+
+    if observer is not None:
+        with observer.stdout as signals:
+            while signals.read1(65536):
+                drain()
+        if observer.wait() or not watcher.stopping.is_set():
+            (native / "forge-observer.error").write_text("Unexpected forge observer exit\n")
+    elif not watcher.stopping.is_set():
+        raise RuntimeError("Live probes require a forge notification stream")
+    drain()

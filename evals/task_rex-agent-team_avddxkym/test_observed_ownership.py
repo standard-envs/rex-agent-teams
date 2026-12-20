@@ -308,62 +308,69 @@ class ObservedOwnership(unittest.TestCase):
             path.write_text(json.dumps(trace))
             self.assertEqual(self.collect().ownership(), 0.5)
 
-    def test_worktree_sampled_during_native_startup(self):
-        """A linked checkout can be removed before client health checks finish."""
-        import asyncio
+    def test_registration_during_startup_survives_cleanup(self):
+        """Only registration events wake Git, even before client checks finish."""
         from types import SimpleNamespace
 
         async def run():
-            main = "worktree /repo\0HEAD " + "a" * 40 + "\0branch refs/heads/main\0\0"
+            sampled = asyncio.Event()
+            events = asyncio.StreamReader()
             linked = (
+                "worktree /repo\0HEAD " + "a" * 40 + "\0branch refs/heads/main\0\0"
                 "worktree /repo/w\0HEAD " + "b" * 40 + "\0branch refs/heads/topic\0\0"
             )
-            sampled = asyncio.Event()
-            opened = False
             reads = []
 
             async def execute(command, **options):
-                reads.append(opened)
-                if opened:
-                    sampled.set()
-                return SimpleNamespace(
-                    ok=True, stdout=main + (linked if opened else "")
-                )
+                reads.append(command)
+                sampled.set()
+                return SimpleNamespace(ok=True, stdout=linked)
 
             env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
-            async with receipts.observe_startup(env, interval=0):
-                assert reads == [False]
-                opened = True
-                await asyncio.wait_for(sampled.wait(), timeout=1)
-                opened = False
-            trees, missed = receipts.startup_samples(env)
-            assert not missed
-            assert await receipts.observe_trees(env.lane, trees)
+            trees = {}
+            task = asyncio.create_task(receipts.consume_events(env, events, trees))
+            await asyncio.sleep(0)
+            assert not reads
+            events.feed_data(b"registration\n")
+            await asyncio.wait_for(sampled.wait(), timeout=1)
+            assert len(reads) == 1 and "worktree list" in reads[0]
+            events.feed_data(b"finish\n")
+            await task
+            assert len(reads) == 1
             assert [row["branch"] for row in trees.values()] == ["topic"]
-            assert not (asyncio.all_tasks() - {asyncio.current_task()})
 
         asyncio.run(run())
 
     def test_cancelled_git_read_records_one_gap(self):
-        import asyncio
         from types import SimpleNamespace
 
         async def run():
             in_flight = asyncio.Event()
-            calls = 0
+            events = asyncio.StreamReader()
 
             async def execute(command, **options):
-                nonlocal calls
-                calls += 1
-                if calls == 1:
-                    return SimpleNamespace(ok=True, stdout="worktree /repo\0")
                 in_flight.set()
                 await asyncio.Future()
 
             env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
-            async with receipts.observe_startup(env, interval=0):
-                await asyncio.wait_for(in_flight.wait(), timeout=1)
+            events.feed_data(b"registration\n")
+            task = asyncio.create_task(receipts.consume_events(env, events, {}))
+            await asyncio.wait_for(in_flight.wait(), timeout=1)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
             assert receipts.startup_samples(env) == ({}, 1)
+
+        asyncio.run(run())
+
+    def test_broken_event_stream_does_not_signal_completion(self):
+        from types import SimpleNamespace
+
+        async def run():
+            env = SimpleNamespace()
+            events = asyncio.StreamReader()
+            events.feed_eof()
+            with self.assertRaisesRegex(RuntimeError, "board event"):
+                await receipts.consume_events(env, events, {})
 
         asyncio.run(run())
 

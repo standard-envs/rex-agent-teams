@@ -96,6 +96,68 @@ def safe_edits(source, output, tokens):
             outgoing.addfile(clean, io.BytesIO(data))
 
 
+# Run as the lane user. Never copy arguments, credentials or the contents of scratch.
+RESOURCES = r"""
+import json, os, re, subprocess, sys, tomllib
+from pathlib import Path
+home = Path.home()
+run = home / "runs/probe"
+config = run / "team.toml"
+if not config.is_file() and sys.argv[1] == "initial":
+    config = Path("/opt/plugin/templates/team-run/team.toml")
+team = tomllib.loads(config.read_text()) if config.is_file() else {}
+jobs, sockets = [], set()
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        cwd = (proc / "cwd").readlink()
+        if not (".worktrees" in cwd.parts or cwd.is_relative_to(home / ".cache") and
+                any(re.fullmatch("[A-Z]+-[0-9]+", p) for p in cwd.parts)):
+            continue
+        # The harness keeps a seat's inbox hook alive even while it waits
+        # in a ticket directory. Only exempt the two exact native invocations.
+        argv = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        if argv in ([b"python3", b"/opt/plugin/scripts/inbox.py", b"wait"],
+                     [b"/bin/sh", b"-c", b'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py" wait']):
+            continue
+        jobs.append(proc.name)
+        for fd in (proc / "fd").iterdir():
+            target = os.readlink(fd)
+            if target.startswith("socket:["):
+                sockets.add(target[8:-1])
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        continue
+ports = []
+for table in ("tcp", "tcp6"):
+    path = Path("/proc/net") / table
+    if path.exists():
+        for line in path.read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[3]=="0A" and fields[9] in sockets:
+                ports.append(int(fields[1].split(":")[1],16))
+ended = run / "ended"
+marker = ended.read_text().strip() if ended.is_file() else ""
+head = subprocess.check_output(["git","-C","/workspace","rev-parse","HEAD"],text=True).strip()
+print(json.dumps(dict(merge_by=team.get("merge_by"),head=head,board_ended=marker,
+    scratch=sorted(p.name for p in (home/".cache").glob("*") if re.fullmatch("[A-Z]+-[0-9]+",p.name)),
+    jobs=sorted(jobs), ports=sorted(set(ports)))))
+"""
+
+# Save the actual installed migration log and job IDs from the isolated forge.
+GATE = """
+import json
+from pathlib import Path
+p=Path("/seed/prior-job.json")
+if p.exists():
+    prior=json.loads(p.read_bytes())
+    job=prior["job"]["id"]
+    log=Path("/tmp/ghdata/logs/jobs") / f"{int(job)}.log"
+    print(json.dumps(dict(run=prior["run"]["id"], job=job, target=prior["run"]["head_sha"],
+        excerpts_match=log.is_file() and not log.is_symlink() and log.read_text().splitlines()==prior["excerpts"])))
+else:
+    print("{}")
+"""
+
+
 def capture(environment, folder, phase):
     """Keep the opening pack once. Bundle subsequent branch content against it."""
     lane, service, state, repo = environment.world
@@ -111,6 +173,29 @@ def capture(environment, folder, phase):
             if not stream.tell():
                 raise ValueError("Empty world artifact " + name)
 
+    resources = json.loads(
+        subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                "-u",
+                "agent",
+                lane,
+                "python3",
+                "-I",
+                "-c",
+                RESOURCES,
+                phase,
+            ]
+        )
+    )
+    if phase == "final":
+        resources["acknowledged_at"] = getattr(environment, "signoff_at", None)
+        resources["supervisor_signoff"] = getattr(
+            environment, "native_signed_off", None
+        )
+    (dest / "resources.json").write_text(json.dumps(resources, sort_keys=True))
+    save("gateway.json", [*service_cmd, "python", "-I", "-c", GATE])
     if phase == "initial":
         for name in ("history.pack", "shallow", "initial-state.json"):
             shutil.copyfile(seed / name, dest / name)

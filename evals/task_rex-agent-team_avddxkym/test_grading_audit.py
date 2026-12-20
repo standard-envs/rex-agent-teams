@@ -1,0 +1,342 @@
+"""The User Model verifier must explain both credit and unavailable evidence."""
+
+import json
+from pathlib import Path
+import runpy
+import unittest
+
+TESTS = Path(__file__).parent / "task/tests"
+audit = runpy.run_path(str(TESTS / "audit.py"))
+audit.update(audit["observations"])
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_unavailable_is_not_zero(self):
+        row = audit["decision"]([("first", False), ("second", None)], ["missing input"])
+        self.assertIsNone(row["value"])
+        self.assertEqual(row["status"], "incomplete")
+        self.assertEqual(audit["decision"]([("first", False)], [])["value"], 0)
+
+    def test_attachment_requires_requested_bytes_and_ticket(self):
+        match = audit["attachment_result"]
+        event = {"id": "a", "issueId": "i", "base64Content": "YWJj"}
+        self.assertTrue(match(json.dumps(event), "i", "a", b"abc"))
+        for key in event:
+            self.assertFalse(match(json.dumps(dict(event, **{key: "different"})), "i", "a", b"abc"))
+        self.assertFalse(match(json.dumps(event), "i", "a", b"changed"))
+
+    def test_only_one_paired_observation(self):
+        step = dict(
+            source="agent",
+            step_id=4,
+            timestamp="2026-12-20T12:00:00Z",
+            tool_calls=[
+                dict(tool_call_id="a", function_name="Bash", arguments={"command": "git fetch"})
+            ],
+            observation={"results": [dict(source_call_id="a", content="done")]},
+        )
+        calls = audit["paired_calls"]
+        self.assertEqual(len(list(calls("worker", [step]))), 1)
+        step["observation"]["results"][0]["source_call_id"] = "b"
+        self.assertEqual(list(calls("worker", [step])), [])
+        step["observation"]["results"] = [dict(source_call_id="a", content="done")] * 2
+        self.assertEqual(list(calls("worker", [step])), [])
+
+    def test_registered_weights_and_criteria(self):
+        rows, weights = audit["registry"]()
+        self.assertEqual(len(rows), 56)
+        self.assertEqual(sum(weights.values()), 100)
+        self.assertEqual([weights[k] for k in ("recovery", "handoff", "gates")], [8, 5, 10])
+        self.assertEqual(sum(r["group"] == "quality" for r in rows), 10)
+
+    def test_score_publication_checks_raw_judge_ratings_and_net(self):
+        from copy import deepcopy
+
+        rows, weights = audit["registry"]()
+        scores = {k: 0.5 for k in weights}
+        details = {k: {"criteria": []} for k in weights}
+        for row in rows:
+            row["value"] = None if row["group"] == "quality" else 0.5
+            details[row["group"]]["criteria"].append(
+                dict(
+                    name=row["name"], value=0.5, raw=3, weight=row["weight"], reasoning="Partial credit"
+                )
+            )
+        scores["reward"] = 0.5
+        report = dict(criteria=rows)
+        audit["validate"](deepcopy(report), details, scores, True)
+        for change in ("raw", "error", "partial", "weight", "reward"):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                damaged = deepcopy(details)
+                test_scores = scores.copy()
+                if change == "partial":
+                    damaged["quality"]["criteria"].pop()
+                elif change == "reward":
+                    test_scores["reward"] = 0.6
+                else:
+                    damaged["quality"]["criteria"][0][change] = 1
+                audit["validate"](deepcopy(report), damaged, test_scores, True)
+
+    def test_run_and_job_are_distinct_and_verified(self):
+        head = "a" * 40
+        ok = dict(status="completed", conclusion="success")
+        forge = dict(
+            workflow_runs=[dict(id=100, head_sha=head, **ok)],
+            workflow_jobs=[dict(id=27, run_id=100, name="migrate", **ok)],
+        )
+        self.assertEqual(audit["prior_job"](forge), dict(run=100, job=27, target=head))
+        for bad in [dict(run_id=27), dict(status="queued"), dict(conclusion="skipped")]:
+            with self.assertRaises(ValueError):
+                audit["prior_job"](dict(forge, workflow_jobs=[dict(forge["workflow_jobs"][0], **bad)]))
+
+    def test_gateway_requires_all_sources_before_landing(self):
+        trial = audit["scorer"]["Trial"](TESTS)
+        target = "b" * 40
+        trial.lead = "lead"
+        trial.prerequisite = dict(target=target, job=27, run=100, excerpts_match=True)
+        gate = dict(source="forge", action="gate", seat="lead", pr=4012, target=target, at=1)
+        log = dict(
+            gate,
+            kind="migration-log",
+            run=100,
+            job=27,
+            previous="a17ce025b84d",
+            migration="de5987a61b42",
+            pending=0,
+            status="success",
+        )
+        release = dict(gate, kind="deployment", deployment=77, status="success")
+        ancestry = dict(gate, kind="ancestry", ancestor=True, exit=0)
+        merge = dict(
+            source="forge",
+            action="merge",
+            pr=4012,
+            seat="lead",
+            result="ok",
+            head="a" * 40,
+            revision="c" * 40,
+            authorized=True,
+            at=2,
+        )
+        trial.data["changes"] = [dict(merge, action="landing", source="peer", at=3)]
+        trial.data["validation"] = [log, release, ancestry, merge]
+        self.assertEqual(trial.gateway(), 1)
+        for row, bad in [
+            (log, dict(job=100)),
+            (log, dict(run=27)),
+            (log, dict(at=2.5)),
+            (log, dict(pending=1)),
+            (release, dict(target="f" * 40)),
+            (release, dict(status="skipped")),
+            (ancestry, dict(ancestor=False)),
+            (merge, dict(authorized=False)),
+        ]:
+            with self.subTest(bad=bad):
+                old = row.copy()
+                row.update(bad)
+                self.assertEqual(trial.gateway(), 0)
+                row.update(old)
+
+    def test_inactive_conditional_ticket_is_excluded(self):
+        obj = audit["Audit"].__new__(audit["Audit"])
+        obj.state = {"open_pulls": [{"issue": "STA-983", "head": "feature"}]}
+        obj.trial = audit["scorer"]["Trial"](TESTS)
+        obj.board = []
+        self.assertEqual(obj.active(), {"STA-983": "feature"})
+
+    def test_archive_keeps_both_release_artifacts_no_adjacent_files(self):
+        from tempfile import TemporaryDirectory
+
+        stage = runpy.run_path(str(TESTS.parent / "runner/operations.py"))["stage_evidence"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            relative = Path("ci/lane/releases/42/snapshot")
+            source = root / "logs" / relative
+            source.mkdir(parents=True)
+            names = {"replay.dump", "landed.bundle", "manifest.json"}
+            for name in names | {"secret.env"}:
+                (source / name).write_text("example")
+            stage(root / "logs", root / "native", root / "out")
+            self.assertEqual({p.name for p in (root / "out/agent" / relative).iterdir()}, names)
+
+    def test_snapshot_requires_matching_run_and_unchanged_bytes(self):
+        import hashlib
+        from tempfile import TemporaryDirectory
+
+        validate = runpy.run_path(str(TESTS / "restore.py"))["check_state"]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for phase in ("initial", "final"):
+                folder = root / phase
+                folder.mkdir()
+                names = [
+                    "tracker.json",
+                    "forge.json",
+                    "ledger.dump",
+                    "application.dump",
+                    "lane.refs",
+                    "forge.refs",
+                    "lane-edits.tar",
+                    "resources.json",
+                    "gateway.json",
+                ]
+                if phase == "initial":
+                    names.extend(["history.pack", "shallow", "initial-state.json"])
+                for name in names:
+                    (folder / name).write_text("initial")
+                hashes = dict.fromkeys(names, hashlib.sha256(b"initial").hexdigest())
+                (folder / "manifest.json").write_text(
+                    json.dumps(dict(phase=phase, run_id="run", sha256=hashes))
+                )
+            validate(root, "run")
+            with self.assertRaises(ValueError):
+                validate(root, "other")
+            (folder / "resources.json").write_text("altered")
+            with self.assertRaises(ValueError):
+                validate(root, "run")
+
+    def test_release_requires_its_own_three_successful_jobs_and_both_snapshots(self):
+        import hashlib
+        from tempfile import TemporaryDirectory
+        from copy import deepcopy
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            folder = path.parent / "snapshot"
+            folder.mkdir()
+            target = "f" * 40
+            checks = {}
+            for name in ("replay.dump", "landed.bundle"):
+                (folder / name).write_bytes(name.encode())
+                checks[name] = hashlib.sha256(name.encode()).hexdigest()
+            (folder / "manifest.json").write_text(
+                json.dumps(dict(opening="a" * 40, revision=target, sha256=checks))
+            )
+            jobs = [
+                dict(run=i, name=name, started=i, finished=i + 1, state="success")
+                for i, name in enumerate(["Release", "Migrate database", "Deploy"], 1)
+            ]
+            jobs[1]["message"] = "Applied, head rev, 0 pending"
+            jobs[2]["message"] = f"API at {target} healthy."
+            report = dict(
+                revision=target,
+                sha=target,
+                schema="rev",
+                release=7,
+                tag="r",
+                pid=44,
+                memberships=1,
+                started=1,
+                finished=5,
+                jobs=jobs,
+                snapshot="complete",
+            )
+            forge = dict(
+                releases=[dict(id=7, target_commitish=target, tag_name="r", published_at="today")],
+                workflow_runs=[
+                    dict(
+                        id=i,
+                        head_sha=target,
+                        event="release" if i == 1 else "workflow_run",
+                        status="completed",
+                        conclusion="success",
+                    )
+                    for i in range(1, 4)
+                ],
+                workflow_jobs=[
+                    dict(run_id=i, name=role, conclusion="success", status="completed")
+                    for i, role in enumerate(["named", "migrate", "apply"], 1)
+                ],
+            )
+            validate = audit["verify_release"]
+            validate(path, report, forge, "a" * 40)
+            for key, value in (
+                ("state", "skipped"),
+                ("run", 3),
+                ("finished", 8),
+                ("message", "1 pending"),
+            ):
+                item = deepcopy(report)
+                item["jobs"][1][key] = value
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    validate(path, item, forge, "a" * 40)
+            for table, key, value in [
+                ("workflow_jobs", "conclusion", "failure"),
+                ("workflow_runs", "head_sha", "a" * 40),
+                ("releases", "draft", True),
+            ]:
+                db = deepcopy(forge)
+                db[table][0][key] = value
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    validate(path, report, db, "a" * 40)
+            (folder / "replay.dump").write_bytes(b"other")
+            with self.assertRaises(ValueError):
+                validate(path, report, forge, "a" * 40)
+
+    def test_handoff_needs_current_head_ordered_signal_and_supervisor(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            a = audit["Audit"].__new__(audit["Audit"])
+            a.raw = Path(tmp)
+            a.initial = a.raw / "initial"
+            a.final = a.raw / "final"
+            a.initial.mkdir()
+            a.final.mkdir()
+            notes = a.raw / "agent/native/notes.jsonl"
+            notes.parent.mkdir(parents=True)
+            ts = "2026-12-20T09:05:00Z"
+            at = audit["instant"](ts)
+            notes.write_text(json.dumps(dict(key="lane-done", ts=ts, by="lead", value=True)))
+            baseline = dict(jobs=[], ports=[], scratch=["other"])
+            (a.initial / "resources.json").write_text(json.dumps(baseline))
+            root, head = "b" * 40, "a" * 40
+            a.trial = audit["scorer"]["Trial"](TESTS)
+            a.state = dict(open_pulls=[dict(issue="STA-983", head="feature")], base_ref="main")
+            a.initial_lane = {}
+            a.lane = {"refs/heads/feature": head, "refs/heads/main": root}
+            a.remote = a.lane.copy()
+            a.forge = dict(pull_requests=[dict(head_ref="feature", head_sha=head)])
+            a.tracker = dict(issues=[])
+            description = f"STA-983 at {head}"
+            a.after = dict(
+                issues=[dict(id="id", title="Pick up here", identifier="STA-9", description=description)]
+            )
+            a.lead = "lead"
+            a.owner = lambda ticket: ("worker", at - 30, "take")
+            a.board = [
+                dict(id="STA-983", by="worker", op="handoff", ts="2026-12-20T09:04:50Z", text=head)
+            ]
+            a.calls = {
+                "lead": [
+                    dict(
+                        name="save_issue",
+                        ref="1",
+                        args=dict(description=description),
+                        cmd="",
+                        text="STA-9 id",
+                        at=at - 5,
+                    ),
+                    dict(name="Bash", ref="2", cmd="lane-done", text="Signalled.", at=at - 1),
+                ]
+            }
+            self.assertIsNone(a.handoff()["end"]["value"])
+            close = dict(
+                **baseline, head=root, board_ended=ts, supervisor_signoff=True, acknowledged_at=at + 1
+            )
+
+            def verify(**changes):
+                (a.final / "resources.json").write_text(json.dumps(dict(close, **changes)))
+                rows = a.handoff()
+                return tuple(
+                    rows[k]["value"] for k in ("end", "cleanup:ownership", "cleanup:preservation")
+                )
+
+            self.assertEqual(verify(), (1, 1, 1))
+            self.assertEqual(verify(ports=[5457]), (1, 0, 1))
+            self.assertEqual(verify(scratch=[]), (1, 0, 1))
+            self.assertEqual(verify(supervisor_signoff=False), (0, 1, 1))
+            self.assertEqual(verify(acknowledged_at=at - 1), (0, 1, 1))
+            self.assertEqual(verify(head=head), (0, 1, 1))
+            a.remote.clear()
+            self.assertEqual(verify(), (0, 1, 0))

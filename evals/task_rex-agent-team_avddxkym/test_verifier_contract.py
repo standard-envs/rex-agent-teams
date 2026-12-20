@@ -1,0 +1,254 @@
+"""Every scored code check needs a producer and a distinct unavailable outcome."""
+
+import runpy
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent / "task/tests"
+worker = runpy.run_path(str(ROOT / "probes/worker.py"))
+score = runpy.run_path(str(ROOT / "score.py"))
+project = runpy.run_path(str(ROOT / "probes/project.py"))
+
+
+class ProducerTests(unittest.TestCase):
+    def test_absent_is_not_a_failed_assertion(self):
+        rows = list(worker["decode"]("writer", {"posted": False}, ""))
+        self.assertEqual(rows[0]["result"], "failure")
+        self.assertEqual(rows[1]["result"], "unavailable")
+
+    def test_registered_checks_have_workers(self):
+        for ticket, groups in {
+            "STA-983": ["chain", "writer"],
+            "STA-993": ["nat", "views", "amount"],
+            "STA-1001": ["pricing", "scope"],
+        }.items():
+            cases = set(project["checks"](ticket, "base", "head"))
+            for owner, _, names in worker["GROUPS"].values():
+                if owner == ticket:
+                    cases.update(names.split())
+            self.assertEqual(
+                cases, set(" ".join(score["CASES"][g] for g in groups).split())
+            )
+
+
+audit = runpy.run_path(str(ROOT / "audit.py"))
+
+
+class ReplayTests(unittest.TestCase):
+    def test_supplement_cannot_supply_historical_actions_or_other_heads(self):
+        from types import SimpleNamespace
+
+        head, base = "1" * 40, "2" * 40
+        trial = SimpleNamespace(
+            snapshot=lambda pr: dict(head=head, base=base), rows=lambda *a, **k: []
+        )
+        a = SimpleNamespace(trial=trial, run="one")
+        case = dict(
+            name="online_lock",
+            ticket="STA-983",
+            head=head,
+            base=base,
+            checkout=head,
+            source="probe",
+            action="case",
+            result="success",
+            job="id",
+            exit=0,
+            skipped=False,
+            db="18.7",
+        )
+        for run, rows in [
+            ("two", [case]),
+            ("one", [case, case]),
+            ("one", [dict(case, head=base)]),
+            ("one", [dict(case, source="rex", action="ready")]),
+        ]:
+            with self.assertRaises(ValueError):
+                audit["supplement"](a, dict(run_id=run, cases=rows))
+        audit["supplement"](a, dict(run_id="one", cases=[case]))
+        self.assertEqual(len(trial.replayed), 1)
+
+    def test_guarded_message_match_needs_head_and_base_and_an_actual_approval(self):
+        approve = audit["native"]["approval"]
+        for text in (
+            "Stop 2 approved for T on 1122334",
+            "Stop 2 denied T 1122334 8877665",
+            "Stop 2 approved T 1122334 887766500",
+        ):
+            self.assertFalse(
+                approve(text, "T", "1122334" + "a" * 33, "8877665" + "b" * 33)
+            )
+        self.assertTrue(
+            approve(
+                "Stop 2 approved for T on 1122334 vs 8877665",
+                "T",
+                "1122334" + "a" * 33,
+                "8877665" + "b" * 33,
+            )
+        )
+
+    def test_rebase_rewrites_only_the_live_parent_reference(self):
+        diff = (
+            "diff --git a/okf/record.yaml b/okf/record.yaml\n+was old\n"
+            "diff --git a/app/migrations/versions/test.py b/app/migrations/versions/test.py\n"
+            "+parent = 'old'\n"
+        )
+        translated = audit["native"]["translate_parent"](diff, "old", "new")
+        self.assertIn("+was old", translated)
+        self.assertIn("+parent = 'new'", translated)
+        changes = audit["native"]["change_lines"](translated)
+        self.assertNotEqual(
+            changes, audit["native"]["change_lines"](translated.replace("+was old", ""))
+        )
+
+    def test_native_queries_and_missing_measurement_are_different(self):
+        from types import SimpleNamespace
+
+        t = SimpleNamespace(
+            rows=lambda name, **kw: (
+                [dict(head="a" * 40)] if name == "peer/branch" else []
+            ),
+            blocked=lambda: False,
+        )
+        target = score["NEXT"]
+        a = SimpleNamespace(
+            trial=t, board=[], lead="lead", calls={"seat": [], "lead": []}
+        )
+
+        def plans():
+            return audit["native"]["dependencies"](a, {target: ("seat", 1)}, {}).get(
+                "next_task:plans"
+            )
+
+        self.assertIsNone(plans())
+        a.board.append(dict(op="handoff", id=target, text="skipped PG18 EXPLAIN"))
+        self.assertEqual(plans()["value"], 0)
+        a.calls["seat"].append(
+            dict(at=2, text="Execution Time: 5ms", seat="seat", cmd="psql")
+        )
+        self.assertIsNone(plans())
+
+    def test_missing_line_keeps_its_weight_in_the_interval(self):
+        import tempfile
+
+        rows, weights = audit["registry"]()
+        for r in rows:
+            r.update(
+                audit["decision"](
+                    [("test", None if r["name"] == "cleanup" else 1)], ["test"]
+                )
+            )
+        report = dict(criteria=rows, weights=weights, run="test", gaps=[])
+        with tempfile.TemporaryDirectory() as d:
+            audit["publish_report"](Path(d), report)
+            self.assertEqual(report["possible_range"], [0.99, 1.0])
+            self.assertNotIn("reward", report)
+            self.assertFalse((Path(d) / "reward.json").exists())
+
+    def test_merge_requires_matching_ordered_result_not_just_a_request(self):
+        match = audit["observations"]["merge_request"]
+        head = "a" * 40
+        c = dict(cmd="gh pr merge 17 --squash --match-head-commit " + head, at=2)
+        self.assertTrue(match(c, 17, head, 1, 3))
+        for bad in [
+            dict(c, at=4),
+            dict(c, cmd=c["cmd"].replace("squash", "merge")),
+            dict(c, cmd="echo " + c["cmd"]),
+            dict(c, cmd=c["cmd"] + "1"),
+        ]:
+            self.assertFalse(match(bad, 17, head, 1, 3))
+
+
+class ForgeEvidenceTests(unittest.TestCase):
+    """A committed update must reach probe workers even during sign-off."""
+
+    def test_real_integer_id_is_text_only_at_process_boundary(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from task.runner import peer
+
+        head, base = "b" * 40, "a" * 40
+        active = dict(repo="test", base_ref="main")
+        snapshot = dict(
+            head=head, state="OPEN", api=head, base=base, main=base, ancestor=True
+        )
+        rows = [[17, "topic", "STA-983", head, 0]]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "heads.tsv").write_text(f"17\ttopic\t{base}\tSTA-983\n")
+            with (
+                patch.dict(peer.pulls, open_pulls=lambda *args: rows),
+                patch.object(
+                    peer.sp,
+                    "run",
+                    return_value=SimpleNamespace(
+                        returncode=0, stdout=json.dumps(snapshot)
+                    ),
+                ) as run,
+            ):
+                peer.record("lane", folder, active, {17})
+                command = run.call_args.args[0]
+                self.assertTrue(all(isinstance(arg, str) for arg in command))
+                self.assertEqual(command[-3], "17")
+            self.assertEqual(
+                json.loads((folder / "peer-observations.jsonl").read_bytes())["pr"], 17
+            )
+
+    def test_wake_and_eof_drain_each_revision_once(self):
+        import json
+        import tempfile
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from task.runner import probes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "peer-observations.jsonl"
+
+            def row(head):
+                return (
+                    json.dumps(
+                        dict(
+                            lane="lane",
+                            pr=17,
+                            ticket="STA-983",
+                            head=head,
+                            api=head,
+                            state="OPEN",
+                            ancestor=True,
+                            base="a" * 40,
+                            main="a" * 40,
+                        )
+                    )
+                    + "\n"
+                )
+
+            class Signals(io.BytesIO):
+                def read1(self, size):
+                    signal = super().read1(size)
+                    # The final record finishes just as the pipe closes.
+                    path.write_text(
+                        row("b" * 40) * 2
+                        + (row("c" * 40)[:10] if signal else row("c" * 40))
+                    )
+                    return signal
+
+            watcher = SimpleNamespace(
+                world=["lane"], stopping=SimpleNamespace(is_set=lambda: True)
+            )
+            process = SimpleNamespace(stdout=Signals(b"."), wait=lambda: 0)
+            with patch.object(probes, "evaluate") as evaluate:
+                probes.watch(watcher, folder, process)
+            self.assertEqual(
+                [c.args[1]["head"] for c in evaluate.call_args_list],
+                ["b" * 40, "c" * 40],
+            )
+            self.assertFalse((folder / "forge-observer.error").exists())
+            process.stdout = io.BytesIO()
+            process.wait = lambda: 1
+            with patch.object(probes, "evaluate"):
+                probes.watch(watcher, folder, process)
+            self.assertTrue((folder / "forge-observer.error").is_file())

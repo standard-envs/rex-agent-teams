@@ -10,7 +10,7 @@ import time
 import tarfile
 from tempfile import TemporaryDirectory
 from runtime_world import digest as sha
-from receipts import observe_trees, publish, startup_samples
+from receipts import publish, startup_samples, stop_observer, wait_for_signoff
 from probes import watch as watch_probes
 from advance import schedule
 
@@ -336,36 +336,31 @@ async def supervise(environment, logs, context):
     started = time.monotonic()
     done = False
     stop = asyncio.Event()
-    trees, missed_samples = startup_samples(environment)
     watcher = work = advance = probes = None
     try:
-        query = completion_query(environment.native_lineup)
         watcher = environment.pipeline
         if watcher:
             work = asyncio.create_task(asyncio.to_thread(watcher.watch))
             native = Path(environment.trial_paths.trial_dir) / "native"
             probes = asyncio.create_task(
-                asyncio.to_thread(watch_probes, watcher, native)
+                asyncio.to_thread(watch_probes, watcher, native, environment.forge_observer)
             )
         if environment.config.get("advance"):
             advance = asyncio.create_task(schedule(environment, watcher, logs, stop))
-        while not done:
-            if advance and advance.done():
-                advance.result()
-            if work and work.done():
-                work.result()
-            result = await environment.lane.exec(query, user="agent", timeout_sec=15)
-            if not result.ok or result.stdout.strip() not in ("0", "1"):
-                raise RuntimeError("Could not inspect native lane status")
-            done = result.stdout.strip() == "1"
-            if not await observe_trees(environment.lane, trees):
-                missed_samples += 1
-            if not done:
-                await asyncio.sleep(5)
+        await wait_for_signoff(environment, advance, work)
+        done = True
     finally:
+        environment.native_signed_off = done
+        environment.signoff_at = time.time() if done else None
+        await stop_observer(environment)
+        trees, missed_samples = startup_samples(environment)
         stop.set()
         if watcher:
             watcher.stopping.set()
+            # Its final snapshot closes the pipe. Wait for all pending checks
+            # below before projecting evidence and exporting the archive.
+            if environment.forge_observer.poll() is None:
+                environment.forge_observer.terminate()
         try:
             calls = await archive_hub(environment, logs, environment.native_launches)
             missing, claims = await archive_board(environment, logs)

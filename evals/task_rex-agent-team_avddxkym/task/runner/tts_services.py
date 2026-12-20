@@ -216,7 +216,9 @@ class TeamAgent(BaseAgent):
             missing = json.loads(checked.stdout)
             if missing:
                 raise RuntimeError(
-                    "Native clients exited or waiting for login: " + ", ".join(missing)
+                    "Native client checks failed: " + ", ".join(
+                        f"{seat} ({reason})" for seat, reason in missing.items()
+                    )
                 )
             environment._ledger(event="native_cli_routes", members=sorted(expected))
 
