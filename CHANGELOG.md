@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model task builds its own grader before starting agents. Harbor and the grader’s RewardKit wheel follow the same patched branch. Setup no longer needs a prebuilt platform image.
+
 - Running the User Model task with plain `./start.sh` accepts the configured environment without waiting for a terminal response.
 
 - Agent teams prepare locked pnpm worktrees before tests, distinguish seat CLIs from leftover servers, mask session cookies in warnings and flag stale runs at review handoff. Assignments explain direct skill reads. Seat guidance covers deferred reviews, safe QA reports, evidence for fixes and causes, and visibility tests.

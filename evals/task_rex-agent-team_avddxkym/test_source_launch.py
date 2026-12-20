@@ -11,6 +11,76 @@ ROOT = Path(__file__).resolve().parent
 
 
 class SourceLaunch(TestCase):
+    def test_harbor_and_rewardkit_follow_the_same_fork_head(self):
+        import os
+        import run_team
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
+            url = "https://example.test/harbor"
+            root = Path(folder)
+            lines = (ROOT / "requirements.lock").read_text().splitlines()
+            pin = next(line for line in lines if line.startswith("team-harness @")).split("@")[-1]
+            (root / "requirements.lock").write_text("\n".join(lines))
+            path = root / ".env"
+            path.write_text(f"HARBOR_GIT_URL={url}\nTEAM_HARNESS_GIT_URL=https://example.test/team\n")
+            tip = "a" * 40
+            with (
+                patch.object(run_team, "HERE", root),
+                patch.object(run_team.shutil, "which", return_value="uv"),
+                patch.object(subprocess, "check_output", return_value=tip + "\tHEAD\n") as lookup,
+                patch.object(subprocess, "run") as run,
+            ):
+                with patch.object(run_team, "prepare_verifier") as prepare:
+                    run_team.runtime(pin, path, grading=True)
+                    prepare.assert_called_once_with(url, tip)
+            self.assertEqual(lookup.call_args.args[0], ["git", "ls-remote", "--exit-code", url, "HEAD"])
+            env = run.call_args.kwargs["env"]
+            resolved = [line.replace("${HARBOR_REVISION}", env["HARBOR_REVISION"]) for line in lines]
+            self.assertIn("harbor @ git+${HARBOR_GIT_URL}@" + tip, resolved)
+            self.assertIn("harbor-rewardkit @ git+${HARBOR_GIT_URL}@" + tip + "#subdirectory=packages/rewardkit", resolved)
+
+    def test_verifier_tracks_the_resolved_fork_and_skips_current_wheel(self):
+        import run_team
+
+        tip = "a" * 40
+        url = "https://example.test/fork"
+        stamp = tip + " " + run_team.grader_recipe_digest()
+        with (
+            patch.object(run_team, "build_verifier") as build,
+            patch.object(subprocess, "run") as inspect,
+        ):
+            inspect.return_value = subprocess.CompletedProcess([], 0, stdout=stamp + "\n")
+            run_team.prepare_verifier(url, tip)
+            build.assert_not_called()
+            for stale in [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0, stdout="b" * 40)]:
+                inspect.side_effect = [stale, subprocess.CompletedProcess([], 0, stdout=stamp)]
+                run_team.prepare_verifier(url, tip)
+                self.assertEqual(build.call_args.args[:2], (url, tip))
+            inspect.side_effect = [stale, stale]
+            with self.assertRaisesRegex(SystemExit, "verifier"):
+                run_team.prepare_verifier(url, tip)
+
+    def test_grader_context_only_has_the_recipe_and_the_built_wheel(self):
+        import run_team
+
+        commands = []
+        def invoke(cmd, **kwargs):
+            commands.append(cmd)
+            if cmd[:2] == ["uv", "build"]:
+                self.assertEqual(kwargs["cwd"].parts[-2:], ("packages", "rewardkit"))
+                vendor = Path(cmd[-1])
+                vendor.mkdir()
+                (vendor / "harbor_rewardkit-test.whl").touch()
+            if cmd[:2] == ["docker", "build"]:
+                context = Path(cmd[-1])
+                self.assertEqual({str(p.relative_to(context)) for p in context.rglob("*") if p.is_file()},
+                                 {"Dockerfile", "vendor/harbor_rewardkit-test.whl"})
+
+        with patch.object(subprocess, "run", invoke):
+            run_team.build_verifier("https://example.test/harbor", "a" * 40, "grader:local", {})
+        self.assertEqual(commands[1][-1], "a" * 40)
+        self.assertEqual(commands[-1][:2], ["docker", "build"])
+
     def test_missing_operator_archive_is_not_a_requirement(self):
         import run_team
 

@@ -1,6 +1,6 @@
 # Running the User and Organization Model eval
 
-Start from this directory in a trusted checkout. You need Docker with Linux amd64 support, Git, Python 3 and uv. For paid grading, make the separate `ge-verifier:0.4.7` base image available to Docker. See [setup and private inputs](SETUP.md) for Git access.
+Start from this directory in a trusted checkout. You need Docker with Linux amd64 support, Git, Python 3 and uv. The launcher builds the [separate grader](SETUP.md#build-the-grader) locally from the Harbor fork. See [setup and private inputs](SETUP.md) for Git access.
 
 ```sh
 cp -n .env.example .env
@@ -124,7 +124,11 @@ you authorize the verifier to use. Use literal values. Shell references in
 ```
 
 The launcher uses the host's Python 3 standard library. In a clone, setup reads
-the Python release from the header of `requirements.lock` for Harbor alone. It runs
+the Python release from the header of `requirements.lock` for Harbor alone.
+Each launch resolves the default branch of `HARBOR_GIT_URL` once and prints the commit.
+Both Harbor and its RewardKit package use that revision. Harbor supplies that copy of
+RewardKit to the separate Linux grader. The recorded application checkout stays fixed.
+The launcher runs
 `uv pip sync` in a dedicated `.eval-venv/`. Each launch syncs
 this environment, so keep other packages elsewhere. To change Python versions,
 move the old directory aside before setup. Git ignores the installation and `.env`.

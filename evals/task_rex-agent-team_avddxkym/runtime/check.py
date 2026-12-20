@@ -8,6 +8,7 @@ import subprocess
 
 def images(config, state):
     """Docker inputs used by the replay and verifier."""
+    dockerfile = Path(__file__).resolve().parents[1] / "task/tests/Dockerfile"
     return [
         config["image"],
         config["ci"]["image"],
@@ -21,7 +22,7 @@ def images(config, state):
         "tts-gym:runtime",
         "tts-gym:build-tools",
         "lane:latest",
-        "ge-verifier:0.4.7",
+        next(line.split()[1] for line in dockerfile.read_text().splitlines() if line.startswith("FROM ")),
         "sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
     ]
 

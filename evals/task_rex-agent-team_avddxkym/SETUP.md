@@ -2,12 +2,28 @@
 
 Run [the launcher](README.md) in this folder. Authenticate Git with read access to the repositories in [sources.json](task/environment/sources.json) and the three private repositories configured in `.env`. The full Linear snapshot, attachment, reviewed opening and independent change come from a pinned private revision. Access to the public Rex checkout alone is insufficient.
 
-1. `./start.sh --setup` installs the locked Harbor environment. It fetches missing inputs into ignored folders under `task/environment` and checks their digests or Git object inventory. If an existing file differs, move it aside before retrying. Keep private inputs, credentials and raw logs out of commits.
+1. `./start.sh --setup` installs Harbor and RewardKit from the latest commit of the configured fork. It fetches missing inputs into ignored folders under `task/environment` and checks their digests or Git object inventory. If an existing file differs, move it aside before retrying. Keep private inputs, credentials and raw logs out of commits.
 2. The launcher builds the native lane and application sidecar from source. Only build dependencies enter their Docker contexts. At startup the operator injects the initial state into a fresh sidecar, initializes the database and restores the conflicting PRs and tracker. The workflow map and independent update stay with the operator.
 3. `./start.sh --preflight` exercises that disposable world without model calls. It advances the isolated main branch immediately for validation. The live trial uses the recorded delay. The preflight archive contains observations only.
 4. `./start.sh` repeats setup using verified local inputs and Docker build cache where available, then starts the team. The hub routes model calls. The verifier consumes the exported archive after the agent phase. Check [model and judge configuration](README.md) before spending credits.
 
 The source launcher lives in `task/runner/`. The former image archive and external operator installation are unnecessary. [The trial log](TRIAL-LOG.md) records the earlier launch attempts and repairs. The original creator gate remains historical.
+
+## Build the grader
+
+Run `./start.sh --setup` before a paid run. Setup, preflight and graded launches resolve the patched default branch of `HARBOR_GIT_URL` once. The host installs Harbor and RewardKit from that revision. The launcher prints the revision so you can identify the code used. This leaves the recorded application and its historical service dependencies unchanged.
+
+1. The host uses Git and `uv build --wheel` on the fork's `packages/rewardkit`. Only the resulting wheel and [grader Dockerfile](task/environment/grader/Dockerfile) enter the Docker build. No Standard Environments checkout, GCP login or prebuilt grader is required.
+2. Docker installs the wheel and the Claude Code, Codex and Antigravity judge CLIs. The launcher checks the cached image against the fork revision and recipe before starting agents. A cold build needs network access for Git, base images and packages.
+3. Harbor builds [the task verifier](task/tests/Dockerfile) separately from the agent environment. It adds the rubric and restores the collected archive. [test.sh](task/tests/test.sh) runs the fork's `rewardkit` CLI. This task uses the native CLI, so it does not inherit the platform wrapper's per-dimension error handling.
+
+To replay programmatic checks without a model, use a saved archive and a new output directory from the eval root.
+
+```sh
+bash task/replay_checks.sh "jobs/<job>/<trial>/artifacts/tmp/rex_final.tar.gz" "./offline-checks"
+```
+
+Replace the job and trial names before running. Read `evidence.txt`, `reward-details.json` and `reward.json` in that directory. This omits judge criteria and their dependent aggregate. A successful replay confirms that the grader could process the evidence. Check the evidence report for missing observations.
 
 ## Seat identity
 
