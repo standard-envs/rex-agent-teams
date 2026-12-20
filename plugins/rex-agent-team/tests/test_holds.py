@@ -911,10 +911,14 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         (json.dumps(json.dumps({"Set-Cookie": ["a=b1", "c=d2"], "ok": 1})), json.dumps('{"Set-Cookie": [[secret hidden]], "ok": 1}')),
         # A raw header whose value only starts with `[` is no array: it goes to the end of its line.
         ("Cookie: [sid]=opaque; x=private\nnext", "Cookie: [secret hidden]\nnext"),
+        # A pretty-printed array runs over lines, through its `]`.
+        ('{\n  "Set-Cookie": [\n    "session=opaque",\n    "refresh=private"\n  ],\n  "ok": 1\n}',
+         '{\n  "Set-Cookie": [[secret hidden]],\n  "ok": 1\n}'),
     ],
 )
 def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
     assert secrets_hidden.hide(text) == left
+    assert secrets_hidden.hide(left) == left  # hidden text read back, as an old event is, stays as it was
 
 
 def test_a_secret_on_a_run_command_is_not_put_on_the_record(run):

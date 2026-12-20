@@ -2615,11 +2615,19 @@ def test_cookie_values_stay_out_of_checker_rows_and_old_warnings(run, monkeypatc
     assert len(sent) == 1 and "mistake 2" in sent[0] and "opaque" not in sent[0] and "private" not in sent[0]
 
 
-def test_an_old_notes_cookie_stays_out_of_the_ticket_cards(run):
+def test_an_old_events_cookie_stays_out_of_every_board_output(run, capsys):
     assert b(run, "add", "login", "--seat", "user") == 0
-    old = board.event("agent1", "note", "T1") | {"text": "curl -H 'Cookie: sid=opaque; x=private' failed"}
-    md, page = board.views(run, [*board.read_events(run)[0], old])  # a note written before cookies were hidden
-    assert "failed" in md and "opaque" not in md + page and "private" not in md + page
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    said = "curl -H 'Cookie: sid=opaque41; x=private42' failed"
+    old = [board.event("agent1", "note", "T1") | {"text": said},  # written before cookies were hidden
+           board.event("agent1", "block", "T1") | {"text": "is " + said + "?", "keep": True, "human": True}]
+    with (run / "tickets.jsonl").open("a") as f:
+        f.writelines(json.dumps(e) + "\n" for e in old)
+    events = board.read_events(run)[0]
+    md, page = board.views(run, events)
+    assert b(run, "show", "T1") == 0
+    shown = md + page + capsys.readouterr().out + str(board.alerts(board.board_view(run, events)))
+    assert "failed" in shown and "opaque41" not in shown and "private42" not in shown
 
 
 @pytest.mark.parametrize("verb", ["put", "note"])

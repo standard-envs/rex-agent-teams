@@ -43,8 +43,8 @@ COOKIE = re.compile(r"""(?i)(?<![\w-])(\\*["'])?(?:set-)?cookie(?:\\*["'])?[ \t]
 QUOTE = re.compile(r"""\\*["']""")
 # A cookie value: `name=...` (the name may be empty), or one bare token alone before `;` or the line's end.
 # Prose that only names the header ("Set-Cookie: flag on login") is neither.
-# After an array's elements: its `]` and then what may follow a JSON value, or the line ended first.
-ARRAY_END = re.compile(r"""\][ \t]*(?:[,}\]\r\n]|\\*["']|\Z)|[\r\n]|\Z""")
+# An array's `]` and then what may follow a JSON value.
+ARRAY_END = re.compile(r"""\][ \t]*(?:[,}\]\r\n]|\\*["']|\Z)""")
 LINE_END = re.compile(r"[\r\n]")
 PAIR = re.compile(r"""[^\s;="'\\]*=|[^\s;"'\\]+(?=[;\r\n]|\Z)""")
 NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
@@ -77,22 +77,25 @@ def cookies_hidden(text: str) -> str:
     """`text` with each cookie header's value hidden. A value ends at the closing quote of its own
     string, at the `]` of its JSON array, or at the closing quote of the string the header sits in (a
     JSON field, a quoted -H argument), else at the end of its line, so what follows it stays."""
-    out, at = [], 0
+    out, at, no_bracket = [], 0, len(text)  # no `]` from no_bracket on
     for m in COOKIE.finditer(text):
         start = m.end()
         if m.start() < at:
             continue
-        if text.startswith("[", start):  # Set-Cookie as an array: its elements, string by string
+        q = QUOTE.match(text, start)
+        if text.startswith((HIDDEN, "[" + HIDDEN), q.end() if q else start):  # hidden already: read back
+            continue
+        if text.startswith("[", start):  # Set-Cookie as an array: its elements, string by string, over lines
             start = end = start + 1
-            while end < len(text) and text[end] not in "]\r\n":
+            while end < no_bracket and text[end] != "]":
                 if q := QUOTE.match(text, end):
                     end = closing(text, q.end(), q[0])
-                    if end == len(text) or text[end] in "\r\n":
-                        break
-                    end += len(q[0])
+                    end += len(q[0]) if text.startswith(q[0], end) else 1
                 else:
                     end += 1
-            if not ARRAY_END.match(text, end):  # `[sid]=...` in a raw header is no array: to the line's end
+            if end >= no_bracket:
+                no_bracket = min(no_bracket, start)
+            if end >= no_bracket or not ARRAY_END.match(text, end):  # `[sid]=...` in a raw header: to its line's end
                 stop = LINE_END.search(text, start)
                 start, end = start - 1, stop.start() if stop else len(text)
         elif q := QUOTE.match(text, start):
