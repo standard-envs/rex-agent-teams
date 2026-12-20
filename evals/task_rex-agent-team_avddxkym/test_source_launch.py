@@ -11,6 +11,27 @@ ROOT = Path(__file__).resolve().parent
 
 
 class SourceLaunch(TestCase):
+    def test_agy_replay_uses_the_configured_gemini_gateway(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            docker = root / "docker"
+            docker.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            docker.chmod(0o755)
+            archive = root / "trial.tar.gz"
+            archive.touch()
+            args = subprocess.check_output(
+                ["bash", ROOT / "task/replay_checks.sh", archive, root / "result"],
+                env=dict(PATH=folder + os.pathsep + os.defpath, REPLAY_JUDGE="diagnostic",
+                         REWARDKIT_JUDGE="agy", GOOGLE_GEMINI_BASE_URL="https://gateway.invalid"),
+                text=True,
+            ).splitlines()
+            forwarded = {args[i+1] for i, arg in enumerate(args) if arg == "-e"}
+            self.assertIn("GEMINI_API_KEY", forwarded)
+            self.assertIn("GOOGLE_GEMINI_BASE_URL", forwarded)
+            self.assertNotIn("OPENAI_API_KEY", forwarded)
+
     def test_harbor_and_rewardkit_follow_the_same_fork_head(self):
         import os
         import run_team

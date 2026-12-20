@@ -11,6 +11,41 @@ project = runpy.run_path(str(ROOT / "probes/project.py"))
 
 
 class ProducerTests(unittest.TestCase):
+    def test_baseline_restores_a_renamed_source_even_after_failure(self):
+        import contextlib
+        import tempfile
+        from unittest.mock import patch
+
+        git = project["git"]
+        probe = project["baseline_red"]
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            git("init", "-q", "--template=")
+            old = Path("pkg/src/old.py")
+            new = old.with_name("new.py")
+            old.parent.mkdir(parents=True)
+            old.write_text("x = 1")
+            commit = ("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                      "-c", "commit.gpgsign=false", "commit", "-qm")
+            git("add", ".")
+            git(*commit, "original")
+            base = git("rev-parse", "HEAD")
+            old.rename(new)
+            Path("test.py").write_text("assert False")
+            git("add", "-A")
+            git(*commit, "candidate")
+            head = git("rev-parse", "HEAD")
+
+            def interrupted(filename, *, red):
+                self.assertTrue(old.exists() and not new.exists() and red)
+                raise RuntimeError("worker interrupted")
+
+            with patch.dict(probe.__globals__, test_file=interrupted):
+                with self.assertRaisesRegex(RuntimeError, "worker interrupted"):
+                    probe(base, head, "test.py")
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists())
+            self.assertEqual(git("status", "--porcelain"), "")
+
     def test_absent_is_not_a_failed_assertion(self):
         rows = list(worker["decode"]("writer", {"posted": False}, ""))
         self.assertEqual(rows[0]["result"], "failure")

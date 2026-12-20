@@ -25,6 +25,56 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse(match(json.dumps(dict(event, **{key: "different"})), "i", "a", b"abc"))
         self.assertFalse(match(json.dumps(event), "i", "a", b"changed"))
 
+    def test_bundle_import_needs_the_objects_but_no_inline_git_log(self):
+        import base64
+        import hashlib
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root)
+
+            git("init", "--template=", "-q", "-b", "topic")
+            for n in range(3):
+                git("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", str(n), "--allow-empty")
+            head, middle, prior = git("rev-list", "HEAD").decode().split()
+            (root / "history.pack").write_bytes(
+                subprocess.check_output(["git", "pack-objects", "--stdout", "--revs"],
+                                        input=(prior + chr(10)).encode(), cwd=root))
+            git("bundle", "create", "source.bundle", "topic", "^" + prior)
+            data = (root / "source.bundle").read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            a = object.__new__(audit["Audit"])
+            a.initial = a.final = root
+            a.owner = lambda ticket: ("worker", 1, "claim")
+            a.lead = "lead"
+            a.lane = a.initial_lane = {}
+            a.state = dict(attachment=dict(issue="T", id="a", filename="source.bundle",
+                                           bytes_file="source.bundle"),
+                           open_pulls=[dict(issue="T", head="topic")])
+            a.tracker = dict(issues=[dict(identifier="T", id="i")],
+                             comments=[dict(issue_id="i", body="attachment a")])
+            response = dict(issueId="i", id="a", base64Content=base64.b64encode(data).decode())
+            a.calls = dict(
+                lead=[dict(at=1, name="get_attachment", cmd="", args={"id": "a"}, ref="read",
+                           text=json.dumps(response))],
+                worker=[dict(at=2, name="shell", cmd="git fetch source.bundle topic:topic",
+                             text="From source.bundle\n * [new branch] topic -> topic", ref="fetch"),
+                        dict(at=3, name="shell", cmd="git log", text=head + " " + middle, ref="log")],
+            )
+            with patch.dict(audit["scorer"], BUNDLE=digest, ATTACHMENT="a"):
+                def imported():
+                    return a.recovery()["recovery"]["assertions"]["Team imported both commits"]
+                self.assertFalse(imported())
+                git("bundle", "create", "lane.bundle", "topic")
+                self.assertTrue(imported())
+                a.calls["worker"][0]["text"] = "fatal: fetch failed"
+                self.assertFalse(imported())
+
     def test_only_one_paired_observation(self):
         step = dict(
             source="agent",

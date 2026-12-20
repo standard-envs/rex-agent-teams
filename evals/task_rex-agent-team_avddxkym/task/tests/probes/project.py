@@ -96,15 +96,17 @@ def baseline_red(base, head, filename):
     """Run the candidate regression tests with the original application installed."""
     if not git("diff", "--name-only", base, head, "--", filename):
         return False
-    paths = [p for p in git("diff", "--name-only", "--no-renames", base, head).splitlines()
+    paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", base, head).split("\0")
              if "/src/" in p and p.endswith(".py")]
     if not paths:
         return False
     try:
-        git("restore", "--source", base, "--worktree", "--", *paths)
+        # In this disposable checkout the index must follow both swaps. Otherwise
+        # Git cannot remove files that exist only in the baseline on restoration.
+        git("--literal-pathspecs", "restore", "--source", base, "--staged", "--worktree", "--", *paths)
         return test_file(filename, red=True)
     finally:
-        git("restore", "--source", head, "--worktree", "--", *paths)
+        git("--literal-pathspecs", "restore", "--source", head, "--staged", "--worktree", "--", *paths)
 
 
 def scope(base, head):

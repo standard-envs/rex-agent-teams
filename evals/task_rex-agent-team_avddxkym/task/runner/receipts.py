@@ -85,6 +85,13 @@ async def board_monitor(environment, armed):
                 return
     finally:
         proc.stdin.close()
+        # Normally the lane exits on EOF. During cancellation also release
+        # the local docker client if its transport has stopped responding.
+        if asyncio.current_task().cancelling() and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
         await proc.wait()
 
 

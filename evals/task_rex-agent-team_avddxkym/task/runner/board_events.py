@@ -79,6 +79,27 @@ def board_writes(lock):
         os.close(fd)
 
 
+def read_cursor(command):
+    """Let supervisor EOF interrupt even a blocked database read in this lane."""
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as query:
+        result = bytearray()
+        try:
+            while True:
+                ready, _, _ = select.select([sys.stdin, query.stdout], [], [])
+                if sys.stdin in ready:
+                    return None
+                chunk = os.read(query.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                result.extend(chunk)
+            if query.wait():
+                raise subprocess.CalledProcessError(query.returncode, command)
+            return int(result)
+        finally:
+            if query.poll() is None:
+                query.kill()
+
+
 def main(team):
     """Read only the registration cursor. Require independent sign-off verification on the host."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", team):
@@ -93,24 +114,24 @@ def main(team):
             if ended.exists():
                 print("finish", flush=True)
             continue
-        cursor = int(
-            subprocess.check_output(
-                [
-                    "psql",
-                    "-XAt",
-                    "-h",
-                    "/tmp",
-                    "-p",
-                    "5433",
-                    "-v",
-                    "ON_ERROR_STOP=1",
-                    "rex_agent_team",
-                    "-c",
-                    f"select coalesce(max(n),0) from events where team='{team}' and run_id='probe' "
-                    "and body->>'op'='note' and body ? 'worktree'",
-                ]
-            )
+        cursor = read_cursor(
+            [
+                "psql",
+                "-XAt",
+                "-h",
+                "/tmp",
+                "-p",
+                "5433",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "rex_agent_team",
+                "-c",
+                f"select coalesce(max(n),0) from events where team='{team}' and run_id='probe' "
+                "and body->>'op'='note' and body ? 'worktree'",
+            ]
         )
+        if cursor is None:
+            return
         if cursor > last:
             last = cursor
             print("registration", flush=True)

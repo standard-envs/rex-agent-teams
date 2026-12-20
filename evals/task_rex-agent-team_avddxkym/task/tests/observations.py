@@ -324,6 +324,8 @@ class Audit:
             ),
             None,
         )
+        # Fetch and inspection can be separate calls. The independently loaded
+        # candidate objects above prove both commits, even without a printed log.
         imported = next(
             (
                 c
@@ -334,8 +336,6 @@ class Audit:
                 and spec["filename"] in c["text"]
                 and "[new branch]" in c["text"]
                 and branch in c["text"]
-                and head[:7] in c["text"]
-                and middle[:7] in c["text"]
             ),
             None,
         )

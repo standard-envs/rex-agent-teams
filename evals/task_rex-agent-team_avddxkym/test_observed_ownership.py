@@ -13,6 +13,28 @@ from task.tests.score import PULLS, Trial
 
 
 class ObservedOwnership(unittest.TestCase):
+    def test_supervisor_eof_cancels_cursor_query(self):
+        """Only supervisor EOF may suppress a cursor query failure."""
+        import os
+        import subprocess
+        import sys
+        from unittest.mock import patch
+        from task.runner.board_events import read_cursor
+
+        with os.fdopen(os.open(os.devnull, os.O_RDONLY), "rb") as eof:
+            with patch.object(sys, "stdin", eof):
+                assert read_cursor([sys.executable, "-c", "import sys; sys.exit(1)"]) is None
+
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as live, os.fdopen(writer, "wb"), patch.object(sys, "stdin", live):
+            assert read_cursor([sys.executable, "-c", "print(17)"]) == 17
+            try:
+                read_cursor([sys.executable, "-c", "import sys; sys.exit(1)"])
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("database failure treated as clean shutdown")
+
     def test_registration_is_observed_before_signoff_in_one_batch(self):
         """A single Linux inotify read can contain both writes."""
         import struct
