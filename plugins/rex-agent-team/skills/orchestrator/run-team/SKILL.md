@@ -70,7 +70,7 @@ Anything longer than a line goes in a file under `plans/`, and the line names it
 
 ## Seats by rung
 
-Every seat sits on one rung, named in the lineup's `rungs` key; Opus and Neon are listed on XHIGH and HIGH both, Astra on HIGH, and the seat's launch effort picks (xhigh or max is XHIGH). `docs/tiering.md` has the ladder, and `team.toml` has the step classes (research, mechanical, trace, build, hard, database, review, qa, ruling) and the rung each needs. Assign a ticket to a seat on its class's rung, then by that seat's card for the class. A higher-rung seat may take a ticket when its own rung is busy; a lower one never does, and `board take` refuses it. Hand it over with `team assign <seat> <ticket>`.
+Every seat sits on one rung, named in the lineup's `rungs` key; Neon is on XHIGH and Astra on HIGH. Opus is listed on both, and its launch effort picks (xhigh or max is XHIGH). `docs/tiering.md` has the ladder, and `team.toml` has the step classes (research, mechanical, trace, build, hard, database, review, qa, ruling) and the rung each needs. Assign a ticket to a seat on its class's rung, then by that seat's card for the class. A higher-rung seat may take a ticket when its own rung is busy; a lower one never does, and `board take` refuses it. Hand it over with `team assign <seat> <ticket>`.
 
 Keep as many seats busy as the machine allows. Measure cores, load and memory at the start and before adding seats, and log the numbers.
 

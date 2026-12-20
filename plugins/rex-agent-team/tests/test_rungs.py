@@ -37,10 +37,27 @@ def test_every_seat_sits_on_one_rung_or_on_both_top_rungs(path):
 
 @pytest.mark.parametrize("path", LINEUPS, ids=lambda p: p.stem)
 def test_every_model_listed_on_both_top_rungs_launches_on_xhigh(path):
-    # 2026-12-09: with Opus alone on XHIGH, a database ticket waited 193 minutes for it while Neon
-    # and Sol, launched at high, could not take it. On XHIGH they still take HIGH work.
+    # Listed on both and launched below xhigh, a seat sits on HIGH, so a lineup that means it for XHIGH
+    # would lose it there without a word.
     _, seats = orchestra.load_lineup(path)
     rungs = json.loads(path.read_text())["rungs"]
     top = set(rungs["XHIGH"]) & set(rungs["HIGH"])
     efforts = {s["model_window"]: s["reasoning"] for s in seats if s["role"] != "orchestrator"}
     assert {w: efforts[w] for w in top if efforts[w] not in ("xhigh", "max")} == {}
+
+
+@pytest.mark.parametrize("path", [p for p in LINEUPS if "neon" in p.read_text()], ids=lambda p: p.stem)
+def test_two_model_families_can_take_a_review(path, tmp_path):
+    # A review is XHIGH work and goes to another family than the builder's. 2026-12-09: with Opus
+    # alone on XHIGH, a ticket waited 193 minutes for it.
+    _, seats = orchestra.load_lineup(path)
+    agents = {s["tab"]: s for s in seats}
+    (tmp_path / "lineup.json").write_text(json.dumps({**json.loads(path.read_text()), "agents": agents}))
+    top = {s["cli"] for tab, s in agents.items() if orchestra.board.seat_rung(tmp_path, tab) == "XHIGH" and s["role"] != "orchestrator"}
+    assert top == {"claude", "agy"}
+
+
+def test_a_cloud_lanes_rungs_are_the_mac_teams():
+    lane = PLUGINS / "rex-agent-team" / "docker-sandbox-environments" / "lane.json"
+    mac = PLUGINS / "rex-agent-team" / "lineups" / "mac.json"
+    assert json.loads(lane.read_text())["rungs"] == json.loads(mac.read_text())["rungs"]

@@ -167,7 +167,7 @@ Put the keys for the models you use in `.env` (`ANTHROPIC_API_KEY`, `OPENAI_API_
 ./secrets
 ```
 
-It sends your GitHub sign-in and each key you set to Docker, on a pipe. Docker's proxy adds them to a lane's requests, so the agents see only stand-ins. A lane gets them when it is created, so do this before `./lane up`, and again when a key changes. The seats that take a login, not a key (`neon`, `hydrogen` and `grok` in `.env.example`: Antigravity and Cursor's Grok) are left out by the `LANE_WITHOUT` line `.env.example` starts with. With the proxy below, take the ones you want off that line.
+It sends your GitHub sign-in and each key you set to Docker, on a pipe. Docker's proxy adds them to a lane's requests, so the agents see only stand-ins. A lane gets them when it is created, so do this before `./lane up`, and again when a key changes. The seats that take a login, not a key (`neon`, `helium` and `grok` in `.env.example`: Antigravity and Cursor's Grok) are left out by the `LANE_WITHOUT` line `.env.example` starts with. With the proxy below, take the ones you want off that line.
 
 **Check:**
 

@@ -8,8 +8,8 @@
   "board_bind": "127.0.0.1",
   "rungs": {
     "XHIGH": ["opus", "neon"],
-    "HIGH": ["opus", "neon", "astra"],
-    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
+    "HIGH": ["opus", "astra"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "helium"],
     "LOW": ["haiku", "luna"]
   }
 }

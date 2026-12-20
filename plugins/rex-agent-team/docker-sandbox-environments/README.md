@@ -62,7 +62,7 @@ After `LANE_IDLE` seconds of quiet (1200 by default), your Mac notifies you. If 
 | The GitHub repo a lane clones | `LANE_REPO=owner/my-repo` |
 | What to run in the fresh clone, after `lane-ready` | `LANE_SETUP="make install"` |
 | How a ticket is reviewed before its first push | `LANE_REVIEW="make review"` |
-| Which agents to leave out | `LANE_WITHOUT=neon,hydrogen,grok` |
+| Which agents to leave out | `LANE_WITHOUT=neon,helium,grok` |
 | rtk on every seat, or on some for a comparison ([plugin README](../README.md)); `./lane rtk <lane>` shows what it saved | `LANE_RTK=true` or `LANE_RTK=opus,terra` |
 | Another orchestrator for one lane: Neon (B), GPT-6.3 Astra (C) or Grok 4.7 (D) | `LANE_ROSTER=b`, `c` or `d` ([rosters](docs/starting.md#rosters)) |
 | Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |

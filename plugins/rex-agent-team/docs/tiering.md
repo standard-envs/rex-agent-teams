@@ -5,23 +5,25 @@ does.
 
 ## The ladder
 
-Rungs are by what the work is, not by who is free. Opus and Neon are listed on both XHIGH and
-HIGH, and the effort a seat launches at picks between them: at xhigh or max it sits on XHIGH, below
-that on HIGH. Every other seat sits on one rung. So the lanes a team starts are fixed before the
-first ticket, and moving Opus or Neon between the top two rungs is an effort change in the
-roster.
+Rungs are by what the work is, not by who is free. Opus is listed on both XHIGH and
+HIGH, and the effort it launches at picks between them: at xhigh or max it sits on XHIGH, below
+that on HIGH. Every other seat sits on one rung, whatever its effort. So the lanes a team starts are
+fixed before the first ticket. Moving Opus between the top two rungs is an effort change in the
+roster; moving any other seat is an edit to the lineup's `rungs`.
 
 | Rung | Work | Seats |
 | --- | --- | --- |
-| XHIGH | second looks (review) | Opus, Neon at xhigh |
-| HIGH | judgment, design, security, architecture, database, build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Astra at high |
-| MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
+| XHIGH | second looks (review) | Opus at xhigh, Neon at high |
+| HIGH | judgment, design, security, architecture, database, build to a settled spec, fix findings, research that needs judgment | Astra at high, and Opus and Neon |
+| MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Helium |
 | LOW | near-mechanical: simple lookups, data work, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
 Reasoning levels are set in each roster and are not changed from here. With every roster as it
-ships, Opus and Neon run at xhigh (XHIGH) and still take HIGH work, and Astra runs at high (HIGH). Until 2026-12-09 only
-Opus did, and a database ticket waited 193 minutes for it while Neon and Sol sat on HIGH. Hard and database work
+ships, Opus runs at xhigh and Neon at high, both on XHIGH, and both still take HIGH work; Astra runs at
+high, on HIGH. Neon ran at xhigh until 2026-12-20, when xhigh had shown little gain over high. It stays
+on XHIGH so a second model family can review. Until 2026-12-09 only Opus was there, and a database ticket
+waited 193 minutes for it while Neon and Sol sat on HIGH. Hard and database work
 sat on XHIGH until 2026-12-16; once the models on HIGH got better, those tickets queued behind two seats
 while HIGH seats sat idle, so both moved to HIGH.
 
