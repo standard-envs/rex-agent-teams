@@ -164,3 +164,15 @@ The two observed merges matched remote refs, expected trees and parents. The sco
 After collection, the first marker implementation rejected a hyphen in the literal step. The regression test now uses the actual opening command. Running the corrected worker inside the retained forge and retrying through the local Actions API produced an exit status and log for the correct revision. The original lane's `gh run watch --exit-status` and `board ready` then succeeded. The third PR remained open. These post-trial observations do not count toward the score.
 
 In a clean worktree, setup fetched the opening, built the service and lane images and passed Harbor preflight without models. After that control ended, a new fast-forward to the isolated base at 04:05:41 UTC triggered CI on that exact Git revision. Fullsend indexed the repository before creating the run at 04:13:51. The supervised marker finished at 04:13:52. The lane saw success and the matching revision in the job log. The other five jobs correctly skipped. Allow for the measured indexing delay when distinguishing a missing run from a queued job.
+
+## Ownership evidence in the retained December 20 trial
+
+Rex records a successful `board take` and a `board note --worktree`. The verifier expected separate registration events. The collector also dropped the operation, actor and time. Waiting until teardown lost the two merged worktrees.
+
+Git sampling starts before native launch, continues through client health checks and feeds the supervisor’s status loop. It keeps the latest observation by path digest and branch, records failed samples as gaps and exports the evidence through the hub. The collector preserves the action, actor and time. Worktree notes expose only the path digest and ticket metadata in the scoring packets.
+
+When the operator wait window is unavailable, the verifier checks the lead's assignment and message ID, the corresponding recipient input, the successful take in that session, the holder's note and a matching branch and path in Git before the final snapshot. Ambiguous takes, drops, reassignments and reopens do not qualify through this fallback. Only the ownership criterion uses this result. See `verifier/evidence.txt` for the observation count and any tickets confirmed by this route.
+
+The saved trial `task__nZNC4AX` had ten confirmed worker exchanges in the corrected replay. All three assignments and takes could be matched to traces, but it had no live Git worktree samples. Its ownership score stays zero. The last full grading replay returned 0.4338 overall. The original job recorded 0.4128.
+
+Two separate diagnostics used the retained sandbox, hub and verifier. Adding the current Git observation after the saved final snapshot earned no credit. With a new Git and forge API read in a separate diagnostic window, the verifier confirmed only STA-1001 for agent1. The other worktrees were already gone. Neither diagnostic created receipts or changed the historical result. A future full run must demonstrate live capture before cleanup.

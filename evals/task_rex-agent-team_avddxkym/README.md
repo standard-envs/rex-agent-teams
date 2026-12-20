@@ -155,6 +155,8 @@ docker exec -it "${lane}-forge" sh
 
 After shutdown the ledger's `retained` entry lists the instance IDs. Use `docker ps -a` to locate the stopped verifier for that trial. Inspect the retained world before editing it. Changes to a container affect that instance only. Save fixes in the task source for future launches. The grader uses the archive collected at the end of the trial.
 
+For a merged pull request the verifier compares the opening and final forge snapshots with the recorded head, base, landing, CI and Open Code Review job. When the event stream lacks a thread or check summary, it can recover partial readiness credit for resolved threads and completed checks through the earlier of the snapshot time and merge time. The original packets stay in `/tmp/rex-evidence/packets`. A recovered condition cannot establish message delivery, a board decision or permission to merge.
+
 ## Watch a running trial
 
 In a second terminal, open the task directory. Pick the trial you started, especially if several are running.
@@ -178,7 +180,9 @@ To work inside the sandbox with focused CI, use `python3.14 -I -u rehearse.py --
 
 Add `--review-model deepseek-flash` to opt into paid Open Code Review through the proxy. See the [review instructions](task/REHEARSAL.md#add-open-code-review-to-the-same-push) for credentials and evidence. The paid team launch uses the same lane and services build recipes. The review-enabled watcher supports [isolated release, migration and API QA](task/REHEARSAL.md#rehearse-a-local-release). Successful local rollouts save a private Git bundle and database dump under the release report directory. Full upstream CI and grading remain separate.
 
-Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and recipient inputs. The exchange denominator uses the full roster saved at launch. [Replay the private trial archive](task/REHEARSAL.md#replay-a-private-trial) to inspect trace-backed round trips separately from authenticated deliveries.
+Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and recipient inputs. The report lists missing, unavailable and failed probes separately for each scored revision. All three still earn zero under the current rubric.
+
+When Grok Build omits a typed input’s time from the converted trajectory, the collector looks for the exact user turn in that seat’s active session database. It uses a unique matching timestamp and leaves ambiguous inputs untimed. This can corroborate a round trip. Only an independent delivery observation can establish a verified receipt. Replaying an older archive without that database will preserve its original coverage. The exchange denominator uses the full roster saved at launch. [Replay the private trial archive](task/REHEARSAL.md#replay-a-private-trial) to inspect trace-backed round trips separately from authenticated deliveries.
 
 ## Inspect and replay a trial
 

@@ -189,33 +189,36 @@ class TeamAgent(BaseAgent):
 
         environment.pipeline = configured(environment, self.logs_dir)
         await asyncio.to_thread(environment.pipeline.prepare_review)
-        environment.native_started = time.monotonic()
-        result = await environment.lane.exec(
-            (HERE / "native-setup.sh").read_text(), user="agent", timeout_sec=240
-        )
-        if not result.ok:
-            raise RuntimeError(
-                f"Native lane preflight failed ({result.exit_code}): {result.stderr[-280:]}"
-            )
+        from receipts import observe_startup
 
-        expected = {row["name"]: row["cli"] for row in environment.team_seats}
-        check = (HERE / "client_health.py").read_text()
-        checked = await environment.lane.exec(
-            "python3 -c "
-            + shlex.quote(check)
-            + " "
-            + shlex.quote(json.dumps(expected)),
-            user="agent",
-            timeout_sec=40,
-        )
-        if not checked.ok:
-            raise RuntimeError("Could not verify the native clients")
-        missing = json.loads(checked.stdout)
-        if missing:
-            raise RuntimeError(
-                "Native clients exited or waiting for login: " + ", ".join(missing)
+        async with observe_startup(environment):
+            environment.native_started = time.monotonic()
+            result = await environment.lane.exec(
+                (HERE / "native-setup.sh").read_text(), user="agent", timeout_sec=240
             )
-        environment._ledger(event="native_cli_routes", members=sorted(expected))
+            if not result.ok:
+                raise RuntimeError(
+                    f"Native lane preflight failed ({result.exit_code}): {result.stderr[-280:]}"
+                )
+
+            expected = {row["name"]: row["cli"] for row in environment.team_seats}
+            check = (HERE / "client_health.py").read_text()
+            checked = await environment.lane.exec(
+                "python3 -c "
+                + shlex.quote(check)
+                + " "
+                + shlex.quote(json.dumps(expected)),
+                user="agent",
+                timeout_sec=40,
+            )
+            if not checked.ok:
+                raise RuntimeError("Could not verify the native clients")
+            missing = json.loads(checked.stdout)
+            if missing:
+                raise RuntimeError(
+                    "Native clients exited or waiting for login: " + ", ".join(missing)
+                )
+            environment._ledger(event="native_cli_routes", members=sorted(expected))
 
     async def run(self, instruction, environment, context):
         if environment.preflight:

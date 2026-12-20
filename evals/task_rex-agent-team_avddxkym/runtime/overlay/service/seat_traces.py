@@ -1,14 +1,16 @@
 """Turn one seat's ordered native sessions into a local Harbor trajectory."""
 
 import asyncio
-from collections import defaultdict
-from datetime import datetime
-import tarfile
+import hashlib
 import json
-from pathlib import Path
 import re
+import sqlite3
+import tarfile
+from collections import defaultdict
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
 from tempfile import TemporaryDirectory
-
 
 # A session key belongs to one seat, even when several seats share a home and CLI.
 # Only the layouts vary by CLI. Model and credential routing never select a parser.
@@ -40,6 +42,110 @@ LAYOUTS = {
         "home/.pi/agent/sessions/lane/{sid}.jsonl",
     ),
 }
+
+
+def _fields(data):
+    """Decode length-delimited and integer fields in Grok Build's session blobs."""
+    fields = defaultdict(list)
+    pos = 0
+
+    def integer():
+        nonlocal pos
+        value = 0
+        for shift in range(0, 64, 7):
+            byte = data[pos]
+            pos += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+        raise ValueError("Invalid varint")
+
+    while pos < len(data):
+        field, wire = divmod(integer(), 8)
+        if wire == 0:
+            fields[field].append(integer())
+        elif wire in (1, 2, 5):
+            size = integer() if wire == 2 else (8 if wire == 1 else 4)
+            if size > len(data) - pos:
+                raise ValueError("Truncated field")
+            if wire == 2:
+                fields[field].append(data[pos : pos + size])
+            pos += size
+        else:
+            raise ValueError("Unknown wire type")
+    return fields
+
+
+def recover_grok_times(path, sid, trace):
+    """Fill omitted typed user times from this session's active input records only.
+
+    A matched turn is still participant evidence. Never use a model call,
+    session creation, or the later board write as a delivery timestamp.
+    """
+    try:
+        times = defaultdict(list)
+        with closing(
+            sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            db.execute("pragma trusted_schema=off")
+
+            def blob(key):
+                (row,) = db.execute(
+                    "select value from cursorDiskKV where key=?",
+                    ("agentKv:blob:" + key.hex(),),
+                )
+                if hashlib.sha256(row[0]).digest() != key:
+                    raise ValueError("Mismatched session blob")
+                return row[0]
+
+            (row,) = db.execute(
+                "select value from ItemTable where key='agentHost:sessionManifest'"
+            )
+            manifest = json.loads(row[0])
+            if manifest["sessionId"] != sid:
+                return
+            root = _fields(blob(bytes.fromhex(manifest["latestRootBlobIdHex"])))
+            # Root field 8 names the current history. Ignore abandoned branches.
+            (history,) = root[8]
+            for turn in _fields(blob(history))[1]:
+                for key in _fields(turn)[1]:
+                    record = blob(key)
+                    if not record.startswith(b"\n"):
+                        continue
+                    fields = _fields(record)
+                    if fields[4] != [1] or len(fields[1]) != 1:
+                        continue
+                    text = fields[1][0].decode()
+                    if not text.startswith("[from "):
+                        continue
+                    # The input record must have a single unambiguous instant.
+                    (ms,) = fields[25]
+                    if fields[26] != [ms] or type(ms) is not int:
+                        return
+                    times[text].append(
+                        datetime.fromtimestamp(ms / 1000, UTC).isoformat()
+                    )
+        inputs = defaultdict(list)
+        for step in trace["steps"]:
+            if step.get("source") == "user":
+                inputs[step.get("message")].append(step)
+        for text, stamps in times.items():
+            matches = inputs[f"<user_query>\n{text}\n</user_query>"]
+            if len(stamps) == len(matches) == 1 and matches[0].get("timestamp") is None:
+                matches[0]["timestamp"] = stamps[0]
+    except (
+        sqlite3.Error,
+        RecursionError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+        OverflowError,
+        AttributeError,
+    ):
+        # Older or incomplete stores still produce a useful untimed trajectory.
+        return
 
 
 def convert(cli, model, sid, root):
@@ -168,6 +274,8 @@ async def collect(lane, logs, lineup, launches):
                     if not trace or not trace.get("steps"):
                         issues[sid] = "empty conversion"
                         continue
+                    if staged.name == "session.sqlite":
+                        await asyncio.to_thread(recover_grok_times, staged, sid, trace)
                     parts[name].append((sid, trace))
                 except Exception as error:
                     issues[sid] = type(error).__name__
@@ -255,7 +363,7 @@ def typed_inputs(logs, launches, owners, rows):
         ):
             expected[seat, f"[from {sender}] {body['text']}"].append(row)
     hits = defaultdict(list)
-    for seat in {key[0] for key in expected}:
+    for seat in sorted({key[0] for key in expected}):
         path = logs / seat / "trajectory.json"
         if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
             continue

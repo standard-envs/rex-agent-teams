@@ -2,10 +2,11 @@
 
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import tarfile
 import tempfile
+from pathlib import Path
+from runpy import run_path
 
 
 def check_state(root, run):
@@ -95,12 +96,36 @@ def restore(archive, output, supporting):
         state = folder / "native/state"
         # Packet-only archives predate snapshots and remain replayable.
         identity = json.loads((packets / "identity.json").read_bytes())
+        validation = json.loads((packets / "validation.json").read_bytes())
+        # Only the verifier can supply this derived field. Keep the sealed originals
+        # intact in supporting/packets, including for packet-only legacy replays.
+        rewrite = "forge_readback" in validation or "ownership_readback" in validation
+        validation.pop("ownership_readback", None)
+        validation.pop("forge_readback", None)
         if state.exists() or identity.get("world_snapshot"):
             check_state(state, private)
+            try:
+                snapshots = [json.loads((state / phase / "forge.json").read_bytes())
+                             for phase in ("initial", "final")]
+            except ValueError:
+                snapshots = []
+            if snapshots:
+                trial = run_path(str(Path(__file__).with_name("score.py")))["Trial"](packets)
+                ownership = trial.observed_ownership(folder / "agent")
+                if ownership:
+                    validation["ownership_readback"] = ownership
+                    rewrite = True
+                recovered = trial.readback(*snapshots)
+                if recovered:
+                    validation["forge_readback"] = recovered
+                    rewrite = True
         output.mkdir(parents=True, exist_ok=True)
         for path in packets.iterdir():
             with path.open("rb") as src, (output / path.name).open("xb") as target:
-                shutil.copyfileobj(src, target)
+                if path.name == "validation.json" and rewrite:
+                    target.write(json.dumps(validation).encode())
+                else:
+                    shutil.copyfileobj(src, target)
         folder.rename(supporting)
 
 

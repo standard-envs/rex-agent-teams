@@ -1,6 +1,7 @@
 """Supervise one native lane and preserve service evidence outside the participant filesystem."""
 
 import asyncio
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,7 +10,7 @@ import time
 import tarfile
 from tempfile import TemporaryDirectory
 from runtime_world import digest as sha
-from receipts import publish
+from receipts import observe_trees, publish, startup_samples
 from probes import watch as watch_probes
 from advance import schedule
 
@@ -260,6 +261,9 @@ def board_claims(table, raw, lineup):
         if table == "events" and body.get("op") not in (
             "add",
             "take",
+            "drop",
+            "reassign",
+            "note",
             "answer",
             "clear",
             "done",
@@ -279,6 +283,12 @@ def board_claims(table, raw, lineup):
         ):
             continue
         entry = {k: body[k] for k in fields if type(body.get(k)) in (str, int)}
+        if table == "events" and entry.get("op") == "note":
+            path = body.get("worktree")
+            if not isinstance(path, str) or not path.startswith("/"):
+                continue
+            entry = {k: entry[k] for k in ("op", "id", "by", "ts") if k in entry}
+            entry["worktree"] = hashlib.sha256(path.encode()).hexdigest()
         if table == "messages" and entry and type(row.get("n")) is int:
             entry["n"] = row["n"]
         if entry:
@@ -326,6 +336,7 @@ async def supervise(environment, logs, context):
     started = time.monotonic()
     done = False
     stop = asyncio.Event()
+    trees, missed_samples = startup_samples(environment)
     watcher = work = advance = probes = None
     try:
         query = completion_query(environment.native_lineup)
@@ -347,6 +358,8 @@ async def supervise(environment, logs, context):
             if not result.ok or result.stdout.strip() not in ("0", "1"):
                 raise RuntimeError("Could not inspect native lane status")
             done = result.stdout.strip() == "1"
+            if not await observe_trees(environment.lane, trees):
+                missed_samples += 1
             if not done:
                 await asyncio.sleep(5)
     finally:
@@ -402,7 +415,9 @@ async def supervise(environment, logs, context):
                     raise outcome
         from evidence import project
 
-        packets = await asyncio.to_thread(project, environment, logs, watcher, calls)
+        packets = await asyncio.to_thread(
+            project, environment, logs, watcher, calls, list(trees.values()), missed_samples
+        )
         await export_to_hub(environment, logs, packets, claims, roster)
         context.metadata = {
             **(context.metadata or {}),

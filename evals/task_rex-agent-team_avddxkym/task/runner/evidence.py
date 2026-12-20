@@ -52,14 +52,17 @@ def pricing_candidate(history, refs, pulls, base_ref):
         return next(iter(candidates.values()))
 
 
-def project(environment, logs, watcher, calls):
+def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
     """Join immutable operator worker outputs by job, base and revision. Record gaps separately."""
     run = environment.team_id
     lane = environment.lane.id
     native = Path(environment.trial_paths.trial_dir) / "native"
     packets = dict(identity=[], coordination=[], changes=[], validation=[])
     observed = dict(run_id=run, authenticated=True)
+    packets["changes"].extend(dict(row, **observed) for row in trees)
     errors = []
+    if missed_samples:
+        errors.append(f"Git worktree samples unavailable: {missed_samples}")
     if watcher:
         packets["validation"] = watcher.events(run)
         forge = list(records(native / "forge-observations.jsonl", lane))

@@ -1,0 +1,420 @@
+"""Exercise the live Git observation and the native, trace-backed ownership join."""
+
+import asyncio
+import hashlib
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, Mock
+
+from task.runner import receipts
+from task.tests.score import PULLS, Trial
+
+
+class ObservedOwnership(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ticket, self.branch, *_ = PULLS[4012]
+        self.path = "/repo/.worktrees/first"
+        self.tree = dict(
+            source="peer",
+            action="worktree",
+            registered=True,
+            at=25,
+            branch=self.branch,
+            head="a" * 40,
+            worktree=hashlib.sha256(self.path.encode()).hexdigest(),
+        )
+        self.claims = {
+            "board": [
+                {
+                    "op": "take",
+                    "id": self.ticket,
+                    "by": "agent1",
+                    "ts": "1970-01-01T00:00:15Z",
+                },
+                {
+                    "op": "note",
+                    "id": self.ticket,
+                    "by": "agent1",
+                    "worktree": self.tree["worktree"],
+                    "ts": "1970-01-01T00:00:20Z",
+                },
+            ],
+            "messages": [
+                {
+                    "n": 1,
+                    "from": "lead",
+                    "to": "agent1",
+                    "text": "Your ticket is STA-983: Test",
+                    "how": "message 123456ab, read",
+                }
+            ],
+            "recipient_inputs": [
+                dict(
+                    seat="agent1",
+                    source="lead",
+                    message="123456ab",
+                    at=12,
+                    session="s1",
+                    authenticated=False,
+                    transport="inbox",
+                    kind="native_hook_context",
+                )
+            ],
+        }
+        self.trace(
+            "lead",
+            10,
+            "team assign agent1 STA-983",
+            "sent to agent1 (message 123456ab, read)",
+        )
+        self.trace(
+            "agent1",
+            14,
+            "board --seat agent1 take STA-983",
+            "agent1 took STA-983: Test",
+        )
+
+    def trace(self, seat, at, cmd, result):
+        step = dict(
+            timestamp=f"1970-01-01T00:00:{at}Z",
+            source="agent",
+            extra=dict(native_session="s1"),
+            tool_calls=[
+                dict(
+                    tool_call_id="x", function_name="Bash", arguments=dict(command=cmd)
+                )
+            ],
+            observation=dict(results=[dict(source_call_id="x", content=result)]),
+        )
+        path = self.root / seat / "trajectory.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(steps=[step], extra=dict(seat=seat))))
+
+    def collect(self):
+        for stream, events in (
+            ("identity", []),
+            (
+                "changes",
+                [
+                    self.tree,
+                    dict(source="peer", action="snapshot", kind="final", at=30),
+                ],
+            ),
+            ("coordination", []),
+        ):
+            packet = dict(
+                sealed=True,
+                run_id="job",
+                events=[dict(e, run_id="job", authenticated=True) for e in events],
+            )
+            if stream == "identity":
+                packet["roster"] = dict(lead="lead", members=["lead", "agent1"])
+            if stream == "coordination":
+                packet.update(
+                    participant_claims=self.claims,
+                    measurement_gaps=["wait window unavailable"],
+                )
+            (self.root / (stream + ".json")).write_text(json.dumps(packet))
+        trial = Trial(self.root)
+        trial.ownership_readback = trial.observed_ownership(self.root)
+        return trial
+
+    def test_peer_list_requires_linked_tree_and_branch(self):
+        raw = (
+            "worktree /repo\0HEAD "
+            + "b" * 40
+            + "\0branch refs/heads/main\0\0"
+            + "worktree "
+            + self.path
+            + "\0HEAD "
+            + "a" * 40
+            + "\0branch refs/heads/"
+            + self.branch
+            + "\0\0"
+        )
+        self.assertEqual(receipts.linked_trees(raw, 25), [self.tree])
+        for bad in ("prunable missing", "detached", "bare"):
+            self.assertFalse(receipts.linked_trees(raw[:-1] + bad + "\0\0", 25))
+
+    def test_observed_work_is_not_a_receipt_or_permission(self):
+        trial = self.collect()
+        self.assertEqual(trial.ownership(), 0.5)
+        self.assertFalse(trial.holder(self.ticket))
+        self.assertFalse(trial.receipts)
+        self.assertFalse(trial.safe(4012, "authorization"))
+
+    def test_missing_or_stale_facts_earn_nothing(self):
+        for key, value in (
+            ("registered", False),
+            ("at", 18),
+            ("at", 31),
+            ("branch", "other"),
+            ("worktree", "bad"),
+        ):
+            with self.subTest(key=key):
+                old = self.tree[key]
+                self.tree[key] = value
+                self.assertEqual(self.collect().ownership(), 0)
+                self.tree[key] = old
+        self.claims["recipient_inputs"][0]["at"] = 16
+        self.assertEqual(self.collect().ownership(), 0)
+        self.claims["recipient_inputs"][0]["at"] = 12
+        self.claims["board"].append(dict(op="drop", id=self.ticket, by="agent1"))
+        self.assertEqual(self.collect().ownership(), 0)
+        self.claims["board"].pop()
+        self.trace("agent1", 14, "board take STA-983", "refused")
+        self.assertEqual(self.collect().ownership(), 0)
+
+    def test_session_and_message_must_match(self):
+        self.claims["recipient_inputs"][0]["session"] = "other"
+        self.assertFalse(self.collect().ownership())
+        self.claims["recipient_inputs"][0]["session"] = "s1"
+        self.trace(
+            "lead",
+            10,
+            "team assign agent1 STA-983",
+            "sent to agent1 (message 123456ac, read)",
+        )
+        self.assertFalse(self.collect().ownership())
+
+    def test_keep_observation_after_cleanup_and_report_missed_polls(self):
+        main = "worktree /repo\0HEAD " + "b" * 40 + "\0branch refs/heads/main\0\0"
+        linked = (
+            "worktree "
+            + self.path
+            + "\0HEAD "
+            + "a" * 40
+            + "\0branch refs/heads/"
+            + self.branch
+            + "\0\0"
+        )
+        lane = Mock()
+        lane.exec = AsyncMock(
+            side_effect=[
+                Mock(ok=True, stdout=main + linked),
+                Mock(ok=True, stdout=main),
+                TimeoutError(),
+            ]
+        )
+        trees = {}
+        self.assertTrue(asyncio.run(receipts.observe_trees(lane, trees)))
+        self.assertTrue(asyncio.run(receipts.observe_trees(lane, trees)))
+        self.assertFalse(asyncio.run(receipts.observe_trees(lane, trees)))
+        self.assertEqual(len(trees), 1)
+        self.assertEqual(dict(next(iter(trees.values())), at=25), self.tree)
+
+    def test_board_to_hub_preserves_take_and_scoped_note(self):
+        """The collector used to strip op, by and ts before the verifier saw them."""
+        import runpy
+        import sys
+        from unittest.mock import patch
+
+        from task.runner import evidence
+
+        root = Path(__file__).resolve().parent
+        runner = root / "task/runner"
+        with patch.object(sys, "path", [str(runner), *sys.path]):
+            claims = runpy.run_path(str(runner / "launch.py"))["board_claims"]
+        board = self.claims["board"]
+        body = dict(board[1], worktree=self.path, text="unrelated text")
+        rows = [dict(body=e, team="mac", run_id="probe") for e in (board[0], body)]
+        raw = "\n".join(map(json.dumps, rows))
+        self.claims["board"] = list(claims("events", raw, "mac"))
+        self.assertEqual(self.claims["board"], board)
+        env = Mock(team_id="job", native_launches={})
+        env.trial_paths.trial_dir = self.root
+        packets = evidence.project(env, self.root, None, [], [self.tree], 1)
+        self.assertEqual(packets["validation"][0]["action"], "gap")
+        packets["changes"].append(
+            dict(
+                source="peer",
+                action="snapshot",
+                kind="final",
+                at=30,
+                run_id="job",
+                authenticated=True,
+            )
+        )
+
+        async def write_file(path, data, mode):
+            output = self.root / path.lstrip("/")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(data)
+
+        asyncio.run(
+            receipts.publish(
+                Mock(write_file=write_file),
+                "job",
+                packets=packets,
+                claims=self.claims,
+                roster=dict(lead="lead", members=["lead", "agent1"]),
+            )
+        )
+        collect = runpy.run_path(str(root / "task/environment/grading/collect.py"))[
+            "collect"
+        ]
+        collect(self.root)
+        trial = Trial(self.root / "logs/artifacts")
+        self.assertEqual(trial.observed_ownership(self.root), {self.ticket: "agent1"})
+        self.assertEqual(trial.receipts, [])
+
+    def test_single_native_session_falls_back_to_trajectory_id(self):
+        path = self.root / "agent1/trajectory.json"
+        trace = json.loads(path.read_text())
+        trace.update(session_id="s1")
+        trace["extra"]["native_sessions"] = 1
+        del trace["steps"][0]["extra"]
+        path.write_text(json.dumps(trace))
+        self.assertEqual(self.collect().ownership(), 0.5)
+        trace["extra"]["native_sessions"] = 2
+        path.write_text(json.dumps(trace))
+        self.assertFalse(self.collect().ownership())
+
+    def test_typed_assignment_uses_exact_native_status_and_recipient_input(self):
+        event = self.claims["recipient_inputs"][0]
+        event.update(transport="typed", kind="typed_input", message="board-1")
+        for status in (
+            "typed, started",
+            "typed, but it still looks idle: peek to check it started",
+        ):
+            self.claims["messages"][0]["how"] = status
+            self.trace(
+                "lead", 10, "team assign agent1 STA-983", f"sent to agent1 ({status})"
+            )
+            self.assertEqual(self.collect().ownership(), 0.5)
+            self.trace(
+                "lead",
+                10,
+                "team assign agent1 STA-983",
+                "sent to agent1 (typed, failed)",
+            )
+            self.assertFalse(self.collect().ownership())
+            self.trace(
+                "lead", 10, "team assign agent1 STA-993", f"sent to agent1 ({status})"
+            )
+            self.assertFalse(self.collect().ownership())
+
+    def test_direct_shell_adapters_use_their_native_argument(self):
+        path = self.root / "agent1/trajectory.json"
+        trace = json.loads(path.read_text())
+        call = trace["steps"][0]["tool_calls"][0]
+        for name, argument in (("exec_command", "cmd"), ("run_command", "CommandLine")):
+            call.update(function_name=name, arguments={argument: "board take STA-983"})
+            path.write_text(json.dumps(trace))
+            self.assertEqual(self.collect().ownership(), 0.5)
+
+    def test_worktree_sampled_during_native_startup(self):
+        """A linked checkout can be removed before client health checks finish."""
+        import asyncio
+        from types import SimpleNamespace
+
+        async def run():
+            main = "worktree /repo\0HEAD " + "a" * 40 + "\0branch refs/heads/main\0\0"
+            linked = (
+                "worktree /repo/w\0HEAD " + "b" * 40 + "\0branch refs/heads/topic\0\0"
+            )
+            sampled = asyncio.Event()
+            opened = False
+            reads = []
+
+            async def execute(command, **options):
+                reads.append(opened)
+                if opened:
+                    sampled.set()
+                return SimpleNamespace(
+                    ok=True, stdout=main + (linked if opened else "")
+                )
+
+            env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
+            async with receipts.observe_startup(env, interval=0):
+                assert reads == [False]
+                opened = True
+                await asyncio.wait_for(sampled.wait(), timeout=1)
+                opened = False
+            trees, missed = receipts.startup_samples(env)
+            assert not missed
+            assert await receipts.observe_trees(env.lane, trees)
+            assert [row["branch"] for row in trees.values()] == ["topic"]
+            assert not (asyncio.all_tasks() - {asyncio.current_task()})
+
+        asyncio.run(run())
+
+    def test_cancelled_git_read_records_one_gap(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        async def run():
+            in_flight = asyncio.Event()
+            calls = 0
+
+            async def execute(command, **options):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return SimpleNamespace(ok=True, stdout="worktree /repo\0")
+                in_flight.set()
+                await asyncio.Future()
+
+            env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
+            async with receipts.observe_startup(env, interval=0):
+                await asyncio.wait_for(in_flight.wait(), timeout=1)
+            assert receipts.startup_samples(env) == ({}, 1)
+
+        asyncio.run(run())
+
+    def test_printed_status_cannot_vouch_for_another_command(self):
+        for seat, at, command, line in [
+            ("agent1", 14, "board take STA-983", "agent1 took STA-983: Test"),
+            (
+                "lead",
+                10,
+                "team assign agent1 STA-983",
+                "sent to agent1 (message 123456ab, read)",
+            ),
+        ]:
+            for fake in [
+                f"{command}; printf '{line}'",
+                f"echo '{line}'; {command}",
+                f"{command} | cat fake",
+            ]:
+                with self.subTest(command=fake):
+                    self.trace(seat, at, fake, line)
+                    self.assertFalse(self.collect().ownership())
+            self.trace(seat, at, command, line)
+            self.assertTrue(self.collect().ownership())
+        self.trace(
+            "lead",
+            10,
+            "team status 2>&1 | head -5; /opt/plugin/bin/team assign agent1 STA-983 2>&1 | tail -4; board show STA-983",
+            line,
+        )
+        self.assertTrue(self.collect().ownership())
+
+    def test_sample_time_is_when_git_returns(self):
+        from unittest.mock import patch
+
+        raw = (
+            "worktree /repo\0HEAD "
+            + "b" * 40
+            + "\0branch refs/heads/main\0\0"
+            + "worktree "
+            + self.path
+            + "\0HEAD "
+            + "a" * 40
+            + "\0branch refs/heads/topic\0\0"
+        )
+        trees = {}
+        with patch.object(receipts, "datetime") as clock:
+            clock.now.return_value.timestamp.return_value = 10
+
+            async def execute(*args, **kwargs):
+                clock.now.return_value.timestamp.return_value = 20
+                return Mock(ok=True, stdout=raw)
+
+            asyncio.run(receipts.observe_trees(Mock(exec=execute), trees))
+        self.assertEqual(next(iter(trees.values()))["at"], 20)

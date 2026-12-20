@@ -1,9 +1,79 @@
 """Join trusted command observations to the native board and inbox, outside the lane."""
 
+import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import re
 from datetime import datetime
+
+
+def linked_trees(raw, at):
+    """Keep linked Git branches only. A removed worktree need not survive teardown."""
+    trees = []
+    for block in raw.split("\0\0")[1:]:  # The first record is the main checkout.
+        if not block:
+            continue
+        fields = [field.partition(" ") for field in block.split("\0")]
+        values = {key: value for key, _, value in fields}
+        if len(fields) != len(values) or values.keys() - {"worktree", "HEAD", "branch", "locked"}:
+            continue
+        path, head = values.get("worktree", ""), values.get("HEAD", "")
+        ref = values.get("branch", "")
+        if (path.startswith("/") and re.fullmatch("[0-9a-f]{40}", head)
+                and head != "0" * 40 and ref.startswith("refs/heads/") and ref[11:]):
+            trees.append(dict(source="peer", action="worktree", registered=True,
+                              at=at, branch=ref[11:], head=head,
+                              worktree=hashlib.sha256(path.encode()).hexdigest()))
+    return trees
+
+
+async def observe_trees(lane, trees):
+    """Retain the most recent observation per tree and branch, even after cleanup."""
+    try:
+        result = await lane.exec(
+            "/usr/bin/git -C /workspace -c core.fsmonitor=false worktree list --porcelain -z",
+            user="agent", timeout_sec=15,
+        )
+        if not result.ok or not result.stdout.startswith("worktree /") or "\0" not in result.stdout:
+            return False
+        # A pending Git query cannot attest to an earlier state.
+        at = datetime.now().timestamp()
+        for row in linked_trees(result.stdout, at):
+            trees[row["worktree"], row["branch"]] = row
+        return True
+    except Exception:
+        # The supervisor reports a gap without interrupting the participants.
+        return False
+
+
+@asynccontextmanager
+async def observe_startup(environment, *, interval=5):
+    """Start before the opening can reach a client. Keep observations through handoff."""
+    trees = {}
+    missed = int(not await observe_trees(environment.lane, trees))
+
+    async def sample():
+        nonlocal missed
+        while True:
+            await asyncio.sleep(interval)
+            # Count only reads that actually started. Handoff during sleep is normal.
+            missed += 1
+            if await observe_trees(environment.lane, trees):
+                missed -= 1
+
+    sampler = asyncio.create_task(sample())
+    try:
+        yield
+    finally:
+        sampler.cancel()
+        await asyncio.gather(sampler, return_exceptions=True)
+        environment.startup_worktrees = trees, missed
+
+
+def startup_samples(environment):
+    """Older operators that skipped startup sampling have an evidence gap."""
+    return getattr(environment, "startup_worktrees", ({}, 1))
 
 
 def seal(run_id, board, inbox, observations):
