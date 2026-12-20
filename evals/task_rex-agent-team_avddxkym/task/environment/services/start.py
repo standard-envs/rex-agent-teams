@@ -193,6 +193,7 @@ def serve(children):
     )
     check(children)
     run("temporal", "operator", "cluster", "health")
+    children["push-marker"] = subprocess.Popen([sys.executable, LAB / "push_marker.py"])
     READY.touch()
     while True:
         check(children)

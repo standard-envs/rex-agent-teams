@@ -21,6 +21,12 @@ The launcher starts the trial services. The CI worker reads open pull requests f
 
 In `task/environment/ci.json`, `pulls` selects focused test suites for particular PRs. For other PRs, the worker runs `default_suites` if set, otherwise the union of the configured suites. A new workflow can specify only `default_suites` and `tests` for CI. Issue keys help attribute evidence. PR discovery and review work without them. The verifier still evaluates this task's specific objectives.
 
+### After a merge
+
+The forge queues a separate CI run on a push to the base branch. The sidecar supervises `services/push_marker.py` for this repository. It reads the opening workflow from Git, checks the pushed revision against it, runs the single literal `echo` step and records its log and exit status. Fullsend computes the run conclusion. A changed workflow or unsupported step fails the marker. The other test jobs in this workflow require manual dispatch. A successful marker proves only that this push job ran.
+
+If a later PR waits on the base branch, enter the retained lane and compare `git rev-parse origin/main` with `gh run list --branch main --workflow ci.yml`. Inspect the matching run with `gh run view <run-id> --log` and `gh api repos/{owner}/{repo}/actions/runs/<run-id>/jobs`. Check the run attempt, worker, step and conclusion independently of the PR checks.
+
 ## Compare automation with the opening commit
 
 Run `./start.sh --preflight` and inspect `jobs/<job>/<trial>/agent/review-inputs.json`. The operator reads the opening Git tree, checks the review step against the pinned action revision and verifies the action metadata digest. The report lists the source of each input, environment variable names and expression references, effective worker options, and job interfaces for CI, release, migration and deployment. It omits credential values. Use `native/model-routes.json` in a live trial to check model overrides.
