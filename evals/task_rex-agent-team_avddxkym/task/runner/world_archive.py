@@ -39,7 +39,8 @@ def edits(repo):
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
-                "--binary",
+                # Keep added bytes visible to the host filter, including NULs.
+                "--text",
                 "HEAD",
                 "--",
                 *paths,
@@ -74,6 +75,27 @@ if __name__ == "__main__":
     write_edits()
 
 
+def safe_edits(source, output, tokens):
+    """Rebuild the lane tar on the host without persisting literal Hub tokens."""
+    secrets = [token.encode() for token in tokens if token]
+    with (
+        tarfile.open(fileobj=source, mode="r|") as incoming,
+        tarfile.open(output, mode="x") as outgoing,
+    ):
+        for member in incoming:
+            if not member.isfile() or not re.fullmatch(
+                r"[0-9]+[.](patch|ref)", member.name
+            ):
+                raise ValueError("Unexpected lane edit")
+            with incoming.extractfile(member) as stream:
+                data = stream.read()
+            for secret in secrets:
+                data = data.replace(secret, b"[redacted]")
+            clean = tarfile.TarInfo(member.name)
+            clean.size = len(data)
+            outgoing.addfile(clean, io.BytesIO(data))
+
+
 def capture(environment, folder, phase):
     """Keep the opening pack once. Bundle subsequent branch content against it."""
     lane, service, state, repo = environment.world
@@ -98,19 +120,26 @@ def capture(environment, folder, phase):
                 raise ValueError("Invalid attachment")
             shutil.copyfile(seed / name, dest / name)
 
-    save(
-        "lane-edits.tar",
-        [
-            "docker",
-            "exec",
-            "-u",
-            "agent",
-            lane,
-            "python3",
-            "-c",
-            Path(__file__).read_text(),
-        ],
-    )
+    # Keep the token list outside the untrusted lane. Drain tar padding before
+    # checking Docker's exit so a short pipe cannot masquerade as a valid export.
+    command = [
+        "docker",
+        "exec",
+        "-u",
+        "agent",
+        lane,
+        "python3",
+        "-c",
+        Path(__file__).read_text(),
+    ]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+        safe_edits(
+            process.stdout, dest / "lane-edits.tar", environment.team_tokens.values()
+        )
+        while process.stdout.read(65536):
+            pass
+        if process.wait():
+            raise RuntimeError("Could not export lane edits")
     save(
         "ledger.dump",
         [
