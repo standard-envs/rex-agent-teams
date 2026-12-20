@@ -250,12 +250,13 @@ def start(env, dest):
                 )
 
 
-def stop(env):
-    """Clean up only processes and containers owned by this trial."""
+def stop(env, *, delete=True):
+    """Always reap host readers. Only remove the forge on a destructive teardown."""
     for process in env.observers:
         if process.poll() is None:
             process.terminate()
         process.wait()
-    if getattr(env, "sidecar", None):
+    env.observers.clear()
+    if delete and getattr(env, "sidecar", None):
         docker("rm", "-fv", env.sidecar)
         env.sidecar = None

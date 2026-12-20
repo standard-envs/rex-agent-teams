@@ -11,7 +11,7 @@ chmod 600 .env
 ./start.sh --preflight
 ```
 
-Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a disposable Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
+Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a fresh Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
 
 Edit `.env` beside `start.sh`. Use one literal value per line. No shell commands
 or variable expansion are evaluated. Keep this file and raw job logs private.
@@ -138,6 +138,22 @@ Run `./start.sh` for a live trial. It can incur model charges. Additional Harbor
 pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 `jobs/<job>/<trial>/agent/<seat>/trajectory.json`.
 
+
+## Enter the actual trial
+
+Local `./start.sh` runs, including preflight, retain the hub, shared lane and application services. The launcher ends model access and stops host log readers at shutdown. Harbor stops the separate Docker grader if it started. These containers can hold private board data, model configuration and credentials. Keep them local. They consume Docker resources until cleaned up.
+
+Use the exact job and trial directory printed by the launcher. These commands use the sandbox ledger written when that lane was created.
+
+```sh
+trial="jobs/<job>/<trial>"   # substitute the actual directory
+lane=$(jq -r 'select(.event=="created" and .member=="lane") | .sandbox' "$trial/sandbox-ledger.jsonl")
+docker exec -it -u agent -w /workspace "$lane" bash
+# From the host, inspect the services sharing that lane's network
+docker exec -it "${lane}-forge" sh
+```
+
+After shutdown the ledger's `retained` entry lists the instance IDs. Use `docker ps -a` to locate the stopped verifier for that trial. Inspect the retained world before editing it. Changes to a container affect that instance only. Save fixes in the task source for future launches. The grader uses the archive collected at the end of the trial.
 
 ## Watch a running trial
 

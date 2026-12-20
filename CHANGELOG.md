@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Local User Model launches keep the trial containers for inspection and record their IDs in the sandbox ledger. The separate Docker grader stops in place.
+
 - Live Cursor logs follow updated sessions. The rehearsal export carries pinned review metadata, the service parses workflow settings, and CI checks sibling branches discovered during the trial.
 
 - User Model trials save initial and final state for offline grading. The exchange report distinguishes verified deliveries from ordered round trips matched to recipient inputs.

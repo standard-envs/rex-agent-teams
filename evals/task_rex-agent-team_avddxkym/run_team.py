@@ -413,9 +413,10 @@ def main(pin, args):
     if "-h" in args or "--help" in args:
         print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
   --setup    Fetch the pinned opening and build the lane and services from source.
-  --preflight  Start a disposable Harbor lane and services without models or grading.
+  --preflight  Start a retained Harbor lane and services without models or grading.
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
+Local runs keep the lane, hub, services and stopped grader for inspection.
 With no arguments, run a live trial. See README.md for configuration.""")
         return
     path = HERE / ".env"
@@ -501,6 +502,9 @@ With no arguments, run a live trial. See README.md for configuration.""")
         cmd.extend(["--allow-verifier-host", endpoint.hostname])
     for name, value in route.items():
         cmd.extend(["--ve", f"{name}={value}"])
+    # Team Harness reads delete. Harbor's separate Docker verifier also needs
+    # keep_containers or Compose runs down even when delete is false.
+    args = [*args, "--no-delete", "--ek", "keep_containers=true"]
     if preflight:
         subprocess.run([*cmd, *args], env=env, check=True)
         return check_preflight(jobs / args[1])
