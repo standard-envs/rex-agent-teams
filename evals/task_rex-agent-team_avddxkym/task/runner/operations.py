@@ -131,6 +131,7 @@ def stage_evidence(logs, native, output):
                 "state/final/*",
                 "*-observations.jsonl",
                 "forge-observer.error",
+                "grader-image.txt",
                 "commits.jsonl",
                 "commits/*.bundle",
                 "probes/*/*.json",

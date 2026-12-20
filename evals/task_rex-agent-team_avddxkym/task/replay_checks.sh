@@ -7,7 +7,7 @@ archive=$(cd "$(dirname "${1:?Expected rex_final.tar.gz and a new output directo
 test -f "$archive"
 mkdir "${2:?Expected new output directory}"
 output=$(cd "$2" && pwd)
-image=$(awk '$1 == "FROM" {print $2;exit}' "$tests/Dockerfile")
+image=${REX_GRADER_IMAGE:-rex-user-model-grader:local}
 args=(--network none)
 mode=--offline
 if [[ ${REPLAY_JUDGE:-} == diagnostic ]]; then

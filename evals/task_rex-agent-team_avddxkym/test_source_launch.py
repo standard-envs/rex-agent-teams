@@ -39,6 +39,47 @@ class SourceLaunch(TestCase):
             self.assertIn("harbor @ git+${HARBOR_GIT_URL}@" + tip, resolved)
             self.assertIn("harbor-rewardkit @ git+${HARBOR_GIT_URL}@" + tip + "#subdirectory=packages/rewardkit", resolved)
 
+    def test_private_grader_uses_the_installed_host_revision(self):
+        import importlib.metadata
+        import json
+        import run_team
+        from unittest.mock import Mock
+
+        def installed(revision):
+            return Mock(read_text=lambda name: json.dumps(dict(
+                url="https://example.test/harbor", vcs_info=dict(vcs="git", commit_id=revision)
+            )))
+
+        with patch.object(importlib.metadata, "distribution") as metadata, patch.object(
+            run_team, "prepare_verifier", return_value="grader:one"
+        ) as prepare:
+            run_team.runtime("local", ROOT / ".env", grading=False)
+            metadata.assert_not_called()
+            metadata.side_effect = [installed("a"*40), installed("a"*40)]
+            _, image = run_team.runtime("local", ROOT / ".env", grading=True)
+            prepare.assert_called_once_with("https://example.test/harbor", "a"*40)
+            self.assertEqual(image, "grader:one")
+            metadata.side_effect = [installed("a"*40), installed("b"*40)]
+            with self.assertRaisesRegex(SystemExit, "Harbor"):
+                run_team.runtime("local", ROOT / ".env", grading=True)
+
+    def test_two_launches_build_against_distinct_verifier_images(self):
+        import run_team
+
+        def cached(cmd, **kwargs):
+            if cmd[:3] == ["docker", "image", "inspect"]:
+                revision = cmd[-1].split(":")[1].split("-")[0]
+                return subprocess.CompletedProcess(cmd, 0, stdout=revision+" "+run_team.grader_recipe_digest())
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with patch.object(subprocess, "run", side_effect=cached):
+            first, second = [run_team.prepare_verifier("https://example.test/fork", r*40) for r in "ab"]
+        self.assertNotEqual(first, second)
+        self.assertIn("a"*40, first)
+        self.assertIn("b"*40, second)
+        self.assertIn("FROM ${REX_GRADER_IMAGE}", (ROOT / "task/tests/Dockerfile").read_text())
+        self.assertIn("REX_GRADER_IMAGE:", (ROOT / "task/tests/docker-compose.yaml").read_text())
+
     def test_verifier_tracks_the_resolved_fork_and_skips_current_wheel(self):
         import run_team
 

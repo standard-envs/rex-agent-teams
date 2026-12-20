@@ -81,6 +81,8 @@ def start_logs(env, dest, service):
 
 def start(env, dest):
     """Inject the board, PRs and repository after creating a trial-specific sidecar."""
+    if grader := os.environ.get("REX_GRADER_IMAGE"):
+        (dest / "grader-image.txt").write_text(grader + "\n")
     paths = REHEARSE["validate"](ENV)
     lane = env.lane.id
     seed = Path(env.config["inputs"])

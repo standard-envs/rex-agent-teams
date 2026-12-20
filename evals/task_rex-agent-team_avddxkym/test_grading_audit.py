@@ -156,7 +156,10 @@ class EvidenceTests(unittest.TestCase):
             names = {"replay.dump", "landed.bundle", "manifest.json"}
             for name in names | {"secret.env"}:
                 (source / name).write_text("example")
+            (root / "native").mkdir()
+            (root / "native/grader-image.txt").write_text("grader:one")
             stage(root / "logs", root / "native", root / "out")
+            self.assertEqual((root / "out/native/grader-image.txt").read_text(), "grader:one")
             self.assertEqual({p.name for p in (root / "out/agent" / relative).iterdir()}, names)
 
     def test_snapshot_requires_matching_run_and_unchanged_bytes(self):

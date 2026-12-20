@@ -127,7 +127,7 @@ The launcher uses the host's Python 3 standard library. In a clone, setup reads
 the Python release from the header of `requirements.lock` for Harbor alone.
 Each launch resolves the default branch of `HARBOR_GIT_URL` once and prints the commit.
 Both Harbor and its RewardKit package use that revision. Harbor supplies that copy of
-RewardKit to the separate Linux grader. The recorded application checkout stays fixed.
+RewardKit to the separate Linux grader. Each graded run selects its own revision and recipe tag, recorded in `native/grader-image.txt`. The recorded application checkout stays fixed.
 The launcher runs
 `uv pip sync` in a dedicated `.eval-venv/`. Each launch syncs
 this environment, so keep other packages elsewhere. To change Python versions,

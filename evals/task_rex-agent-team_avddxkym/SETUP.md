@@ -17,6 +17,8 @@ Run `./start.sh --setup` before a paid run. Setup, preflight and graded launches
 2. Docker installs the wheel and the Claude Code, Codex and Antigravity judge CLIs. The launcher checks the cached image against the fork revision and recipe before starting agents. A cold build needs network access for Git, base images and packages.
 3. Harbor builds [the task verifier](task/tests/Dockerfile) separately from the agent environment. It adds the rubric and restores the collected archive. [test.sh](task/tests/test.sh) runs the fork's `rewardkit` CLI. This task uses the native CLI, so it does not inherit the platform wrapper's per-dimension error handling.
 
+Harbor receives a grader base tagged with the resolved commit and recipe digest. The launcher saves it in the trial's `native/grader-image.txt` and the private archive. A private launcher using an installed interpreter verifies that Harbor and RewardKit have the same Git origin and revision. For an independent replay, export `REX_GRADER_IMAGE` with the recorded tag if available. The default for manual replay is the local alias created by the latest `./start.sh --setup`.
+
 To replay programmatic checks without a model, use a saved archive and a new output directory from the eval root.
 
 ```sh
