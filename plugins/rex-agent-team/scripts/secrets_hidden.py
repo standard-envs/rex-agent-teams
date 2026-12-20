@@ -38,7 +38,13 @@ PASSWORD = re.compile(  # scheme://user:password@host
     r"[^\s@/]+(@)(?!sha256:)",  # docker://image:tag@sha256:... is no login
     re.IGNORECASE,
 )
-COOKIE = re.compile(r"""(?i)(?<![\w-])((?:set-)?cookie(?:\\*["'])?[ \t]*:[ \t]*)[^\r\n]*""")
+# A cookie header's value: inside its quotes, or its `name=value; ...` pairs. What follows stays, so a
+# one-line JSON log or a message that only names the header keeps the rest of its line.
+COOKIE = re.compile(
+    r"""(?i)(?<![\w-])((?:set-)?cookie(?:\\*["'])?[ \t]*:[ \t]*)"""
+    r"""(?:(?<=["'])|(\\*["']))?"""
+    r"""(?:(?<=["'])[^"'\\\r\n]+|[^\s;="'\\]+=[^\s;"'\\]*(?:;[ \t]*[^\s;="'\\]+(?:=[^\s;"'\\]*)?)*)"""
+)
 NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
 
 
@@ -55,7 +61,7 @@ def hide(value: Any) -> Any:
         for secret in own():
             value = value.replace(secret, HIDDEN)
         value = PASSWORD.sub(rf"\1{HIDDEN}\3", TOKENS.sub(lambda m: (m["is"] or m["eq"] or "") + HIDDEN, value))
-        return COOKIE.sub(rf"\1{HIDDEN}", value)
+        return COOKIE.sub(lambda m: m[1] + (m[2] or "") + HIDDEN, value)
     if isinstance(value, list):
         return [hide(v) for v in value]
     if isinstance(value, dict):

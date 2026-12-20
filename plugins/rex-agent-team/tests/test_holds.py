@@ -892,6 +892,11 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         ("A_TOKEN=your-own-token-goes-here", "A_TOKEN=your-own-token-goes-here"),
         ("A_TOKEN=$OTHER_TOKEN_NUMBER_1", "A_TOKEN=$OTHER_TOKEN_NUMBER_1"),
         ("redis://:" + "hunter2@h", "redis://:[secret hidden]@h"),
+        # A cookie's value goes, and only its value: what follows it on the line stays.
+        ('{"Cookie":"sid=x1","status":200}', '{"Cookie":"[secret hidden]","status":200}'),
+        ("curl -H 'Cookie: a=b; c=d' https://x/y | jq .status", "curl -H 'Cookie: [secret hidden]' https://x/y | jq .status"),
+        ("Set-Cookie: sid=abc; Path=/; HttpOnly\nnext", "Set-Cookie: [secret hidden]\nnext"),
+        ("Fix Set-Cookie: flag on login, then `board take T1`.", "Fix Set-Cookie: flag on login, then `board take T1`."),
     ],
 )
 def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
