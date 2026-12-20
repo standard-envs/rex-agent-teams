@@ -1295,7 +1295,7 @@ def cmd_assign(
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
     sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
     take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
-    args.message = (
+    args.message = secrets_hidden.hide(
         f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
         f' messages are your assignments. Read {run.resolve() / "brief.md"} in full ("In a team'
         f' run, these win" settles any clash with your own rules), then '
@@ -1306,7 +1306,7 @@ def cmd_assign(
             else f"`{take}`."
         )
         + f" Your scratch is $HOME/.cache/{t['id']} (this exact case)."
-        + f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        + f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}. {board.holds.HOW_A_READ_COUNTS}"
     )
     args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False
     return cmd_send(roster, args, sleep)

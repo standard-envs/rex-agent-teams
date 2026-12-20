@@ -72,7 +72,9 @@ tracker's tools). Open it at the start, and update it at every merge, hold and s
 what's next, what isn't verified, what went wrong, what needs the user, and every ask the user made during
 the run with its state (its ticket, done, or not started and why). `board handoff` with no ticket
 prints the text and names the open tickets with no line. When a ticket's work stops, its state also goes
-on its tracker issue as a comment. The next team may be on another machine, so write in what a plan, log
+on its tracker issue as a comment. Before posting or correcting a cause, compare the final control,
+actual inputs, affected rows and measured outcome. Mark any unsupported explanation unverified.
+The next team may be on another machine, so write in what a plan, log
 or script found, never only its path. Carry only this project's items. Other projects' waiting items are
 one line naming their own issue.
 Its first line names the previous run's Pick-up-here issue on this board, and that issue gets a comment

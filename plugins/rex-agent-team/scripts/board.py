@@ -387,7 +387,7 @@ def read_events(run: Path) -> tuple[list[dict[str, Any]], int]:
             events.append(e)
         else:
             bad += 1
-    return events, bad
+    return secrets_hidden.hide(events), bad  # events written before a kind of secret was hidden show it hidden
 
 
 @contextlib.contextmanager
@@ -1691,9 +1691,33 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
             return [event(seat, "put", args.id, pr=args.pr), note]
         return [note]
 
-    change(run, build)
+    new = change(run, build)
+    if new[0]["op"] == "put":
+        warn_run(held | {k: v for k, v in fields.items() if v})
     print(f"{args.id}: {text}")
     return 0
+
+
+def run_problem(t: dict[str, Any] | None, head: str, *, remote: bool) -> str | None:
+    ran = (t or {}).get("ran") or {}
+    if ran.get("head") and ran["head"] != head:
+        if remote:
+            return f"real run on {ran['head'][:10]}, PR head {head[:10]}: run it again on the PR head"
+        return f"real run on {ran['head'][:10]}, worktree HEAD {head[:10]}"
+    if ran.get("head") and ran.get("dirty"):
+        if remote:
+            return "real run on uncommitted changes: commit and push them, or run it again on a clean worktree"
+        return "real run on uncommitted changes"
+    return None
+
+
+def warn_run(t: dict[str, Any]) -> None:
+    """Local advice only. Readiness still checks the remote head."""
+    if t["class"] in NOT_RUN or not (t["ran"] or {}).get("head") or not (cwd := workdir(t)):
+        return
+    head = (ask(["git", "-C", cwd, "rev-parse", "HEAD"]) or "").strip()
+    if head and (why := run_problem(t, head, remote=False)):
+        print(secrets_hidden.hide(f"warning: {why}. Rerun `board ran {t['id']} <command>` on a clean commit."), file=sys.stderr)
 
 
 def must_have_run(run: Path, seat: str, t: dict[str, Any], pr: Any) -> None:
@@ -2038,7 +2062,7 @@ def every_mistake(events: list[dict[str, Any]], struck: bool = False) -> list[di
             out.append(e | heard | {"n": n, "answer": answers.get(key), "times": made[kind]})
         elif struck:
             out.append(e | {"n": n, "answer": answers.get(key), "struck": gone[key]})
-    return out
+    return secrets_hidden.hide(out)
 
 
 def mistakes(run: Path, events: list[dict[str, Any]], struck: bool = False) -> list[dict[str, Any]]:
@@ -2127,6 +2151,8 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
         return [event(seat, "put", t["id"], text=text, done=args.done, pr=args.pr)]
 
     change(run, build)
+    if not args.done:
+        warn_run(held)
     print(
         f"{args.id}: {'done' if args.done else 'in review'}, {seat} is free to take the next one"
     )
@@ -3372,11 +3398,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         nots.append(f"GitHub has not worked out whether it conflicts with {base_ref} yet: run it again")
     if checks not in ("SUCCESS", "none"):
         nots.append(f"checks {checks.lower()}")
-    ran_head = (t["ran"] or {}).get("head") if t else None
-    if ran_head and ran_head != p["headRefOid"]:
-        nots.append(f"real run on {ran_head[:10]}, PR head {p['headRefOid'][:10]}: run it again on the PR head")
-    elif ran_head and t["ran"].get("dirty"):
-        nots.append("real run on uncommitted changes: commit and push them, or run it again on a clean worktree")
+    if why := run_problem(t, p["headRefOid"], remote=True):
+        nots.append(why)
     if main_state not in ("SUCCESS", "none"):
         nots.append(f"{base.get('name') or 'the default branch'} is {main_state.lower()}")
     here = str(r.get("nameWithOwner") or "").lower()  # the repo gh read: PR numbers repeat across repos
@@ -4369,7 +4392,7 @@ def render_html(v: dict[str, Any]) -> str:
     feed = (
         "".join(
             f'<li><span class="mono">{esc(local(e["ts"]))}</span><span class="mono">{esc(e["by"])}</span>'
-            f"<span><b>{esc(e['id'])}</b> {esc(e.get('text') or OP_TEXT[e['op']])}"
+            f"<span><b>{esc(e['id'])}</b> {esc(secrets_hidden.hide(e.get('text') or OP_TEXT[e['op']]))}"
             + "</span></li>"
             for e in reversed([e for e in v["events"] if e["op"] not in UNSHOWN][-40:])
         )

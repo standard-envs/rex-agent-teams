@@ -85,7 +85,10 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    while one seat still works, tell the user and let it finish. On a Mac or server, offer to wind down the idle seats.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by
    message is a `board block <ticket> "<why>"` in the same turn; until the board says it is held, the stop hook tells the
-   seat to finish its PR now.
+   seat to finish its PR now. When you explicitly defer a conflict, name the owner, dependency and resume
+   condition in the block reason before redirecting the seat. Track the prerequisite while blocked. When
+   it clears, `board reopen <ticket> "<why>"` without `--defect` and return the same PR to its owner before
+   other work. Keep every push and review check.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,

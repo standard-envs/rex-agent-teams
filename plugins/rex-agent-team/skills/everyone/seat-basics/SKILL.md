@@ -82,8 +82,9 @@ Each item here cost a seat a turn or more in an earlier run.
 
 - Work only in your ticket's worktree, made from a fresh `origin/main`, never in the main checkout.
 - Never link `node_modules`, a virtualenv or a build folder into the main checkout or another
-  worktree; install in your own. In a cloud lane (`command -v lane-ready`), run `lane-ready` in each new
-  worktree before its first push: it gives the worktree its `.venv` and checks what the hook needs.
+  worktree; install in your own. In a cloud lane (`command -v lane-ready`), run `lane-ready` when you
+  create the worktree, before the first test that needs dependencies or the first push.
+  Call a test red only when its assertion fails. Fix missing tools and rerun the same test.
 - A worktree named on your ticket holds someone's unfinished work: read its `git status` and
   `git log origin/main..` first.
 

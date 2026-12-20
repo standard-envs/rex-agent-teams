@@ -2585,3 +2585,94 @@ def test_worktree_rm_waits_for_a_child_of_a_finished_foreground_run(run, cleanup
         assert cleanup_tree.is_dir()
     finally:
         os.kill(child, 15)
+
+
+def test_cookie_values_stay_out_of_checker_rows_and_old_warnings(run, monkeypatch):
+    import minder
+
+    quote = 'request > cOoKiE: sid=opaque; other=private\nnext line'
+    proof = {"headers": {"SET-cookie": ["sid=opaque", "other=private"]}, "log": """'Cookie': 'sid=opaque; x=private'"""}
+    proof["request"] = json.dumps(json.dumps({"Cookie": "sid=opaque"}))
+    fields = dict(for_seat="agent1", kind="secret-shown", what="request failed", fix="remove headers",
+                  quote=quote, proof=proof, text='-H "Set-Cookie: sid=opaque; x=private"')
+    row = board.event("checker", "mistake", board.NO_TICKET, **fields)
+    board.change(run, lambda _: [row])
+    stored = board.read_events(run)[0]
+    assert "opaque" not in str(stored) and "private" not in str(stored)
+    assert stored[0]["quote"] == "request > cOoKiE: [secret hidden]\nnext line"
+    old = row | fields
+    events = [old, old, board.event("agent1", "answer", board.NO_TICKET, n=2) | {"text": quote},
+              board.event("user", "wrong", board.NO_TICKET, n=1) | {"text": quote}]
+    md, page = board.views(run, events)
+    assert "opaque" not in md + page and "private" not in md + page
+    first, second = board.every_mistake(events, struck=True)
+    assert first["struck"] and second["answer"] and second["n"] == 2
+    assert "opaque" not in str((first, second)) and "private" not in str((first, second))
+    sent = []
+    monkeypatch.setattr(board, "read_events", lambda _: (events, []))
+    monkeypatch.setattr(minder, "send", lambda r, to, text, by: sent.append(text))
+    minder.tell(run)
+    assert len(sent) == 1 and "mistake 2" in sent[0] and "opaque" not in sent[0] and "private" not in sent[0]
+
+
+def test_an_old_events_secret_stays_out_of_every_board_output(run, capsys):
+    assert b(run, "add", "login", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    key = "ghp_" + "a1" * 18  # a key and a cookie, in events written before either was hidden
+    said = f"curl -H 'Cookie: sid=opaque41; x=private42' -H 'Authorization: {key}' failed"
+    old = [board.event("agent1", "note", "T1") | {"text": said},
+           board.event("agent1", "block", "T1") | {"text": "is " + said + "?", "keep": True, "human": True}]
+    with (run / "tickets.jsonl").open("a") as f:
+        f.writelines(json.dumps(e) + "\n" for e in old)
+    events = board.read_events(run)[0]
+    md, page = board.views(run, events)
+    assert b(run, "show", "T1") == 0
+    shown = md + page + capsys.readouterr().out + str(board.alerts(board.board_view(run, events)))
+    assert "failed" in shown and "opaque41" not in shown and "private42" not in shown and key not in shown
+
+
+@pytest.mark.parametrize("verb", ["put", "note"])
+@pytest.mark.parametrize("order", [
+    "seat verb ticket pr", "seat verb pr ticket", "verb seat ticket pr", "verb seat pr ticket",
+    "verb ticket seat pr", "verb ticket pr seat", "verb pr seat ticket", "verb pr ticket seat",
+])
+def test_review_warns_only_for_stale_proof(run, monkeypatch, capsys, verb, order):
+    assert b(run, "add", "change", "--seat", "user") == 0
+    seat = ["--seat", "agent1"]
+    calls = []
+    monkeypatch.setattr(board.holds, "left_running", lambda *args: [])
+    monkeypatch.setattr(board, "ask", lambda argv: calls.append(argv) or "abc123\n" if "rev-parse" in argv else None)
+    for head, dirty, warn in [("def456", False, True), ("abc123", True, True), ("abc123", False, False)]:
+        if tickets(run)["T1"]["state"] == "review":
+            assert b(run, "reopen", "T1", "edit", *seat) == 0
+        assert b(run, "take", "T1", *seat) == 0
+        assert b(run, "note", "T1", "here", "--worktree", str(run), *seat) == 0
+        board.change(run, lambda _: [board.event("agent1", "ran", "T1", text="ran `true`: exit 0", code=0, head=head, dirty=dirty)])
+        parts = {"verb": [verb], "ticket": ["T1", "review"], "pr": ["--pr", "7"], "seat": seat}
+        args = [word for part in order.split() for word in parts[part]]
+        before = len(board.read_events(run)[0])
+        capsys.readouterr()
+        assert b(run, *args) == 0
+        assert ("board ran T1" in capsys.readouterr().err) == warn
+        assert [e["op"] for e in board.read_events(run)[0][before:]] == (["put", "note"] if verb == "note" else ["put"])
+        assert calls.pop() == ["git", "-C", str(run.resolve()), "rev-parse", "HEAD"]
+
+
+@pytest.mark.parametrize("case", ["qa", "research", "missing", "unreadable", "absent", "other"])
+@pytest.mark.parametrize("verb", ["put", "note"])
+def test_review_skips_unavailable_or_exempt_proof(run, monkeypatch, capsys, case, verb):
+    cls = ["--class", case] if case in board.NOT_RUN else []
+    assert b(run, "add", "change", *cls, "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    wt = run / "gone" if case == "missing" else run
+    monkeypatch.setattr(board.holds, "left_running", lambda *args: [])
+    assert b(run, "note", "T1", "here", "--worktree", str(wt), "--seat", "agent1") == 0
+    if case != "absent":
+        board.change(run, lambda _: [board.event("agent1", "ran", "T1", text="ran `true`: exit 0", code=0, head="def456")])
+    calls = []
+    monkeypatch.setattr(board, "ask", lambda argv: calls.append(argv) if "rev-parse" in argv else None)
+    capsys.readouterr()
+    seat = "agent4" if case == "other" else "agent1"
+    assert b(run, verb, "T1", "review", "--seat", seat, "--pr", "7") == int(case == "other" and verb == "put")
+    assert "board ran" not in capsys.readouterr().err
+    assert len(calls) == int(case == "unreadable")

@@ -2788,3 +2788,85 @@ def test_up_hands_lane_rtk_to_the_lane_and_refuses_one_that_is_not_seat_names(tm
     bad.mkdir()
     did, run = up(bad, "LANE_REPO=owner/mine\nLANE_IMAGE=img\nLANE_RTK='opus;rm -rf'\n")
     assert run.returncode == 2 and "LANE_RTK" in run.stderr and "create" not in did
+
+
+def locked_checkout(tmp, *folders, **files):
+    for folder in folders:
+        files.setdefault(folder + "package.json", "{}")
+        files[folder + "pnpm-lock.yaml"] = ""
+    repo, env = repo_for_the_hook(tmp, packages=files)
+    subprocess.run(["git", "-C", repo, "config", "core.hooksPath", ".githooks"], check=True, env=env)
+    (tmp / "bin/pnpm").write_text("""#!/bin/bash
+echo "$PWD $* net=${COREPACK_ENABLE_NETWORK-} auth=${GH_TOKEN-}${API_KEY-}" >> "$HOME/calls"
+case "$*" in
+    --dir*) exit 0;;
+    --version) echo "${VERSION-10.1.0}";;
+    "--config.verify-deps-before-run=error exec true") [[ -f ready ]];;
+    'install --frozen-lockfile')
+        echo opaque >&2
+        case $FAIL in install) exit 1;; stale) exit 0;; esac
+        touch ready;;
+    *) exit 1;;
+esac
+""")
+    return repo, env | {"GH_TOKEN": "opaque", "API_KEY": "opaque"}
+
+
+@pytest.mark.parametrize("args", [("--check",), ("--check", "a tool"), ("a tool", "--check")])
+@pytest.mark.parametrize("clean", [False, True])
+def test_locked_package_checks_offline(tmp_path, args, clean):
+    repo, env = locked_checkout(tmp_path, "a tool/")
+    if clean:
+        (repo / "a tool/ready").touch()
+    result = lane_ready(repo, env, *args)
+    assert result.returncode == (0 if clean else 1)
+    if not clean:
+        assert "pnpm-lock.yaml" in result.stderr
+    log = (tmp_path / "calls").read_text()
+    assert "verify-deps-before-run=error" in log and "opaque" not in log
+    assert all("net=0" in line and "install" not in line for line in log.splitlines())
+
+
+@pytest.mark.parametrize("folder", ["", "a tool/"])
+def test_locked_package_prepares_once(tmp_path, folder):
+    repo, env = locked_checkout(tmp_path, folder)
+    args = [repo / folder] if folder else []
+    for _ in range(2):
+        result = lane_ready(repo, env, *args)
+        assert result.returncode == 0 and "opaque" not in result.stdout + result.stderr
+    log = (tmp_path / "calls").read_text()
+    assert "opaque" not in log and log.count("install --frozen-lockfile") == 1
+    assert log.count("verify-deps-before-run=error") == 3 and (repo / folder / "ready").exists()
+
+
+def test_locked_package_workspace_owns_its_members(tmp_path):
+    repo, env = locked_checkout(tmp_path, "workspace/", "workspace/member/",
+                                **{"workspace/pnpm-workspace.yaml": "packages: ['member']"})
+    assert lane_ready(repo, env).returncode == 0
+    assert (repo / "workspace/ready").exists() and "member" not in (tmp_path / "calls").read_text()
+
+
+@pytest.mark.parametrize("version,fail", [("9.0.0", ""), ("", ""), ("10.0.0", "install"), ("10.0.0", "stale")])
+def test_locked_package_cannot_pass_without_verification(tmp_path, version, fail):
+    repo, env = locked_checkout(tmp_path, "")
+    result = lane_ready(repo, env | {"VERSION": version, "FAIL": fail})
+    assert result.returncode == 1 and "pnpm" in result.stderr
+    assert "opaque" not in result.stdout + result.stderr
+    assert ("install" in (tmp_path / "calls").read_text()) == bool(fail)
+
+
+def test_locked_package_respects_scripts_bun_and_tracked_files(tmp_path):
+    repo, env = locked_checkout(tmp_path, "script/", "bun/", "link/", "lock/", "mixed/",
+        **{"script/setup.sh": "touch ready script-ran", "bun/bun.lock": "", "mixed/bun.lock": "",
+           "mixed/package.json": '{"packageManager":"pnpm@10.1.0"}', ".gitignore": "ignored/"})
+    for name in ("link/package.json", "lock/pnpm-lock.yaml"):
+        path = repo / name
+        path.unlink()
+        path.symlink_to(repo / "mixed" / path.name)
+    (repo / "ignored").mkdir()
+    for name in ("package.json", "pnpm-lock.yaml"):
+        (repo / "ignored" / name).touch()
+    result = lane_ready(repo, env)
+    assert result.returncode == 0, result.stderr
+    assert (repo / "script/script-ran").exists() and (repo / "mixed/ready").exists()
+    assert (tmp_path / "calls").read_text().count("install") == 1

@@ -892,10 +892,39 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         ("A_TOKEN=your-own-token-goes-here", "A_TOKEN=your-own-token-goes-here"),
         ("A_TOKEN=$OTHER_TOKEN_NUMBER_1", "A_TOKEN=$OTHER_TOKEN_NUMBER_1"),
         ("redis://:" + "hunter2@h", "redis://:[secret hidden]@h"),
+        # A cookie's value goes, and only its value: what follows it on the line stays.
+        ('{"Cookie":"sid=x1","status":200}', '{"Cookie":"[secret hidden]","status":200}'),
+        ("curl -H 'Cookie: a=b; c=d' https://x/y | jq .status", "curl -H 'Cookie: [secret hidden]' https://x/y | jq .status"),
+        ("Set-Cookie: sid=abc; Path=/; HttpOnly\nnext", "Set-Cookie: [secret hidden]\nnext"),
+        ("Fix Set-Cookie: flag on login, then `board take T1`.", "Fix Set-Cookie: flag on login, then `board take T1`."),
+        # A quoted value inside a pair goes too, and an escaped quote does not end a JSON string's value.
+        ('Set-Cookie: session="opaque/secret=="', "Set-Cookie: [secret hidden]"),
+        ('Cookie: session="opaque"; other=private', "Cookie: [secret hidden]"),
+        ('{"Cookie":"session=\\"opaque\\"; o=p","s":1}', '{"Cookie":"[secret hidden]","s":1}'),
+        # A value with no name, or a bare token alone on its line, is a value too; a word followed by prose is not.
+        ("Cookie: =opaque\nnext", "Cookie: [secret hidden]\nnext"),
+        ("Cookie: opaque-token-123", "Cookie: [secret hidden]"),
+        ("Cookie: a,b=c; d=e", "Cookie: [secret hidden]"),
+        # Set-Cookie as a JSON array (Node's headers) goes whole; an escaped backslash does not escape the quote after it.
+        ('{"Set-Cookie": ["session=opaque", "refresh=private"], "ok": 1}', '{"Set-Cookie": [[secret hidden]], "ok": 1}'),
+        ('{"Cookie":"sid=abc\\\\","s":1}', '{"Cookie":"[secret hidden]","s":1}'),
+        (json.dumps(json.dumps({"Set-Cookie": ["a=b1", "c=d2"], "ok": 1})), json.dumps('{"Set-Cookie": [[secret hidden]], "ok": 1}')),
+        # A raw header whose value only starts with `[` is no array: it goes to the end of its line.
+        ("Cookie: [sid]=opaque; x=private\nnext", "Cookie: [secret hidden]\nnext"),
+        # Only a value that is the hidden mark alone reads as hidden already.
+        ("Cookie: [secret hidden]x; sid=opaque\nnext", "Cookie: [secret hidden]\nnext"),
+        ('{"Cookie": "[secret hidden]; sid=opaque", "ok": 1}', '{"Cookie": "[secret hidden]", "ok": 1}'),
+        # In a raw header a quoted value is not the end of it: the line is.
+        ('Cookie: "opaque"; sid=private\nnext', "Cookie: [secret hidden]\nnext"),
+        ('Cookie: "[secret hidden]"; sid=opaque\nnext', "Cookie: [secret hidden]\nnext"),
+        # A pretty-printed array runs over lines, through its `]`.
+        ('{\n  "Set-Cookie": [\n    "session=opaque",\n    "refresh=private"\n  ],\n  "ok": 1\n}',
+         '{\n  "Set-Cookie": [[secret hidden]],\n  "ok": 1\n}'),
     ],
 )
 def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
     assert secrets_hidden.hide(text) == left
+    assert secrets_hidden.hide(left) == left  # hidden text read back, as an old event is, stays as it was
 
 
 def test_a_secret_on_a_run_command_is_not_put_on_the_record(run):
@@ -2362,3 +2391,39 @@ def test_minder_escalates_pre_start_down_worker_immediately_on_started_b_wake(ru
         wake.nudge(run, "minder", b"b")
         t.join(timeout=2.0)
         assert not t.is_alive()
+
+
+def test_lead_excludes_only_the_foreground_seat_cli(run, monkeypatch):
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    monkeypatch.setattr(os, "kill", lambda *args: pytest.fail("signalled a listener"))
+    cli = f"claude --plugin-dir {PLUGIN} --name run-agent2"
+    records = {"41": f"41 41 {cli}", "42": "41 41 node server", "43": f"43 43 {cli} --print",
+               "44": "", "45": "45 45 node other", "46": f"46 41 {cli}", "47": "47 47 claude --plugin-dir other"}
+
+    records["48"] = f"48 48 {cli} --print=once"
+    records["49"] = f"49 49 other --plugin-dir {PLUGIN}"
+
+    def output(argv):
+        if "-sTCP:LISTEN" in argv:
+            return " ".join(records)
+        if argv[0] == "lsof":
+            return "".join(f"p{p}\nc{'node' if p in ('42', '45') else 'claude'}\nfcwd\nn{run}\n" for p in records)
+        if "ppid=" in argv:
+            return ""
+        pid = argv[-1]
+        if "eww" in argv:
+            return f"TEAM_SEAT={'agent1' if pid == '45' else 'agent2'} TEAM_RUN={run}"
+        return records[pid]
+
+    monkeypatch.setattr(holds, "output", output)
+    assert holds.left_running(str(run), "agent2", run) == [
+        "42 node", "43 claude", "44 claude", "46 claude", "47 claude", "48 claude", "49 claude",
+    ]
+
+
+def test_a_long_line_of_quoted_cookies_is_hidden_in_one_pass():
+    import time
+    line = '{"Cookie":"a=b"},' * 20000 + "x" * 200000
+    began = time.monotonic()
+    out = secrets_hidden.hide(line)
+    assert time.monotonic() - began < 1 and "a=b" not in out and out.endswith("x" * 200000)
