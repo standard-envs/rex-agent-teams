@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model sidecar runs the opening CI workflow’s base-branch push marker so the next pull request can check the merge through the local forge.
+
 - The User Model collector redacts literal seat tokens from uncommitted workspace patches and ref names before saving the replay archive.
 
 - Local User Model launches keep the trial containers for inspection and record their IDs in the sandbox ledger. The separate Docker grader stops in place.
