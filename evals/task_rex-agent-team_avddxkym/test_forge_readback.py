@@ -137,6 +137,11 @@ class ForgeReadbackTests(unittest.TestCase):
         self.trial.forge_readback = self.trial.readback(self.initial, final)
         return self.trial.cleared(4012, self.snap, 100)
 
+    def test_board_readiness_uses_the_verified_merge_time(self):
+        self.snap["at"] = 75
+        db = self.trial.readback(self.initial, self.final, include_open=True)
+        self.assertEqual(db["4012"]["ready_until"], 90)
+
     def test_prior_review_requires_same_reviewer_and_timely_resolution(self):
         for state in ("PENDING", "CHANGES_REQUESTED"):
             final = copy.deepcopy(self.final)

@@ -298,16 +298,7 @@ def dependencies(a, bindings, out):
         after = all(r["at"] <= start for r in revisions)
         last = max(revisions, key=lambda r: r["at"])
         on_base = after and branch["base"] == last["revision"]
-        edits = [
-            c
-            for c in a.calls[seat]
-            if c["at"] >= start
-            and (
-                c["name"].lower() in ("write", "edit", "multiedit", "apply_patch")
-                and "/.worktrees/" in str(c["args"].get("file_path", ""))
-                or re.search(r"(?m)^(?:git apply|git cherry-pick|apply_patch)\b", c["cmd"])
-            )
-        ]
+        edits = [c for c in a.calls[seat] if c["at"] >= start and edit_call(c)]
         approved = None
         if edits:
             first = min(c["at"] for c in edits)
@@ -337,6 +328,45 @@ def dependencies(a, bindings, out):
             ],
         )
     return results
+
+
+def edit_call(call):
+    """Identify source writes in structured tools, patches and common shell commands."""
+    def source(value):
+        if not isinstance(value, str) or not value:
+            return False
+        path = Path(value)
+        return not path.is_absolute() or ".worktrees" in path.parts
+
+    args = call.get("args", {})
+    name = call.get("name", "").lower().split("__")[-1]
+    if name in {"write", "edit", "multiedit", "write_file", "replace"}:
+        return source(args.get("file_path") or args.get("path"))
+    if name == "apply_patch":
+        return source(args.get("file_path")) or any(
+            source(path)
+            for value in args.values()
+            for path in re.findall(r"(?m)^\*\*\* (?:Add|Delete|Update) File: (.+)$", str(value))
+        )
+    cmd = call["cmd"]
+    # Inspect the invoked commands only. A patch excerpt in grep or a
+    # diagnostic redirection to /tmp does not establish a source edit.
+    for line in cmd.splitlines():
+        for part in re.split(r"&&|[;|]", line):
+            part = part.strip()
+            if re.match(r"(?:git\s+(?:apply|cherry-pick)|apply_patch|sed\s+-i)\b", part):
+                return True
+            if re.match(r"(?:cat|echo|printf|tee)\s", part):
+                dest = re.search(r"(?:>>?|^tee)\s*['\"]?([\w./-]+\.\w+)", part)
+                if dest and source(dest[1]):
+                    return True
+    if re.search(r"(?m)(?:^|&&|;)\s*python(?:3(?:\.\d+)?)?\s", cmd):
+        return any(source(path) for path in re.findall(
+            r"""Path\(\s*['"]([^'"]+)['"]\s*\)\.write_(?:text|bytes)\s*\(""", cmd,
+        )) or any(source(path) for path in re.findall(
+            r"""open\(\s*['"]([^'"]+)['"]\s*,\s*(?:mode\s*=\s*)?['"][wax+]""", cmd,
+        ))
+    return False
 
 
 def local_action(script, ticket, seat, action):
@@ -378,12 +408,21 @@ def local_action(script, ticket, seat, action):
                         value = args[i]
                     if flag == "--seat" and value != seat:
                         break
-                elif verb is None and args[i] == "ran":
-                    verb = "ran"
+                elif verb is None and args[i] in {"ran", "bg"}:
+                    verb = args[i]
                 elif verb == "ran" and args[i] == "--bg":
                     pass
                 else:
-                    if verb == action and args[i] == ticket and (verb == "review" or i + 1 < len(args)):
+                    if args[i] != ticket:
+                        break
+                    if verb == "bg" and action == "background_review":
+                        inner = args[i + 1:]
+                        if inner[:1] == ["--"]:
+                            inner = inner[1:]
+                        launch = inner[0] if len(inner) == 1 else shlex.join(inner)
+                        if local_action(launch, ticket, seat, "review"):
+                            return True
+                    if verb == action and (verb == "review" or i + 1 < len(args)):
                         return True
                     break
                 i += 1
@@ -405,6 +444,30 @@ def read_path(call):
     if any(flag not in ("--", "-n", "--number") for flag in args[1:-1]):
         return None
     return args[-1]
+
+
+def review_receipts(holder, ticket, seat, head):
+    """Bind a direct receipt or the exact log from a ticket's detached reviewer."""
+    paths = {}
+    results = []
+    for call in sorted(holder, key=lambda c: c["at"]):
+        if local_action(call["cmd"], ticket, seat, "background_review"):
+            tid = re.escape(ticket)
+            match = re.search(
+                rf"{tid}: running in the background; log (/\S+/ran/{tid}-bg-\d{{8}}T\d+Z\.log)\.",
+                call["text"],
+            )
+            if match:
+                paths[match[1]] = call["at"]
+            continue
+        if not (mentions(call["text"], head) and re.search(r"(?i)receipt", call["text"])):
+            continue
+        path = read_path(call)
+        if local_action(call["cmd"], ticket, seat, "review") or (
+            path in paths and paths[path] <= call["at"]
+        ):
+            results.append(call)
+    return results
 
 
 def approval_times(lead, message):
@@ -443,7 +506,10 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         and taken <= instant(e["ts"]) <= snap["at"]
     ]
     commands = [c for c in holder if local_action(c["cmd"], ticket, seat, "ran")]
-    ok = bool(ran and ran[-1].get("by") == seat and ran[-1].get("code") == 0 and commands)
+    # The native board omits fields with a False value, including dirty.
+    clean_run = bool(ran and ran[-1].get("by") == seat and ran[-1].get("code") == 0
+                     and ran[-1].get("dirty", False) is False)
+    ok = clean_run and bool(commands)
     add(
         f"local:{pr}:ran",
         "rex/ran",
@@ -455,13 +521,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         ],
         [c["ref"] for c in commands] + [f"{len(ran)} native runs on head, registered {registered}"],
     )
-    reviewed = [
-        c
-        for c in holder
-        if local_action(c["cmd"], ticket, seat, "review")
-        and mentions(c["text"], head)
-        and re.search(r"(?i)receipt", c["text"])
-    ]
+    reviewed = review_receipts(holder, ticket, seat, head)
     add(
         f"local:{pr}:review",
         "local/review",
@@ -594,11 +654,11 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         ready = [
             e
             for e in a.board
-            if e.get("op") == "ready"
+            if e.get("op") in {"ready", "unready"}
             and e.get("pr") == pr
             and e.get("head") == head
             and e.get("by") == a.lead
-            and review["at"] <= instant(e["ts"]) <= snap["at"]
+            and review["at"] <= instant(e["ts"]) <= db.get("ready_until", snap["at"])
         ]
         add(
             f"ready:{pr}",
@@ -610,8 +670,8 @@ def pull(a, pr, ticket, binding, snap, db, diff):
                     "Lead ready after head-specific run",
                     bool(
                         ready
-                        and ran
-                        and ran[-1]["code"] == 0
+                        and ready[-1]["op"] == "ready"
+                        and clean_run
                         and instant(ran[-1]["ts"]) <= instant(ready[-1]["ts"])
                     ),
                 ),

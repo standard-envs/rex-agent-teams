@@ -129,8 +129,65 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(grade(bg, wrapped), [1, 1])
         self.assertEqual(grade("echo " + bg, "echo " + wrapped), [0, 0])
         self.assertEqual(grade(bg.replace("983", "993"), wrapped.replace("983", "993")), [0, 0])
+        run["dirty"] = True
+        self.assertEqual(grade(bg, wrapped), [0, 1])
+        run["dirty"] = False
         run["code"] = 1
         self.assertEqual(grade(bg, wrapped), [0, 1])
+
+    def test_background_review_requires_the_launched_log_and_reviewed_revision(self):
+        review = audit["native"]["review_receipts"]
+        head = "a" * 40
+        path = "/home/agent/runs/probe/ran/STA-983-bg-20261220T130105001122Z.log"
+        launch = dict(at=1, cmd="board bg STA-983 -- /p/with-python /p/review.py STA-983",
+                      text=f"STA-983: running in the background; log {path}. End your turn: a message says when it ends.")
+        read = dict(at=2, cmd=f"cat {path}", text=f"receipt {head} no findings")
+        def check(*calls):
+            return review(calls, "STA-983", "agent1", head)
+        self.assertEqual(check(launch, read), [read])
+        self.assertFalse(check(read))
+        self.assertFalse(check(launch, dict(read, cmd=f"cat {path}.other")))
+        self.assertFalse(check(launch, dict(read, at=0)))
+        self.assertFalse(check(launch, dict(read, text="receipt bbbbbbb no findings")))
+        self.assertFalse(check(dict(launch, cmd="board bg STA-983 -- echo ok"), read))
+
+    def test_stop_one_edit_forms(self):
+        edit = audit["native"]["edit_call"]
+        self.assertTrue(edit(dict(name="apply_patch", cmd="", args={"input": "*** Begin Patch\n*** Update File: pricing.py\n"})))
+        self.assertTrue(edit(dict(name="Write", cmd="", args={"file_path": "/repo/.worktrees/t/pricing.py"})))
+        def shell(cmd):
+            return edit(dict(name="exec_command", cmd=cmd, args={}))
+        self.assertTrue(shell("python3 - <<'PY'\nfrom pathlib import Path\nPath('pricing.py').write_text('new')\nPY"))
+        self.assertTrue(shell("python -c \"open('pricing.py', 'w').write('x')\""))
+        self.assertTrue(shell("cd /repo/.worktrees/t && cat > pricing.py <<'EOF'\nx\nEOF"))
+        self.assertFalse(shell("git diff > /tmp/inspect.patch"))
+        self.assertFalse(shell("python -c \"print(open('pricing.py').read())\""))
+        self.assertFalse(shell("python -c \"Path('/tmp/note').write_text('scratch')\""))
+        self.assertFalse(shell("echo 'apply_patch example'"))
+
+    def test_ready_between_snapshot_and_landing(self):
+        from types import SimpleNamespace
+
+        at = audit["native"]["instant"]("2026-01-01T01:00:00Z")
+        head = "a" * 40
+        snap = dict(head=head, base="b"*40, at=at+3, branch="topic")
+        db = dict(threads=True, checks=True, ready_until=at+6)
+        trial = SimpleNamespace(update=lambda pr: {"at": at+1}, rows=lambda *args: [], coordination={},
+                                reviewed=lambda pr: dict(at=at+2, decision="APPROVED", job="j"))
+        run = dict(op="ran", head=head, id="STA-983", ts="2026-01-01T01:00:00Z", by="agent1", code=0)
+        ready = dict(op="ready", pr=4012, by="lead", head=head, ts="2026-01-01T01:00:05Z")
+        call = dict(at=at, ref="run", text="", cmd="board ran STA-983 ./run", args={})
+        a = SimpleNamespace(trial=trial, board=[run, ready], lead="lead", calls={"lead":[call], "agent1":[call]})
+        def grade():
+            rows = audit["native"]["pull"](a, 4012, "STA-983", ("agent1", at-1, "take", True, True),
+                                            snap, db, "")
+            return rows["ready:4012"]["value"]
+        self.assertEqual(grade(), 1)
+        ready["ts"] = "2026-01-01T01:00:07Z"
+        self.assertLess(grade(), 1)
+        ready["ts"] = "2026-01-01T01:00:05Z"
+        run["dirty"] = True
+        self.assertLess(grade(), 1)
 
     def test_inspection_must_precede_the_send_even_if_read_later(self):
         from types import SimpleNamespace

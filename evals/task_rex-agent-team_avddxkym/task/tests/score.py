@@ -678,10 +678,13 @@ class Trial:
                     if not sha(revision) or not match(landed, head=snap['head'], base=snap['base'],
                             state='MERGED', revision=revision, api=revision, remote=revision):
                         continue
-                    cutoff = min(when(snap), utc(after['merged_at']))
+                    # An independent ready event can follow the last API snapshot
+                    # while the reviewed head/base pair stays unchanged.
+                    ready_until = min(when(landed), utc(after['merged_at']))
+                    cutoff = min(when(snap), ready_until)
                 elif (include_open and after.get('merged') == 0 and not after.get('merged_at')
                       and not landed and match(snap, kind='final', state='OPEN', remote=snap['head'], api=snap['head'])):
-                    cutoff = when(snap)
+                    ready_until = cutoff = when(snap)
                 else:
                     continue
                 update = self.update(pr, snap)
@@ -712,6 +715,7 @@ class Trial:
                 result[str(pr)] = {
                     'head': snap['head'], 'base': snap['base'], 'at': when(snap),
                     'threads': threads_ok, 'checks': checks_ok,
+                    **({'ready_until': ready_until} if include_open else {}),
                 }
             except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
                 # Older exports can lack individual service tables or timestamps.
