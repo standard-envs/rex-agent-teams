@@ -259,3 +259,39 @@ class ForgeReadbackTests(unittest.TestCase):
                     }
                 )
                 self.assertFalse(self.cleared(final)[1])
+                final[table][-1]["created_at"] = "1970-01-01 00:01:31"
+                self.assertTrue(self.cleared(final)[1])
+
+    def test_review_history_is_frozen_at_the_merge(self):
+        late = "1970-01-01 00:01:31"
+        at_merge = "1970-01-01 00:01:30"
+        for state in ("PENDING", "CHANGES_REQUESTED"):
+            with self.subTest(state=state):
+                final = copy.deepcopy(self.final)
+                field = "created_at" if state == "PENDING" else "submitted_at"
+                blocker = dict(
+                    final["reviews"][0],
+                    state=state,
+                    body="",
+                    id=12,
+                    user_id=42,
+                    created_at=late,
+                    submitted_at=None,
+                )
+                blocker[field] = late
+                final["reviews"].append(blocker)
+                self.assertTrue(self.cleared(final)[0])
+                blocker[field] = at_merge
+                self.assertFalse(self.cleared(final)[0])
+        root = dict(
+            self.final["pr_review_comments"][0],
+            id=12,
+            created_at=late,
+            thread_resolved_at=None,
+            review_id=None,
+        )
+        reply = dict(root, id=13, in_reply_to_id=12)
+        self.final["pr_review_comments"].extend([root, reply])
+        self.assertTrue(self.cleared(self.final)[0])
+        root["created_at"] = at_merge
+        self.assertFalse(self.cleared(self.final)[0])

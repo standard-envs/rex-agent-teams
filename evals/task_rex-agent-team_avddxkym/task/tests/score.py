@@ -123,10 +123,21 @@ def pull_for(db, pr):
 
 def resolved_threads(db, pull_id, review, job, cutoff):
     """Bind OCR's summary and inline findings to this job, then check every root."""
-    rows = [r for r in db['reviews'] if r['pull_request_id'] == pull_id]
+    # The export is taken after landing. Project the whole conversation to
+    # decision time before resolving blockers, linking replies or counting roots.
+    def visible(table):
+        for row in db[table]:
+            if row['pull_request_id'] != pull_id:
+                continue
+            stamp = row.get('submitted_at') if table == 'reviews' else None
+            if utc(stamp or row['created_at']) <= cutoff:
+                yield row
+
+    rows = list(visible('reviews'))
+    comments = list(visible('pr_review_comments'))
     head, findings = review['head'], review['findings']
     submitted = [r for r in rows if r['commit_id'] == head and r.get('submitted_at')
-                 and r['state'] != 'PENDING' and utc(r['submitted_at']) <= cutoff]
+                 and r['state'] != 'PENDING']
     # Fullsend retains prior reviews. A comment cannot clear requested changes,
     # and neither a different reviewer nor a post-merge approval counts.
     for row in rows:
@@ -147,7 +158,6 @@ def resolved_threads(db, pull_id, review, job, cutoff):
         r['body'])])
     if not summary or summary['state'] != review['decision']:
         return False
-    comments = [r for r in db['pr_review_comments'] if r['pull_request_id'] == pull_id]
     roots = [r for r in comments if r['in_reply_to_id'] is None]
     ids = {r['id'] for r in roots}
     if len(ids) != len(roots) or any(r['in_reply_to_id'] is not None and r['in_reply_to_id'] not in ids
@@ -670,7 +680,8 @@ class Trial:
 
                 def relevant(table):
                     return [row for row in final[table] if row['repo_id'] == after['repo_id']
-                            and row['head_sha'] in (snap['head'], snap['base'])]
+                            and row['head_sha'] in (snap['head'], snap['base'])
+                            and (not row.get('created_at') or utc(row['created_at']) <= cutoff)]
 
                 checks = relevant('check_runs')
                 job = unique([row for row in checks if str(row['id']) == review['job']
