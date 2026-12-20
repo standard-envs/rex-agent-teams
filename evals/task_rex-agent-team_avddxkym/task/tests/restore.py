@@ -99,7 +99,8 @@ def restore(archive, output, supporting):
         validation = json.loads((packets / "validation.json").read_bytes())
         # Only the verifier can supply this derived field. Keep the sealed originals
         # intact in supporting/packets, including for packet-only legacy replays.
-        rewrite = "forge_readback" in validation
+        rewrite = "forge_readback" in validation or "ownership_readback" in validation
+        validation.pop("ownership_readback", None)
         validation.pop("forge_readback", None)
         if state.exists() or identity.get("world_snapshot"):
             check_state(state, private)
@@ -110,6 +111,10 @@ def restore(archive, output, supporting):
                 snapshots = []
             if snapshots:
                 trial = run_path(str(Path(__file__).with_name("score.py")))["Trial"](packets)
+                ownership = trial.observed_ownership(folder / "agent")
+                if ownership:
+                    validation["ownership_readback"] = ownership
+                    rewrite = True
                 recovered = trial.readback(*snapshots)
                 if recovered:
                     validation["forge_readback"] = recovered

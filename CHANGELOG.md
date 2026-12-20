@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model trials record linked Git worktrees during the run so the verifier can check ticket ownership after cleanup. Trace evidence cannot authorize a merge or create a delivery receipt.
+
 - User Model trials preserve the time of a typed Rex message when Grok Build records it in the active session but the trajectory converter omits it.
 
 - The User Model verifier recovers dated review and check evidence from the saved forge and lists missing probes separately from failed tests.

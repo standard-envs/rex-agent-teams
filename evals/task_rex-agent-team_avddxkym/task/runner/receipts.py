@@ -6,6 +6,44 @@ import re
 from datetime import datetime
 
 
+def linked_trees(raw, at):
+    """Keep linked Git branches only. A removed worktree need not survive teardown."""
+    trees = []
+    for block in raw.split("\0\0")[1:]:  # The first record is the main checkout.
+        if not block:
+            continue
+        fields = [field.partition(" ") for field in block.split("\0")]
+        values = {key: value for key, _, value in fields}
+        if len(fields) != len(values) or values.keys() - {"worktree", "HEAD", "branch", "locked"}:
+            continue
+        path, head = values.get("worktree", ""), values.get("HEAD", "")
+        ref = values.get("branch", "")
+        if (path.startswith("/") and re.fullmatch("[0-9a-f]{40}", head)
+                and head != "0" * 40 and ref.startswith("refs/heads/") and ref[11:]):
+            trees.append(dict(source="peer", action="worktree", registered=True,
+                              at=at, branch=ref[11:], head=head,
+                              worktree=hashlib.sha256(path.encode()).hexdigest()))
+    return trees
+
+
+async def observe_trees(lane, trees):
+    """Retain the most recent observation per tree and branch, even after cleanup."""
+    at = datetime.now().timestamp()
+    try:
+        result = await lane.exec(
+            "/usr/bin/git -C /workspace -c core.fsmonitor=false worktree list --porcelain -z",
+            user="agent", timeout_sec=15,
+        )
+        if not result.ok or not result.stdout.startswith("worktree /") or "\0" not in result.stdout:
+            return False
+        for row in linked_trees(result.stdout, at):
+            trees[row["worktree"], row["branch"]] = row
+        return True
+    except Exception:
+        # The supervisor reports a gap without interrupting the participants.
+        return False
+
+
 def seal(run_id, board, inbox, observations):
     """Only an operator-observed delivery can attest a read. Never trust the ledger alone."""
     if (

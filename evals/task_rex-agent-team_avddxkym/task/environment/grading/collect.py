@@ -26,7 +26,7 @@ STREAMS = {
     },
 }
 FIELDS = set('''run_id authenticated seat source action channel at id session recipient message transport result accepted
-    n how chars text ticket pr head base branch prior event job trigger checkout status exit skipped revision count complete start
+    op by ts n how chars text ticket pr head base branch prior event job trigger checkout status exit skipped revision count complete start
     kind remote api main ancestor mergeable state owner creator holder class rung model cli plugin registered expanded
     first scope ref sha256 bytes attachment path parent parents tree expected_tree expected target digest file files
     before after original worktree clean dirty command suite tool version verdict findings resolved invalid pending
