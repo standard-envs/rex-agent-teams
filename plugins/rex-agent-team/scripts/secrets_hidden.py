@@ -43,6 +43,9 @@ COOKIE = re.compile(r"""(?i)(?<![\w-])(\\*["'])?(?:set-)?cookie(?:\\*["'])?[ \t]
 QUOTE = re.compile(r"""\\*["']""")
 # A cookie value: `name=...` (the name may be empty), or one bare token alone before `;` or the line's end.
 # Prose that only names the header ("Set-Cookie: flag on login") is neither.
+# After an array's elements: its `]` and then what may follow a JSON value, or the line ended first.
+ARRAY_END = re.compile(r"""\][ \t]*(?:[,}\]\r\n]|\\*["']|\Z)|[\r\n]|\Z""")
+LINE_END = re.compile(r"[\r\n]")
 PAIR = re.compile(r"""[^\s;="'\\]*=|[^\s;"'\\]+(?=[;\r\n]|\Z)""")
 NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
 
@@ -89,13 +92,16 @@ def cookies_hidden(text: str) -> str:
                     end += len(q[0])
                 else:
                     end += 1
+            if not ARRAY_END.match(text, end):  # `[sid]=...` in a raw header is no array: to the line's end
+                stop = LINE_END.search(text, start)
+                start, end = start - 1, stop.start() if stop else len(text)
         elif q := QUOTE.match(text, start):
             start = q.end()
             end = closing(text, start, q[0])
         elif m[1]:
             end = closing(text, start, m[1])
         elif PAIR.match(text, start):
-            stop = re.compile(r"[\r\n]").search(text, start)
+            stop = LINE_END.search(text, start)
             end = stop.start() if stop else len(text)
         else:
             continue
