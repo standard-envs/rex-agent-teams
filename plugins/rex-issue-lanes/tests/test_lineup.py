@@ -60,8 +60,8 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
         ],
         "codex": ["gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
         "agy": [
-            "gemini-4-hydrogen-high",
-            "gemini-4-neon-xhigh",
+            "gemini-helium-high",
+            "gemini-4-neon-high",
         ],
         "pi": ["deepseek-flash"],  # DeepSeek V4.1 Flash, the roster's pick
     }

@@ -52,9 +52,9 @@
     },
     {
       "cli": "agy",
-      "model": "gemini-4-hydrogen-{reasoning}",
+      "model": "gemini-helium-{reasoning}",
       "reasoning": "high",
-      "model_window": "hydrogen",
+      "model_window": "helium",
       "command": "agy --dangerously-skip-permissions --model {model}"
     },
     {
@@ -67,7 +67,7 @@
     {
       "cli": "agy",
       "model": "gemini-4-neon-{reasoning}",
-      "reasoning": "xhigh",
+      "reasoning": "high",
       "model_window": "neon",
       "command": "agy --dangerously-skip-permissions --model {model}"
     },

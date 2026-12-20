@@ -11,8 +11,8 @@
   "host_lineup": "~/Projects/rex-agent-teams/plugins/rex-agent-team/lineups/server-b.json",
   "rungs": {
     "XHIGH": ["opus", "neon"],
-    "HIGH": ["opus", "neon", "astra"],
-    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
+    "HIGH": ["opus", "astra"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "helium"],
     "LOW": ["haiku", "luna"]
   }
 }

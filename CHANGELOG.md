@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Every roster's Gemini seats change: Neon launches at high effort, down from xhigh, and Gemini Helium (`gemini-helium-high`) replaces Hydrogen on MEDIUM. Neon is now listed on XHIGH alone, so it still takes reviews and HIGH work. The seat's name is `helium`: change `hydrogen` in your own `LANE_WITHOUT` or lineups. Cloud lanes need `./build && ./lane upload`.
+
 - The User Model sidecar runs the opening CI workflow’s base-branch push marker so the next pull request can check the merge through the local forge.
 
 - The User Model collector redacts literal seat tokens from uncommitted workspace patches and ref names before saving the replay archive.
