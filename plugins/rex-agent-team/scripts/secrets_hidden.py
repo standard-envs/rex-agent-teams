@@ -54,26 +54,51 @@ def own() -> list[str]:
     return sorted(found, key=len, reverse=True)
 
 
+def closing(text: str, i: int, q: str) -> int:
+    """Where the string opened by `q` (a quote after k backslashes; k > 0 inside an encoded string) ends,
+    scanning from `i`: at its closing quote, else at the line's end. A quote after a run of n backslashes
+    closes it when n - k is a multiple of 2 ** (k + 1), so an escaped quote never does."""
+    k = len(q) - 1
+    for m in re.compile(r"[\r\n]|" + re.escape(q[-1])).finditer(text, i):
+        if m[0] != q[-1]:
+            return m.start()
+        n = m.start()
+        while n > i and text[n - 1] == "\\":
+            n -= 1
+        if (run := m.start() - n) >= k and (run - k) % 2 ** (k + 1) == 0:
+            return m.start() - k
+    return len(text)
+
+
 def cookies_hidden(text: str) -> str:
     """`text` with each cookie header's value hidden. A value ends at the closing quote of its own
-    string, or of the string the header sits in (a JSON field, a quoted -H argument), else at the end of
-    its line, so what follows it stays."""
+    string, at the `]` of its JSON array, or at the closing quote of the string the header sits in (a
+    JSON field, a quoted -H argument), else at the end of its line, so what follows it stays."""
     out, at = [], 0
     for m in COOKIE.finditer(text):
         start = m.end()
         if m.start() < at:
             continue
-        if q := QUOTE.match(text, start):
-            close, start = q[0], q.end()
+        if text.startswith("[", start):  # Set-Cookie as an array: its elements, string by string
+            start = end = start + 1
+            while end < len(text) and text[end] not in "]\r\n":
+                if q := QUOTE.match(text, end):
+                    end = closing(text, q.end(), q[0])
+                    if end == len(text) or text[end] in "\r\n":
+                        break
+                    end += len(q[0])
+                else:
+                    end += 1
+        elif q := QUOTE.match(text, start):
+            start = q.end()
+            end = closing(text, start, q[0])
         elif m[1]:
-            close = m[1]
+            end = closing(text, start, m[1])
         elif PAIR.match(text, start):
-            close = None
+            stop = re.compile(r"[\r\n]").search(text, start)
+            end = stop.start() if stop else len(text)
         else:
             continue
-        # one scan, to whichever comes first: the closing quote (unescaped) or the line's end
-        stop = re.compile(r"[\r\n]" + (r"|(?<!\\)" + re.escape(close) if close else "")).search(text, start)
-        end = stop.start() if stop else len(text)
         out += [text[at:start], HIDDEN]
         at = end
     return "".join(out) + text[at:]

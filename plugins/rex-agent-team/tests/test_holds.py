@@ -905,6 +905,10 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         ("Cookie: =opaque\nnext", "Cookie: [secret hidden]\nnext"),
         ("Cookie: opaque-token-123", "Cookie: [secret hidden]"),
         ("Cookie: a,b=c; d=e", "Cookie: [secret hidden]"),
+        # Set-Cookie as a JSON array (Node's headers) goes whole; an escaped backslash does not escape the quote after it.
+        ('{"Set-Cookie": ["session=opaque", "refresh=private"], "ok": 1}', '{"Set-Cookie": [[secret hidden]], "ok": 1}'),
+        ('{"Cookie":"sid=abc\\\\","s":1}', '{"Cookie":"[secret hidden]","s":1}'),
+        (json.dumps(json.dumps({"Set-Cookie": ["a=b1", "c=d2"], "ok": 1})), json.dumps('{"Set-Cookie": [[secret hidden]], "ok": 1}')),
     ],
 )
 def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
