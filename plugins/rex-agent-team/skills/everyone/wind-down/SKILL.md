@@ -15,6 +15,9 @@ Run the acknowledgement command from this request once you are safe to stop. Sta
 
 ## Each seat
 
+`board left` is the orchestrator's end check. It lists the whole team and exits 1 while anything is left, so never
+chain it with `&&`. Your own state is `board show <id>` and `board handoff --seat <you>`.
+
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
    Going without is a deduction (`no-handoff`). Your final handoff names every `mistake` row of this run
    that is yours, not only the current ticket's (`board handoff` with no ticket lists every mistake by number and seat), by number with

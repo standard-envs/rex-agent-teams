@@ -82,7 +82,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
    In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
    `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on;
-   while one seat still works, tell the user and let it finish. On a Mac or server, offer to wind down the idle seats.
+   while one seat still works, tell the user and let it finish. On a Mac or server, when a release has no `qa` ticket
+   yet, give its QA to an idle seat at the `qa` rung first; otherwise offer to wind down the idle seats. Make no other
+   work for a seat only to keep it busy: every turn of a seat costs the user's usage.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by
    message is a `board block <ticket> "<why>"` in the same turn; until the board says it is held, the stop hook tells the
    seat to finish its PR now. When you explicitly defer a conflict, name the owner, dependency and resume
@@ -115,6 +117,9 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   seat's report is named as the seat's.
 - What a seat or the user said is only what arrived as a message in this session: never write a
   `<USER_REQUEST>` block or a `[from <seat>]` line yourself.
+- A seat's result is passed on with its own verdict word (PASS, FAIL, INCOMPLETE, BLOCKED, NEEDS-DATA) and its list
+  of what it did not check. A ticket whose seat reported INCOMPLETE or BLOCKED is never closed done or called passed:
+  `board block` it with what is missing, or add the next step.
 - 'Wound down' only after `board left` names nothing and every seat that pushed has told you its last push's
   result (ask it; the `board bg` message goes to the seat), or its session has ended with its handoff on the board.
 
@@ -236,7 +241,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
-   the approval; a transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
+   the approval, and only after the hook has failed on that push and you have read its log: never approve it in
+   advance. A transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
    tested at its head first. When `board ready` says GitHub still blocks the merge with `approval: review_required`
    (the approval no seat can give): with the run's yes, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;
    the guard still checks `board ready` at that head. With the run's no, `board block <ticket> "approval: needs a person's approving review" --human`

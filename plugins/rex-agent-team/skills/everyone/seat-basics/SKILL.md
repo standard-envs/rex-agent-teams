@@ -25,16 +25,17 @@ Each item here cost a seat a turn or more in an earlier run.
    started listens in the ticket's worktree, so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
-## Seventeen more
+## Nineteen more
 
 - Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
   folder, which is deleted with the lane: put what was found and what is left first, never a file named in its
   place. Single-quote a value that contains `$`.
+- Board text is one line: join parts with '; ', never a newline or `$'\n'`.
 - Single-quote board text that holds backticks: inside double quotes, bash runs them. Write an apostrophe inside
   single quotes as `'\''` (``'it'\''s `x`'``).
 - No push before the orchestrator's Stop 2 "approved".
-- Before you push, run the pre-push hook's own test selection locally (the run's `team.toml` names the
-  command `push_check`; `board take` prints it).
+- Before you push, run every check the pre-push hook runs (tests, lint, type and contract checks): the run's
+  `push_check`, or, when `board take` says it is empty, the checks in the hook it names.
 - Before a push, also run the repo's linter (for Python, `ruff check`) on the changed files. A formatter does not
   wrap long comments or docstrings.
 - List environment variable names only, never values (`env | cut -d= -f1`).
@@ -42,6 +43,8 @@ Each item here cost a seat a turn or more in an earlier run.
   hold a turn open. Start a push, tests or a review with `board bg <id> -- <command>`, and the real run with
   `board ran --bg <id> <command>`: each messages you when it ends. `board ran` records the ticket's real run,
   so a push or a unit test suite never goes through it.
+- Never end a turn on a list of steps you can still do yourself ('X and Y remain'): do them. End a turn only to
+  wait on something you name.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.
 - To wait for a page on a cloud lane, use one `lane-browser` call that waits on the element (Playwright's
   `waitFor`), never `sleep`. To wait for an outside job (a paid run, a CI run), use `board bg <id> -- <a command that exits
@@ -75,6 +78,10 @@ Each item here cost a seat a turn or more in an earlier run.
 
 - BSD `sed -i` needs an argument (`sed -i '' ...`); `date`, `stat`, `xargs` and `grep -P` differ from
   GNU. Check `man` before relying on a GNU flag.
+- In Claude Code `grep` can be ugrep, which refuses a long bounded repeat such as `.{0,200}` ('exceeds complexity
+  limits'): use `rg`, or a short bound.
+- With `set -o pipefail`, `| head` that closes early exits 141: read a file with `sed -n` or `head` on the file, or
+  take the first command's exit with `${PIPESTATUS[0]}`.
 - Read paginated APIs to the end: a readiness query that read the first 50 review threads missed the
   open ones after them.
 
