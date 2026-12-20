@@ -238,3 +238,84 @@ class ReportTests(unittest.TestCase):
         summary = report(packet, members=["lead", "dev", "silent"])
         self.assertIn("dev\t1\t0\t1", summary)
         self.assertIn("silent\t0\t0\t0", summary)
+
+
+class NativeTimeTests(unittest.TestCase):
+    """A typed Grok input needs a unique time in the same session's active history."""
+
+    def test_native_timestamp_requires_exact_input_and_matching_session(self):
+        import hashlib
+        import sqlite3
+        from contextlib import closing
+
+        recover = run_path(str(ROOT / "task/runner/seat_traces.py"))[
+            "recover_grok_times"
+        ]
+
+        def varint(n):
+            return bytes([n]) if n < 128 else bytes([128 | n % 128]) + varint(n >> 7)
+
+        def part(field, value):
+            return varint(field * 8 + 2) + varint(len(value)) + value
+
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / "session.sqlite"
+            with closing(sqlite3.connect(db)) as con:
+                con.execute("create table ItemTable(key text primary key, value text)")
+                con.execute(
+                    "create table cursorDiskKV(key text primary key, value blob)"
+                )
+
+                def put(value):
+                    digest = hashlib.sha256(value).digest()
+                    con.execute(
+                        "insert or ignore into cursorDiskKV values(?,?)",
+                        ("agentKv:blob:" + digest.hex(), value),
+                    )
+                    return digest
+
+                def install(*events):
+                    history = put(part(1, b"".join(part(1, put(e)) for e in events)))
+                    root = put(part(8, history))
+                    meta = {"sessionId": "sid", "latestRootBlobIdHex": root.hex()}
+                    con.execute(
+                        "insert or replace into ItemTable values(?,?)",
+                        ("agentHost:sessionManifest", json.dumps(meta)),
+                    )
+                    con.commit()
+
+                text = "[from lead] inspect"
+                query = "<user_query>\n" + text + "\n</user_query>"
+
+                def event(time):
+                    return (
+                        part(1, text.encode())
+                        + varint(4 * 8)
+                        + varint(1)
+                        + varint(25 * 8)
+                        + varint(time)
+                        + varint(26 * 8)
+                        + varint(time)
+                    )
+
+                def step(sid="sid", **changes):
+                    row = {"source": "user", "message": query, **changes}
+                    recover(db, sid, {"steps": [row]})
+                    return row.get("timestamp")
+
+                first = event(1767225660123)
+                install(first)
+                self.assertEqual(step(), "2026-01-01T00:01:00.123000+00:00")
+                duplicate = [{"source": "user", "message": query} for _ in range(2)]
+                recover(db, "sid", {"steps": duplicate})
+                self.assertTrue(all("timestamp" not in row for row in duplicate))
+                self.assertIsNone(step("other"))
+                self.assertIsNone(step(source="agent"))
+                self.assertIsNone(step(message=query + " extra"))
+                self.assertEqual(step(timestamp="existing"), "existing")
+                install(first, event(1767225660234))
+                self.assertIsNone(step())
+                install(first[:-1])
+                self.assertIsNone(step())
+                install()
+                self.assertIsNone(step())

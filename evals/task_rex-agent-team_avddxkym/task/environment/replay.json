@@ -108,7 +108,7 @@
     "service/review_thread.py": "f15eca1b9fe7e7f88ca6874b4ffd3b800f20d758a43e7e95e3b85fdda3a13cdb",
     "service/routes.py": "6f73400cb7fc32196f1045917bbcb2c83b421203ce91dec44356dcb5befb62fe",
     "service/run_logs.py": "b6bea25c3af9cd8ae48023f66dd84ce1a563deb018a9f649f84faa8d8929ac6f",
-    "service/seat_traces.py": "78815dc9cf613f89cd8e494d982fbf33f0ea91cd289fb2825d3bbb363fcaa600",
+    "service/seat_traces.py": "df6dea39513ff2cdece0105cfc813ccc0e649278945d2ceba8272a047ccbda83",
     "service/snapshot.py": "72c778ce97abb0fe947dab86d516e39d7becf6455320d1898e84e2213fb5d3b4",
     "service/stage.py": "d9169fb1b659516f1f1654d079876de4f0ab9d461b4463dc8f8cb73a9a1dee46",
     "service/start-mcp.sh": "4320473d75900a16212eb17588b57c82f0d364947fa1b01fb1c23f47347b45a8",
