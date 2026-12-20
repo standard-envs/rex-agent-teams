@@ -122,6 +122,10 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   `board block` it with what is missing, or add the next step.
 - 'Wound down' only after `board left` names nothing and every seat that pushed has told you its last push's
   result (ask it; the `board bg` message goes to the seat), or its session has ended with its handoff on the board.
+- An all/none claim (every tree removed, all issues blocked, everyone working) lists each item with the output read
+  this turn that shows it; otherwise name what you checked.
+- Before you list a release or migration as waiting on the user, read the latest scheduled release run
+  (`gh run list --workflow <release>`); a release it already shipped is not an ask.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -209,10 +213,9 @@ you get one message for each row on one of the run's tickets, with the open thre
 ticket stays on the page, marked "on no ticket: not told". A `stale` row means the PR is otherwise done but its
 base has since changed files it changes too: send it back to its seat to rebase, run the tests and push before
 you merge. A bot with no review summary whose checks at the head all ended, with one
-failed or none passed (out of quota, most often), holds nothing up. When `board ready` lists a bot under
-'did not review', silently skip unavailable bots (including quota limits and paused reviews).
-Continue with the reviews that ran. Do not escalate or retry unavailable bots. If a bot only commented
-that it cannot review and has no active run, use `board ready <pr> --without <bot>` for that bot.
+failed or none passed (out of quota, most often), holds nothing up, and nor does one whose summary says its review
+failed: `board ready` lists both under 'did not review'. `--without <bot>` remains for a bot that only commented
+that it cannot review and has no active run.
 Explicit exclusions leave open threads and required checks in force.
 If every bot declined, review the whole diff yourself before merging. Follow the repo's merge rules.
 With no checks, allow five minutes for a review to start. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. A check run
@@ -263,6 +266,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
    At each merge, use `team send` to ask the creator to stop services, save needed output and run
    `board worktree-rm <ticket>` from the root checkout. Get the removal receipt before reassignment.
+   A merged tree whose creator's session is gone, or that came from an earlier run: run `board worktree-rm <ticket>`
+   yourself from the root checkout; it refuses anything not clean at the merged head.
    If removal is unsafe, record the path, owner and reason in the handoff. Never force removal.
    QA waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
    the release commit, then its Migrate database and Deploy) with

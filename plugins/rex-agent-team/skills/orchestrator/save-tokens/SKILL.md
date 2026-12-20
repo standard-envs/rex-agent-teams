@@ -8,7 +8,8 @@ description: "Use as the orchestrator of any team (Mac, server, issue lanes), fr
 You are the most expensive seat: 89% of one run's spend, at about 335K of context per call, much of it
 watching CI and reading PR threads.
 
-1. **A message that changes nothing gets no reply.** No "got it", no "still running".
+1. **A message that changes nothing gets no reply.** No "got it", no "still running". A Minder counts line
+   that names only idle seats with nothing at their rung gets no reply unless you add or split work for them.
 2. **You don't watch CI or a PR, and no seat does.** The PR queue tells you when GitHub is done with
    one, and you pass its message to the PR's seat; `board ready` says whether it is ready. Minder
    tells you when the default branch breaks. Send the work and end your turn.

@@ -554,9 +554,11 @@ def board_runs(cmd: list[str], run: str) -> tuple[str, str, str] | None:
         return None
     if a.cmd not in ("ran", "bg"):
         return None
-    words = a.command[1:] if a.command[:1] == ["--"] else a.command
+    command, found = board.own_flags(a.command, a.run or run, a.seat or os.environ.get("TEAM_SEAT"))
+    words = command[1:] if command[:1] == ["--"] else command  # what board runs, its own --run/--seat lifted off
     if not words:
         return None
+    a.run = a.run or found.get("run")
     given = a.run if a.run and not set("$`") & set(a.run) else run  # `--run "$TEAM_RUN"` is this run
     return given, a.id, words[0] if len(words) == 1 else shlex.join(words)
 

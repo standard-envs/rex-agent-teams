@@ -7,7 +7,7 @@ Two commands, always typed by their full path, never from a variable:
 - `board` is `{{board}}`
 - `team` is `{{team}}`
 
-In a tab the launcher started, `TEAM_SEAT` and `TEAM_RUN` are already set. Anywhere else, add `--run {{run_dir}}`, and `--seat <seat>` for `board`.
+In a tab the launcher started, `TEAM_SEAT` and `TEAM_RUN` are already set. Anywhere else, add `--run {{run_dir}}` and, for `board`, `--seat <seat>` right after `board` or `team`, before the verb: `board --run … --seat … bg <id> -- <command>`. In a launcher tab, add neither.
 
 ## In a team run, these win
 

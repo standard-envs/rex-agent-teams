@@ -306,9 +306,37 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
     assert guard(bash("board bg T1 -- git push", str(elsewhere)), run) is None
 
 
-def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, checkout):
+PUSH = "git push -u origin HEAD"
+# Every order board takes its own --run/--seat in: the guard judges the push board runs, without them.
+ORDERS = [
+    "board --run {r} --seat agent1 bg {t} -- {c}",
+    "board bg --run {r} --seat agent1 {t} -- {c}",
+    "board bg {t} --run {r} --seat agent1 -- {c}",
+    "board bg {t} -- {c} --run {r} --seat agent1",
+    "board bg {t} --run={r} --seat=agent1 -- {c}",
+    "board bg {t} -- {c} --run={r} --seat=agent1",
+    "board ran --bg {t} -- {c} --run {r} --seat agent1",
+    "board ran {t} --bg -- {c} --run {r} --seat agent1",
+]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, checkout, tmp_path, monkeypatch, order):
     wt = checkout / ".worktrees" / "wt"
     board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
+    sys.path.insert(0, str(PLUGIN / "hooks"))
+    import team_guard
+
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    assert team_guard.judged(order.format(t="T1", r=run, c=PUSH), str(checkout), str(run))[1:] == [(PUSH, str(wt))]
+    stopped = tmp_path / "stopped"
+    subprocess.run(["git", "init", "-q", "-b", "fix/guard", str(stopped)], check=True)
+    board.main(["--run", str(run), "add", "two", "--branch", "fix/guard", "--worktree", str(stopped), "--seat", "orchestrator"])
+    for _ in range(2):
+        board.main(["--run", str(run), "finding", "T2", "quoting", "--seat", "agent1"])
+    typed = order.format(t="T2", r=run, c=PUSH)
+    got = guard(bash(typed, str(checkout / "src")), run)  # past the defect-class stop, in every order
+    assert got and "2 findings of 'quoting'" in got["permissionDecisionReason"], typed
     for wrapped in ("board bg T1 -- git push --force origin main", "board ran T1 'gh pr merge 7 --squash'",
                     "board bg --seat agent1 T1 -- claude -p review", "board bg T1 -- rm -rf ../../src",
                     "board ran T1 'board ran T1 \"git push --force origin main\"'",

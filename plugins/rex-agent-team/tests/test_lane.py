@@ -2427,6 +2427,27 @@ def test_the_setup_check_is_quiet_when_every_cli_has_the_tracker(tmp_path):
     assert (run.returncode, run.stdout, run.stderr) == (0, "", "")
 
 
+@pytest.mark.parametrize(("arg", "code"), [("--help", 0), ("-h", 0), ("not-a-url", 2)])
+def test_lane_mcp_writes_nothing_for_help_or_a_non_url(tmp_path, arg, code):
+    """`lane-mcp --help` once wrote '--help' as Claude's gateway URL, and every later Claude seat lost Linear."""
+    said = tmp_path / "said"
+    env = fake(tmp_path, **{c: f'echo "{c} $*" >> {said}' for c in SEAT_CLIS})
+    seeded = json.dumps({"mcpServers": {"docker": {"type": "http", "url": GATEWAY}}})
+    (tmp_path / ".claude.json").write_text(seeded)
+    run = subprocess.run([HERE / "bin/lane-mcp", arg], env=env, capture_output=True, text=True)
+    assert run.returncode == code
+    assert (tmp_path / ".claude.json").read_text() == seeded
+    assert not said.exists()
+    assert ("lane-mcp <gateway url>" in run.stdout) if code == 0 else (run.stderr == f"lane-mcp: {arg} is not a gateway URL\n")
+
+
+def test_the_setup_check_names_claude_when_its_docker_url_is_not_one(tmp_path):
+    env = fake(tmp_path, **{c: f"echo 'NAME  TYPE  URL'; echo 'docker  http  {GATEWAY}'" for c in SEAT_CLIS})
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"docker": {"type": "http", "url": "--help"}}}))
+    run = subprocess.run([HERE / "bin/lane-mcp", "--check"], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stderr) == (1, "lane-mcp: Claude seats have no tracker tools\n")
+
+
 def build_with_origin(tmp, origin):
     """Run ./build with git's origin `origin` (None: no origin), and return the lane.json it staged."""
     here = tmp / "env"

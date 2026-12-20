@@ -216,7 +216,7 @@ The agents run with their permission prompts off, so assume they use whatever th
 sbx --cloud exec <lane> bash -lc 'lane-mcp --check; echo "exit $?"'
 ```
 
-It prints `exit 0` and nothing else when each CLI in the lane has the `docker` server. A CLI without it is named, as `lane-mcp: Codex seats have no tracker tools`. The orchestrator runs the same check as the run's setup check before any seat pushes. If a CLI is named, see the [problems table](problems.md).
+It prints `exit 0` and nothing else when each CLI in the lane has the `docker` server. A CLI without it, or Claude with a `docker` entry whose URL is not one, is named, as `lane-mcp: Codex seats have no tracker tools`. The orchestrator runs the same check as the run's setup check before any seat pushes. If a CLI is named, see the [problems table](problems.md).
 
 ## 8. Hosts a lane may ssh to (optional)
 
