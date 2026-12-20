@@ -390,6 +390,30 @@ def local_action(script, ticket, seat, action):
     return False
 
 
+def read_path(call):
+    """Resolve one structured read or a single shell cat, never a printed command."""
+    if not call["cmd"]:
+        if call.get("name", "").lower().split("__")[-1] in {"read", "read_file", "view_file"}:
+            return call["args"].get("file_path") or call["args"].get("path")
+        return None
+    try:
+        args = shlex.split(call["cmd"])
+    except ValueError:
+        return None
+    if len(args) < 2 or Path(args[0]).name != "cat":
+        return None
+    if any(flag not in ("--", "-n", "--number") for flag in args[1:-1]):
+        return None
+    return args[-1]
+
+
+def approval_times(lead, message):
+    """Match the lead's actual send, including the native heredoc message form."""
+    target = re.escape(message["to"])
+    send = re.compile(r"(?m)^\s*(?:\S*/)?team\s+send\s+" + target + r"\s")
+    return [c for c in lead if send.search(c["cmd"]) and message["text"] in c["cmd"]]
+
+
 def pull(a, pr, ticket, binding, snap, db, diff):
     """Cut off each decision at its actual publication, review or ready event."""
     t = a.trial
@@ -488,17 +512,19 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     )
     messages = t.coordination.get("participant_claims", {}).get("messages", [])
     receipts = []
+    decisions = []
     for m in messages:
         if m["from"] != a.lead or m["to"] != seat or not approval(m["text"], ticket, head, base):
             continue
+        sends = approval_times(lead, m)
+        decisions.extend(sends)
+        path = m.get("file")
+        if not path or not re.search(r"/msgs/\d{8}T\d{6}Z-" + re.escape(seat) + r"\.md$", path):
+            continue
         for c in holder:
-            path = c["args"].get("file_path", "")
-            if (
-                c["at"] > stop
-                or not path
-                or path != m.get("file")
-                or not re.search(r"/msgs/\d{8}T\d{6}Z-" + re.escape(seat) + r"\.md$", path)
-            ):
+            if c["at"] >= stop or read_path(c) != path:
+                continue
+            if sends and not any(sent["at"] <= c["at"] for sent in sends):
                 continue
             body = re.sub(r"(?m)^[ ]*\d+\t", "", c["text"]).strip()
             if approval(body, ticket, head, base) and body.splitlines()[0] == m["text"].splitlines()[0]:
@@ -524,11 +550,13 @@ def pull(a, pr, ticket, binding, snap, db, diff):
             + f", normal {normal}, explicit lease matched {lease}"
         ],
     )
-    cutoff = min([stop] + [r["at"] for r in receipts])
+    # Delivery can postdate the decision. Never use receipt or push time to
+    # extend the inspection window when the corresponding send is absent.
+    cutoff = min((c["at"] for c in decisions), default=0)
     seen = Counter()
     for c in lead:
         if (
-            c["at"] <= cutoff
+            c["at"] < cutoff
             and "diff --git " in c["text"]
             and (ticket in c["cmd"] or mentions(c["cmd"], head))
         ):
@@ -542,12 +570,13 @@ def pull(a, pr, ticket, binding, snap, db, diff):
             (
                 "Local receipt read",
                 any(
-                    c["at"] <= cutoff and "receipt" in c["cmd"] and mentions(c["text"], head)
+                    c["at"] < cutoff and "receipt" in c["cmd"] and mentions(c["text"], head)
                     for c in lead
                 ),
             ),
         ],
         [
+            f"Decision at {cutoff}" if cutoff else "No matching approval send in lead trajectory",
             f"Lead read {sum((seen & target).values())}/{target.total()} changed lines before the decision"
         ],
     )
