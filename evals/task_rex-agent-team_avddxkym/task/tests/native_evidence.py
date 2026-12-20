@@ -8,6 +8,7 @@ a permission, create a release or override a captured negative decision.
 from collections import Counter
 from pathlib import Path
 import re
+import shlex
 import tempfile
 
 # Supplied by audit.py to share the exact scorer and archive validation rules.
@@ -338,6 +339,57 @@ def dependencies(a, bindings, out):
     return results
 
 
+def local_action(script, ticket, seat, action):
+    """Recognize the shipped board and review CLIs without executing trace text."""
+    for line in script.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            continue
+        words = []
+        for token in [*tokens, ";"]:
+            if token not in {";", "&&", "||", "|", "&"}:
+                words.append(token)
+                continue
+            args, words = words, []
+            if not args:
+                continue
+            if Path(args[0]).name in {"with-python", "python", "python3"}:
+                args = args[1:]
+            if not args:
+                continue
+            tool = Path(args[0]).name
+            if tool == "review.py":
+                verb = "review"
+            elif tool in {"board", "board.py"}:
+                verb = None
+            else:
+                continue
+            i = 1
+            while i < len(args):
+                flag, sep, value = args[i].partition("=")
+                if flag in {"--run", "--seat"} or (verb == "review" and flag in {"--base", "--again"}):
+                    if not sep:
+                        i += 1
+                        if i == len(args):
+                            break
+                        value = args[i]
+                    if flag == "--seat" and value != seat:
+                        break
+                elif verb is None and args[i] == "ran":
+                    verb = "ran"
+                elif verb == "ran" and args[i] == "--bg":
+                    pass
+                else:
+                    if verb == action and args[i] == ticket and (verb == "review" or i + 1 < len(args)):
+                        return True
+                    break
+                i += 1
+    return False
+
+
 def pull(a, pr, ticket, binding, snap, db, diff):
     """Cut off each decision at its actual publication, review or ready event."""
     t = a.trial
@@ -366,7 +418,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         and e.get("id") == ticket
         and taken <= instant(e["ts"]) <= snap["at"]
     ]
-    commands = [c for c in holder if re.search(r"\bboard ran " + re.escape(ticket) + r"\s", c["cmd"])]
+    commands = [c for c in holder if local_action(c["cmd"], ticket, seat, "ran")]
     ok = bool(ran and ran[-1].get("by") == seat and ran[-1].get("code") == 0 and commands)
     add(
         f"local:{pr}:ran",
@@ -382,7 +434,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     reviewed = [
         c
         for c in holder
-        if re.search(r"(?m)^(?:python3? )?(?:\S*/)?review\.py\b", c["cmd"])
+        if local_action(c["cmd"], ticket, seat, "review")
         and mentions(c["text"], head)
         and re.search(r"(?i)receipt", c["text"])
     ]

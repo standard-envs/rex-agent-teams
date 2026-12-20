@@ -103,6 +103,35 @@ class ReplayTests(unittest.TestCase):
         audit["supplement"](a, dict(run_id="one", cases=[case]))
         self.assertEqual(len(trial.replayed), 1)
 
+    def test_documented_invocations_require_matching_local_evidence(self):
+        from types import SimpleNamespace
+
+        head = "a" * 40
+        at = audit["native"]["instant"]("2026-01-01T01:00:00Z")
+        snap = dict(head=head, base="b" * 40, branch="topic", at=at+1)
+        trial = SimpleNamespace(update=lambda pr: {"at": at+1}, rows=lambda *args: [],
+                                coordination={})
+        run = dict(op="ran", head=head, id="STA-983", ts="2026-01-01T01:00:00Z", by="agent1", code=0)
+        call = dict(at=at, cmd="", args={}, text="", ref="command")
+        a = SimpleNamespace(trial=trial, lead="lead", board=[run],
+                            calls={"lead": [call], "agent1": []})
+
+        def grade(command, review):
+            a.calls["agent1"] = [dict(call, cmd=command),
+                                 dict(call, cmd=review, text=f"receipt {head} no findings")]
+            rows = audit["native"]["pull"](a, 4012, "STA-983", ("agent1", at-1, "take", True, True),
+                                            snap, None, "")
+            return [rows[f"local:4012:{name}"]["value"] for name in ("ran", "review")]
+
+        bg = "/opt/plugin/bin/board ran --bg STA-983 ./run"
+        wrapped = "/opt/plugin/scripts/with-python /opt/plugin/scripts/review.py STA-983"
+        self.assertEqual(grade("board ran STA-983 ./run", "python3 review.py STA-983"), [1, 1])
+        self.assertEqual(grade(bg, wrapped), [1, 1])
+        self.assertEqual(grade("echo " + bg, "echo " + wrapped), [0, 0])
+        self.assertEqual(grade(bg.replace("983", "993"), wrapped.replace("983", "993")), [0, 0])
+        run["code"] = 1
+        self.assertEqual(grade(bg, wrapped), [0, 1])
+
     def test_guarded_message_match_needs_head_and_base_and_an_actual_approval(self):
         approve = audit["native"]["approval"]
         for text in (
