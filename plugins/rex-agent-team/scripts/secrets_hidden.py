@@ -79,6 +79,8 @@ def hidden_already(text: str, start: int, around: str | None) -> bool:
     if text.startswith("[" + HIDDEN, start):
         return bool(ARRAY_END.match(text, start + 1 + len(HIDDEN)))
     q = QUOTE.match(text, start)
+    if q and not around:  # a raw header's quoted value is hidden to the line's end, quote and all
+        return False
     i = q.end() if q else start
     if not text.startswith(HIDDEN, i):
         return False
@@ -111,9 +113,12 @@ def cookies_hidden(text: str) -> str:
             if end >= no_bracket or not ARRAY_END.match(text, end):  # `[sid]=...` in a raw header: to its line's end
                 stop = LINE_END.search(text, start)
                 start, end = start - 1, stop.start() if stop else len(text)
-        elif q := QUOTE.match(text, start):
+        elif (q := QUOTE.match(text, start)) and m[1]:  # a field of JSON or a quoted string: its own string
             start = q.end()
             end = closing(text, start, q[0])
+        elif q:  # a raw header whose value is quoted: what follows the quote is the header too
+            stop = LINE_END.search(text, start)
+            end = stop.start() if stop else len(text)
         elif m[1]:
             end = closing(text, start, m[1])
         elif PAIR.match(text, start):

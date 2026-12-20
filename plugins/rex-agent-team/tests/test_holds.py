@@ -914,6 +914,9 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         # Only a value that is the hidden mark alone reads as hidden already.
         ("Cookie: [secret hidden]x; sid=opaque\nnext", "Cookie: [secret hidden]\nnext"),
         ('{"Cookie": "[secret hidden]; sid=opaque", "ok": 1}', '{"Cookie": "[secret hidden]", "ok": 1}'),
+        # In a raw header a quoted value is not the end of it: the line is.
+        ('Cookie: "opaque"; sid=private\nnext', "Cookie: [secret hidden]\nnext"),
+        ('Cookie: "[secret hidden]"; sid=opaque\nnext', "Cookie: [secret hidden]\nnext"),
         # A pretty-printed array runs over lines, through its `]`.
         ('{\n  "Set-Cookie": [\n    "session=opaque",\n    "refresh=private"\n  ],\n  "ok": 1\n}',
          '{\n  "Set-Cookie": [[secret hidden]],\n  "ok": 1\n}'),
