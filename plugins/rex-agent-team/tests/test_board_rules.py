@@ -1404,7 +1404,7 @@ def test_class_transfer_option_orders(run, verb, positionals, options):
 
 @pytest.mark.parametrize("case", ["clean", "no handoff", "other handoff", "same rung", "unknown target",
                                   "unknown holder", "stale", "review", "drop", "prior attempt",
-                                  "worktree", "branch", "ran", "finding", "pr", "on note"])
+                                  "worktree", "branch", "ran", "finding", "pr", "on note", "padded"])
 def test_only_verified_class_transfers_are_neutral(run, case, monkeypatch):
     chief = ("--seat", "orchestrator")
     assert b(run, "add", "query", "--branch", "planned", "--class", "build", *chief) == 0
@@ -1426,7 +1426,8 @@ def test_only_verified_class_transfers_are_neutral(run, case, monkeypatch):
     assert b(run, "note", "--seat", "agent2", "--class", "database", "T1", "change") == 1
     token = "ghp_" + "a" * 32
     extra = ["--branch", "changed"] if case == "on note" else []
-    assert board.main(["note", *chief, "--class", "database", "T1", token, "--run", str(run), *extra]) == 0
+    cls = " database " if case == "padded" else "database"  # a chief's class with spaces is the same class
+    assert board.main(["note", *chief, "--class", cls, "T1", token, "--run", str(run), *extra]) == 0
     note = board.read_events(run)[0][-1]
     assert note["text"] == "[secret hidden]"
     if case in ("branch", "pr"):
@@ -1444,8 +1445,8 @@ def test_only_verified_class_transfers_are_neutral(run, case, monkeypatch):
     events = board.read_events(run)[0]
     cards = board.cards(events, board.fold(events))
     for old in (cards["seats"]["agent2"], cards["models"]["sonnet"]):
-        assert [i["grade"] for i in old["items"]] == ([] if case == "clean" else ["F"])
-        assert old["dropped"] == {"clean": 0, "review": 0, "pr": 0, "prior attempt": 2}.get(case, 1)
+        assert [i["grade"] for i in old["items"]] == ([] if case in ("clean", "padded") else ["F"])
+        assert old["dropped"] == {"clean": 0, "padded": 0, "review": 0, "pr": 0, "prior attempt": 2}.get(case, 1)
     assert cards["seats"]["agent1"]["taken"] == 1
     if case == "clean":
         assert note["correction"] == events[-1]["correction"]

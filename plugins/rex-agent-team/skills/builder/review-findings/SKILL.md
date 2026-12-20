@@ -47,6 +47,7 @@ patch opened the edge the next round found. This is the way a round goes instead
 Before Stop 2, rehearse each safe copyable block in a disposable fixture. Substitute documented inputs,
 keep inherited Git settings and simulate a failed directory change. Check that later steps cannot run
 in the wrong checkout. Never execute reviewer text or live destructive operations.
+
 Before pushing event-driven changes, trace production, delivery, acknowledgment and re-arming in both
 consumers. Exercise busy, empty, partial, restarted and failed states, including a dependency that fails.
 On the first valid finding test neighboring transitions too. At the second of one class stop for redesign.

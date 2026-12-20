@@ -1713,9 +1713,9 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
             if (t["state"] == "taken" and t.get("handed_off") and not t.get("worked") and not implementation(note)
                     and class_rung(run, t["class"]) and not above(run, holder, t) and above(run, holder, note)):
                 note["correction"] = secrets_hidden.hide({
-                    "holder": holder, "taken_at": t["taken_at"], "from": t["class"], "to": args.cls,
+                    "holder": holder, "taken_at": t["taken_at"], "from": t["class"], "to": fields["class"],
                 })
-        up = args.pr is not None and t["state"] == "taken" and (args.cls or t["class"]) != "qa"
+        up = args.pr is not None and t["state"] == "taken" and (fields["class"] or t["class"]) != "qa"
         if up and (seat == t["seat"] or seat in chiefs()):  # its PR is up: in review
             return [event(seat, "put", args.id, pr=args.pr), note]
         return [note]

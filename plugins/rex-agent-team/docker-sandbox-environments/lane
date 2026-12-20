@@ -84,11 +84,12 @@ revoke() {  # <vm id>: its key taken off each host in LANE_SSH_HOSTS
 # lanes.csv: a row for each lane this Mac started, with its addresses, kept up to date (LANE_LIST puts it elsewhere).
 list=${LANE_LIST:-$here/lanes.csv}
 [[ $list == /* ]] || list=$PWD/$list  # end() moves to another folder before it removes a row
-record_io() { "$here/../scripts/with-python" "$here/sync/record_io.py" "$@"; }
+lock() { "$here/../scripts/with-python" "$here/sync/lock.py"; }
 note() (  # <lane> <vm id> [gone]: the lane's row written, or with gone, removed while it is still that VM's
     dir=$(dirname "$list")  # / for /lanes.csv, where ${list%/*} would be empty
     [[ -d $dir && -w $dir ]] || { echo "lane: $list was not updated: $dir is not a folder this can write to" >&2; exit 1; }
-    exec 9>>"$list.lock" && record_io lock || exit 1
+    # two lanes can start or end at once; without a lock (no Python 3.14) the list is still written
+    exec 9>>"$list.lock" && lock || echo "lane: writing $list without its lock" >&2
     if [[ -z ${3-} ]]; then  # a lane deleted while this one was being shown keeps no row: deleting it removes the row after the VM is gone
         vms=$(sbx --cloud ls --json) && now=$(jq -r --arg n "$1" '.[] | select(.name == $n).id' <<<"$vms") ||
             { echo "lane: $list was not updated: Docker did not say which VM $1 is" >&2; exit 1; }
@@ -104,23 +105,11 @@ note() (  # <lane> <vm id> [gone]: the lane's row written, or with gone, removed
         echo "lane,rex,ssh,board,updated"
         [[ -z $rows ]] || printf '%s\n' "$rows"
         [[ -n ${3-} ]] || echo "$1,ssh://$2@sbx_cloud,ssh $2@sbx_cloud,http://127.0.0.1:$(port "$1")/,$(date -u +%FT%TZ)"
-    } | record_io csv >"$new" && mv "$new" "$list" || { rm -f "$new"; exit 1; }
+    } >"$new" && mv "$new" "$list"
 )
 # The lane's Postgres record, copied into this Mac's Postgres (database LANE_DB, default lanes) and kept there.
 db=${LANE_DB:-lanes}
 setup() { createdb "$db" 2>/dev/null || true; psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$here/sync/setup.sql" 2>&1 >/dev/null | { grep -v NOTICE || true; }; }
-stats() {
-    local scope=lane result
-    [[ ${LANE_STATS_RECIPIENT-} != "$1" ]] || scope=all
-    result=$(psql -XqAt -v ON_ERROR_STOP=1 -v name="$1" -v scope="$scope" -d "$db" -f "$here/sync/notification-stats.sql" |
-        record_io stats "$scope") || return 1
-    printf '%s\n' "$result" | sbx --cloud exec -i "$1" bash -lc '
-        umask 077
-        f=$(mktemp "$HOME/.lane-notification-stats.XXXXXX") || exit 1
-        trap "rm -f \"$f\"" EXIT
-        cat >"$f" && (( $(wc -c <"$f") == $0 )) && mv "$f" "$HOME/.lane-notification-stats"
-    ' "$((${#result} + 1))"
-}
 # About 1 in 25 ssh connections to a lane fail before they connect: Docker's sbx makes each one's certificate as it
 # opens, and ssh then reports "identity_sign: private key ... contents do not match public" (2026-12-15). ssh exits
 # 255 for that and for no connection at all, so a save or a copy tries again that many more times, 3 seconds apart.
@@ -541,7 +530,6 @@ case "${1-}" in
         [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | sbx --cloud exec -i "$2" bash -lc 'exec lane-join "$0" "$1" "$2"' "$2" "$host" "$port"
         # The board's history, from the last lane of this name as this Mac saved it; lane-start loads it before any seat starts.
         setup
-        stats "$2" >/dev/null 2>&1 || echo "lane: notification stats unavailable" >&2
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
             sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
         # Your browser sign-ins; $HOME/.lane-sign-ins lists those that went in, for the orchestrator to ask for the rest.
