@@ -82,13 +82,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
    In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
    `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on;
-   while one seat still works, tell the user and let it finish. On a Mac or server, never offer to wind idle seats down
-   while the run goes on. In the same turn, give each idle seat work at its rung:
-   - a MEDIUM seat: a `qa` walk of the last release, or of a page the user complained about;
-   - a LOW seat: a `trace` check of another seat's report against that seat's raw evidence (a CHECK ticket);
-   - a HIGH seat: the next tracker issue from this project or a related one.
-
-   Then tell the user what each seat got.
+   while one seat still works, tell the user and let it finish. On a Mac or server, when a release has no `qa` ticket
+   yet, give its QA to an idle seat at the `qa` rung first; otherwise offer to wind down the idle seats. Make no other
+   work for a seat only to keep it busy: every turn of a seat costs the user's usage.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by
    message is a `board block <ticket> "<why>"` in the same turn; until the board says it is held, the stop hook tells the
    seat to finish its PR now. When you explicitly defer a conflict, name the owner, dependency and resume
@@ -280,11 +276,7 @@ about 5 to 10 at a time, by your judgment.
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`.
 4. Follow that release to its outcome: its Migrate database and Deploy runs, each with
    `board bg <qa ticket> -- gh run watch <run id> --exit-status`. Cut no other release until
-   it has succeeded or failed. A failed release stops the line. A Migrate database or Deploy run that waits on an
-   environment's required reviewer is not the user's question when the repo's own rules say releases ship on their own:
-   - Approve it yourself. `gh api repos/<repo>/actions/runs/<id>/pending_deployments` shows whether you can.
-   - Tell the user once that the rule holds releases.
-   - Where the repo's rules do not say releases ship on their own, the approval is the user's yes ('What waits on the user').
+   it has succeeded or failed. A failed release stops the line.
 5. QA runs per release, not per merge: one `qa` ticket for the release (the `live-qa` skill).
 
 **Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
