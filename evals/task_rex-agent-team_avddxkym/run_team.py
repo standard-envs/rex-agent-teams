@@ -417,7 +417,7 @@ def main(pin, args):
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
 Local runs keep the lane, hub, services and stopped grader for inspection.
-With no arguments, run a live trial. See README.md for configuration.""")
+With no arguments, run a live trial and accept the configured environment without prompting. See README.md for configuration.""")
         return
     path = HERE / ".env"
     preflight=args==["--preflight"]
@@ -467,6 +467,10 @@ With no arguments, run a live trial. See README.md for configuration.""")
               "import sys; sys.path.insert(0,sys.argv.pop(1)); from harbor.cli.main import app; app()",
               str(directory)]
     images={} if "--dry-run" in args else build_source(python)
+    # Harbor also treats --yes as consent for custom options such as a diff.
+    # Only the stock task invocation may accept its declared environment here.
+    if not args:
+        args = ["--yes"]
     # Separate launches from the same checkout can start in the same second.
     if not any(a == "--job-name" or a.startswith("--job-name=") for a in args):
         args = ["--job-name", datetime.now().strftime("%Y-%m-%d__%H-%M-%S-") + secrets.token_hex(6), *args]

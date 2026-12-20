@@ -26,7 +26,10 @@ class Retention(unittest.TestCase):
             patch.object(os, "execve") as execute,
         ):
             run_team.main("pin", [])
-        args = execute.call_args.args[1]
+            args = execute.call_args.args[1]
+            self.assertEqual(args.count("--yes"), 1)
+            run_team.main("pin", ["--job-name", "custom"])
+            self.assertNotIn("--yes", execute.call_args.args[1])
         self.assertIn("--no-delete", args)
         self.assertNotIn("--delete", args)
         self.assertIn(("--ek", "keep_containers=true"), list(zip(args, args[1:])))

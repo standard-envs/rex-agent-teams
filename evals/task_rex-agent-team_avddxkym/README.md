@@ -11,6 +11,8 @@ chmod 600 .env
 ./start.sh --preflight
 ```
 
+Running `./start.sh` with no arguments starts a live trial and automatically accepts Harbor’s environment confirmation for this task. Review the task and your `.env` first. Custom Harbor arguments keep the normal prompts.
+
 Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a fresh Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
 
 Edit `.env` beside `start.sh`. Use one literal value per line. No shell commands

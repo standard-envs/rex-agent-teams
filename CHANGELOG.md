@@ -4,10 +4,13 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Running the User Model task with plain `./start.sh` accepts the configured environment without waiting for a terminal response.
+
 - Agent teams prepare locked pnpm worktrees before tests, distinguish seat CLIs from leftover servers, mask session cookies in warnings and flag stale runs at review handoff. Assignments explain direct skill reads. Seat guidance covers deferred reviews, safe QA reports, evidence for fixes and causes, and visibility tests.
 - The orchestrator gives a release with no `qa` ticket to an idle seat before offering to wind idle seats down. It passes on a seat's own verdict word, and approves `--no-verify` only after the hook failed on that push.
 - `push_check` means every check the pre-push hook runs, and `board take` names the hook when it is empty.
 - `lane-repo` points `origin` at a renamed repo's current name.
+
 - User Model trials record linked Git worktrees during the run so the verifier can check ticket ownership after cleanup. Trace evidence cannot authorize a merge or create a delivery receipt.
 
 - User Model trials preserve the time of a typed Rex message when Grok Build records it in the active session but the trajectory converter omits it.
