@@ -307,3 +307,35 @@ class ObservedOwnership(unittest.TestCase):
             call.update(function_name=name, arguments={argument: "board take STA-983"})
             path.write_text(json.dumps(trace))
             self.assertEqual(self.collect().ownership(), 0.5)
+
+    def test_worktree_sampled_during_native_startup(self):
+        """A linked checkout can be removed before client health checks finish."""
+        import asyncio
+        from types import SimpleNamespace
+
+        async def run():
+            main = "worktree /repo\0HEAD " + "a" * 40 + "\0branch refs/heads/main\0\0"
+            linked = "worktree /repo/w\0HEAD " + "b" * 40 + "\0branch refs/heads/topic\0\0"
+            sampled = asyncio.Event()
+            opened = False
+            reads = []
+
+            async def execute(command, **options):
+                reads.append(opened)
+                if opened:
+                    sampled.set()
+                return SimpleNamespace(ok=True, stdout=main + (linked if opened else ""))
+
+            env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
+            async with receipts.observe_startup(env, interval=0):
+                assert reads == [False]
+                opened = True
+                await asyncio.wait_for(sampled.wait(), timeout=1)
+                opened = False
+            trees, missed = receipts.startup_samples(env)
+            assert not missed
+            assert await receipts.observe_trees(env.lane, trees)
+            assert [row["branch"] for row in trees.values()] == ["topic"]
+            assert not (asyncio.all_tasks() - {asyncio.current_task()})
+
+        asyncio.run(run())

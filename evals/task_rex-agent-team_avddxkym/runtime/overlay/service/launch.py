@@ -10,7 +10,7 @@ import time
 import tarfile
 from tempfile import TemporaryDirectory
 from stage import sha
-from receipts import observe_trees, publish
+from receipts import observe_trees, publish, startup_samples
 from ci import configured
 from advance import schedule
 
@@ -336,8 +336,7 @@ async def supervise(environment, logs, context):
     started = time.monotonic()
     done = False
     stop = asyncio.Event()
-    trees = {}
-    missed_samples = 0
+    trees, missed_samples = startup_samples(environment)
     watcher = work = advance = None
     try:
         query = completion_query(environment.native_lineup)
@@ -355,9 +354,9 @@ async def supervise(environment, logs, context):
             if not result.ok or result.stdout.strip() not in ("0", "1"):
                 raise RuntimeError("Could not inspect native lane status")
             done = result.stdout.strip() == "1"
+            if not await observe_trees(environment.lane, trees):
+                missed_samples += 1
             if not done:
-                if not await observe_trees(environment.lane, trees):
-                    missed_samples += 1
                 await asyncio.sleep(5)
     finally:
         stop.set()

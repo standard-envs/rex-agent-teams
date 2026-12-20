@@ -1,5 +1,7 @@
 """Join trusted command observations to the native board and inbox, outside the lane."""
 
+import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import re
@@ -42,6 +44,33 @@ async def observe_trees(lane, trees):
     except Exception:
         # The supervisor reports a gap without interrupting the participants.
         return False
+
+
+@asynccontextmanager
+async def observe_startup(environment, *, interval=5):
+    """Start before the opening can reach a client. Keep observations through handoff."""
+    trees = {}
+    missed = int(not await observe_trees(environment.lane, trees))
+
+    async def sample():
+        nonlocal missed
+        while True:
+            await asyncio.sleep(interval)
+            if not await observe_trees(environment.lane, trees):
+                missed += 1
+
+    sampler = asyncio.create_task(sample())
+    try:
+        yield
+    finally:
+        sampler.cancel()
+        await asyncio.gather(sampler, return_exceptions=True)
+        environment.startup_worktrees = trees, missed
+
+
+def startup_samples(environment):
+    """Older operators that skipped startup sampling have an evidence gap."""
+    return getattr(environment, "startup_worktrees", ({}, 1))
 
 
 def seal(run_id, board, inbox, observations):

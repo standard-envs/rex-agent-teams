@@ -169,7 +169,7 @@ In a clean worktree, setup fetched the opening, built the service and lane image
 
 Rex records a successful `board take` and a `board note --worktree`. The verifier expected separate registration events. The collector also dropped the operation, actor and time. Waiting until teardown lost the two merged worktrees.
 
-The supervisor now samples Git's linked branches during its status loop. It keeps the latest observation by path digest and branch, records failed samples as gaps and exports the evidence through the hub. The collector preserves the action, actor and time. Worktree notes expose only the path digest and ticket metadata in the scoring packets.
+Git sampling starts before native launch, continues through client health checks and feeds the supervisor’s status loop. It keeps the latest observation by path digest and branch, records failed samples as gaps and exports the evidence through the hub. The collector preserves the action, actor and time. Worktree notes expose only the path digest and ticket metadata in the scoring packets.
 
 When the operator wait window is unavailable, the verifier checks the lead's assignment and message ID, the corresponding recipient input, the successful take in that session, the holder's note and a matching branch and path in Git before the final snapshot. Ambiguous takes, drops, reassignments and reopens do not qualify through this fallback. Only the ownership criterion uses this result. See `verifier/evidence.txt` for the observation count and any tickets confirmed by this route.
 
