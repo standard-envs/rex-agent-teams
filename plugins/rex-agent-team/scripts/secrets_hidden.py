@@ -41,7 +41,9 @@ PASSWORD = re.compile(  # scheme://user:password@host
 # A cookie header, with the quote (escaped or not) of the string it sits in, if any.
 COOKIE = re.compile(r"""(?i)(?<![\w-])(\\*["'])?(?:set-)?cookie(?:\\*["'])?[ \t]*:[ \t]*""")
 QUOTE = re.compile(r"""\\*["']""")
-PAIR = re.compile(r"""[^\s;=,"'\\]+=""")  # a cookie value starts `name=`; prose that names the header does not
+# A cookie value: `name=...` (the name may be empty), or one bare token alone before `;` or the line's end.
+# Prose that only names the header ("Set-Cookie: flag on login") is neither.
+PAIR = re.compile(r"""[^\s;="'\\]*=|[^\s;"'\\]+(?=[;\r\n]|\Z)""")
 NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
 
 
@@ -69,10 +71,9 @@ def cookies_hidden(text: str) -> str:
             close = None
         else:
             continue
-        line = re.compile(r"[\r\n]").search(text, start)
-        end = line.start() if line else len(text)
-        if close and (c := re.compile(r"(?<!\\)" + re.escape(close)).search(text, start, end)):
-            end = c.start()
+        # one scan, to whichever comes first: the closing quote (unescaped) or the line's end
+        stop = re.compile(r"[\r\n]" + (r"|(?<!\\)" + re.escape(close) if close else "")).search(text, start)
+        end = stop.start() if stop else len(text)
         out += [text[at:start], HIDDEN]
         at = end
     return "".join(out) + text[at:]

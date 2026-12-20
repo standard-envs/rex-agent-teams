@@ -901,6 +901,10 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         ('Set-Cookie: session="opaque/secret=="', "Set-Cookie: [secret hidden]"),
         ('Cookie: session="opaque"; other=private', "Cookie: [secret hidden]"),
         ('{"Cookie":"session=\\"opaque\\"; o=p","s":1}', '{"Cookie":"[secret hidden]","s":1}'),
+        # A value with no name, or a bare token alone on its line, is a value too; a word followed by prose is not.
+        ("Cookie: =opaque\nnext", "Cookie: [secret hidden]\nnext"),
+        ("Cookie: opaque-token-123", "Cookie: [secret hidden]"),
+        ("Cookie: a,b=c; d=e", "Cookie: [secret hidden]"),
     ],
 )
 def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
@@ -2399,3 +2403,11 @@ def test_lead_excludes_only_the_foreground_seat_cli(run, monkeypatch):
     assert holds.left_running(str(run), "agent2", run) == [
         "42 node", "43 claude", "44 claude", "46 claude", "47 claude", "48 claude", "49 claude",
     ]
+
+
+def test_a_long_line_of_quoted_cookies_is_hidden_in_one_pass():
+    import time
+    line = '{"Cookie":"a=b"},' * 20000 + "x" * 200000
+    began = time.monotonic()
+    out = secrets_hidden.hide(line)
+    assert time.monotonic() - began < 1 and "a=b" not in out and out.endswith("x" * 200000)
