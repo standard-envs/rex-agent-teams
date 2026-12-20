@@ -532,8 +532,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "round":
             t["rounds"].append(e)
         elif op == "handoff":
-            t["handoff"] = {"ts": ts, "by": by, "text": e.get("text") or ""}
-        t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
+            t["handoff"] = {"ts": ts, "by": by, "text": secrets_hidden.hide(e.get("text") or "")}
+        t["last"] = {"ts": ts, "by": by, "text": secrets_hidden.hide(e.get("text") or OP_TEXT[op])}  # events from before hiding
     scored(tickets)
     return tickets
 

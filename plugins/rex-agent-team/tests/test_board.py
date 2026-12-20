@@ -2615,6 +2615,13 @@ def test_cookie_values_stay_out_of_checker_rows_and_old_warnings(run, monkeypatc
     assert len(sent) == 1 and "mistake 2" in sent[0] and "opaque" not in sent[0] and "private" not in sent[0]
 
 
+def test_an_old_notes_cookie_stays_out_of_the_ticket_cards(run):
+    assert b(run, "add", "login", "--seat", "user") == 0
+    old = board.event("agent1", "note", "T1") | {"text": "curl -H 'Cookie: sid=opaque; x=private' failed"}
+    md, page = board.views(run, [*board.read_events(run)[0], old])  # a note written before cookies were hidden
+    assert "failed" in md and "opaque" not in md + page and "private" not in md + page
+
+
 @pytest.mark.parametrize("verb", ["put", "note"])
 @pytest.mark.parametrize("order", [
     "seat verb ticket pr", "seat verb pr ticket", "verb seat ticket pr", "verb seat pr ticket",
