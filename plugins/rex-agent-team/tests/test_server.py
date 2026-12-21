@@ -560,7 +560,7 @@ def test_seats_started_into_a_running_run_join_it_and_the_board_window_serves_it
         f"export TEAM_TRANSPORT=rex TEAM_SEAT={SEATS[-1]} TEAM_RUN={run}; ")
     board = next(w for w in state(env)["sessions"]["server"]["windows"] if w["label"] == "board")
     assert typed[board["block_id"]] == (
-        f"/usr/bin/python3 {PLUGIN}/scripts/board_server.py --run {run} --bind 100.1.2.3 --port 8897")
+        f"{sys.executable} {PLUGIN}/scripts/board_server.py --run {run} --bind 100.1.2.3 --port 8897")
     registry = json.loads(env["registry"].read_text())
     assert (registry["run"], registry["scratch"]) == (run.name, str(run))
     assert written[0]["transport"] == "rex" and written[0]["run"] == run.name
@@ -665,3 +665,11 @@ def test_a_new_run_starts_when_no_seat_is_running(env, with_store, monkeypatch):
 def test_the_board_url_needs_a_store(env):
     r = start(env, "--board-url")
     assert r.returncode == 1 and "no store" in r.stderr
+
+
+def test_every_python_script_runs_on_the_python3_first_on_path():
+    # a fixed /usr/bin/python3 is the system's own, older than board.py's floor on a Mac
+    pinned = [p.relative_to(PLUGIN) for p in PLUGIN.rglob("*") if p.is_file() and "tests" not in p.parts
+              and (head := p.read_bytes()[:40]).startswith(b"#!") and b"python" in head
+              and not head.startswith(b"#!/usr/bin/env python3")]
+    assert pinned == []

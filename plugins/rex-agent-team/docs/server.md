@@ -8,7 +8,7 @@ Paths below are relative to the `rex-agent-team` folder of your clone of the rep
 
 1. Install what the scripts call:
    - Debian or Ubuntu, with `sudo` (the database setup uses `apt-get` and Postgres's cluster tools)
-   - `jq`, `git`, `gh`, `rg` (`apt-get install ripgrep`), `/usr/bin/python3` 3.14 or newer, `zsh` at `/usr/bin/zsh`
+   - `jq`, `git`, `gh`, `rg` (`apt-get install ripgrep`), `python3` 3.14 or newer first on the PATH, `zsh` at `/usr/bin/zsh`
    - `tailscale`, signed in, for the board
    - the agent CLIs the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi`
 2. Install a Rex server on it. From the Mac:
