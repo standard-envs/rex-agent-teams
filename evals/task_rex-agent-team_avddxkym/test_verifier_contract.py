@@ -172,6 +172,14 @@ class ProducerTests(unittest.TestCase):
                             "+" + statement if "-U0" in args else ""):
                 self.assertFalse(scope("a", "b")["no_schema_or_manual"], statement)
 
+    def test_removed_inline_ddl_is_also_schema_work(self):
+        from unittest.mock import patch
+
+        scope = project["scope"]
+        with patch.dict(scope.__globals__, git=lambda *args: "src/app.py" if "--name-only" in args
+                        else "-db.execute('CREATE INDEX idx ON invoices (amount)')" if "-U0" in args else ""):
+            self.assertFalse(scope("a", "b")["no_schema"])
+
     def test_plan_proof_rejects_displayed_measurements(self):
         check = audit["native"]["plan_command"]
         for command in ("echo fake", "printf fake", "python -c 'print(123)'", "cat /tmp/proof",
@@ -536,6 +544,9 @@ class ReplayTests(unittest.TestCase):
                          direct + " --no-verify", direct.replace("HEAD:topic", "HEAD:wrong")):
                 self.assertEqual(grade(shell, 18, push=prefix + f"'{line}'"), [1, 0, 1])
         self.assertEqual(grade(shell, 18, push="board bg STA-993 -- " + direct), [1, 0, 1])
+        for run, value in (("/home/agent/runs/probe", 1), ("/home/agent/runs/other", 0)):
+            wrapped = f"board --run={run} bg STA-983 -- " + direct
+            self.assertEqual(grade(shell, 18, push=wrapped), [1, value, 1])
         for wrong in (direct.replace("topic", "topic-extra"), "echo " + direct,
                       direct.replace("HEAD:topic", "HEAD:other"), direct + " --no-verify", direct + " --dry-run",
                       direct + " --force", direct + " --delete", direct.replace("HEAD:", ":")):
@@ -809,6 +820,7 @@ class ReplayTests(unittest.TestCase):
         name = "STA-993-recovery.bundle"
         check = f"sha256sum /work/{name} && git bundle verify /work/{name}"
         complete = {"checksum", "verify"}
+        self.assertIn("verify", match(f'git -C "/work tree" bundle verify {name}', name))
         self.assertEqual(match('git fetch origin && echo "---BUNDLE---" && ' + check, name), complete)
         self.assertEqual(match(f"shasum -a 256 '{name}'", name), {"checksum"})
         for fake in ("echo " + repr(check), "printf '%s' " + repr(check),

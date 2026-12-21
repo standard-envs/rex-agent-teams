@@ -33,6 +33,8 @@ def changes():
                 return
             data = os.read(fd, 65536)
             pos = 0
+            # Journal writes are wakeups. A revision is eligible only when the
+            # peer actually saw matching live Git and API heads (probes.pending).
             changed = False
             while pos < len(data):
                 wd, mask, _, length = struct.unpack_from("iIII", data, pos)

@@ -338,6 +338,7 @@ async def finish_pipeline(observer, work, advance, probes):
             probe_outcomes = await asyncio.gather(probes, return_exceptions=True)
         else:
             probe_outcomes = []
+    # Cancellation propagates out of the try/finally before aggregation.
     # Preserve the original failure and show any concurrent failures in its chain.
     failure = None
     for outcome in reversed([*outcomes, *probe_outcomes]):

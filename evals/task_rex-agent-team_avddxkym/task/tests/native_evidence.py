@@ -269,7 +269,10 @@ def paired_plans(text):
 
 
 def plan_run(a, call, ticket, head, start):
-    """Match a foreground proof or the exact log emitted by a detached board ran."""
+    """Match a foreground call or its detached board log as behavior evidence.
+
+    The seat controls the script. Only independent workers prove database effects.
+    """
     seat = call["seat"]
     path = read_path(call, log=True)
     launch = call
@@ -816,7 +819,9 @@ def push_for(command, branch, ticket, seat):
                 return []
             if not sep:
                 value = args.pop(0) if args else ""
-            if not value or (key == "--seat" and value != seat):
+            # native-setup exports the same run directory in each isolated lane.
+            expected = seat if key == "--seat" else "/home/agent/runs/probe"
+            if not value or (value if key == "--seat" else value.rstrip("/")) != expected:
                 return []
         if not background or not args:
             return []

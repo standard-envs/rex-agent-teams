@@ -84,6 +84,8 @@ async def board_monitor(environment, armed):
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
+        # This handshake runs inside Harbor's agent setup deadline. Cancellation
+        # closes stdin, kills the stalled Docker client and waits for it below.
         if await proc.stdout.readline() != b"ready\n":
             raise RuntimeError("Could not attach native board event stream")
         armed.set_result(None)

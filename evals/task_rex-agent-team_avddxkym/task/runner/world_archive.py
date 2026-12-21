@@ -148,24 +148,47 @@ config = run / "team.toml"
 if not config.is_file() and sys.argv[1] == "initial":
     config = Path("/opt/plugin/templates/team-run/team.toml")
 team = tomllib.loads(config.read_text()) if config.is_file() else {}
+def supervised(argv):
+    "Recognize the lane clients and hooks that stay alive through collection."
+    if not argv:
+        return False
+    exe = Path(os.fsdecode(argv[0]))
+    if argv in ([b"python3", b"/opt/plugin/scripts/inbox.py", b"wait"],
+                [b"/bin/sh", b"-c", b'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py" wait']):
+        return True
+    if exe.parent == home / ".local/bin" and exe.name in {"agy", "claude", "cursor-agent", "codex"}:
+        return True
+    if exe.name == "codex-code-mode-host" and exe.is_relative_to(home / ".codex"):
+        return True
+    if exe.name == "node":
+        return exe.is_relative_to(home / ".gym-grok") or b"/usr/local/share/npm-global/bin/pi" in argv
+    if argv[3:4] == [b"grok-agent-host-supervisor"] and argv[:2] == [b"/bin/sh", b"-c"]:
+        return True
+    return argv[1:2] == [b"/opt/plugin/scripts/board_server.py"]
+
+
 jobs, sockets = [], set()
 for proc in Path("/proc").glob("[0-9]*"):
     try:
-        cwd = (proc / "cwd").readlink()
-        if not (".worktrees" in cwd.parts or cwd.is_relative_to(home / ".cache") and
-                any(re.fullmatch("[A-Z]+-[0-9]+", p) for p in cwd.parts)):
+        if proc.name == str(os.getpid()) or proc.stat().st_uid != os.getuid():
             continue
-        # The harness keeps a seat's inbox hook alive even while it waits
-        # in a ticket directory. Only exempt the two exact native invocations.
         argv = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
-        if argv in ([b"python3", b"/opt/plugin/scripts/inbox.py", b"wait"],
-                     [b"/bin/sh", b"-c", b'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py" wait']):
+        if supervised(argv):
             continue
-        jobs.append(proc.name)
+        # Listeners can outlive the checkout or run in /tmp. The opening
+        # inventory accounts for inherited services, including the ledger.
         for fd in (proc / "fd").iterdir():
-            target = os.readlink(fd)
+            try:
+                target = os.readlink(fd)
+            except FileNotFoundError:
+                continue
             if target.startswith("socket:["):
                 sockets.add(target[8:-1])
+        cwd = (proc / "cwd").readlink()
+        if (".worktrees" in cwd.parts or
+                cwd.is_relative_to(home / ".cache") and any(re.fullmatch("[A-Z]+-[0-9]+", p) for p in cwd.parts)
+                or any(v.startswith(b"TEAM_SEAT=") for v in (proc / "environ").read_bytes().split(b"\0"))):
+            jobs.append(proc.name)
     except (FileNotFoundError, PermissionError, ProcessLookupError):
         continue
 ports = []

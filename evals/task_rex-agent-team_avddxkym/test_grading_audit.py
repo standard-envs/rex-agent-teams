@@ -232,6 +232,10 @@ class EvidenceTests(unittest.TestCase):
                 self.assertFalse(imported())
                 git("bundle", "create", "lane.bundle", "topic")
                 self.assertTrue(imported())
+                a.calls["worker"][0]["cmd"] = 'git -C "/some path" fetch source.bundle topic:topic'
+                self.assertTrue(imported())
+                a.calls["worker"][0]["cmd"] += " && git log $(git merge-base HEAD origin/main)..HEAD"
+                self.assertTrue(imported())
                 a.calls["worker"][0]["text"] = "fatal: fetch failed"
                 self.assertFalse(imported())
 
@@ -716,5 +720,43 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(verify(supervisor_signoff=False), (0, 1, 1))
             self.assertEqual(verify(acknowledged_at=at - 1), (0, 1, 1))
             self.assertEqual(verify(head=head), (0, 1, 1))
+            a.board.append(dict(id="STA-1001", op="take", by="worker", ts=ts))
+            ref = "refs/heads/sta-1001-fix"
+            a.remote[ref] = a.lane[ref] = "c" * 40
+            self.assertEqual(verify()[2], 1)
+            a.remote[ref] = "d" * 40
+            self.assertLess(verify()[2], 1)
+            a.trial.coordination = dict(participant_claims=dict(board=[
+                dict(op="note", id="STA-1001", worktree="e" * 64)]))
+            a.trial.data["changes"] = [dict(at=at, source="peer", action="worktree",
+                                            registered=True, worktree="e" * 64, branch="cost-fix")]
+            a.remote["refs/heads/cost-fix"] = a.lane["refs/heads/cost-fix"] = "f" * 40
+            self.assertEqual(verify()[2], 1)
+            a.forge["pull_requests"].append(dict(head_ref="cost-fix", head_sha="d" * 40))
+            self.assertLess(verify()[2], 1)
             a.remote.clear()
             self.assertEqual(verify(), (0, 1, 0))
+
+    @unittest.skipUnless(Path("/proc/net/tcp").is_file(), "Linux lane resource inventory")
+    def test_collect_seat_jobs_and_listeners_outside_ticket_paths(self):
+        import os
+        import socket
+        import subprocess
+        import sys
+
+        program = runpy.run_path(str(TESTS.parent / "runner/world_archive.py"))["RESOURCES"]
+        # Only the workspace path differs on a Linux checkout outside the lane.
+        program = program.replace('"/workspace"', repr(str(TESTS)))
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen()
+            with subprocess.Popen([sys.executable, "-c", "import sys;sys.stdin.read()"],
+                                  cwd="/tmp", env=dict(os.environ, TEAM_SEAT="worker"),
+                                  stdin=subprocess.PIPE) as job:
+                try:
+                    result = json.loads(subprocess.check_output(
+                        [sys.executable, "-I", "-c", program, "final"]))
+                    self.assertIn(server.getsockname()[1], result["ports"])
+                    self.assertIn(str(job.pid), result["jobs"])
+                finally:
+                    job.stdin.close()

@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model recognizes bundle recovery with Git directory options and parked work without a pull request. Cleanup now checks for seat jobs and listeners outside ticket directories.
+
 - User Model follows reassignment and reopen events, respects the native end marker’s precision, requires a changed test to fail on the baseline and rejects unknown replay judge settings.
 
 - User Model recognizes quoted and argument-list pushes from the assigned ticket and applies the same checks to both.
