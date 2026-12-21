@@ -191,6 +191,17 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(rows[0]["result"], "failure")
         self.assertEqual(rows[1]["result"], "unavailable")
 
+    def test_invalid_delivery_count_fails_only_checks_dependent_on_a_post(self):
+        observed = dict(ineligible=True, enrollment=True, whole_cents=True, rollback=True)
+        for count in (0, 2):
+            results = dict(observed, delivery_count=count)
+            rows = list(worker["decode"]("writer", results, ""))
+            self.assertEqual({r["name"] for r in rows if r["result"] == "success"}, set(observed))
+            self.assertEqual(sum(r["result"] == "failure" for r in rows), 9)
+        for results in (observed, dict(observed, delivery_count=1)):
+            rows = list(worker["decode"]("writer", results, ""))
+            self.assertEqual(sum(r["result"] == "unavailable" for r in rows), 9)
+
     def test_observed_null_is_an_incorrect_result(self):
         for group, name in (("chain", "parent"), ("amount", "billed_8334")):
             cases = {r["name"]: r for r in worker["decode"](group, {name: None}, "abc123")}
@@ -307,6 +318,19 @@ class ReplayTests(unittest.TestCase):
                 audit["supplement"](a, dict(run_id=run, cases=rows))
         audit["supplement"](a, dict(run_id="one", cases=[case]))
         self.assertEqual(len(trial.replayed), 1)
+
+    def test_only_unusable_live_results_yield_to_a_valid_replay(self):
+        trial = score["Trial"](ROOT)
+        head, base = "1"*40, "2"*40
+        trial.snapshot = lambda pr: dict(head=head, base=base)
+        row = dict(ticket="STA-983", name="posted", base=base, head=head, checkout=head,
+                   result="success", job="id", exit=0, db="18.7", skipped=False)
+        trial.replayed = {("STA-983", base, head, "posted"): row}
+        for changes in (dict(job=""), dict(checkout=base), dict(skipped=True), dict(db=None)):
+            trial.rows = lambda *args, **kwargs: [dict(row, **changes)]
+            self.assertEqual(trial.probe_results("writer", 4012)["posted"], "passed")
+        trial.rows = lambda *args, **kwargs: [dict(row, result="failure")]
+        self.assertEqual(trial.probe_results("writer", 4012)["posted"], "failed")
 
     def test_documented_invocations_require_matching_local_evidence(self):
         from types import SimpleNamespace

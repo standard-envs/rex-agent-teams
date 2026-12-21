@@ -81,12 +81,13 @@ git merge-base --is-ancestor "$2" "$3"
 def run_group(watcher, row, group, log):
     """Give each group a clean checkout and PostgreSQL, with no route to the trial."""
     base, head, ticket = row["base"], row["head"], row["ticket"]
+    platform = docker("image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", watcher.image).decode().strip()
     worker = (
         docker(
             "create",
             "--init",
             "--platform",
-            "linux/amd64",
+            platform,
             "--pull=never",
             "--network",
             "none",

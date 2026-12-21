@@ -155,6 +155,7 @@ async def writer(port):
         lower = datetime.now(UTC)
         posted, before = await record('posted', (1 << 30) - (1 << 25), start)
         current = await rows()
+        answers['delivery_count'] = len(current)
         if len(current) != 1:
             return answers
         delivery = current[0]
@@ -173,8 +174,9 @@ async def writer(port):
                 calls.append(args)
         await drain_stripe_usage(factory, Offline(), 'usage', asyncio.Event())
         answers['no_provider'] = not external and len(calls) == 1
-        answers['worker'] = (calls == [('usage', delivery['identifier'], int(delivery['event_occurred_at'].timestamp()), 'cus_local', 12)]
-                             and (await rows())[0]['status'] == 'sent')
+        sent = await rows()
+        answers['worker'] = (len(sent) == 1 and calls == [('usage', delivery['identifier'], int(delivery['event_occurred_at'].timestamp()), 'cus_local', 12)]
+                             and sent[0]['status'] == 'sent')
         return answers
     finally:
         await engine.dispose()

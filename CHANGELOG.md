@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model grader scores missing delivery rows as failed delivery checks, uses the selected image platform for probe workers and replays unusable observations without overwriting valid failures.
+
 - User Model identifies supervised clients by launch PID and process title and recognizes focused tests run from a project subdirectory.
 
 - User Model waits for release observations before announcing Deploy success, retains worker evidence while the lead waits, and requires the correct pre-landing revision. Forge observation and discovery now use the same repository and branch.

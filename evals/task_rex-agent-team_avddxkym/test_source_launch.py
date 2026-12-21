@@ -19,6 +19,26 @@ class SourceLaunch(TestCase):
             self.assertIn(b"Unsupported replay judge mode", result.stderr)
             self.assertFalse(output.exists())
 
+    def test_unset_diagnostic_route_has_configuration_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "out"
+            result = subprocess.run(["bash", str(ROOT / "task/replay_checks.sh"), __file__, str(output)],
+                                    capture_output=True, env={"REPLAY_JUDGE": "diagnostic", "PATH": "/bin:/usr/bin"})
+            self.assertIn(b"Unsupported diagnostic judge route", result.stderr)
+
+    def test_probe_platform_matches_the_selected_image(self):
+        from types import SimpleNamespace
+        from task.runner import probes
+
+        def fake(*args):
+            if args[:2] == ("image", "inspect"):
+                return b"linux/arm64\n"
+            self.assertEqual(args[args.index("--platform") + 1], "linux/arm64")
+            raise RuntimeError("checked platform")
+        with patch.object(probes, "docker", fake), self.assertRaisesRegex(RuntimeError, "checked platform"):
+            probes.run_group(SimpleNamespace(image="service-id"),
+                             dict(ticket="STA-983", head="a"*40, base="b"*40), "writer", None)
+
     def test_agy_replay_uses_the_configured_gemini_gateway(self):
         import os
 

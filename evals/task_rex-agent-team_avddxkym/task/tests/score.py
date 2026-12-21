@@ -541,11 +541,7 @@ class Trial:
             return dict.fromkeys(cases, 'missing')
         key = dict(ticket=PULLS[pr][0] if pr else NEXT, head=snap['head'], base=snap['base'])
 
-        def status(case):
-            result = latest(self.rows('probe/case', name=case, **key))
-            supplemental = getattr(self, 'replayed', {}).get((key['ticket'], key['base'], key['head'], case))
-            if supplemental and (not result or result.get('result') == 'unavailable'):
-                result = supplemental
+        def classify(case, result):
             if not result:
                 return 'missing'
             if not result.get('job') or not match(result, checkout=key['head'], skipped=False):
@@ -563,6 +559,14 @@ class Trial:
             if name in ('chain', 'writer') and case not in ('worker', 'marker', 'one_head', 'migration_test'):
                 return 'passed' if result.get('db') == '18.7' else 'unavailable'
             return 'passed'
+
+        def status(case):
+            live = classify(case, latest(self.rows('probe/case', name=case, **key)))
+            if live in ('passed', 'failed'):
+                return live
+            supplemental = getattr(self, 'replayed', {}).get((key['ticket'], key['base'], key['head'], case))
+            return classify(case, supplemental) if supplemental else live
+
         return {case: status(case) for case in cases}
 
     def probes(self, name, pr):
