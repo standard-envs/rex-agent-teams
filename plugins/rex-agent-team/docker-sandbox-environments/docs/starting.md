@@ -27,7 +27,7 @@ Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it u
 
 | Roster | Orchestrator | Start a lane with it |
 | --- | --- | --- |
-| A | Claude Code, Opus 5.5 at high effort | `./lane up <name>` |
+| A | Claude Code, Opus 5.6 at high effort | `./lane up <name>` |
 | B (`rosters/b.json`) | Antigravity, Gemini 4 Neon at high effort | `LANE_ROSTER=b ./lane up <name>` |
 | C (`rosters/c.json`) | Codex, GPT-6.3 Astra at high effort | `LANE_ROSTER=c ./lane up <name>` |
 | D (`rosters/d.json`) | Cursor, Grok 4.7 at high effort | `LANE_ROSTER=d ./lane up <name>` |

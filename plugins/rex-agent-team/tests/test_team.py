@@ -1369,7 +1369,7 @@ RULE = "─" * 40
 CODEX_BOX = "output\n" + RULE + "\n› {}\n" + RULE + "\n  GPT-6.3-Astra high · <repo> · Ready · Full Access\n  ? for shortcuts\n"
 CODEX_BUSY_BOX = "output\n  gpt-6.2-sol high · Working · <repo>\n" + RULE + "\n› {}\n" + RULE + "\n"
 GROK_BOX = "out\n  ╭" + RULE + "╮\n  │ ❯ {}   │\n  ╰" + RULE + " Grok 4.7 (high) · always-approve ─╯\n"
-PI_BOX = "out\n" + RULE + "\n{}\n" + RULE + "\n<repo> (main)\n0.0%/1.0M (auto)   (anthropic) claude-opus-5-5 • medium\n"
+PI_BOX = "out\n" + RULE + "\n{}\n" + RULE + "\n<repo> (main)\n0.0%/1.0M (auto)   (anthropic) claude-opus-5-6 • medium\n"
 
 
 def held_texts(env, tab):
