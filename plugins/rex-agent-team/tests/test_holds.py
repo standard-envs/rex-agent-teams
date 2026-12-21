@@ -959,6 +959,9 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         ("A_TOKEN=your-own-token-goes-here", "A_TOKEN=your-own-token-goes-here"),
         ("A_TOKEN=$OTHER_TOKEN_NUMBER_1", "A_TOKEN=$OTHER_TOKEN_NUMBER_1"),
         ("redis://:" + "hunter2@h", "redis://:[secret hidden]@h"),
+        # A Docker MCP gateway URL keeps its address and loses its key.
+        ("docker: https://mcp.example/gateways/sk/" + "Ab3_dE5-fG7hI9jK1lM2/mcp (connected)",
+         "docker: https://mcp.example/gateways/sk/[secret hidden]/mcp (connected)"),
         # A cookie's value goes, and only its value: what follows it on the line stays.
         ('{"Cookie":"sid=x1","status":200}', '{"Cookie":"[secret hidden]","status":200}'),
         ("curl -H 'Cookie: a=b; c=d' https://x/y | jq .status", "curl -H 'Cookie: [secret hidden]' https://x/y | jq .status"),

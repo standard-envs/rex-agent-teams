@@ -320,6 +320,20 @@ ORDERS = [
 ]
 
 
+def test_a_trailing_relative_run_is_read_from_where_the_line_cds_to(run, checkout, tmp_path, monkeypatch):
+    wt = checkout / ".worktrees" / "wt"
+    board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
+    sys.path.insert(0, str(PLUGIN / "hooks"))
+    import team_guard
+
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    hook = tmp_path / "deeper" / "still" / "hook"
+    hook.mkdir(parents=True)
+    monkeypatch.chdir(hook)  # the hook's own folder: from here the relative --run names no run
+    typed = f"cd {checkout} && board bg T1 -- {PUSH} --run {os.path.relpath(run, checkout)} --seat agent1"
+    assert team_guard.judged(typed, str(tmp_path), str(run))[1:] == [(PUSH, str(wt))]
+
+
 @pytest.mark.parametrize("order", ORDERS)
 def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, checkout, tmp_path, monkeypatch, order):
     wt = checkout / ".worktrees" / "wt"

@@ -1850,10 +1850,12 @@ def cmd_bg(run: Path, args: argparse.Namespace) -> int:
         return ran_in_background(run, seat, t["id"], argv, fd, where_)
 
 
-def own_flags(command: list[str], run: str | None = None, seat: str | None = None) -> tuple[list[str], dict[str, str]]:
+def own_flags(command: list[str], run: str | None = None, seat: str | None = None,
+              cwd: str | None = None) -> tuple[list[str], dict[str, str]]:
     """board's own --run/--seat (and `ran`'s --bg) that a `bg`/`ran` command swallowed: a group before the
     command, and one at its very end, as `git push` was handed them 4 times in one run (2026-12-19). A trailing
-    value other than the `run`/`seat` in effect is the command's own, and stays in it."""
+    value other than the `run`/`seat` in effect is the command's own, and stays in it. A relative path is
+    read from `cwd`, the folder the line runs in (this process's, when None)."""
 
     def flag(i: int, ends: bool = False) -> tuple[str, str, int] | None:
         for name in ("run", "seat"):
@@ -1878,7 +1880,7 @@ def own_flags(command: list[str], run: str | None = None, seat: str | None = Non
         if now is None:
             found[name] = effect[name] = value
         elif value != now and "$" not in value:
-            if name == "seat" or Path(value).expanduser().resolve() != Path(now).expanduser().resolve():
+            if name == "seat" or (Path(cwd or ".") / Path(value).expanduser()).resolve() != (Path(cwd or ".") / Path(now).expanduser()).resolve():
                 break
         end -= width
     return command[start:end], found

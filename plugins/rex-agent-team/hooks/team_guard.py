@@ -538,9 +538,10 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
     return None
 
 
-def board_runs(cmd: list[str], run: str) -> tuple[str, str, str] | None:
+def board_runs(cmd: list[str], run: str, cwd: str | None = None) -> tuple[str, str, str] | None:
     """The run, ticket and shell line of a `board ran` or `board bg` command (board, board.py, or a
-    python running board.py), read by board's own parser, so it reads them as board will."""
+    python running board.py), read by board's own parser, so it reads them as board will from `cwd`,
+    the folder the command is typed in."""
     name = Path(cmd[0]).name
     at = 1 if name in ("board", "board.py") else 0
     if name.startswith("python"):
@@ -554,7 +555,7 @@ def board_runs(cmd: list[str], run: str) -> tuple[str, str, str] | None:
         return None
     if a.cmd not in ("ran", "bg"):
         return None
-    command, found = board.own_flags(a.command, a.run or run, a.seat or os.environ.get("TEAM_SEAT"))
+    command, found = board.own_flags(a.command, a.run or run, a.seat or os.environ.get("TEAM_SEAT"), cwd)
     words = command[1:] if command[:1] == ["--"] else command  # what board runs, its own --run/--seat lifted off
     if not words:
         return None
@@ -569,7 +570,7 @@ def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
     out = [(text, cwd)]
     for outer, at in out:  # grows as it goes: a `board ran` inside what one runs is read too
         for w, here in located(outer, at):  # a `cd` before it moves where a relative --run is from
-            got = board_runs(w, run)
+            got = board_runs(w, run, here)
             if not got:
                 continue
             in_run, tid, line = got
