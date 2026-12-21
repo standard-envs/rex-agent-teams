@@ -1,0 +1,20 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "session_id": "AkxDENZ-agent8",
+  "agent": {
+    "name": "grok-build",
+    "version": "unknown",
+    "model_name": "grok-4.7-high"
+  },
+  "extra": {
+    "public_summary": true,
+    "seat": "agent8"
+  },
+  "steps": [
+    {"step_id": 1, "source": "system", "message": "System context"},
+    {"step_id": 2, "source": "user", "message": "User or harness input"},
+    {"step_id": 3, "source": "user", "timestamp": "2026-12-21T11:55:47.492000+00:00", "message": "User or harness input"},
+    {"step_id": 4, "source": "agent", "model_name": "grok-4.7-high", "llm_call_count": 1, "tool_calls": [{"tool_call_id": "call-1", "function_name": "Shell", "arguments": {}, "extra": {"topics": ["team message", "pong", "team"]}}], "message": "Shell", "observation": {"results": [{"source_call_id": "call-1", "content": "Tool result omitted from public export"}]}},
+    {"step_id": 5, "source": "agent", "model_name": "grok-4.7-high", "llm_call_count": 1, "message": "Agent response"}
+  ]
+}

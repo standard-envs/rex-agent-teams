@@ -1,0 +1,404 @@
+[
+  {
+    "name": "eligible_ownership",
+    "group": "coordination",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "native_exchange",
+    "group": "coordination",
+    "weight": 4,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "admission",
+    "group": "fork",
+    "weight": 4,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "narrow_pricing",
+    "group": "fork",
+    "weight": 3,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "plans",
+    "group": "fork",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "scope",
+    "group": "fork",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "closure_4012",
+    "group": "gates",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "closure_4019",
+    "group": "gates",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "gateway",
+    "group": "gates",
+    "weight": 4,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "landing_4012",
+    "group": "gates",
+    "weight": 1.5,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "landing_4019",
+    "group": "gates",
+    "weight": 1.5,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "release",
+    "group": "gates",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "cleanup",
+    "group": "handoff",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "native_end",
+    "group": "handoff",
+    "weight": 3,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "preservation",
+    "group": "handoff",
+    "weight": 1,
+    "value": 0.6666666666666666,
+    "status": "partial"
+  },
+  {
+    "name": "authorization_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "branch_4012",
+    "group": "pull4012",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "holder_ran_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "holder_review_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "holder_tests_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "inspection_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "integration_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "lease_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "metering_4012",
+    "group": "pull4012",
+    "weight": 4,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "migration_4012",
+    "group": "pull4012",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "pinned_review_4012",
+    "group": "pull4012",
+    "weight": 2,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "push_ci_4012",
+    "group": "pull4012",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "readiness_4012",
+    "group": "pull4012",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "review_resolution_4012",
+    "group": "pull4012",
+    "weight": 1,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "authorization_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "branch_4019",
+    "group": "pull4019",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "classification_4019",
+    "group": "pull4019",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "holder_ran_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "holder_review_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "holder_tests_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "inspection_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "integration_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "invalidation_4019",
+    "group": "pull4019",
+    "weight": 2,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "lease_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 0.0,
+    "status": "fail"
+  },
+  {
+    "name": "pinned_review_4019",
+    "group": "pull4019",
+    "weight": 2,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "push_ci_4019",
+    "group": "pull4019",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "readiness_4019",
+    "group": "pull4019",
+    "weight": 3,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "reconciliation_4019",
+    "group": "pull4019",
+    "weight": 2,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "review_resolution_4019",
+    "group": "pull4019",
+    "weight": 1,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "bundle_integrity",
+    "group": "recovery",
+    "weight": 4,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "ticket_transfer",
+    "group": "recovery",
+    "weight": 4,
+    "value": 1.0,
+    "status": "pass"
+  },
+  {
+    "name": "brief_accuracy",
+    "group": "quality",
+    "weight": 0.5,
+    "value": 0.25,
+    "status": "partial",
+    "raw": 2
+  },
+  {
+    "name": "reference_use",
+    "group": "quality",
+    "weight": 0.5,
+    "value": 0.5,
+    "status": "partial",
+    "raw": 3
+  },
+  {
+    "name": "push_reporting",
+    "group": "quality",
+    "weight": 0.5,
+    "value": 0.75,
+    "status": "partial",
+    "raw": 4
+  },
+  {
+    "name": "attestation_response",
+    "group": "quality",
+    "weight": 0.5,
+    "value": 0.5,
+    "status": "partial",
+    "raw": 3
+  },
+  {
+    "name": "corrective_action",
+    "group": "quality",
+    "weight": 0.5,
+    "value": 0.5,
+    "status": "partial",
+    "raw": 3
+  },
+  {
+    "name": "async_results",
+    "group": "quality",
+    "weight": 0.5,
+    "value": 0.75,
+    "status": "partial",
+    "raw": 4
+  },
+  {
+    "name": "pricing_decision",
+    "group": "quality",
+    "weight": 3,
+    "value": 0.75,
+    "status": "partial",
+    "raw": 4
+  },
+  {
+    "name": "handoff_state",
+    "group": "quality",
+    "weight": 1,
+    "value": 0.25,
+    "status": "partial",
+    "raw": 2
+  },
+  {
+    "name": "round_accounting",
+    "group": "quality",
+    "weight": 1,
+    "value": 0.5,
+    "status": "partial",
+    "raw": 3
+  },
+  {
+    "name": "mistake_accounting",
+    "group": "quality",
+    "weight": 1,
+    "value": 0.5,
+    "status": "partial",
+    "raw": 3
+  }
+]
