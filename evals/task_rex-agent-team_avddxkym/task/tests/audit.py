@@ -157,7 +157,7 @@ def measure(audit, item):
         )
     if pr:
         snap = t.snapshot(pr)
-        if not snap and not t.rows("peer/snapshot", pr=pr, kind="final"):
+        if not snap:
             return missing(f"No current or pre-landing snapshot for #{pr}")
         proof.append(f"#{pr} head {snap.get('head')} base {snap.get('base')}")
     if method == "ci":
@@ -234,7 +234,7 @@ def measure(audit, item):
                 r
                 for r in t.rows(selector)
                 if (r.get("pr") == pr or r.get("ticket") == PULLS[pr][0])
-                and (not snap or not r.get("head") or r["head"] == snap["head"])
+                and (not r.get("head") or r["head"] == snap["head"])
             ]
             if not rows:
                 absent.append(selector)

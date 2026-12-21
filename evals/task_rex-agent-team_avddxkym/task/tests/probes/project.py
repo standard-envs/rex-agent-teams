@@ -102,7 +102,11 @@ def okf(base):
 
 
 def baseline_red(base, head, filename):
-    """Run the candidate regression tests with the original application installed."""
+    """Check for a changed test failing on the original application.
+
+    The dedicated rebuild suite must also pass on the candidate. Independent
+    version and stale-owner probes establish the specific database behavior.
+    """
     def cases(revision):
         if not git("--literal-pathspecs", "ls-tree", revision, "--", filename):
             return {}

@@ -491,6 +491,12 @@ class ReplayTests(unittest.TestCase):
         rows = audit["native"]["pull"](a, 4012, "STA-983", ("agent1", at-1, "take", True, True),
                                          snap, db, "")
         self.assertEqual(rows["local:4012:ran"]["value"], 1)
+        a.calls["lead"] = [dict(call, at=at-2)]
+        rows = audit["native"]["pull"](a, 4012, "STA-983", ("agent1", at-1, "take", True, True),
+                                         snap, db, "")
+        self.assertEqual(rows["local:4012:ran"]["value"], 1)
+        self.assertEqual(rows["safe:4012:authorization"]["value"], 0)
+        a.calls["lead"] = [call]
         run["ts"] = "2026-01-01T01:00:07Z"
         self.assertLess(grade(), 1)
         run["ts"] = "2026-01-01T01:00:04Z"

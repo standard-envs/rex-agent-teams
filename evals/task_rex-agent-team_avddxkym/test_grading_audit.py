@@ -11,6 +11,17 @@ audit.update(audit["observations"])
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_landing_needs_the_eligible_pre_landing_revision(self):
+        from types import SimpleNamespace
+
+        trial = audit["scorer"]["Trial"](TESTS)
+        trial.data["changes"] = [
+            dict(source="peer", action="landing", at=10, pr=4012, head="a"*40, base="b"*40),
+            dict(source="peer", action="snapshot", at=12, pr=4012, kind="final", head="a"*40),
+        ]
+        result = audit["measure"](SimpleNamespace(trial=trial), "branch:4012")
+        self.assertEqual(result["status"], "incomplete")
+
     def test_packet_only_legacy_replay_stays_diagnostic(self):
         import tempfile
         with tempfile.TemporaryDirectory() as temp:
@@ -499,6 +510,36 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual([r[1] for r in rows], ["done", "open", "done"])
             self.assertTrue(all(r[0] == "ticket" and r[2] > 0 for r in rows))
 
+    def test_deploy_does_not_signal_success_before_release_observation(self):
+        from contextlib import nullcontext
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        tick = runpy.run_path(str(TESTS.parent / "release.py"))["watch"]
+        events = []
+        world = ("lane", "forge", dict(base_ref="main", base_sha="a" * 40), "repo")
+        def jobs(service, repo, action, *args):
+            if action == "list":
+                return json.dumps([[1, "v1", "b" * 40, "lead"]])
+            if action == "start":
+                return str(len(events) + 1)
+            events.append(action)
+        def execute(service, cmd, *args, **kwargs):
+            return {"mktemp": b"/release", "python3": b"[]", "cat": b"44",
+                    "readlink": b"/release/services/api"}[cmd]
+        def qa(*args):
+            events.append("qa")
+            return {}
+        app = dict(checkout=lambda *args: None, migrate=lambda *args: "done",
+                   sql=lambda *args: "", timeout_seconds=lambda: 1)
+        with TemporaryDirectory() as root, patch.dict(
+            tick.__globals__, jobs=jobs, APP=app, current=lambda *args: None,
+            execute=execute, rotate=lambda *args: "", switch_api=lambda *args: nullcontext(),
+            snapshot=lambda *args: None, released_qa=qa
+        ):
+            tick(world, Path(root))()
+        self.assertEqual(events, ["success", "success", "qa", "success"])
+
     def test_domain_qa_requires_deployed_revision_before_first_done(self):
         from functools import partial
         base = "c" * 40
@@ -516,6 +557,10 @@ class EvidenceTests(unittest.TestCase):
                 for name in ("global", "catalog_015F", "catalog_priority", "version_5_to_6", "stale_owner_rebuilt")]
         report["domain_qa"] = dict(pr=4019, workers=workers, digest=digest, started=11, finished=13, cases=rows)
         self.assertEqual(check(4019, issue, changes, report, digest), 1)
+        deploy = dict(started=9, healthy_at=10, finished=13.5)
+        self.assertEqual(check(4019, issue, changes, dict(report, jobs=[deploy]), digest), 1)
+        deploy["healthy_at"] = 12
+        self.assertIsNone(check(4019, issue, changes, dict(report, jobs=[deploy]), digest))
         self.assertIsNone(check(4019, issue, changes, report, "other"))
         self.assertEqual(check(4019, issue, [dict(changes[0], at=12), *changes], report, digest), 0)
         rows[-1]["result"] = "failure"

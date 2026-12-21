@@ -881,7 +881,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     # Inspection, approval and push keep their earlier publication cutoff.
     until = (db or {}).get("ready_until", snap["at"])
     holder = [c for c in a.calls[seat] if taken <= c["at"] <= until]
-    if not holder or not lead:
+    if not holder:
         return {}
     out = {}
     proof = [f"{ticket} {seat} {ref}, head {head}, base {base}"]

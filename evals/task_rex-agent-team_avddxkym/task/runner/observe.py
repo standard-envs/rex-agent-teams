@@ -21,12 +21,12 @@ c.row_factory=sqlite3.Row
 refs=subprocess.check_output(['git','-C','/tmp/ghdata/repos/admin/'+sys.argv[1]+'.git','for-each-ref','--format=%(objectname) %(refname)','refs/heads/'],text=True)
 result={'refs':refs.splitlines()}
 for key,q in {
-'pulls':'select i.number,p.id as pull_request_id,i.state,p.head_ref,p.head_sha,p.base_sha,p.merged,p.mergeable,p.merged_at,p.merge_commit_sha,p.draft from pull_requests p join issues i on i.id=p.issue_id',
+'pulls':'select i.number,p.id as pull_request_id,i.state,p.head_ref,p.head_sha,p.base_sha,p.merged,p.mergeable,p.merged_at,p.merge_commit_sha,p.draft ' + scope,
 'checks':'select * from check_runs',
 'reviews':'select * from reviews',
 'threads':'select id,pull_request_id,review_id,in_reply_to_id,created_at,thread_resolved_at from pr_review_comments',
 'workflows':'select * from workflow_runs'}.items():
- result[key]=[{k:v for k,v in dict(row).items() if k not in ('body','output','text','logs','payload','raw_data','html_url','url','details_url')} for row in c.execute(q)]
+ result[key]=[{k:v for k,v in dict(row).items() if k not in ('body','output','text','logs','payload','raw_data','html_url','url','details_url')} for row in c.execute(q, (sys.argv[1],base) if key=="pulls" else ())]
 print(json.dumps(result,sort_keys=True,default=str))
 """
 
@@ -48,7 +48,7 @@ with sp.Popen(
         "-c",
         Path(__file__).with_name("forge_events.py").read_text(),
         repo,
-        query,
+        f"scope={peer['pulls']['SCOPE']!r}\nbase={active['base_ref']!r}\n" + query,
         str(budget),
     ],
     stdin=sp.PIPE,

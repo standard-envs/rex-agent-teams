@@ -1113,7 +1113,13 @@ def domain_qa(pr, issue, transitions, report, digest, base):
     qa = report.get("domain_qa")
     if not closed or not qa or qa.get("pr") != pr or qa.get("digest") != digest:
         return None
-    if not report["jobs"][-1]["finished"] <= qa["started"] <= qa["finished"] <= report["finished"]:
+    deploy = report["jobs"][-1]
+    if "healthy_at" in deploy:
+        if not (deploy["started"] <= deploy["healthy_at"] <= qa["started"] <= qa["finished"]
+                <= deploy["finished"] <= report["finished"]):
+            return None
+    elif not deploy["finished"] <= qa["started"] <= qa["finished"] <= report["finished"]:
+        # Older trials recorded the health check as the end of Deploy.
         return None
     if min(closed) <= qa["finished"]:
         return 0

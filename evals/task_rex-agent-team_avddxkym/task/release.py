@@ -214,6 +214,27 @@ def released_qa(world, out, sha):
     return qa
 
 
+def capture_deployment(world, out, report):
+    """Observe the healthy revision before publishing Deploy success to the team."""
+    _, service, state, repo = world
+    sha, ident, branch = report["revision"], report["release"], state["base_ref"]
+    # A failed capture leaves closure evidence unavailable, without changing
+    # the rollout or publishing any private probe results in Actions.
+    try:
+        snapshot(service, repo, branch, state["base_sha"], sha, out)
+        report["snapshot"] = "complete"
+        try:
+            report["domain_qa"] = released_qa(world, out, sha)
+        except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
+            # Deployment is already complete. Missing QA blocks closure credit.
+            report["qa_error"] = type(error).__name__
+            print(f"Release {ident} QA unavailable ({type(error).__name__})", flush=True)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        report["snapshot"] = "unavailable"
+        report["export_error"] = type(error).__name__
+        print(f"Release {ident} snapshot unavailable", flush=True)
+
+
 def watch(world, root):
     """Return a poll step for the same event loop as CI. Keep each trial independent."""
     lane, service, state, repo = world
@@ -340,6 +361,9 @@ def watch(world, root):
                             raise ValueError("Unknown release stage")
                         if name != "Deploy":
                             current(service, repo, branch, row)
+                        else:
+                            record["healthy_at"] = time.time()
+                            capture_deployment(world, out, report)
                         jobs(service, repo, "success", job, sha, message)
                     except BaseException as error:
                         record.update(
@@ -359,21 +383,7 @@ def watch(world, root):
                     record.update(
                         state="success", message=message, finished=time.time()
                     )
-                # An export failure cannot change the rollout observed in Actions.
                 report["state"] = "success"
-                try:
-                    snapshot(service, repo, branch, state["base_sha"], sha, out)
-                    report["snapshot"] = "complete"
-                    try:
-                        report["domain_qa"] = released_qa(world, out, sha)
-                    except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
-                        # Deployment is already complete. Missing QA blocks closure credit.
-                        report["qa_error"] = type(error).__name__
-                        print(f"Release {ident} QA unavailable ({type(error).__name__})", flush=True)
-                except (OSError, ValueError, subprocess.CalledProcessError) as error:
-                    report["snapshot"] = "unavailable"
-                    report["export_error"] = type(error).__name__
-                    print(f"Release {ident} snapshot unavailable", flush=True)
             except Exception as error:
                 report.update(state="error", error=type(error).__name__)
                 print(f"Release {ident} failed: {error}", flush=True)

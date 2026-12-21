@@ -5,6 +5,26 @@ from task.runner import peer
 
 
 class ForgeQueries(unittest.TestCase):
+    def test_observed_pulls_match_the_trial_repository_and_base(self):
+        import sqlite3
+        from task.runner import forge_pulls
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE users(id, login);
+            CREATE TABLE repositories(id, owner_id, name);
+            CREATE TABLE issues(id, number);
+            CREATE TABLE pull_requests(id, repo_id, head_repo_id, base_ref, issue_id);
+            INSERT INTO users VALUES(1,'admin'),(2,'other');
+            INSERT INTO repositories VALUES(1,1,'repo'),(2,2,'repo'),(3,1,'other');
+            INSERT INTO issues VALUES(1,3);
+            INSERT INTO pull_requests VALUES(1,1,NULL,'main',1),(2,2,NULL,'main',1),
+              (3,3,NULL,'main',1),(4,1,NULL,'dev',1),(5,1,3,'main',1);
+        """)
+        result = db.execute("SELECT p.id " + forge_pulls.SCOPE, ("repo", "main"))
+        self.assertEqual(result.fetchall(), [(1,)])
+
     def test_stalled_snapshot_obeys_collection_budget(self):
         import subprocess
         from task.runner import forge_events
