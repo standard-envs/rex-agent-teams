@@ -125,6 +125,12 @@ you authorize the verifier to use. Use literal values. Shell references in
 
 The launcher uses the host's Python 3 standard library. In a clone, setup reads
 the Python release from the header of `requirements.lock` for Harbor alone.
+Only configure a Harbor fork whose maintainers you trust to run code on your host.
+Setup, preflight and launches install dependencies with your local user permissions.
+Git credentials may be available to the installer. The virtual environment isolates
+Python packages but does not sandbox installation or execution. Use an isolated
+machine and read-only repository access if needed.
+
 Each launch resolves the default branch of `HARBOR_GIT_URL` once and prints the commit.
 Both Harbor and its RewardKit package use that revision. Harbor supplies that copy of
 RewardKit to the separate Linux grader. Each graded run selects its own revision and recipe tag, recorded in `native/grader-image.txt`. Use the Docker ID in `native/grader-image-id.txt` for an exact local replay of the grader base. The recorded application checkout stays fixed.

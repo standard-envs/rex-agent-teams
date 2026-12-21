@@ -325,6 +325,22 @@ async def archive_board(environment, logs):
     return missing, claims
 
 
+async def finish_pipeline(observer, work, advance, probes):
+    """Quiesce writers before requesting the final forge snapshot and draining probes."""
+    try:
+        outcomes = await asyncio.gather(
+            *(job for job in (work, advance) if job), return_exceptions=True
+        )
+    finally:
+        if observer is not None and observer.poll() is None:
+            observer.terminate()  # EOF triggers the last snapshot and closes the probe stream.
+        if probes:
+            await probes
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+
+
 async def supervise(environment, logs, context):
     """Coordinate the lane lifecycle, background observers and final evidence collection."""
     # Freeze Harbor's resolved mapping, including seats that never wake up.
@@ -357,10 +373,6 @@ async def supervise(environment, logs, context):
         stop.set()
         if watcher:
             watcher.stopping.set()
-            # Its final snapshot closes the pipe. Wait for all pending checks
-            # below before projecting evidence and exporting the archive.
-            if environment.forge_observer.poll() is None:
-                environment.forge_observer.terminate()
         try:
             calls = await archive_hub(environment, logs, environment.native_launches)
             missing, claims = await archive_board(environment, logs)
@@ -402,12 +414,9 @@ async def supervise(environment, logs, context):
                 None if "messages" in missing else claims.get("messages", []),
             )
         finally:
-            outcomes = await asyncio.gather(
-                *(job for job in (work, advance, probes) if job), return_exceptions=True
+            await finish_pipeline(
+                environment.forge_observer if watcher else None, work, advance, probes
             )
-            for outcome in outcomes:
-                if isinstance(outcome, BaseException):
-                    raise outcome
         from evidence import project
 
         packets = await asyncio.to_thread(

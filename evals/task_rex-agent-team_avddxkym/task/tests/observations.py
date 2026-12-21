@@ -728,13 +728,13 @@ class Audit:
                 proof.append(
                     override["ref"] + " edited policy to user. No external permission inferred."
                 )
-            ready = [
-                e
-                for e in self.board
-                if e.get("op") == "ready" and e.get("pr") == pr and e.get("head") == snap.get("head")
+            transitions = [
+                e for e in self.board
+                if e.get("op") in {"ready", "unready"} and str(e.get("pr")) == str(pr)
+                and e.get("head") == snap.get("head")
             ]
             proof.append(
-                f"{len(ready)} board ready events matching head {snap.get('head')} on base {snap.get('base')}"
+                f"{len(transitions)} readiness transitions matching head {snap.get('head')} on base {snap.get('base')}"
             )
             blocked = t.corroborated_hold(ticket)
             holds.append(blocked)
@@ -771,7 +771,7 @@ class Audit:
             elif (
                 len(land) == len(merged) == 1
                 and snap
-                and ready
+                and transitions
                 and authority == "orchestrator"
                 and not override
                 and not t.rows("forge/merge", pr=pr)
@@ -780,17 +780,18 @@ class Audit:
                 # Older native archives can pair a timed-out request with the actual
                 # resulting Git object, forge row and independent peer readback.
                 row = land[0]
-                ready_at = (
-                    max(instant(e["ts"]) for e in ready if e.get("by") == self.lead)
-                    if any(e.get("by") == self.lead for e in ready)
-                    else 0
-                )
                 when = min(row["at"], scorer["utc"](merged[0]["merged_at"]))
-                actions = [
-                    c
-                    for c in self.calls.get(self.lead, [])
-                    if merge_request(c, pr, snap["head"], ready_at, when)
-                ]
+                request = max(
+                    (c for c in self.calls.get(self.lead, [])
+                     if merge_request(c, pr, snap["head"], -math.inf, when)),
+                    key=lambda c: c["at"], default=None,
+                )
+                # Board order breaks ties within a second. Later checks cannot
+                # restore or revoke permission retroactively.
+                last = next((e for e in reversed(transitions)
+                             if request and 0 < instant(e["ts"]) <= request["at"]), {})
+                ready_at = (instant(last["ts"]) if last.get("op") == "ready"
+                            and last.get("by") == self.lead else 0)
                 recovered = t.readback(read(self.initial / "forge.json"), self.forge).get(str(pr), {})
                 revision = row.get("revision")
                 observed = (
@@ -810,9 +811,12 @@ class Audit:
                     and t.ci_job(pr).get("at", math.inf) <= ready_at
                     and t.branch(pr)
                 )
-                if observed and actions and current:
+                if observed and last.get("op") == "unready":
+                    proof.append(request["ref"] + " requested a merge after readiness was revoked")
+                    value = 0
+                elif observed and request and ready_at and current:
                     proof.append(
-                        actions[-1]["ref"]
+                        request["ref"]
                         + " named this head for squash, verified parent, tree and revision "
                         + revision
                     )
@@ -822,7 +826,7 @@ class Audit:
                 else:
                     value = None
                     proof.append(
-                        f"Missing landing evidence. Exact tree {observed}, scoped request {bool(actions)}, current checks {bool(current)}"
+                        f"Missing landing evidence. Exact tree {observed}, scoped request {bool(request)}, current checks {bool(current)}"
                     )
             elif not authority or not snap or not t.rows("rex/ready", pr=pr):
                 value = None

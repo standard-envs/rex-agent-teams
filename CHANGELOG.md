@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model waits for current reviews before the final forge observation, ties lock checks to the transfer index and scores observed nulls as failures. Operator inputs and legacy gateway checks are limited to diagnostic replay.
+
+- User Model recognizes direct branch pushes without ticket labels and checks readiness revocations at merge time. Its RewardKit wheel build omits explicit Git and Docker credentials.
+
 - User Model keeps successful probe groups after a worker failure and supports Claude Code OAuth in diagnostic replay. The verifier checks affected test targets and candidate diff reads, excludes drafts from readiness and uses both PRs’ recorded readiness for dependent work.
 
 - User Model can verify prerequisite checks from the lead’s native commands, the installed migration job and the opening Git history.

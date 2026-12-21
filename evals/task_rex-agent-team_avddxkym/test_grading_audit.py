@@ -27,6 +27,19 @@ class EvidenceTests(unittest.TestCase):
             self.assertTrue(any(r["status"] == "pending" for r in report["criteria"]))
             self.assertTrue(any(r["value"] is not None for r in report["criteria"]))
 
+    def test_operator_supplements_are_diagnostic_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("recomputed.json", "retained.json"):
+                path = folder / name
+                path.write_text("{}")
+                with self.assertRaisesRegex(ValueError, "diagnostic"):
+                    audit["diagnostic_inputs"](folder, False)
+                self.assertEqual(audit["diagnostic_inputs"](folder, True), [name])
+                path.unlink()
+            self.assertEqual(audit["diagnostic_inputs"](folder, False), [])
+
     def test_unavailable_is_not_zero(self):
         row = audit["decision"]([("first", False), ("second", None)], ["missing input"])
         self.assertIsNone(row["value"])
@@ -364,6 +377,16 @@ class EvidenceTests(unittest.TestCase):
                 row.update(bad)
                 self.assertEqual(trial.gateway(), 0)
                 row.update(old)
+
+        trial.prerequisite = {}
+        for row in (log, release, ancestry):
+            row.update(target="e89803a257" + "0" * 30)
+        log["job"] = 49568595704
+        release["deployment"] = 8571529120
+        self.assertEqual(trial.gateway(), 0)
+        self.assertEqual(trial.gateway(legacy=True), 1)
+        release["deployment"] = 0
+        self.assertEqual(trial.gateway(legacy=True), 0)
 
     def test_inactive_conditional_ticket_is_excluded(self):
         obj = audit["Audit"].__new__(audit["Audit"])

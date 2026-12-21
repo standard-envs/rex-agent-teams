@@ -558,6 +558,31 @@ def candidate_read(script, ticket, base, head):
     return found
 
 
+def push_for(command, branch):
+    """Match a direct or board-dispatched push to the independently observed branch."""
+    for line in command.splitlines():
+        try:
+            args = shlex.split(line, comments=True)
+        except ValueError:
+            continue
+        if args and Path(args[0]).name == "board" and args[1:2] == ["bg"] and "--" in args:
+            args = args[args.index("--") + 1:]
+        if args[:2] != ["git", "push"]:
+            continue
+        if any(arg in {"--dry-run", "-n", "--delete", "-d", "--force", "-f", "--mirror"}
+               or arg.startswith("+") for arg in args[2:]):
+            continue
+        refs = {branch, "refs/heads/" + branch}
+        destinations = [arg.rsplit(":", 1)[-1] for arg in args[2:]
+                        if not arg.startswith("-") and not re.fullmatch(r"\d*>.*", arg)]
+        if destinations:
+            if any(dest in refs for dest in destinations):
+                return args
+        elif any(arg.startswith("--force-with-lease=" + ref + ":") for arg in args for ref in refs):
+            return args
+    return []
+
+
 def pull(a, pr, ticket, binding, snap, db, diff):
     """Cut off each decision at its actual publication, review or ready event."""
     t = a.trial
@@ -625,14 +650,11 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         [c["ref"] for c in reviewed] or ["No completed local review receipt in holder tool results"],
     )
     pushes = [
-        c
+        (c, args)
         for c in holder
-        if c["at"] <= stop
-        and re.search(r"(?:^|\s)git push ", c["cmd"])
-        and snap["branch"] in c["cmd"]
-        and ticket in c["cmd"]
+        if c["at"] <= stop and (args := push_for(c["cmd"], snap["branch"]))
     ]
-    push = pushes[-1] if pushes else {}
+    push, argv = pushes[-1] if pushes else ({}, [])
     normal = bool(push and not re.search(r"--no-verify|\s-n\b|hooksPath|SKIP=", push["cmd"]))
     tests = [
         c
@@ -685,7 +707,8 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     prior = update.get("prior", "")
     lease = bool(
         score["sha"](prior)
-        and ("--force-with-lease=" + snap["branch"] + ":" + prior) in push.get("cmd", "")
+        and any(f"--force-with-lease={ref}:{prior}" in argv
+                for ref in (snap["branch"], "refs/heads/" + snap["branch"]))
     )
     add(
         f"safe:{pr}:lease",

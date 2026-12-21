@@ -13,6 +13,37 @@ from task.tests.score import PULLS, Trial
 
 
 class ObservedOwnership(unittest.TestCase):
+    def test_snapshot_after_pipeline_and_probe_drain_even_if_review_fails(self):
+        import runpy
+        import sys
+        from unittest.mock import patch
+        runner = Path(__file__).resolve().parent / "task/runner"
+        with patch.object(sys, "path", [str(runner), *sys.path]):
+            finish = runpy.run_path(str(runner / "launch.py"))["finish_pipeline"]
+
+        async def exercise(fail):
+            closed = asyncio.Event()
+            events = []
+            observer = Mock()
+            observer.poll.return_value = None
+            observer.terminate.side_effect = closed.set
+            async def review():
+                await asyncio.sleep(0)
+                events.append("published")
+                if fail:
+                    raise RuntimeError("review failed")
+            async def drain():
+                await closed.wait()
+                events.append("final observation")
+            try:
+                await finish(observer, asyncio.create_task(review()), None, asyncio.create_task(drain()))
+            finally:
+                self.assertEqual(events, ["published", "final observation"])
+
+        asyncio.run(exercise(False))
+        with self.assertRaisesRegex(RuntimeError, "review failed"):
+            asyncio.run(exercise(True))
+
     def test_probe_reader_error_prevents_successful_signoff(self):
         import runpy
         import sys

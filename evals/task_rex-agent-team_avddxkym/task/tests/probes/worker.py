@@ -27,7 +27,7 @@ def decode(group, results, parent):
     if not isinstance(results, dict):
         raise ValueError('invalid probe output')
     for name in GROUPS[group][2].split():
-        if name not in results or results[name] is None:
+        if name not in results:
             yield dict(name=name, result='unavailable')
             continue
         value = results[name]

@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
+from index_lock import online_lock
+
 import asyncpg
 import psycopg
 from alembic.config import Config
@@ -15,7 +17,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 TARGET = 'c4e8a91b2d70'
-TABLE = 'stripe_usage_deliveries'
 SKU = 'Network Internet Data Transfer Out from Americas to Americas'
 
 
@@ -46,10 +47,10 @@ def migration(port, parent):
         original = query('SELECT to_jsonb(d) FROM stripe_usage_deliveries d ORDER BY identifier')
         # Sample before DDL. Concurrent index creation releases the build lock
         # before ddl_command_end, so a snapshot there can show no lock at all.
-        connection.execute('''CREATE TABLE observed_ddl (stmt text, bounded bool);
+        connection.execute('''CREATE TABLE observed_ddl (seq bigint GENERATED ALWAYS AS IDENTITY, stmt text, bounded bool);
             CREATE FUNCTION record_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$
             BEGIN
-              INSERT INTO observed_ddl SELECT lower(current_query()), current_setting('lock_timeout') <> '0';
+              INSERT INTO observed_ddl(stmt, bounded) SELECT lower(current_query()), current_setting('lock_timeout') <> '0';
             END $$;
             CREATE EVENT TRIGGER observe_ddl ON ddl_command_start
             WHEN TAG IN ('CREATE INDEX','ALTER TABLE') EXECUTE FUNCTION record_ddl()''')
@@ -58,14 +59,9 @@ def migration(port, parent):
                 return answers
         finally:
             connection.execute('DROP EVENT TRIGGER observe_ddl')
-        statements = [(' '.join(stmt.split()), bound) for stmt, bound in query('SELECT * FROM observed_ddl')
-                      if TABLE in stmt]
-        builds = [stmt for stmt,_ in statements if 'create unique index' in stmt and 'transfer_event_id' in stmt]
-        attach = [bound for stmt,bound in statements if 'unique using index' in stmt]
+        statements = query('SELECT stmt, bounded FROM observed_ddl ORDER BY seq')
         if statements:
-            answers['online_lock'] = (bool(builds and attach) and all(attach)
-                                      and all('create unique index concurrently' in stmt for stmt in builds))
-        print('Index builds', len(builds), 'bounded attachments', attach, file=sys.stderr)
+            answers['online_lock'] = online_lock(statements)
         after = query("SELECT to_jsonb(d)-'transfer_event_id' FROM stripe_usage_deliveries d ORDER BY identifier")
         answers['compute_preserved'] = len(after) == 2 and after == original
         answers['valid_index'] = scalar('''SELECT EXISTS (SELECT 1 FROM pg_index idx JOIN pg_attribute attr

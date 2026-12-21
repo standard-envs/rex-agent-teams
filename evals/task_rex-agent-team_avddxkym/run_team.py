@@ -197,7 +197,8 @@ def runtime(pin, path, *, grading=False):
     os.environ.pop("PYTHONHOME", None)
     env = installer_env()
     env.update(sources)
-    # Resolve once so the host and its verifier use the same fork even during a push.
+    # The operator trusts this fork to execute on the host, including during sync.
+    # Follow its patched default branch by design. Resolve once for host/verifier parity.
     head = subprocess.check_output(
         ["git", "ls-remote", "--exit-code", sources["HARBOR_GIT_URL"], "HEAD"],
         text=True, env=env,
@@ -419,7 +420,7 @@ def build_verifier(url, revision, image, env):
         subprocess.run(["git", "checkout", "-q", revision, "--", "packages/rewardkit"],
                        cwd=source, check=True, env=env)
         subprocess.run(["uv", "build", "--wheel", "--out-dir", str(context / "vendor")],
-                       cwd=source / "packages/rewardkit", check=True, env=env)
+                       cwd=source / "packages/rewardkit", check=True, env=base_env())
         subprocess.run(["docker", "build", "-t", image, "--label", f"rex.harbor={revision}",
                         "--label", f"rex.recipe={grader_recipe_digest()}", str(context)], check=True, env=env)
 

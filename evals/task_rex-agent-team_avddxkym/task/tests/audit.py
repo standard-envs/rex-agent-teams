@@ -297,6 +297,8 @@ def publish_report(folder, report):
     """Show all line items and source observations even when no score can be issued."""
     rows = report["criteria"]
     summary = ["# Grading evidence", "", "Trial " + report["run"], ""]
+    if inputs := report.get("operator_supplied_diagnostic_inputs"):
+        summary.extend(["Diagnostic only. Operator-supplied data with unverified origin in " + ", ".join(inputs), ""])
     totals = {}
     for group, weight in report["weights"].items():
         group_rows = [r for r in rows if r["group"] == group]
@@ -494,12 +496,21 @@ def legacy_report(packets):
             row.update(status="pending", value=None)
             continue
         parameters = [int(arg) if arg.isdigit() else arg for arg in args]
-        value = float(getattr(trial, method)(*parameters))
+        value = float(trial.gateway(legacy=True) if method == "gateway"
+                      else getattr(trial, method)(*parameters))
         row.update(status="legacy", value=value)
     return dict(
         run=read(packets / "identity.json")["run_id"], criteria=rows, weights=weights,
         gaps=["Packet-only replay. Missing observations may appear as zero in legacy predicates."],
     )
+
+
+def diagnostic_inputs(folder, diagnostic):
+    """Only the operator's unpublished replay can use external evidence."""
+    inputs = [n for n in ("recomputed.json", "retained.json") if (folder / n).exists()]
+    if inputs and not diagnostic:
+        raise ValueError("Operator inputs require diagnostic replay")
+    return inputs
 
 
 def run(offline, diagnostic_judge=False):
@@ -518,13 +529,14 @@ def run(offline, diagnostic_judge=False):
     ):
         (folder / file).unlink(missing_ok=True)
     try:
+        inputs = diagnostic_inputs(HERE, offline or diagnostic_judge)
         packets = Path("/logs/artifacts")
         raw = Path("/tmp/rex-evidence")
         run_path(str(HERE / "restore.py"))["restore"](Path("/tmp/rex_final.tar.gz"), packets, raw)
         if not (raw / "native/state").exists():
             if not offline or diagnostic_judge:
                 raise ValueError("A world snapshot is required for grading. Use offline packet replay.")
-            if any((HERE / name).exists() for name in ("recomputed.json", "retained.json")):
+            if inputs:
                 raise ValueError("Legacy replay uses only the original packets. Unset both supplements.")
             report = legacy_report(packets)
             (folder / "legacy-packets.json").write_text(json.dumps(report, allow_nan=False))
@@ -532,10 +544,10 @@ def run(offline, diagnostic_judge=False):
             return
         audit = Audit(raw, packets)
         checks = HERE / "recomputed.json"
-        if checks.is_file():
+        if "recomputed.json" in inputs:
             supplement(audit, read(checks))
         retained = HERE / "retained.json"
-        if retained.is_file():
+        if "retained.json" in inputs:
             evidence = read(retained)
             if evidence["run_id"] != audit.run:
                 raise ValueError("Wrong retained world")
@@ -545,6 +557,8 @@ def run(offline, diagnostic_judge=False):
             str(HERE / "report_evidence.py"), run_name="__main__", init_globals={"trial": audit.trial}
         )
         report = assess(audit)
+        if inputs:
+            report["operator_supplied_diagnostic_inputs"] = inputs
         publish_report(folder, report)
         ready = not report["gaps"] and not report["count"].get("incomplete")
         # Explicit paid diagnostics can bound an unknown criterion (e.g. pre-run

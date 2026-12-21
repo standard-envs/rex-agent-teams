@@ -41,6 +41,8 @@ archive="$trial/artifacts/tmp/rex_final.tar.gz"
 out=$(mktemp -d)
 image=$(docker inspect -f '{{.Image}}' "${TRIAL_FORGE:?Set TRIAL_FORGE to the retained forge container}")
 python3 -IB task/runner/reprobe.py "$archive" "$out/workers" --image "$image"
+# Supply only checks from your own isolated replay. These diagnostic files
+# cannot be used to issue a Harbor reward.
 unset REPLAY_CHECKS
 if test -s "$out/workers/checks.json"; then
     export REPLAY_CHECKS="$out/workers/checks.json"

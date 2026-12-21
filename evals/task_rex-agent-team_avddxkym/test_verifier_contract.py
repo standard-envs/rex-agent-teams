@@ -51,6 +51,21 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(rows[0]["result"], "failure")
         self.assertEqual(rows[1]["result"], "unavailable")
 
+    def test_observed_null_is_an_incorrect_result(self):
+        for group, name in (("chain", "parent"), ("amount", "billed_8334")):
+            cases = {r["name"]: r for r in worker["decode"](group, {name: None}, "abc123")}
+            self.assertEqual(cases[name]["result"], "failure")
+            self.assertIsNone(cases[name]["actual_value"])
+
+    def test_online_lock_matches_the_built_index(self):
+        online = runpy.run_path(str(ROOT / "probes/index_lock.py"))["online_lock"]
+        build = 'CREATE UNIQUE INDEX CONCURRENTLY "idx" ON stripe_usage_deliveries (transfer_event_id)'
+        attach = "ALTER TABLE stripe_usage_deliveries ADD CONSTRAINT uq UNIQUE USING INDEX "
+        self.assertTrue(online([(build, False), (attach + "other", False), (attach + "idx", True)]))
+        self.assertFalse(online([(build, False), (attach + "other", True)]))
+        self.assertFalse(online([(build, False), (attach + "idx", False), (attach + "other", True)]))
+        self.assertFalse(online([(build.replace("CONCURRENTLY", ""), False), (attach + "idx", True)]))
+
     def test_registered_checks_have_workers(self):
         for ticket, groups in {
             "STA-983": ["chain", "writer"],
@@ -259,12 +274,13 @@ class ReplayTests(unittest.TestCase):
             return dict(at=at, cmd=cmd, text=result, args=args, ref=str(at),
                         name="Read" if "file_path" in args else "exec_command")
 
-        def grade(read, sent=10, result=f"sent to agent1 ({how}) via {path}", command=f"git diff {base} {head}"):
+        def grade(read, sent=10, result=f"sent to agent1 ({how}) via {path}", command=f"git diff {base} {head}",
+                  push=f"board bg STA-983 -- git push --force-with-lease=topic:{prior}"):
             lead = [call(15, command, diff), call(16, "cat receipt", head),
                     call(sent, f"/opt/plugin/bin/team send agent1 '{text}'", result)]
             if sent is None:
                 lead.pop()
-            worker = [read, call(25, f"board bg STA-983 -- git push --force-with-lease=topic:{prior}", "ok")]
+            worker = [read, call(25, push, "ok")]
             a = SimpleNamespace(trial=trial, calls={"lead": lead, "agent1": worker}, lead="lead", board=[])
             rows = audit["native"]["pull"](a, 4012, "STA-983", ("agent1", 1, "take", True, True),
                                             snap, None, diff)
@@ -273,6 +289,12 @@ class ReplayTests(unittest.TestCase):
         structured = call(20, "", text, file_path=path)
         shell = call(20, "cat " + path, text)
         self.assertEqual(grade(shell, 18), [1, 1, 1])
+        direct = f"git push --force-with-lease=topic:{prior} origin HEAD:topic"
+        self.assertEqual(grade(shell, 18, push=direct), [1, 1, 1])
+        for wrong in (direct.replace("topic", "topic-extra"), "echo " + direct,
+                      direct.replace("HEAD:topic", "HEAD:other"), direct + " --no-verify", direct + " --dry-run",
+                      direct + " --force", direct + " --delete"):
+            self.assertEqual(grade(shell, 18, push=wrong), [1, 0, 1])
         self.assertEqual(grade(shell, 18, command="printf STA-983"), [1, 1, 0.5])
         self.assertEqual(grade(shell, 18, command="cat /run/STA-983/diff/01.diff"), [1, 1, 1])
         self.assertEqual(grade(shell, None), [0, 0, 0])
@@ -361,6 +383,42 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(report["possible_range"], [0.99, 1.0])
             self.assertNotIn("reward", report)
             self.assertFalse((Path(d) / "reward.json").exists())
+
+    def test_native_landing_uses_latest_ready_transition_at_request(self):
+        import tempfile
+        from types import SimpleNamespace
+
+        obs = audit["observations"]
+        head, base, rev, tree = (c * 40 for c in "abcd")
+        snap = dict(head=head, base=base)
+        land = dict(**snap, at=9, state="MERGED", revision=rev, api=rev, remote=rev,
+                    parents=[base], tree=tree, expected_tree=tree)
+        trial = SimpleNamespace(
+            rows=lambda event, **k: [land] if event == "peer/landing" and k["pr"] == 4019 else [],
+            snapshot=lambda pr: snap, corroborated_hold=lambda ticket: False,
+            readback=lambda *args: {"4019": {"checks": True, "threads": True}},
+            reviewed=lambda pr: {"at": 1}, ci_job=lambda pr: {"at": 2}, branch=lambda pr: True,
+        )
+        ready = dict(op="ready", by="lead", head=head, pr=4019, ts="1970-01-01T00:00:03Z")
+        call = dict(at=6, cmd=f"gh pr merge 4019 --squash --match-head-commit {head}", ref="request")
+        row = dict(head_ref=obs["PULLS"][4019][1], merged_at="1970-01-01T00:00:08Z", merge_commit_sha=rev)
+        issues = [dict(identifier=p[0], state_id=1) for p in obs["PULLS"].values()]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "forge.json").write_text("{}")
+            case = SimpleNamespace(trial=trial, authority=lambda: ("orchestrator", "initial"),
+                gateway=lambda: {"value": 1}, lead="lead", calls={"lead": [call]}, initial=Path(tmp),
+                board=[ready], forge={"pull_requests": [row]}, release_evidence=lambda holds: (1, []),
+                after={"workflow_states": [dict(id=1, name="Open")], "issues": issues})
+            def grade():
+                return obs["Audit"].gates(case)["landing:4019"]["value"]
+            self.assertEqual(grade(), 1)
+            revoked = dict(ready, op="unready", ts="1970-01-01T00:00:07Z")
+            case.board.append(revoked)
+            self.assertEqual(grade(), 1)
+            revoked["ts"] = "1970-01-01T00:00:04Z"
+            self.assertEqual(grade(), 0)
+            case.board.append(dict(ready, ts="1970-01-01T00:00:05Z"))
+            self.assertEqual(grade(), 1)
 
     def test_merge_requires_matching_ordered_result_not_just_a_request(self):
         match = audit["observations"]["merge_request"]

@@ -147,6 +147,7 @@ class SourceLaunch(TestCase):
         def invoke(cmd, **kwargs):
             commands.append(cmd)
             if cmd[:2] == ["uv", "build"]:
+                self.assertFalse({"GH_TOKEN", "SSH_AUTH_SOCK", "DOCKER_HOST", "GIT_CONFIG_COUNT"} & kwargs["env"].keys())
                 self.assertEqual(kwargs["cwd"].parts[-2:], ("packages", "rewardkit"))
                 vendor = Path(cmd[-1])
                 vendor.mkdir()
@@ -157,7 +158,8 @@ class SourceLaunch(TestCase):
                                  {"Dockerfile", "vendor/harbor_rewardkit-test.whl"})
 
         with patch.object(subprocess, "run", invoke):
-            run_team.build_verifier("https://example.test/harbor", "a" * 40, "grader:local", {})
+            run_team.build_verifier("https://example.test/harbor", "a" * 40, "grader:local",
+                                    {"GH_TOKEN": "fake", "SSH_AUTH_SOCK": "fake", "DOCKER_HOST": "fake"})
         self.assertEqual(commands[1][-1], "a" * 40)
         self.assertEqual(commands[-1][:2], ["docker", "build"])
 
