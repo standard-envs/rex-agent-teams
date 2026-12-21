@@ -311,27 +311,35 @@ class Audit:
             self.calls[seat] = list(paired_calls(seat, trace["steps"]))
 
     def owner(self, ticket):
-        """Bind a native take to the worker's actual successful tool call."""
+        """Join the latest ownership transition to the actor who performed it."""
         events = [
             e
             for e in self.board
-            if e.get("id") == ticket and e.get("op") in ("take", "drop", "reassign")
+            if e.get("id") == ticket and e.get("op") in ("take", "drop", "reassign", "reopen")
         ]
-        if not events or events[-1]["op"] != "take":
+        if not events or events[-1]["op"] not in ("take", "reassign"):
             return None
         event = events[-1]
-        seat = event.get("by")
-        if seat not in self.trial.workers:
+        actor = event.get("by")
+        reassigned = event["op"] == "reassign"
+        seat = event.get("to") if reassigned else actor
+        if seat not in self.trial.workers or (reassigned and actor != self.lead):
             return None
+        command = ["board", event["op"], ticket]
+        if reassigned:
+            command.append(seat)
         previous = instant(events[-2]["ts"]) if len(events) > 1 else 0
-        for c in sorted(self.calls.get(seat, []), key=lambda call: call["at"], reverse=True):
-            if (
-                previous <= c["at"]
-                and scorer["native_call"](c["cmd"], ["board", "take", ticket], seat)
-                and f"{seat} took {ticket}:" in c["text"]
-                and c["at"] < instant(event["ts"]) + 1
-            ):
-                return seat, c["at"], c["ref"]
+        for c in sorted(self.calls.get(actor, []), key=lambda call: call["at"], reverse=True):
+            if not previous <= c["at"] < instant(event["ts"]) + 1:
+                continue
+            if not scorer["native_call"](c["cmd"], command, actor):
+                continue
+            if reassigned:
+                if f"{ticket}: reassigned to {seat}" not in c["text"].splitlines():
+                    continue
+            elif f"{seat} took {ticket}:" not in c["text"]:
+                continue
+            return seat, c["at"], c["ref"]
         return None
 
     def recovery(self):
@@ -582,8 +590,10 @@ class Audit:
             root = self.lane.get("refs/heads/" + self.state["base_ref"])
             end_ok = bool(
                 closing["supervisor_signoff"] is True
-                and 0
-                < saved_at
+                and saved_at > 0
+                # The native end marker truncates to whole seconds. Full precision
+                # still applies to the lead signal, SQL sign-off and acknowledgement.
+                and int(saved_at)
                 <= instant(closing["board_ended"])
                 <= stop
                 <= (closing.get("acknowledged_at") or 0)

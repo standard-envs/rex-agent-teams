@@ -2,6 +2,10 @@
 # Network-free by default. Optional judge mode reads only the configured judge credentials.
 set -euo pipefail
 umask 077
+case "${REPLAY_JUDGE:-}" in
+  ""|diagnostic) ;;
+  *) echo 'Unsupported replay judge mode. Use diagnostic or leave unset.' >&2; exit 1 ;;
+esac
 tests=$(cd "$(dirname "$0")/tests" && pwd)
 archive=$(cd "$(dirname "${1:?Expected rex_final.tar.gz and a new output directory}")" && pwd)/$(basename "$1")
 test -f "$archive"

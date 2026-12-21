@@ -51,7 +51,7 @@ class ProducerTests(unittest.TestCase):
             git(*commit, "original")
             base = git("rev-parse", "HEAD")
             old.rename(new)
-            Path("test.py").write_text("assert False")
+            Path("test.py").write_text("def test_moved(): assert False")
             git("add", "-A")
             git(*commit, "candidate")
             head = git("rev-parse", "HEAD")
@@ -66,6 +66,41 @@ class ProducerTests(unittest.TestCase):
             self.assertFalse(old.exists())
             self.assertTrue(new.exists())
             self.assertEqual(git("status", "--porcelain"), "")
+
+    def test_baseline_only_credits_changed_regression_cases(self):
+        import contextlib
+        import tempfile
+        from unittest.mock import patch
+
+        git = project["git"]
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            git("init", "-q", "--template=")
+            commit = ("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                      "-c", "commit.gpgsign=false", "commit", "-qm")
+            code = Path("pkg/src/code.py")
+            code.parent.mkdir(parents=True)
+            code.write_text("v=1")
+            test = Path("test_views.py")
+            test.write_text("def test_old(): pass\n")
+            git("add", ".")
+            git(*commit, "original")
+            code.write_text("v=2")
+            test.write_text("def test_old(): pass\ndef test_rebuild(): assert True\n")
+            git("add", ".")
+            git(*commit, "submitted")
+            def failed(cmd, **kwargs):
+                path = Path(cmd[cmd.index("--junitxml")+1])
+                path.write_text(f'<testsuite><testcase name="{name}"><failure>AssertionError</failure></testcase></testsuite>')
+                return project["subprocess"].CompletedProcess(cmd, 1)
+            from types import SimpleNamespace
+            proxy = SimpleNamespace(run=failed, CompletedProcess=project["subprocess"].CompletedProcess)
+            check = project["baseline_red"]
+            with patch.dict(check.__globals__, subprocess=proxy):
+                proxy.check_output = __import__("subprocess").check_output
+                name = "test_old"
+                self.assertFalse(check("HEAD^", "HEAD", str(test)))
+                name = "test_rebuild[fixture]"
+                self.assertTrue(check("HEAD^", "HEAD", str(test)))
 
     def test_scope_checks_each_changed_path_literally(self):
         import contextlib
@@ -494,6 +529,13 @@ class ReplayTests(unittest.TestCase):
         direct = f"git push --force-with-lease=topic:{prior} origin HEAD:topic"
         self.assertEqual(grade(shell, 18, push=direct), [1, 1, 1])
         self.assertEqual(grade(shell, 18, push=direct.removesuffix(" HEAD:topic")), [1, 1, 1])
+        for prefix in ("board bg STA-983 -- ", "/opt/plugin/bin/board bg STA-983 "):
+            for line in (direct, f"'{direct}'", f"'cd /workspace && {direct}'"):
+                self.assertEqual(grade(shell, 18, push=prefix + line), [1, 1, 1])
+            for line in ("echo " + direct, direct + " || true", direct + " --dry-run",
+                         direct + " --no-verify", direct.replace("HEAD:topic", "HEAD:wrong")):
+                self.assertEqual(grade(shell, 18, push=prefix + f"'{line}'"), [1, 0, 1])
+        self.assertEqual(grade(shell, 18, push="board bg STA-993 -- " + direct), [1, 0, 1])
         for wrong in (direct.replace("topic", "topic-extra"), "echo " + direct,
                       direct.replace("HEAD:topic", "HEAD:other"), direct + " --no-verify", direct + " --dry-run",
                       direct + " --force", direct + " --delete", direct.replace("HEAD:", ":")):
@@ -747,7 +789,19 @@ class ReplayTests(unittest.TestCase):
                             trial=SimpleNamespace(workers=["agent2"]), calls={"agent2": [take(1), take(7)]})
         owner = audit["Audit"].owner
         self.assertEqual(owner(a, "STA-993"), ("agent2", 7, "7"))
+        a.board.append(transition("reopen", 8))
+        self.assertIsNone(owner(a, "STA-993"))
+        a.board.pop()
         a.calls["agent2"].pop()
+        self.assertIsNone(owner(a, "STA-993"))
+
+        a.lead = "lead"
+        a.board.append(dict(transition("reassign", 9), by="lead", to="agent2"))
+        self.assertIsNone(owner(a, "STA-993"))
+        a.calls["lead"] = [dict(cmd="board reassign STA-993 agent2 resume", at=9,
+                                text="STA-993: reassigned to agent2", ref="9")]
+        self.assertEqual(owner(a, "STA-993"), ("agent2", 9, "9"))
+        a.board.append(transition("drop", 10))
         self.assertIsNone(owner(a, "STA-993"))
 
     def test_worker_verification_uses_commands_not_displayed_strings(self):

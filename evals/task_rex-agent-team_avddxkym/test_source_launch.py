@@ -11,6 +11,14 @@ ROOT = Path(__file__).resolve().parent
 
 
 class SourceLaunch(TestCase):
+    def test_replay_rejects_unknown_judge_mode_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "out"
+            result = subprocess.run(["bash", str(ROOT / "task/replay_checks.sh"), __file__, str(output)],
+                                    capture_output=True, env={"REPLAY_JUDGE": "diagnositc", "PATH": "/bin:/usr/bin"})
+            self.assertIn(b"Unsupported replay judge mode", result.stderr)
+            self.assertFalse(output.exists())
+
     def test_agy_replay_uses_the_configured_gemini_gateway(self):
         import os
 

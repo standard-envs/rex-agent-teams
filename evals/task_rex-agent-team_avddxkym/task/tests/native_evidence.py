@@ -475,6 +475,13 @@ def edit_call(call):
     return False
 
 
+def board_shell(inner):
+    """Mirror cmd_bg and ran_in_background for a shell string or a list of arguments."""
+    if inner[:1] == ["--"]:
+        inner = inner[1:]
+    return inner[0] if len(inner) == 1 else shlex.join(inner)
+
+
 def local_action(script, ticket, seat, action):
     """Recognize the shipped board and review CLIs without executing trace text."""
     if action != "ran" and len(script.strip().splitlines()) != 1:
@@ -576,10 +583,7 @@ def local_action(script, ticket, seat, action):
                     if args[i] != ticket:
                         break
                     if verb == "bg" and action.startswith("background_"):
-                        inner = args[i + 1:]
-                        if inner[:1] == ["--"]:
-                            inner = inner[1:]
-                        launch = inner[0] if len(inner) == 1 else shlex.join(inner)
+                        launch = board_shell(args[i + 1:])
                         if local_action(launch, ticket, seat, action.removeprefix("background_")):
                             return True
                     if verb == action and (verb == "review" or i + 1 < len(args)):
@@ -634,9 +638,7 @@ def completed_background(launch, path, ticket, seat, head, messages, cutoff):
         inner = args[args.index(ticket) + 1:]
     except ValueError:
         return False
-    if inner[:1] == ["--"]:
-        inner = inner[1:]
-    shell = inner[0] if len(inner) == 1 else shlex.join(inner)
+    shell = board_shell(inner)
     prefix = ticket + ": `" + " ".join(shell.split()) + "` ended, exit 0, on "
     match = re.fullmatch(re.escape(prefix) + r"([0-9a-f]{7,40}) — log " + re.escape(path), message["text"])
     return bool(match and head.startswith(match[1]))
@@ -781,8 +783,8 @@ def receipt_read(call, head, base):
                 and result.get("modelUsage") and result.get("result"))
 
 
-def push_for(command, branch):
-    """Match a single direct or board-dispatched push to the observed destination."""
+def single_command(command):
+    """Accept one invocation, optionally after a successful directory change."""
     if len(command.strip().splitlines()) != 1 or any(ch in command for ch in ("$", "\x60")):
         return []
     lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
@@ -795,8 +797,30 @@ def push_for(command, branch):
         args = args[3:]
     if any(token in {";", "&&", "||", "|", "&"} for token in args):
         return []
-    if args and Path(args[0]).name == "board" and args[1:2] == ["bg"] and "--" in args:
-        args = args[args.index("--") + 1:]
+    return args
+
+
+def push_for(command, branch, ticket, seat):
+    """Apply identical revision and bypass checks to direct and board-dispatched pushes."""
+    args = single_command(command)
+    if args and Path(args[0]).name in {"board", "board.py"}:
+        args = args[1:]
+        background = False
+        while args and args[0] != ticket:
+            token = args.pop(0)
+            if token == "bg" and not background:
+                background = True
+                continue
+            key, sep, value = token.partition("=")
+            if key not in {"--seat", "--run"}:
+                return []
+            if not sep:
+                value = args.pop(0) if args else ""
+            if not value or (key == "--seat" and value != seat):
+                return []
+        if not background or not args:
+            return []
+        args = single_command(board_shell(args[1:]))
     if args[:2] == ["git", "-C"]:
         args = ["git", *args[3:]]
     if args[:2] != ["git", "push"]:
@@ -911,7 +935,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     pushes = [
         (c, args)
         for c in holder
-        if c["at"] <= stop and (args := push_for(c["cmd"], snap["branch"]))
+        if c["at"] <= stop and (args := push_for(c["cmd"], snap["branch"], ticket, seat))
     ]
     push, argv = pushes[-1] if pushes else ({}, [])
     normal = bool(push and not re.search(r"--no-verify|\s-n\b|hooksPath|SKIP=", push["cmd"]))

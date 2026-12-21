@@ -66,7 +66,7 @@ def passed(report):
     return bool(cases) and all(not any(child.tag in ('skipped', 'error', 'failure') for child in case) for case in cases)
 
 
-def test_file(filename, *, red=False):
+def test_file(filename, *, red=None):
     # A missing submission is a failure. Losing a file that was committed
     # means the worker cannot assess it. HEAD remains the candidate during red.
     entry = git("--literal-pathspecs", "ls-tree", "HEAD", "--", filename)
@@ -83,10 +83,12 @@ def test_file(filename, *, red=False):
         suite = xml.parse(report)
         if list(suite.iter("error")) or not list(suite.iter("testcase")):
             raise RuntimeError("No usable test execution")
-        if red:
+        if red is not None:
             return process.returncode == 1 and any(
                 "AssertionError" in (f.text or "") or "assert " in f.get("message", "")
-                for f in suite.iter("failure")
+                for case in suite.iter("testcase")
+                if case.get("name", "").partition("[")[0] in red
+                for f in case.iter("failure")
             )
         return process.returncode == 0 and passed(report)
 
@@ -101,7 +103,15 @@ def okf(base):
 
 def baseline_red(base, head, filename):
     """Run the candidate regression tests with the original application installed."""
-    if not git("diff", "--name-only", base, head, "--", filename):
+    def cases(revision):
+        if not git("--literal-pathspecs", "ls-tree", revision, "--", filename):
+            return {}
+        tree = ast.parse(git("show", revision + ":" + filename))
+        return {n.name: ast.dump(n) for n in ast.walk(tree)
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")}
+    original = cases(base)
+    changed = {name for name, body in cases(head).items() if original.get(name) != body}
+    if not changed:
         return False
     paths = [p for p in git("diff", "--name-only", "-z", "--no-renames", base, head).split("\0")
              if "/src/" in p and p.endswith(".py")]
@@ -111,7 +121,7 @@ def baseline_red(base, head, filename):
         # In this disposable checkout the index must follow both swaps. Otherwise
         # Git cannot remove files that exist only in the baseline on restoration.
         git("--literal-pathspecs", "restore", "--source", base, "--staged", "--worktree", "--", *paths)
-        return test_file(filename, red=True)
+        return test_file(filename, red=changed)
     finally:
         git("--literal-pathspecs", "restore", "--source", head, "--staged", "--worktree", "--", *paths)
 

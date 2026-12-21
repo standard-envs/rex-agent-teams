@@ -707,6 +707,10 @@ class EvidenceTests(unittest.TestCase):
                 )
 
             self.assertEqual(verify(), (1, 1, 1))
+            self.assertEqual(verify(board_ended="2026-12-20T09:04:54Z"), (0, 1, 1))
+            a.calls["lead"][0]["at"] = at - 4.5
+            self.assertEqual(verify(board_ended="2026-12-20T09:04:55Z"), (1, 1, 1))
+            a.calls["lead"][0]["at"] = at - 5
             self.assertEqual(verify(ports=[5457]), (1, 0, 1))
             self.assertEqual(verify(scratch=[]), (1, 0, 1))
             self.assertEqual(verify(supervisor_signoff=False), (0, 1, 1))

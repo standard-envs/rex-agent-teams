@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model follows reassignment and reopen events, respects the native end marker’s precision, requires a changed test to fail on the baseline and rejects unknown replay judge settings.
+
+- User Model recognizes quoted and argument-list pushes from the assigned ticket and applies the same checks to both.
+
 - User Model distinguishes missing CI records from failed tests, flags a replay with no worker results and follows explicit copy destinations.
 
 - User Model credits local runs after the last forge snapshot through the verified landing of the same revision.
