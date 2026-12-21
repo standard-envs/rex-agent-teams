@@ -1876,10 +1876,11 @@ def own_flags(command: list[str], run: str | None = None, seat: str | None = Non
     effect = {"run": found.get("run", run), "seat": found.get("seat", seat)}
     while end > start and (f := flag(end - 1, ends=True)) and end - f[2] > start:
         name, value, width = f
-        now = effect[name]  # `--run "$TEAM_RUN"`, unexpanded as the guard reads it, is the run in effect
+        # a `$TEAM_SEAT` or `$TEAM_RUN`, unexpanded as the guard reads it, is read as the shell will read it
+        value, now = os.path.expandvars(value), effect[name] and os.path.expandvars(effect[name])
         if now is None:
             found[name] = effect[name] = value
-        elif value != now and "$" not in value:
+        elif value != now and "$" not in value + now:
             if name == "seat" or (Path(cwd or ".") / os.path.expanduser(value)).resolve() != (Path(cwd or ".") / os.path.expanduser(now)).resolve():
                 break
         end -= width
@@ -2000,7 +2001,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         chief = seat in chiefs()
         mine = seat == t["owner"] and ours(t["outcome"], store.store_for(run).run_id)
         if not (mine or chief) or not cleanup_due(t):
-            raise Refused(f"{args.id}: only its owner can remove the registered tree after done and a merged outcome")
+            raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome")
         # The first registration since removal owns this checkout. A handoff keeps it,
         # while a new checkout on a reopened ticket can reuse the same path.
         first = None
@@ -2030,8 +2031,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
                 raise Refused(f"{other['id']} still uses {path}")
         with using_directory(path, removing=True):
-            # an inherited tree's server carries the earlier run's TEAM_RUN
-            if any(holds.left_running(str(path), s, run, True) for s in {seat, t["owner"]}):
+            # any seat's server keeps the tree: one from an earlier owner, or an earlier run
+            if holds.left_running(str(path), None, run):
                 raise Refused(f"stop the servers in {path} first")
             if (row.get("HEAD") != o["head"] or row.get("branch") != branch
                     or git(path, "rev-parse", "--show-toplevel") != str(path)
@@ -5054,7 +5055,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("bg", "run any command detached in the ticket's worktree or scratch; a message says when it ends")
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
-    c = command("worktree-rm", "owner: remove a clean merged worktree and its ignored files from the root checkout")
+    c = command("worktree-rm", "owner, or the orchestrator for a tree whose creator is gone: remove a clean merged worktree and its ignored files from the root checkout")
     c.add_argument("id")
     c = command("scratch-rm", "delete $HOME/.cache/ID, the ticket's scratch")
     c.add_argument("id")

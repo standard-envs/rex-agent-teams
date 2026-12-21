@@ -2481,6 +2481,7 @@ def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys)
     assert "agent1" in reminder and "board worktree-rm T1" in reminder
     assert tree.exists()
     assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    assert "only its owner or the orchestrator can remove" in capsys.readouterr().err  # it names who may
     assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
     assert not tree.exists()
     assert tickets(run)["T1"]["worktree"] is None
@@ -2504,8 +2505,13 @@ def test_the_orchestrator_removes_an_inherited_merged_tree_only_when_clean(run, 
     assert (tickets(run)["T1"]["worktree"] is None) is not dirty
 
 
-def test_the_orchestrator_keeps_an_inherited_tree_a_server_from_its_run_still_works_in(run, cleanup_tree, monkeypatch, tmp_path):
+@pytest.mark.parametrize("handed", [False, True])
+def test_the_orchestrator_keeps_an_inherited_tree_a_server_from_its_run_still_works_in(run, cleanup_tree, monkeypatch, tmp_path, handed):
     tree = cleanup_tree
+    if handed:  # agent1 started the server, then the ticket went to agent4
+        assert b(run, "reopen", "T1", "handover", "--seat", "user") == 0
+        assert b(run, "take", "T1", "--seat", "agent4") == 0
+        assert b(run, "put", "T1", "--seat", "agent4") == 0
     assert b(run, "done", "T1", "--seat", "user") == 0
     assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
     monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # all of it was recorded in an earlier run
