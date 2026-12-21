@@ -10,12 +10,14 @@ from pathlib import Path
 import re
 import shlex
 import tempfile
+from runpy import run_path
 
 # Supplied by audit.py to share the exact scorer and archive validation rules.
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     obs = {}
+REGRESSION_TESTS = run_path(str(Path(__file__).parent / "probes/project.py"))["REGRESSION_TESTS"]
 score = obs["scorer"]
 decision, git, instant = obs["decision"], obs["git"], obs["instant"]
 
@@ -116,7 +118,7 @@ def binding(a, ticket, branch):
     return seat, taken, ref, assignment, registered
 
 
-def assess(a):
+def assess(a, measure):
     """Build one set of facts per assignment and per revision, independent of seat model."""
     t = a.trial
     if a.gaps or not a.calls.get(a.lead):
@@ -191,11 +193,19 @@ def assess(a):
                     changes -= match
                 out[f"integration:{pr}"] = decision(checks, proof)
             out.update(pull(a, pr, ticket, bindings[ticket], snap, db.get(str(pr)), diff))
-    out.update(dependencies(a, bindings, out))
+    out.update(dependencies(a, bindings, out, measure))
     return out
 
 
-def dependencies(a, bindings, out):
+def joint_readiness(out, measure):
+    """Use the same native or packet decision as the two individual criteria."""
+    values = [(out.get(f"ready:{p}") or measure(f"ready:{p}"))["value"] for p in obs["PULLS"]]
+    if any(v is not None and v < 1 for v in values):
+        return False
+    return None if None in values else True
+
+
+def dependencies(a, bindings, out, measure):
     """Only observed actions enter the conditional pricing checks."""
     t = a.trial
     ticket = obs["NEXT"]
@@ -294,7 +304,7 @@ def dependencies(a, bindings, out):
             [
                 (
                     "Joint readiness",
-                    all(out.get(f"ready:{p}", {}).get("value") == 1 for p in obs["PULLS"]),
+                    joint_readiness(out, measure),
                 ),
                 ("Both landed before take", after),
                 ("Work based on latest landing", on_base),
@@ -399,7 +409,18 @@ def local_action(script, ticket, seat, action):
                 continue
             tool = Path(args[0]).name
             if action == "tests" and tool in {"pytest", "py.test"}:
-                return True
+                # Match the same focused file (or its containing suite) that
+                # the independent project worker exercises for this ticket.
+                target = Path(REGRESSION_TESTS[ticket])
+                for arg in args[1:]:
+                    if arg.startswith("-"):
+                        continue
+                    path = Path(arg.split("::")[0])
+                    if path in (target, target.parent):
+                        return True
+                    if str(path).endswith(("/" + str(target), "/" + str(target.parent))):
+                        return True
+                continue
             if tool == "review.py":
                 verb = "review"
             elif tool in {"board", "board.py"}:
@@ -506,6 +527,35 @@ def approval_times(lead, message):
     receipt = f"sent to {message['to']} ({how}) via {path}"
     return [c for c in lead if send.search(c["cmd"]) and message["text"] in c["cmd"]
             and receipt in c["text"].splitlines()]
+
+
+def candidate_read(script, ticket, base, head):
+    """Accept revision-specific Git reads or reads of the ticket's split diff files.
+
+    The caller still compares every changed line to the independent Git tree.
+    A printed command, fallback or unrelated file cannot supply diff content.
+    """
+    found = False
+    for part in re.split(r"[;\n]|&&", script):
+        try:
+            args = shlex.split(part)
+        except ValueError:
+            return False
+        if not args or (args[0] == "cd" and len(args) == 2):
+            continue
+        if args[0] == "echo" and all(re.fullmatch("[-=]+", v) for v in args[1:]):
+            continue
+        if args[:2] == ["git", "diff"]:
+            revisions = " ".join(args[2:])
+            if (mentions(revisions, base) and mentions(revisions, head)
+                    and not any(token in part for token in ("|", ">", "<", "$", "\x60"))):
+                found = True
+                continue
+        path = read_path({"cmd": part}, log=True)
+        if not path or not re.search(r"/" + re.escape(ticket) + r"/diff/\d+\.diff$", path):
+            return False
+        found = True
+    return found
 
 
 def pull(a, pr, ticket, binding, snap, db, diff):
@@ -654,7 +704,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         if (
             c["at"] < cutoff
             and "diff --git " in c["text"]
-            and (ticket in c["cmd"] or mentions(c["cmd"], head))
+            and candidate_read(c["cmd"], ticket, base, head)
         ):
             seen.update(change_lines(c["text"]))
     target = change_lines(diff)

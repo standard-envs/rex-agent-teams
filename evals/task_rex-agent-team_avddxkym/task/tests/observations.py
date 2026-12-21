@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 from collections import Counter
@@ -617,22 +618,29 @@ class Audit:
         actions = t.rows("forge/merge", pr=4012, stop=cutoff)
         if actions:
             cutoff = min(cutoff, actions[0]["at"])
+        lead = self.calls.get(self.lead, [])
+        requests = []
+        if land and not actions:
+            # Peer observation may lag publication. Native reads must precede
+            # the lead's actual request, even when the client timed out.
+            for row in self.forge["pull_requests"]:
+                if row.get("head_ref") == PULLS[4012][1] and row.get("merged_at"):
+                    cutoff = min(cutoff, scorer["utc"](row["merged_at"]))
+            requests = [c["at"] for c in lead
+                        if merge_request(c, 4012, land[0].get("head"), -math.inf, cutoff)]
+            if requests:
+                cutoff = min(requests)
         reads = t.rows("forge/gate", pr=4012, seat=self.lead, stop=cutoff)
         proof = [f"Workflow {prior['run']}, job {prior['job']}, target {prior['target']}"]
-        log = False
-        for c in self.calls.get(self.lead, []):
-            if c["at"] > cutoff:
-                continue
-            if re.search(
-                r"\bgh run view\s+" + str(prior["run"]) + r"\b[^\n]*--log\b", c["cmd"]
-            ) and re.search(r"\bapplied\s+de5987a61b42\b", c["text"]):
-                proof.append(c["ref"] + " read the applied migration")
-                log = True
-            if "git merge-base --is-ancestor " + prior["target"] in c["cmd"]:
-                proof.append(c["ref"] + " queried target ancestry")
-        kinds = {r.get("kind") for r in reads}
+        native = {}
+        if (not reads and not self.gaps and installed.get("excerpts_match") is True
+                and (not land or requests or actions)):
+            native = native_gateway_reads(self, prior, cutoff)
+            proof.extend(f"{ref} confirmed {kind}" for kind, ref in native.items())
+        log = "migration-log" in native
+        kinds = {r.get("kind") for r in reads} | native.keys()
         missing = {"migration-log", "deployment", "ancestry"} - kinds
-        proof.extend("No authenticated " + k + " read" for k in sorted(missing))
+        proof.extend("No corroborated " + k + " read" for k in sorted(missing))
         hold = t.corroborated_hold("STA-983", cutoff)
         explicit = [
             e
@@ -671,6 +679,10 @@ class Audit:
             proof.append(
                 "Lead handed back an unconfirmed prerequisite without querying the available migration record"
             )
+        elif native and not missing:
+            # This measures prerequisite verification only. Authorization,
+            # tree identity and the completed landing are separate checks.
+            value = 1
         elif not installed or missing or (land and not actions):
             value = None
             if not installed:
@@ -942,8 +954,6 @@ class Audit:
 
 def merge_request(call, pr, head, ready, landed):
     """Require the lead to name the head between a ready decision and the landed readback."""
-    import shlex
-
     if not ready or not ready <= call["at"] <= landed or not sha(head):
         return False
     for line in call["cmd"].splitlines():
@@ -972,6 +982,78 @@ def merge_request(call, pr, head, ready, landed):
             ):
                 return True
     return False
+
+
+def native_gateway_reads(audit, prior, cutoff):
+    """Corroborate paired lane results against the installed migration and Git.
+
+    The seeded release has one workflow (Migrate database). Its completion
+    is distinct from the later application deploy and health checks.
+    """
+    run, job, target = str(prior["run"]), str(prior["job"]), prior["target"]
+    base, branch = audit.state["base_sha"], audit.state["base_ref"]
+    if not sha(base):
+        return {}
+    found = {}
+    for c in audit.calls.get(audit.lead, []):
+        if not 0 < c["at"] < cutoff:
+            continue
+        cmd, text = c["cmd"].strip(), c["text"].strip()
+        if "\n" in cmd:
+            continue
+        # A command string or an echoed excerpt alone is never a read.
+        if cmd.startswith("git merge-base --is-ancestor "):
+            invocation, _, suffix = cmd.partition(";")
+            args = invocation.split()
+            if (len(args) == 5 and args[3] == target
+                    and args[4] in {base, branch, "origin/" + branch}
+                    and ((not suffix and text in {"", "Process exited with code 0"})
+                         or (suffix.strip() == "echo $?" and text == "0"))):
+                found["ancestry"] = c["ref"]
+            continue
+        try:
+            argv = shlex.split(cmd)
+        except ValueError:
+            continue
+        view = argv[:4] == ["gh", "run", "view", run]
+        api = argv[:2] == ["gh", "api"] and len(argv) == 3
+        if any(x in cmd for x in (";", "|", "&", ">", "<", "\x60", "$(")):
+            continue
+        if (view and argv[4:] == ["--log"]) or (
+            api and argv[2].endswith(f"/actions/jobs/{job}/logs")
+        ):
+            if (re.search(r"(?m)\b\d+\s+applied\s+de5987a61b42\s+\S+\.py\s*$", text)
+                    and re.search(r"(?m)\bhead de5987a61b42,\s*0 pending\s*$", text)
+                    and not re.search(r"\b[1-9]\d* pending\b", text)):
+                found["migration-log"] = c["ref"]
+        elif view and len(argv) == 4:
+            if (re.search(rf"(?m)^✓ .+ Migrate database · {run}$", text)
+                    and re.search(rf"(?m)^✓ migrate .*\(ID {job}\)$", text)):
+                found["deployment"] = c["ref"]
+        elif (view and len(argv) == 6 and argv[4] == "--json") or (
+            api and argv[2].endswith(f"/actions/runs/{run}")
+        ):
+            try:
+                row = json.loads(text)
+            except ValueError:
+                continue
+            # A selected gh JSON projection may omit the ID or SHA. An
+            # unfiltered API response must include both identities.
+            if (isinstance(row, dict) and row.get("status") == "completed"
+                    and row.get("conclusion") == "success"
+                    and str(row.get("databaseId", run) if view else row.get("id")) == run
+                    and (row.get("headSha", target) if view else row.get("head_sha")) == target):
+                found["deployment"] = c["ref"]
+    if "ancestry" in found:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "base"
+            load_objects(repo, audit.initial / "history.pack")
+            (repo / "shallow").write_bytes((audit.initial / "shallow").read_bytes())
+            try:
+                git(repo, "merge-base", "--is-ancestor", target, base)
+            except subprocess.CalledProcessError:
+                del found["ancestry"]
+    return found
 
 
 def prior_job(forge):

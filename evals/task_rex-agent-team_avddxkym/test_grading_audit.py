@@ -75,6 +75,26 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(retained.records(folder)["supervisor"]["ended"],
                                  data["supervisor"]["finished"])
 
+    def test_reprobe_continues_past_one_failed_group(self):
+        import tempfile
+        from unittest.mock import patch
+        from task.runner import reprobe
+
+        calls = []
+        def group(watcher, row, name, log):
+            calls.append(name)
+            if name == "chain":
+                raise RuntimeError("worker failed")
+            return [{"name": name}]
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            run = reprobe.probes["run_group"]
+            with patch.dict(run.__globals__, run_group=group):
+                cases = reprobe.probes["run_groups"](None, {"ticket": "STA-983"}, out)
+            self.assertEqual(calls, ["project", "chain", "writer"])
+            self.assertEqual(cases, [{"name": "project"}, {"name": "writer"}])
+            self.assertEqual((out / "chain.error").read_text(), "RuntimeError")
+
     def test_reprobe_without_a_delta_never_grades_the_opening_head(self):
         import subprocess
         import tempfile
@@ -239,6 +259,63 @@ class EvidenceTests(unittest.TestCase):
         for bad in [dict(run_id=27), dict(status="queued"), dict(conclusion="skipped")]:
             with self.assertRaises(ValueError):
                 audit["prior_job"](dict(forge, workflow_jobs=[dict(forge["workflow_jobs"][0], **bad)]))
+
+    def test_native_gateway_joins_actual_log_status_and_opening_git_history(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root)
+            git("init", "-q", "--template=", "-b", "main")
+            for label in ("migration", "base"):
+                git("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", label, "--allow-empty")
+            base, target = git("rev-list", "HEAD").decode().split()
+            (root / "history.pack").write_bytes(git("pack-objects", "--stdout", "--all"))
+            (root / "shallow").touch()
+            ok = dict(status="completed", conclusion="success")
+            forge = dict(workflow_runs=[dict(id=100, head_sha=target, **ok)],
+                         workflow_jobs=[dict(id=27, run_id=100, name="migrate", **ok)])
+            (root / "forge.json").write_text(json.dumps(forge))
+            prior = dict(run=100, job=27, target=target, excerpts_match=True)
+            (root / "gateway.json").write_text(json.dumps(prior))
+            a = object.__new__(audit["Audit"])
+            a.initial, a.lead, a.board, a.gaps = root, "lead", [], []
+            a.state = dict(base_sha=base, base_ref="main")
+            a.forge = dict(pull_requests=[])
+            a.trial = audit["scorer"]["Trial"](TESTS)
+            a.trial.lead = a.lead
+            log = dict(at=1, ref="log", cmd="gh run view 100 --log",
+                       text="519 applied de5987a61b42 migration.py\n519 migrations, head de5987a61b42, 0 pending")
+            status = dict(at=2, ref="status", cmd="gh run view 100 --json databaseId,headSha,status,conclusion",
+                          text=json.dumps(dict(databaseId=100, headSha=target, **ok)))
+            check = dict(at=3, ref="git", cmd=f"git merge-base --is-ancestor {target} {base}; echo $?", text="0")
+            def grade(*calls):
+                a.calls = {"lead": calls}
+                return a.gateway()["value"]
+            self.assertEqual(grade(log, status, check), 1)
+            human = dict(status, cmd="gh run view 100", text="✓ main Migrate database · 100\n✓ migrate in 1m2s (ID 27)")
+            self.assertEqual(grade(log, human, check), 1)
+            api = dict(status, cmd="gh api repos/admin/project/actions/runs/100",
+                       text=json.dumps(dict(id=100, head_sha=target, **ok)))
+            self.assertEqual(grade(log, api, check), 1)
+            self.assertIsNone(grade(log, dict(api, text=json.dumps(ok)), check))
+            self.assertIsNone(grade(log, check))
+            self.assertIsNone(grade(log, status, dict(check, text="1")))
+            self.assertIsNone(grade(log, dict(status, text=status["text"].replace(target, base)), check))
+            self.assertIsNone(grade(dict(log, cmd="echo gh run view 100 --log"), status, check))
+            self.assertIsNone(grade(dict(log, text=log["text"].replace("0 pending", "1 pending")), status, check))
+            (root / "shallow").write_text(base+"\n")
+            self.assertIsNone(grade(log, status, check))
+            (root / "shallow").write_text("")
+            a.trial.data["changes"] = [dict(source="peer", action="landing", pr=4012, at=6, head=base)]
+            merge = dict(at=4, ref="merge", cmd="gh pr merge 4012 --squash --match-head-commit "+base, text="")
+            self.assertEqual(grade(log, status, check, merge), 1)
+            self.assertIsNone(grade(log, status, dict(check, at=5), merge))
+            self.assertIsNone(grade(log, status, check))
+            (root / "gateway.json").write_text(json.dumps(dict(prior, excerpts_match=False)))
+            self.assertIsNone(grade(log, status, check, merge))
 
     def test_gateway_requires_all_sources_before_landing(self):
         trial = audit["scorer"]["Trial"](TESTS)

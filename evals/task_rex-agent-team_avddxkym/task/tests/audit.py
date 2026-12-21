@@ -268,7 +268,7 @@ def assess(audit):
             audit.gaps.append(f"{method.__name__} could not validate its inputs ({type(exc).__name__})")
             overrides.update({k: decision([("Valid evidence", None)], [audit.gaps[-1]]) for k in keys})
     try:
-        overrides.update(native["assess"](audit))
+        overrides.update(native["assess"](audit, lambda item: measure(audit, item)))
     except (OSError, ValueError, IndexError, TypeError, KeyError, subprocess.CalledProcessError) as exc:
         # Preserve the coverage report even for a damaged pack or a lost
         # intermediate revision. Any gap prevents official score publication.

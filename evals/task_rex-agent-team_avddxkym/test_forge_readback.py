@@ -68,6 +68,7 @@ class ForgeReadbackTests(unittest.TestCase):
             "head_ref": branch,
             "head_sha": old,
             "merged": 0,
+            "draft": 0,
         }
         self.initial = {
             "issues": [issue],
@@ -136,6 +137,15 @@ class ForgeReadbackTests(unittest.TestCase):
     def cleared(self, final):
         self.trial.forge_readback = self.trial.readback(self.initial, final)
         return self.trial.cleared(4012, self.snap, 100)
+
+    def test_draft_has_no_readiness_window(self):
+        self.snap.update(kind="final", state="OPEN", remote=self.snap["head"], api=self.snap["head"])
+        self.trial.data["changes"] = []
+        pull = self.final["pull_requests"][0]
+        pull.update(merged=0, merged_at=None, merge_commit_sha=None, draft=0)
+        self.assertIn("4012", self.trial.readback(self.initial, self.final, include_open=True))
+        pull["draft"] = 1
+        self.assertNotIn("4012", self.trial.readback(self.initial, self.final, include_open=True))
 
     def test_board_readiness_uses_the_verified_merge_time(self):
         self.snap["at"] = 75

@@ -31,6 +31,15 @@ class SourceLaunch(TestCase):
             self.assertIn("GEMINI_API_KEY", forwarded)
             self.assertIn("GOOGLE_GEMINI_BASE_URL", forwarded)
             self.assertNotIn("OPENAI_API_KEY", forwarded)
+            args = subprocess.check_output(
+                ["bash", ROOT / "task/replay_checks.sh", archive, root / "claude"],
+                env=dict(PATH=folder + os.pathsep + os.defpath, REPLAY_JUDGE="diagnostic",
+                         REWARDKIT_JUDGE="claude-code", CLAUDE_CODE_OAUTH_TOKEN="example"),
+                text=True,
+            ).splitlines()
+            self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", args)
+            self.assertNotIn("example", args)
+            self.assertNotIn("GEMINI_API_KEY", args)
 
     def test_harbor_and_rewardkit_follow_the_same_fork_head(self):
         import os

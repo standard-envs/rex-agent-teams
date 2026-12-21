@@ -14,7 +14,7 @@ if [[ ${REPLAY_JUDGE:-} == diagnostic ]]; then
   mode=--diagnostic-judge
   args=(-e REWARDKIT_JUDGE -e REWARDKIT_MODEL)
   case "$REWARDKIT_JUDGE" in
-    claude-code) args+=(-e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN) ;;
+    claude-code) args+=(-e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN -e CLAUDE_CODE_OAUTH_TOKEN) ;;
     codex) args+=(-e OPENAI_API_KEY -e OPENAI_BASE_URL) ;;
     agy) args+=(-e GEMINI_API_KEY -e GOOGLE_GEMINI_BASE_URL) ;;
     *) echo 'Unsupported diagnostic judge route' >&2; exit 1 ;;

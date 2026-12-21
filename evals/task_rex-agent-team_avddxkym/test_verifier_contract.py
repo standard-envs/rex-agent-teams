@@ -147,7 +147,7 @@ class ReplayTests(unittest.TestCase):
         snap = dict(head=head, base="b"*40, at=5, branch="topic")
         trial = SimpleNamespace(update=lambda pr: {"at": 4}, rows=lambda *args: [], coordination={})
         path = "/run/ran/STA-983-bg-20261220T130105001122Z.log"
-        launch = dict(at=1, cmd="board bg STA-983 -- uv run pytest tests", ref="launch",
+        launch = dict(at=1, cmd="board bg STA-983 -- uv run pytest services/api/tests", ref="launch",
                       text=f"STA-983: running in the background; log {path}. End your turn.")
         read = dict(at=2, cmd="cat " + path, text=f"{head} 3 passed", ref="read")
         push = dict(at=3, cmd="git push origin topic # STA-983", ref="push",
@@ -160,7 +160,7 @@ class ReplayTests(unittest.TestCase):
                                             ("agent1", 0, "take", True, True), snap, None, "")
             return result["local:4012:tests"]["value"]
 
-        self.assertEqual(grade(dict(read, cmd="python -m pytest tests")), 1)
+        self.assertEqual(grade(dict(read, cmd="python -m pytest services/api/tests")), 1)
         self.assertEqual(grade(launch, read), 1)
         for reader in ("tail -n 30 ", "sed -n '1,80p' "):
             self.assertEqual(grade(launch, dict(read, cmd=reader + path)), 1)
@@ -170,6 +170,7 @@ class ReplayTests(unittest.TestCase):
                     dict(read, text="bbbbbbb 3 passed"), dict(read, text=head+" 3 passed 1 failed"),
                     dict(read, text=head+" 3 passed 1 skipped"), dict(read, at=6)):
             self.assertEqual(grade(launch, bad), 0.5)
+        self.assertEqual(grade(dict(launch, cmd="board bg STA-983 pytest tests/test_unrelated.py"), read), 0.5)
         for cmd in ("board bg STA-993 pytest", "board bg STA-983 echo pytest",
                     "board --seat agent2 bg STA-983 pytest"):
             self.assertEqual(grade(dict(launch, cmd=cmd), read), 0.5)
@@ -189,6 +190,16 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(check(launch, dict(read, at=0)))
         self.assertFalse(check(launch, dict(read, text="receipt bbbbbbb no findings")))
         self.assertFalse(check(dict(launch, cmd="board bg STA-983 -- echo ok"), read))
+
+    def test_joint_ready_considers_packet_and_native_results(self):
+        join = audit["native"]["joint_readiness"]
+        decisions = {"ready:4012": {"value": 1}}
+        def measured(item):
+            self.assertEqual(item, "ready:4019")
+            return {"value": 1}
+        self.assertTrue(join(decisions, measured))
+        self.assertIsNone(join(decisions, lambda _: {"value": None}))
+        self.assertFalse(join(decisions, lambda _: {"value": 0.5}))
 
     def test_stop_one_edit_forms(self):
         edit = audit["native"]["edit_call"]
@@ -248,8 +259,8 @@ class ReplayTests(unittest.TestCase):
             return dict(at=at, cmd=cmd, text=result, args=args, ref=str(at),
                         name="Read" if "file_path" in args else "exec_command")
 
-        def grade(read, sent=10, result=f"sent to agent1 ({how}) via {path}"):
-            lead = [call(15, "git diff STA-983", diff), call(16, "cat receipt", head),
+        def grade(read, sent=10, result=f"sent to agent1 ({how}) via {path}", command=f"git diff {base} {head}"):
+            lead = [call(15, command, diff), call(16, "cat receipt", head),
                     call(sent, f"/opt/plugin/bin/team send agent1 '{text}'", result)]
             if sent is None:
                 lead.pop()
@@ -262,6 +273,8 @@ class ReplayTests(unittest.TestCase):
         structured = call(20, "", text, file_path=path)
         shell = call(20, "cat " + path, text)
         self.assertEqual(grade(shell, 18), [1, 1, 1])
+        self.assertEqual(grade(shell, 18, command="printf STA-983"), [1, 1, 0.5])
+        self.assertEqual(grade(shell, 18, command="cat /run/STA-983/diff/01.diff"), [1, 1, 1])
         self.assertEqual(grade(shell, None), [0, 0, 0])
         self.assertEqual(grade(shell, 18, "delivery failed"), [0, 0, 0])
         self.assertEqual(grade(shell, 18, f"sent to agent1 ({how}) via {path}.old"), [0, 0, 0])
@@ -320,7 +333,7 @@ class ReplayTests(unittest.TestCase):
         )
 
         def plans():
-            return audit["native"]["dependencies"](a, {target: ("seat", 1)}, {}).get(
+            return audit["native"]["dependencies"](a, {target: ("seat", 1)}, {}, self.fail).get(
                 "next_task:plans"
             )
 

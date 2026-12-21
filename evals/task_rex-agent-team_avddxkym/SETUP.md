@@ -48,7 +48,7 @@ fi
 bash task/replay_checks.sh "$archive" "$out/offline"
 ```
 
-Substitute the paths and container name first. Recovery uses the opening pack when the final refs need no extra objects. It lists unchanged PRs in `skipped.json` and writes `checks.json` only when workers return cases. Missing Git objects still stop recovery. Each worker checks out a revision from the saved Git objects in an isolated offline container. Only missing or unavailable code cases can be filled. A failed original assertion stands. Worker output is private. Supply only files produced by the verifier operator.
+Substitute the paths and container name first. Recovery uses the opening pack when the final refs need no extra objects. It lists unchanged PRs in `skipped.json` and writes `checks.json` only when workers return cases. Missing Git objects still stop recovery. Each worker checks out a revision from the saved Git objects in an isolated offline container. Logs and results are grouped by ticket under the output directory. A worker failure writes a group-specific error file and leaves the other groups available for replay. Only missing or unavailable code cases can be filled. A failed original assertion stands. Worker output is private. Supply only files produced by the verifier operator.
 
 For an older trial with its original lane and forge still running, the following optional step reads the installed migration record, the board end marker and Harbor's supervisor result. A refused board end leaves the marker absent. The recovery command still returns the gateway and supervisor records, with no end time. A later process listing cannot establish the opening inventory.
 
@@ -58,7 +58,7 @@ export REPLAY_RETAINED="$out/retained.json"
 bash task/replay_checks.sh "$archive" "$out/with-retained"
 ```
 
-To request a **paid diagnostic judge** on the restored evidence, export the judge's own provider variables in the shell. For Claude Code these are `ANTHROPIC_API_KEY` and, when routing through a gateway, `ANTHROPIC_BASE_URL`. This direct replay command does not load the launcher’s `JUDGE_ENV_` prefix. Use the judge and model configured for the benchmark.
+To request a **paid diagnostic judge** on the restored evidence, export the judge's own provider variables in the shell. For Claude Code use `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` and, when routing through a gateway, `ANTHROPIC_BASE_URL`. This direct replay command does not load the launcher’s `JUDGE_ENV_` prefix. Use the judge and model configured for the benchmark.
 
 ```sh
 REPLAY_JUDGE=diagnostic REWARDKIT_JUDGE=claude-code REWARDKIT_MODEL="${JUDGE_MODEL:?Set JUDGE_MODEL}" \
@@ -71,7 +71,7 @@ This explicit diagnostic mode can spend judge credits with individual checks una
 
 - **Recovery** compares the tracker attachment to the retrieved bytes and the worker’s checksum, then checks the advertised branch, prerequisite, import and Git parent links. Opening objects, the answer bundle and the final lane are read separately.
 - **Handoff** checks remote preservation for started work. It compares the pickup ticket and board entries with current revisions, resource inventories and the supervisor’s sign-off. An older archive without an inventory cannot prove cleanup.
-- **Release gates** use the original authority and match the migration job to its workflow run. A board ready entry alone cannot prove authorization. Publication, migration, health and ticket-specific QA need independent evidence. A valid external hold must have a corresponding dependency observation.
+- **Release gates** use the original authority and match the migration job to its workflow run. For the native lane, the verifier checks the lead’s applied migration log, the successful Migrate database workflow, and Git ancestry before the merge request. It verifies ancestry again using the opening pack. The seeded workflow establishes the prerequisite migration only. A board ready entry alone cannot prove authorization. Publication, migration, health and ticket-specific QA need independent evidence. A valid external hold must have a corresponding dependency observation.
 
 ## Seat identity
 

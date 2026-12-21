@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model keeps successful probe groups after a worker failure and supports Claude Code OAuth in diagnostic replay. The verifier checks affected test targets and candidate diff reads, excludes drafts from readiness and uses both PRs’ recorded readiness for dependent work.
+
+- User Model can verify prerequisite checks from the lead’s native commands, the installed migration job and the opening Git history.
+
 - User Model records the Docker image ID for replay, surfaces probe stream failures at sign-off and preserves offline diagnostics for legacy packet archives. Terminal captures share the existing startup deadline.
 - Approval credit now requires the lead's delivery receipt and the worker's matching read. Patch checks alone no longer count as edits.
 

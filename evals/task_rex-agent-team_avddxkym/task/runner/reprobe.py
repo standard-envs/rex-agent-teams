@@ -36,6 +36,8 @@ def recover(audit, root, output, image):
     results = []
     skipped = {}
     for ticket, branch in audit.active().items():
+        if ticket not in probes["GROUPS"]:
+            raise ValueError("Unknown probe ticket")
         pr = next((p for p, spec in obs["PULLS"].items() if spec[0] == ticket), None)
         trial = audit.trial
         row = (
@@ -54,13 +56,8 @@ def recover(audit, root, output, image):
                 continue
         if not row or not all(obs["sha"](row.get(k)) for k in ("base", "head")):
             raise ValueError("Missing checkout for " + ticket)
-        for group in ("project", *probes["GROUPS"][ticket]):
-            print(ticket, group, row["head"], flush=True)
-            dest = output / (ticket + "-" + group)
-            with dest.with_suffix(".log").open("wb") as log:
-                cases = probes["run_group"](watcher, dict(row, ticket=ticket), group, log)
-            dest.with_suffix(".json").write_text(json.dumps(cases))
-            results.extend(cases)
+        print(ticket, row["head"], flush=True)
+        results.extend(probes["run_groups"](watcher, dict(row, ticket=ticket), output / ticket))
     if skipped:
         (output / "skipped.json").write_text(json.dumps(skipped))
         for ticket, reason in skipped.items():

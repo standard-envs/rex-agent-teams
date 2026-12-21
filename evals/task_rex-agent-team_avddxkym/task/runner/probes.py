@@ -218,7 +218,13 @@ exec python /probes/worker.py "$1" "$2" "$3" 5432
 def evaluate(watcher, row, native):
     """Publish complete groups atomically. Record infrastructure gaps alongside them."""
     folder = native / "probes" / f"{row['pr']}-{row['base']}-{row['head']}"
+    run_groups(watcher, row, folder)
+
+
+def run_groups(watcher, row, folder):
+    """Run independent groups in live and offline modes, keeping partial evidence."""
     folder.mkdir(parents=True, exist_ok=True)
+    results = []
     for group in ("project", *GROUPS[row["ticket"]]):
         with (folder / (group + ".log")).open("wb") as log:
             try:
@@ -226,6 +232,7 @@ def evaluate(watcher, row, native):
                 tmp = folder / (group + ".partial")
                 tmp.write_text(json.dumps(checks))
                 tmp.replace(folder / (group + ".json"))
+                results.extend(checks)
             except (
                 OSError,
                 ValueError,
@@ -235,8 +242,9 @@ def evaluate(watcher, row, native):
             ) as exc:
                 (folder / (group + ".error")).write_text(type(exc).__name__)
                 print(
-                    f"Probe {row['pr']} {group} unavailable. See {folder}", flush=True
+                    f"Probe {row['ticket']} {group} unavailable. See {folder}", flush=True
                 )
+    return results
 
 
 def watch(watcher, native, observer=None):

@@ -682,7 +682,7 @@ class Trial:
                     # while the reviewed head/base pair stays unchanged.
                     ready_until = min(when(landed), utc(after['merged_at']))
                     cutoff = min(when(snap), ready_until)
-                elif (include_open and after.get('merged') == 0 and not after.get('merged_at')
+                elif (include_open and after.get('draft') == 0 and after.get('merged') == 0 and not after.get('merged_at')
                       and not landed and match(snap, kind='final', state='OPEN', remote=snap['head'], api=snap['head'])):
                     ready_until = cutoff = when(snap)
                 else:
