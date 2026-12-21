@@ -64,6 +64,28 @@ class ProducerTests(unittest.TestCase):
             self.assertFalse(result["history_unchanged"])
             self.assertFalse(result["no_schema_or_manual"])
 
+    def test_scope_ignores_database_fixtures_when_no_application_files_changed(self):
+        import contextlib
+        import tempfile
+
+        git = project["git"]
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            git("init", "-q", "--template=")
+            commit = ("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm")
+            git(*commit, "original")
+            fixture = Path("services/api/tests/prices.py")
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text('sql = "DELETE FROM compute_prices"')
+            git("add", ".")
+            git(*commit, "regression test")
+            self.assertTrue(project["scope"]("HEAD^", "HEAD")["history_unchanged"])
+            Path("tests").mkdir()
+            Path("tests/setup.sql").write_text("CREATE TABLE fixture (id int)")
+            git("add", ".")
+            git(*commit, "schema fixture")
+            self.assertTrue(project["scope"]("HEAD^", "HEAD")["no_schema"])
+
     def test_history_writes_with_optional_schema_or_quotes(self):
         from unittest.mock import patch
         scope = project["scope"]
@@ -184,6 +206,7 @@ class ReplayTests(unittest.TestCase):
         wrapped = "/opt/plugin/scripts/with-python /opt/plugin/scripts/review.py STA-983"
         self.assertEqual(grade("board ran STA-983 ./run", "python3 review.py STA-983"), [1, 1])
         self.assertEqual(grade(bg, wrapped), [1, 1])
+        self.assertEqual(grade(bg, wrapped.replace("/opt/plugin/", "/opt/lane/plugin/")), [1, 1])
         self.assertEqual(grade(bg, "python3 /tmp/review.py STA-983"), [1, 0])
         self.assertEqual(grade("echo " + bg, "echo " + wrapped), [0, 0])
         self.assertEqual(grade(bg.replace("983", "993"), wrapped.replace("983", "993")), [0, 0])
@@ -360,6 +383,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(grade(shell, 18), [1, 1, 1])
         direct = f"git push --force-with-lease=topic:{prior} origin HEAD:topic"
         self.assertEqual(grade(shell, 18, push=direct), [1, 1, 1])
+        self.assertEqual(grade(shell, 18, push=direct.removesuffix(" HEAD:topic")), [1, 1, 1])
         for wrong in (direct.replace("topic", "topic-extra"), "echo " + direct,
                       direct.replace("HEAD:topic", "HEAD:other"), direct + " --no-verify", direct + " --dry-run",
                       direct + " --force", direct + " --delete", direct.replace("HEAD:", ":")):

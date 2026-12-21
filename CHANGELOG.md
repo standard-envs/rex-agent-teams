@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model excludes test fixtures from the application scope check even when a submission changes only tests.
+
 - User Model pairs measured plan costs, timing and buffer counts by query and volume. Headers alone cannot earn measurement credit.
 
 - User Model validates the end timestamp in live and retained runs, joins recipient observations with and without supervisor timing, and accounts for every affected PR when a forge read stops.

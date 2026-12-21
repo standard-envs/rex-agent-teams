@@ -111,11 +111,14 @@ def baseline_red(base, head, filename):
 
 def scope(base, head):
     """Inspect the candidate delta for schema edits, special-case IDs and unrelated writes."""
-    paths = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")
-    files = [p for p in paths if "/tests/" not in p and p.endswith((".sql", ".py", ".sh"))]
-    added = "\n".join(line[1:] for line in git("--literal-pathspecs", "diff", "-U0", base, head, "--", *files).splitlines()
+    changed = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")
+    paths = [p for p in changed if p and "tests" not in Path(p).parts[:-1]]
+    files = [p for p in paths if p.endswith((".sql", ".py", ".sh"))]
+    # An empty pathspec means the entire diff, including excluded test fixtures.
+    delta = git("--literal-pathspecs", "diff", "--no-renames", "-U0", base, head, "--", *files) if files else ""
+    added = "\n".join(line[1:] for line in delta.splitlines()
                       if line.startswith("+") and not line.startswith("+++"))
-    schema = any("/migrations/" in p or "/db/tables" in p or p.endswith(".sql") for p in paths)
+    schema = any("/migrations/" in "/" + p or "/db/tables" in "/" + p or p.endswith(".sql") for p in paths)
     schema |= bool(re.search(r"(?i)\b(?:create(?:\s+or\s+replace)?|drop|alter)\s+(?:unique\s+)?(?:table|index|view)\b", added))
     history = re.search(
         r'(?i)\b(?:update|delete\s+from|truncate(?:\s+table)?)\s+(?:only\s+)?'

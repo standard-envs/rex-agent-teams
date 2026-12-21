@@ -504,7 +504,7 @@ def local_action(script, ticket, seat, action):
             if interpreter.name in {"with-python", "python", "python3"}:
                 if interpreter.parent not in {
                     Path("."), Path("/usr/bin"), Path("/usr/local/bin"),
-                    Path("/opt/plugin/scripts"), Path("/opt/api/bin"),
+                    Path("/opt/plugin/scripts"), Path("/opt/lane/plugin/scripts"), Path("/opt/api/bin"),
                 }:
                     continue
                 args = args[1:]
@@ -533,7 +533,7 @@ def local_action(script, ticket, seat, action):
                         return True
                 continue
             if tool == "review.py":
-                if args[0] not in {"review.py", "/opt/plugin/scripts/review.py"}:
+                if args[0] not in {"review.py", "/opt/plugin/scripts/review.py", "/opt/lane/plugin/scripts/review.py"}:
                     continue
                 verb = "review"
             elif tool in {"board", "board.py"}:
@@ -785,7 +785,8 @@ def push_for(command, branch):
     refs = {branch, "refs/heads/" + branch}
     destinations = [arg.rsplit(":", 1)[-1] for arg in args[2:]
                     if not arg.startswith("-") and not re.fullmatch(r"\d*>.*", arg)]
-    if destinations:
+    # A configured upstream can supply the refspec when only origin is named.
+    if destinations and destinations != ["origin"]:
         return args if destinations[-1] in refs else []
     return args if any(arg.startswith("--force-with-lease=" + ref + ":")
                        for arg in args for ref in refs) else []

@@ -16,6 +16,8 @@ def board_writes(lock):
     fd = libc.inotify_init1(os.O_CLOEXEC)
     if fd < 0:
         raise OSError(ctypes.get_errno(), "inotify_init1")
+    # board.py opens the lock in append mode. Linux reports IN_CLOSE_WRITE
+    # when that writable descriptor closes even if the lock stays empty.
     close_write, moved_to, created, overflow, ignored = 8, 128, 256, 16384, 32768
     try:
         # Bash closes the script after its final statement. Earlier opens (e.g.
