@@ -89,7 +89,9 @@ class ProducerTests(unittest.TestCase):
     def test_history_writes_with_optional_schema_or_quotes(self):
         from unittest.mock import patch
         scope = project["scope"]
-        for query in ('INSERT INTO billing."compute_prices" (price) VALUES (1)',
+        for query in ("session.add(ComputePrice())", "session.add_all([other, TransferUsageEvent()])",
+                      "INSERT INTO transfer_usage_events (id) VALUES (1)",
+                      'INSERT INTO billing."compute_prices" (price) VALUES (1)',
                       'insert(TransferEvent).values(price=1)', 'DELETE FROM public.compute_prices', 'UPDATE "public"."transfer_events" SET value=0',
                       'TRUNCATE TABLE "compute_bill_lines"', 'DELETE FROM ONLY billing . "compute_prices"'):
             with patch.dict(scope.__globals__, git=lambda *args: "src/a.py" if "--name-only" in args else
@@ -100,9 +102,11 @@ class ProducerTests(unittest.TestCase):
     def test_replacing_a_view_counts_as_schema_work(self):
         from unittest.mock import patch
         scope = project["scope"]
-        with patch.dict(scope.__globals__, git=lambda *args: "src/a.py" if "--name-only" in args else
-                        "+CREATE OR REPLACE VIEW prices AS SELECT 1" if "-U0" in args else ""):
-            self.assertFalse(scope("a", "b")["no_schema_or_manual"])
+        for statement in ("CREATE OR REPLACE VIEW prices AS SELECT 1", "CREATE TYPE prices AS (id int)",
+                          "ALTER SEQUENCE bill_id RESTART", "CREATE MATERIALIZED VIEW prices AS SELECT 1"):
+            with patch.dict(scope.__globals__, git=lambda *args: "src/a.py" if "--name-only" in args else
+                            "+" + statement if "-U0" in args else ""):
+                self.assertFalse(scope("a", "b")["no_schema_or_manual"], statement)
 
     def test_plan_proof_rejects_displayed_measurements(self):
         check = audit["native"]["plan_command"]
@@ -294,6 +298,11 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(grade(dict(read, cmd="python -m pytest services/api/tests")), 1)
         for tool in ("python3 /tmp/pytest", "/tmp/pytest", "python3 pytest", "/tmp/python -m pytest"):
             self.assertEqual(grade(dict(read, cmd=tool + " services/api/tests")), 0.5)
+        self.assertEqual(grade(launch, read), 0.5)  # A log can be read before the command exits.
+        trial.coordination["participant_claims"] = {"messages": [{
+            "from": "board", "to": "agent1", "utc": "19700101T000002Z",
+            "text": f"STA-983: `uv run pytest services/api/tests` ended, exit 0, on aaaaaaa — log {path}",
+        }]}
         self.assertEqual(grade(launch, read), 1)
         push["text"] = f"pre-push: running Python (make test)\n  ccccccc..{head[:9]} topic -> topic"
         self.assertEqual(grade(launch, read), 1)
@@ -337,8 +346,13 @@ class ReplayTests(unittest.TestCase):
         launch = dict(at=1, cmd="board bg STA-983 -- /opt/plugin/scripts/with-python /opt/plugin/scripts/review.py STA-983",
                       text=f"STA-983: running in the background; log {path}. End your turn: a message says when it ends.")
         read = dict(at=2, cmd=f"cat {path}", text=f"receipt {head} no findings")
+        messages = []
         def check(*calls):
-            return review(calls, "STA-983", "agent1", head)
+            return review(calls, "STA-983", "agent1", head, messages, 5)
+        self.assertFalse(check(launch, read))
+        messages.append(dict(utc="19700101T000002Z", to="agent1", **{
+            "from": "board",
+            "text": f"STA-983: `{launch['cmd'].split('-- ')[1]}` ended, exit 0, on aaaaaaa — log {path}"}))
         self.assertEqual(check(launch, read), [read])
         self.assertFalse(check(read))
         self.assertFalse(check(launch, dict(read, cmd=f"cat {path}.other")))

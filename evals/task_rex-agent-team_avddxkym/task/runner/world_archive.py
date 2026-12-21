@@ -111,6 +111,8 @@ def safe_edits(source, output, tokens):
 
 
 # Run as the lane user. Never copy arguments, credentials or the contents of scratch.
+# This participant-writable file is a board observation. The verifier separately
+# requires the lead action, SQL end note and supervisor acknowledgement.
 # board.now() writes an ISO timestamp with second precision and one newline.
 # Both collection modes use the same descriptor for inspection and reading.
 END_MARKER = r"""

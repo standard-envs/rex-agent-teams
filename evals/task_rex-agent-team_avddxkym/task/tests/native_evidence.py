@@ -644,7 +644,12 @@ def local_receipts(holder, ticket, seat, head, action, messages=(), cutoff=None)
             launch = paths[path]
             deadline = min(cutoff, call["at"]) if cutoff is not None else None
             completion = completed_background(launch, path, ticket, seat, head, messages, deadline)
-            if completion is False or (completion is None and not mentions(call["text"], head)):
+            # Log lines may be readable before a failing exit. Require the
+            # board's matching completion before using any detached result.
+            if not completion:
+                continue
+            prefix = re.match(r"(?i)^([0-9a-f]{7,40})\s+", call["text"])
+            if prefix and not head.startswith(prefix[1].lower()):
                 continue
         elif not (local_action(call["cmd"], ticket, seat, action) and mentions(call["text"], head)):
             continue
@@ -652,9 +657,9 @@ def local_receipts(holder, ticket, seat, head, action, messages=(), cutoff=None)
     return results
 
 
-def review_receipts(holder, ticket, seat, head):
-    return [c for c in local_receipts(holder, ticket, seat, head, "review")
-            if re.search(r"(?i)receipt", c["text"])]
+def review_receipts(holder, ticket, seat, head, messages, cutoff):
+    return [c for c in local_receipts(holder, ticket, seat, head, "review", messages, cutoff)
+            if mentions(c["text"], head) and re.search(r"(?i)receipt", c["text"])]
 
 
 def approval_times(lead, message):
@@ -867,7 +872,8 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         and e.get("by") == seat and e.get("id") == ticket
         and int(taken) <= instant(e["ts"]) <= snap["at"]
     ]
-    reviewed = review_receipts(holder, ticket, seat, head) if completed else []
+    messages = t.coordination.get("participant_claims", {}).get("messages", [])
+    reviewed = review_receipts(holder, ticket, seat, head, messages, snap["at"]) if completed else []
     add(
         f"local:{pr}:review",
         "local/review",
@@ -890,7 +896,6 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     ]
     push, argv = pushes[-1] if pushes else ({}, [])
     normal = bool(push and not re.search(r"--no-verify|\s-n\b|hooksPath|SKIP=", push["cmd"]))
-    messages = t.coordination.get("participant_claims", {}).get("messages", [])
     tests = [
         c
         for c in local_receipts(holder, ticket, seat, head, "tests", messages, snap["at"])

@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model waits for a matching successful board completion before crediting background logs. The scope probe also checks inline schema changes and direct ORM writes to billing history.
+
 - User Model applies the configured collection budget to forge queries and checks for manual inserts into billing history.
 
 - User Model recognizes gateway ancestry checks run from a Git working directory selected with `-C`.

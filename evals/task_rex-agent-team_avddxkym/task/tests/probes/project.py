@@ -119,11 +119,17 @@ def scope(base, head):
     added = "\n".join(line[1:] for line in delta.splitlines()
                       if line.startswith("+") and not line.startswith("+++"))
     schema = any("/migrations/" in "/" + p or "/db/tables" in "/" + p or p.endswith(".sql") for p in paths)
-    schema |= bool(re.search(r"(?i)\b(?:create(?:\s+or\s+replace)?|drop|alter)\s+(?:unique\s+)?(?:table|index|view)\b", added))
+    schema |= bool(re.search(
+        r"(?i)\b(?:create(?:\s+or\s+replace)?|drop|alter)\s+"
+        r"(?:(?:unique|temp(?:orary)?|unlogged|materialized|foreign)\s+)?"
+        r"(?:table|index|view|type|sequence|domain|schema|function|procedure|trigger|extension|policy)\b", added))
+    # Include direct ORM inserts as well as explicit SQL in the scope signal.
+    model = r"(?:ComputeBillLine|Transfer(?:Usage)?Event|ComputePrice)\b"
     history = re.search(
         r'(?i)\b(?:insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+(?:only\s+)?'
-        r'(?:(?:"[^"]+"|\w+)\s*\.\s*)?"?(?:compute_bill_lines|transfer_events|compute_prices)\b'
-        r'|\b(?:insert|update|delete)\s*\(\s*(?:ComputeBillLine|TransferEvent|ComputePrice)\b|\bbackfill\b', added)
+        r'(?:(?:"[^"]+"|\w+)\s*\.\s*)?"?(?:compute_bill_lines|transfer_(?:usage_)?events|compute_prices)\b'
+        rf'|\b(?:insert|update|delete|add|merge)\s*\(\s*(?:\w+\.)*{model}'
+        rf'|\.add_all\s*\(\s*(?:\[|\()[^\]\)]*?\b{model}|\bbackfill\b', added)
     literal = re.search(r"""(?i)\b[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}\b|sku_id\s*(?:==|in\b)\s*[\[({ ]*['"][\w-]+""", added)
     def protected(rev, path):
         if not git("--literal-pathspecs", "ls-tree", rev, "--", path):

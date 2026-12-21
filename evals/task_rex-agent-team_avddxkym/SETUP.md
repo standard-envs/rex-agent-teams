@@ -77,6 +77,10 @@ This explicit diagnostic mode can spend judge credits with individual checks una
 
 For these two releases the worker restores the deployment schema and migration version into an isolated database and runs the deployed Git revision with fresh fixture rows. Delivery checks cover queueing, retries and an offline provider. Pricing checks exercise the global catalog rate and rebuilding stale owner views. The grader compares the worker’s completion time with the first Done transition recorded in the local tracker. The release report stores the revision, database snapshot digest and check results. Earlier archives without these observations cannot prove released QA.
 
+For foreground tests, keep the tested revision with the result. A passing pytest summary alone cannot identify the checkout. For background commands, keep the board completion message and read the log after the command exits. A post-merge snapshot cannot establish pre-merge readiness.
+
+The lane user can write the board end marker. The grader checks it alongside the lead’s command, the SQL end note, the final checkout and the supervisor’s acknowledgement. This checks consistency during normal operation. It cannot authenticate the marker against deliberate tampering.
+
 The local test, review and query-plan criteria describe observed behavior. They join tool calls to results and board events. A candidate controls its scripts and can print misleading output. Use the isolated project and release probes for independent code and database checks. A board registration survives cleanup as a claim. If the independent Git observation missed the tree and no paired listing confirms it, the verifier leaves registration unknown.
 
 ## Seat identity
