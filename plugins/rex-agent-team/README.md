@@ -249,7 +249,7 @@ A merge does not ship: the orchestrator gathers merged PRs, about 5 to 10 at a t
 
 A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/rex-agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
 
-Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus is listed on XHIGH and HIGH, and the effort it launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung, whatever its effort. Every roster launches Opus at xhigh and Neon at high, and both sit on XHIGH and still take HIGH work; Astra, at high, sits on HIGH. So the lanes a team starts are fixed. Moving Opus between XHIGH and HIGH is an effort change in the roster, and moving any other seat is an edit to `rungs`:
+Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus is listed on XHIGH and HIGH, and the effort it launches at picks between them (high, xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung, whatever its effort. Every roster launches Opus and Neon at high, and both sit on XHIGH and still take HIGH work; Astra, at high, sits on HIGH. So the lanes a team starts are fixed. Moving Opus between XHIGH and HIGH is an effort change in the roster, and moving any other seat is an edit to `rungs`:
 
 ```json
 {"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon"], "HIGH": ["opus", "astra"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "helium"], "LOW": ["haiku", "luna"]}, ...}

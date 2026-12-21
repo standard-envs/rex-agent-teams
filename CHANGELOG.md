@@ -10,6 +10,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - User Model waits for Rex client output within Harbor’s setup window and records pending seats in the sandbox ledger.
 
+- Opus seats launch at high effort instead of xhigh, in every roster, and still sit on XHIGH: a seat listed on both top rungs reaches XHIGH at high, xhigh or max.
+
 - The User Model grader scores missing delivery rows as failed delivery checks, uses the selected image platform for probe workers and replays unusable observations without overwriting valid failures.
 
 - User Model identifies supervised clients by launch PID and process title and recognizes focused tests run from a project subdirectory.

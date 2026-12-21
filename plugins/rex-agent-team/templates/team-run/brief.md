@@ -57,7 +57,7 @@ The user comments on tickets from the live board. `board take` shows a ticket's 
 
 ## Your rung
 
-Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a model listed on XHIGH and HIGH sits on XHIGH when it was started at xhigh or max effort, else on HIGH. The rung each kind of ticket needs is in `{{run_dir}}/team.toml`. If your ticket turns out to be work of a class above your rung, or needs judgment your rung does not cover, ask the orchestrator to hand it up before Stop 1.
+Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a model listed on XHIGH and HIGH sits on XHIGH when it was started at high, xhigh or max effort, else on HIGH. The rung each kind of ticket needs is in `{{run_dir}}/team.toml`. If your ticket turns out to be work of a class above your rung, or needs judgment your rung does not cover, ask the orchestrator to hand it up before Stop 1.
 
 - **XHIGH and HIGH:** you get the hardest tickets, so guesses cost most. At a second finding with the same cause, send a redesign plan, even if the wording differs. **Opus:** read in parts and keep findings in the plan file. **Neon:** check a command's help before using a flag, and say at Stop 2 if it's bigger than planned. **Astra:** when you're free, say so and ask for the next ticket.
 - **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for every bot before you push a fix. State a production fact only if you checked it.

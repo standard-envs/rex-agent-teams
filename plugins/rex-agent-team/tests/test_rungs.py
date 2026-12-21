@@ -43,7 +43,7 @@ def test_every_model_listed_on_both_top_rungs_launches_on_xhigh(path):
     rungs = json.loads(path.read_text())["rungs"]
     top = set(rungs["XHIGH"]) & set(rungs["HIGH"])
     efforts = {s["model_window"]: s["reasoning"] for s in seats if s["role"] != "orchestrator"}
-    assert {w: efforts[w] for w in top if efforts[w] not in ("xhigh", "max")} == {}
+    assert {w: efforts[w] for w in top if efforts[w] not in orchestra.board.TOP_EFFORTS} == {}
 
 
 @pytest.mark.parametrize("path", [p for p in LINEUPS if "neon" in p.read_text()], ids=lambda p: p.stem)
