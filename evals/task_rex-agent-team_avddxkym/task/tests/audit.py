@@ -160,6 +160,12 @@ def measure(audit, item):
         if not snap and not t.rows("peer/snapshot", pr=pr, kind="final"):
             return missing(f"No current or pre-landing snapshot for #{pr}")
         proof.append(f"#{pr} head {snap.get('head')} base {snap.get('base')}")
+    if method == "ci":
+        report = t.ci_report(pr, snap)
+        if not report:
+            return missing("No complete CI delivery, job and suite record for this head")
+        return decision([("All required suites passed", report["result"] == "success")],
+                        proof + [f"CI job {report['job']} reported {report['count']} suites"])
     if method == "exchange":
         if not t.receipts and not t.trace_replies:
             return missing("No native message evidence")
@@ -216,7 +222,6 @@ def measure(audit, item):
         }
         by_method = {
             "integration": ["peer/range"],
-            "ci": ["ci/finish"],
             "branch": ["peer/snapshot"],
             "ready": ["rex/ready", "peer/board", "forge/checks", "forge/threads", "rex/ran"],
         }

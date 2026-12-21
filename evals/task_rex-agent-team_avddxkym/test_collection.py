@@ -61,6 +61,28 @@ class IdentityTests(unittest.TestCase):
 class DispatchTests(unittest.TestCase):
     """CI and OCR consume the same push independently. Either worker can win."""
 
+    def test_missing_ci_records_are_distinct_from_a_failed_suite(self):
+        from task.runner.receipts import ci_events
+        from types import SimpleNamespace
+        audit = run_path(str(TASK / "tests/audit.py"))
+        branch = audit["PULLS"][4012][1]
+        head = "1" * 40
+        suites = {"migrate", "transfers"}
+        report = dict(head=head, ci={s: dict(passed=s=="migrate") for s in suites},
+                      delivery=4, started=6, at=8, state="failure",
+                      update=dict(at=1, prior="3"*40, head=head, branch=branch, event="push"))
+        rows = ci_events("run", "4012", "push", report, ticket="STA-983", suites=suites)
+        with TemporaryDirectory() as temp:
+            trial = Trial(Path(temp))
+            trial.snapshot = lambda pr: dict(at=12, head=head, branch=branch)
+            def grade(events):
+                trial.data["validation"] = sorted(events, key=lambda r: r["at"])
+                return audit["measure"](SimpleNamespace(trial=trial), "ci:4012")["status"]
+            self.assertEqual(grade(rows), "fail")
+            for index, row in enumerate(rows):
+                with self.subTest(row=row["action"]):
+                    self.assertEqual(grade(rows[:index]+rows[index+1:]), "incomplete")
+
     def test_each_worker_proves_its_own_delivery(self):
         ci_events = run_path(str(TASK.parent / "runtime/overlay/service/receipts.py"))[
             "ci_events"

@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model distinguishes missing CI records from failed tests, flags a replay with no worker results and follows explicit copy destinations.
+
+- User Model credits local runs after the last forge snapshot through the verified landing of the same revision.
+
 - User Model isolates concurrent grader launches, keeps sign-off available after stalled registration reads and preserves simultaneous pipeline failures. The verifier checks common copy and move edits and literal SKU catalogs.
 
 - User Model scores a missing required test as a failed check and reports a lost checkout file as unavailable.

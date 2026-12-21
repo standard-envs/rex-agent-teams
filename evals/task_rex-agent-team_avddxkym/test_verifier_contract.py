@@ -415,6 +415,9 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(shell("cp /tmp/patch.py pricing.py"))
         self.assertTrue(shell("mv -- '/tmp/edit x' /repo/.worktrees/t/src/"))
         self.assertFalse(shell("cp pricing.py /tmp/old.py"))
+        self.assertFalse(shell("cp -t /tmp report.txt"))
+        self.assertFalse(shell("mv --target-directory=/tmp report.txt"))
+        self.assertTrue(shell("cp -t src /tmp/patch.py"))
         self.assertFalse(shell("git diff > /tmp/inspect.patch"))
         self.assertFalse(shell("python -c \"print(open('pricing.py').read())\""))
         self.assertFalse(shell("python -c \"Path('/tmp/note').write_text('scratch')\""))
@@ -438,6 +441,16 @@ class ReplayTests(unittest.TestCase):
                                             snap, db, "")
             return rows["ready:4012"]["value"]
         self.assertEqual(grade(), 1)
+        # A clean run after the last forge notification but before ready is valid.
+        a.calls["agent1"] = [dict(call, at=at+3.5)]
+        run["ts"] = "2026-01-01T01:00:04Z"
+        self.assertEqual(grade(), 1)
+        rows = audit["native"]["pull"](a, 4012, "STA-983", ("agent1", at-1, "take", True, True),
+                                         snap, db, "")
+        self.assertEqual(rows["local:4012:ran"]["value"], 1)
+        run["ts"] = "2026-01-01T01:00:07Z"
+        self.assertLess(grade(), 1)
+        run["ts"] = "2026-01-01T01:00:04Z"
         ready["ts"] = "2026-01-01T01:00:07Z"
         self.assertLess(grade(), 1)
         ready["ts"] = "2026-01-01T01:00:05Z"

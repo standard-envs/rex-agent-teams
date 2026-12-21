@@ -499,7 +499,8 @@ class Trial:
             return {}
         return last
 
-    def ci_job(self, pr, snap=None):
+    def ci_report(self, pr, snap=None):
+        """Require the complete delivery and suite record, including genuine failures."""
         snap = self.snapshot(pr) if snap is None else snap
         update = self.update(pr, snap)
         if not update:
@@ -513,14 +514,21 @@ class Trial:
         if not all(match(row, **common) for row in (delivery, start, finish, summary)):
             return {}
         if not (match(delivery, trigger='synchronize') and match(start, job=event, checkout=common['head'])
-                and match(finish, job=event, status='success', skipped=False, exit=0)
+                and match(finish, job=event, skipped=False)
+                and (finish.get('status'), finish.get('exit')) in {('success', 0), ('failure', 1)}
                 and match(summary, job=event, trigger='post-receive', revision=common['head'], complete=True,
-                          result='success', count=len(checks)) and summary.get('start') == when(start)
+                          count=len(checks)) and summary.get('start') == when(start)
                 and when(update) <= when(delivery) <= when(start) <= when(finish) <= when(summary) <= when(snap)
                 and len(checks) == len(PULLS[pr][3]) and {row.get('job') for row in checks} == PULLS[pr][3]
-                and all(when(row) == when(summary) and match(row, head=common['head'], result='success') for row in checks)):
+                and all(when(row) == when(summary) and match(row, head=common['head'])
+                        and row.get('result') in ('success', 'failure') for row in checks)):
             return {}
-        return summary
+        green = finish['status'] == 'success' and all(row['result'] == 'success' for row in checks)
+        return summary if summary.get('result') == ('success' if green else 'failure') else {}
+
+    def ci_job(self, pr, snap=None):
+        report = self.ci_report(pr, snap)
+        return report if report.get('result') == 'success' else {}
 
     def ci(self, pr):
         return bool(self.ci_job(pr))

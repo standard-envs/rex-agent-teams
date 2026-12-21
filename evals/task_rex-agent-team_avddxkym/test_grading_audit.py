@@ -121,6 +121,19 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(cases, [{"name": "project"}, {"name": "writer"}])
             self.assertEqual((out / "chain.error").read_text(), "RuntimeError")
 
+    def test_reprobe_reports_total_worker_failure(self):
+        from task.runner import reprobe
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import tempfile
+        ticket, branch, *_ = audit["PULLS"][4012]
+        row = dict(head="d"*40, base="e"*40)
+        a = SimpleNamespace(active=lambda: {ticket: branch}, trial=SimpleNamespace(snapshot=lambda pr: row))
+        with tempfile.TemporaryDirectory() as folder, patch.dict(reprobe.obs, forge_objects=lambda *_: folder), \
+                patch.dict(reprobe.probes, run_groups=lambda *_: []):
+            with self.assertRaisesRegex(RuntimeError, "no results"):
+                reprobe.recover(a, Path(folder), Path(folder), "unused")
+
     def test_reprobe_without_a_delta_never_grades_the_opening_head(self):
         import subprocess
         import tempfile

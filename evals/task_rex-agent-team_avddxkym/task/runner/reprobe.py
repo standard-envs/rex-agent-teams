@@ -34,6 +34,7 @@ def recover(audit, root, output, image):
         raise ValueError(audit.gaps[-1])
     watcher = SimpleNamespace(forge=None, disk=repo, image=image)
     results = []
+    attempted = []
     skipped = {}
     for ticket, branch in audit.active().items():
         if ticket not in probes["GROUPS"]:
@@ -56,12 +57,15 @@ def recover(audit, root, output, image):
                 continue
         if not row or not all(obs["sha"](row.get(k)) for k in ("base", "head")):
             raise ValueError("Missing checkout for " + ticket)
+        attempted.append(ticket)
         print(ticket, row["head"], flush=True)
         results.extend(probes["run_groups"](watcher, dict(row, ticket=ticket), output / ticket))
     if skipped:
         (output / "skipped.json").write_text(json.dumps(skipped))
         for ticket, reason in skipped.items():
             print(ticket, reason, flush=True)
+    if attempted and not results:
+        raise RuntimeError("Probe workers returned no results for " + ", ".join(attempted))
     if results:
         data = dict(run_id=audit.run, image=image, cases=results)
         (output / "checks.json").write_text(json.dumps(data, allow_nan=False))

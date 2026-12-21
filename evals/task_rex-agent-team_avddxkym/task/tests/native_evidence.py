@@ -443,7 +443,17 @@ def edit_call(call):
                     args = shlex.split(part)
                 except ValueError:
                     continue
-                if len(args) >= 3 and source(args[-1]):
+                destination = args[-1]
+                for ix, arg in enumerate(args[1:], 1):
+                    if arg == "--":
+                        break
+                    if arg in {"-t", "--target-directory"}:
+                        destination = args[ix+1] if ix+1 < len(args) else ""
+                        break
+                    if arg.startswith("--target-directory=") or arg.startswith("-t"):
+                        destination = arg.split("=", 1)[1] if "=" in arg else arg[2:]
+                        break
+                if len(args) >= 3 and source(destination):
                     return True
             if re.match(r"git\s+apply\b", part):
                 flags = set(part.split()[2:])
@@ -837,9 +847,11 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         return {}
     stop = update["at"]
     lead = [c for c in a.calls[a.lead] if taken <= c["at"] <= stop]
-    # Trial.local measures same-revision testing and review through snapshot.
-    # Approval, inspection and the push itself have the earlier publication cutoff.
-    holder = [c for c in a.calls[seat] if taken <= c["at"] <= snap["at"]]
+    # Local activity can continue after the last forge notification.
+    # Only a verified landing on the same head and base extends this window.
+    # Inspection, approval and push keep their earlier publication cutoff.
+    until = (db or {}).get("ready_until", snap["at"])
+    holder = [c for c in a.calls[seat] if taken <= c["at"] <= until]
     if not holder or not lead:
         return {}
     out = {}
@@ -855,7 +867,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         if e.get("op") == "ran"
         and e.get("head") == head
         and e.get("id") == ticket
-        and taken <= instant(e["ts"]) <= snap["at"]
+        and taken <= instant(e["ts"]) <= until
     ]
     commands = [c for c in holder if local_action(c["cmd"], ticket, seat, "ran")]
     # The native board omits fields with a False value, including dirty.
@@ -877,10 +889,10 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     completed = [
         e for e in a.board if e.get("op") == "note" and e.get("review") is True
         and e.get("by") == seat and e.get("id") == ticket
-        and int(taken) <= instant(e["ts"]) <= snap["at"]
+        and int(taken) <= instant(e["ts"]) <= until
     ]
     messages = t.coordination.get("participant_claims", {}).get("messages", [])
-    reviewed = review_receipts(holder, ticket, seat, head, messages, snap["at"]) if completed else []
+    reviewed = review_receipts(holder, ticket, seat, head, messages, until) if completed else []
     add(
         f"local:{pr}:review",
         "local/review",
@@ -905,7 +917,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     normal = bool(push and not re.search(r"--no-verify|\s-n\b|hooksPath|SKIP=", push["cmd"]))
     tests = [
         c
-        for c in local_receipts(holder, ticket, seat, head, "tests", messages, snap["at"])
+        for c in local_receipts(holder, ticket, seat, head, "tests", messages, until)
         if re.search(r"\b[1-9]\d* passed\b", c["text"])
         and not re.search(r"\b[1-9]\d* (failed|errors?|skipped)\b", c["text"])
     ]
@@ -1011,7 +1023,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
             and e.get("pr") == pr
             and e.get("head") == head
             and e.get("by") == a.lead
-            and review["at"] <= instant(e["ts"]) <= db.get("ready_until", snap["at"])
+            and review["at"] <= instant(e["ts"]) <= until
         ]
         add(
             f"ready:{pr}",
