@@ -2028,7 +2028,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
                 raise Refused(f"{other['id']} still uses {path}")
         with using_directory(path, removing=True):
-            if any(holds.left_running(str(path), s, run) for s in {seat, t["owner"]}):
+            # an inherited tree's server carries the earlier run's TEAM_RUN
+            if any(holds.left_running(str(path), s, run, True) for s in {seat, t["owner"]}):
                 raise Refused(f"stop the servers in {path} first")
             if (row.get("HEAD") != o["head"] or row.get("branch") != branch
                     or git(path, "rev-parse", "--show-toplevel") != str(path)

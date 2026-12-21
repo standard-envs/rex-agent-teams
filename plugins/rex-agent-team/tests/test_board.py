@@ -2504,6 +2504,24 @@ def test_the_orchestrator_removes_an_inherited_merged_tree_only_when_clean(run, 
     assert (tickets(run)["T1"]["worktree"] is None) is not dirty
 
 
+def test_the_orchestrator_keeps_an_inherited_tree_a_server_from_its_run_still_works_in(run, cleanup_tree, monkeypatch, tmp_path):
+    tree = cleanup_tree
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # all of it was recorded in an earlier run
+
+    def output(argv):  # agent1's server from that run, listening, working in the tree
+        if "-sTCP:LISTEN" in argv:
+            return "41"
+        if argv[0] == "lsof":
+            return f"p41\ncnode\nfcwd\nn{tree}\n"
+        return f"node x.js TEAM_SEAT=agent1 TEAM_RUN={tmp_path / 'earlier'}" if "eww" in argv else ""
+
+    monkeypatch.setattr(board.holds, "output", output)
+    assert b(run, "worktree-rm", "T1", "--seat", "orchestrator") == 1
+    assert tree.exists()
+
+
 @pytest.mark.parametrize("reason", ["untracked", "edits", "ahead", "branch", "shared", "locked", "inside", "redirect", "running", "reopened", "handed"])
 def test_worktree_rm_preserves_other_work(run, cleanup_tree, reason, monkeypatch):
     tree = cleanup_tree

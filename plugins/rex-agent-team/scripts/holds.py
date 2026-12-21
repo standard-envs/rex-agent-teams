@@ -104,10 +104,11 @@ def output(argv: list[str]) -> str:
         return ""
 
 
-def left_running(worktree: str, seat: str, run: Path) -> list[str]:
+def left_running(worktree: str, seat: str, run: Path, any_run: bool = False) -> list[str]:
     """The servers `seat` left up in `worktree`, as "pid name": processes that listen on a port, work
-    in that folder, and have the seat's TEAM_SEAT and TEAM_RUN. So a person's own server there never
-    counts, nor do the tool servers a seat's CLI talks to over a pipe, nor the CLI itself."""
+    in that folder, and have the seat's TEAM_SEAT and TEAM_RUN (any run's, with `any_run`, for a
+    folder about to be removed). So a person's own server there never counts, nor do the tool
+    servers a seat's CLI talks to over a pipe, nor the CLI itself."""
     above, pid = set(), str(os.getpid())
     while pid.isdigit() and pid not in above:
         above.add(pid)
@@ -130,17 +131,17 @@ def left_running(worktree: str, seat: str, run: Path) -> list[str]:
             pid = value
         elif kind == "c":
             name = value
-        elif kind == "n" and Path(value).is_relative_to(root) and started_by(pid, seat, run):
+        elif kind == "n" and Path(value).is_relative_to(root) and started_by(pid, seat, None if any_run else run):
             if not seat_cli(pid, harness):
                 out.append(f"{pid} {name}")
     return out
 
 
-def started_by(pid: str, seat: str, run: Path) -> bool:
-    """Whether process `pid` has `seat` and `run` in its environment."""
+def started_by(pid: str, seat: str, run: Path | None) -> bool:
+    """Whether process `pid` has `seat` and `run` (any run, for None) in its environment."""
     env = output(["ps", "eww", "-o", "command=", "-p", pid])
     found = {k: v for k, v in re.findall(r"(?<!\S)(TEAM_SEAT|TEAM_RUN)=(.*?)(?=\s+\w+=|\s*$)", env)}
-    return found.get("TEAM_SEAT") == seat and Path(found.get("TEAM_RUN", "")).resolve() == run.resolve()
+    return found.get("TEAM_SEAT") == seat and (run is None or Path(found.get("TEAM_RUN", "")).resolve() == run.resolve())
 
 
 def seat_cli(pid: str, harness: str) -> bool:
