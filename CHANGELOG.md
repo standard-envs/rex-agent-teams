@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model treats changed filenames literally in the scope checks, including names that Git interprets as exclusions.
+
 - User Model links background tests to the tested commit, checks bundle commands under the final assignment and reports missed peer snapshots.
 
 - User Model checks dependent work against corroborated forge merge times. Delayed or batched notifications no longer change the admission score.

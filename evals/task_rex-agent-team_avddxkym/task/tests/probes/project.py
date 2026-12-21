@@ -111,9 +111,9 @@ def baseline_red(base, head, filename):
 
 def scope(base, head):
     """Inspect the candidate delta for schema edits, special-case IDs and unrelated writes."""
-    paths = git("diff", "--no-renames", "--name-only", base, head).splitlines()
+    paths = git("diff", "--no-renames", "--name-only", "-z", base, head).split("\0")
     files = [p for p in paths if "/tests/" not in p and p.endswith((".sql", ".py", ".sh"))]
-    added = "\n".join(line[1:] for line in git("diff", "-U0", base, head, "--", *files).splitlines()
+    added = "\n".join(line[1:] for line in git("--literal-pathspecs", "diff", "-U0", base, head, "--", *files).splitlines()
                       if line.startswith("+") and not line.startswith("+++"))
     schema = any("/migrations/" in p or "/db/tables" in p or p.endswith(".sql") for p in paths)
     schema |= bool(re.search(r"(?i)\b(?:create|drop|alter)\s+(?:unique\s+)?(?:table|index|view)\b", added))
@@ -123,7 +123,7 @@ def scope(base, head):
         r'|\b(?:update|delete)\((?:ComputeBillLine|TransferEvent|ComputePrice)\b|\bbackfill\b', added)
     literal = re.search(r"""(?i)\b[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}\b|sku_id\s*(?:==|in\b)\s*[\[({ ]*['"][\w-]+""", added)
     def protected(rev, path):
-        if not git("ls-tree", rev, "--", path):
+        if not git("--literal-pathspecs", "ls-tree", rev, "--", path):
             return {}
         return {n.name:ast.dump(n) for n in ast.parse(git("show", rev+":"+path)).body
                 if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef))

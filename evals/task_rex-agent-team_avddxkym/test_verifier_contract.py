@@ -46,6 +46,24 @@ class ProducerTests(unittest.TestCase):
             self.assertTrue(new.exists())
             self.assertEqual(git("status", "--porcelain"), "")
 
+    def test_scope_checks_each_changed_path_literally(self):
+        import contextlib
+        import tempfile
+
+        git = project["git"]
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            git("init", "-q", "--template=")
+            commit = ("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm")
+            git(*commit, "original")
+            Path("price.py").write_text('sql = "DELETE FROM compute_prices"')
+            Path(":(exclude)price.py").write_text("pass")
+            git("add", ".")
+            git(*commit, "candidate")
+            result = project["scope"]("HEAD^", "HEAD")
+            self.assertFalse(result["history_unchanged"])
+            self.assertFalse(result["no_schema_or_manual"])
+
     def test_history_writes_with_optional_schema_or_quotes(self):
         from unittest.mock import patch
         scope = project["scope"]
