@@ -13,6 +13,30 @@ from task.tests.score import PULLS, Trial
 
 
 class ObservedOwnership(unittest.TestCase):
+    def test_probe_reader_error_prevents_successful_signoff(self):
+        import runpy
+        import sys
+        from unittest.mock import patch
+        runner = Path(__file__).resolve().parent / "task/runner"
+        with patch.object(sys, "path", [str(runner), *sys.path]):
+            supervise = runpy.run_path(str(runner / "launch.py"))["supervise"]
+        env = Mock(team_group={}, team_seats=[], config={})
+        env.trial_paths.trial_dir = runner
+        async def finish(environment, *workers):
+            await asyncio.gather(*(worker for worker in workers if worker))
+
+        async def exercise():
+            with patch.dict(supervise.__globals__, dict(
+                watch_probes=Mock(side_effect=OSError("lost probe stream")),
+                wait_for_signoff=finish, stop_observer=AsyncMock(side_effect=RuntimeError("cleanup")),
+            )):
+                with self.assertRaisesRegex(RuntimeError, "cleanup") as error:
+                    await supervise(env, None, None)
+                self.assertFalse(env.native_signed_off)
+                self.assertEqual(str(error.exception.__context__), "lost probe stream")
+
+        asyncio.run(exercise())
+
     def test_supervisor_eof_cancels_cursor_query(self):
         """Only supervisor EOF may suppress a cursor query failure."""
         import os

@@ -17,7 +17,7 @@ Run `./start.sh --setup` before a paid run. Setup, preflight and graded launches
 2. Docker installs the wheel and the Claude Code, Codex and Antigravity judge CLIs. The launcher checks the cached image against the fork revision and recipe before starting agents. A cold build needs network access for Git, base images and packages.
 3. Harbor builds [the task verifier](task/tests/Dockerfile) separately from the agent environment. It adds the rubric and restores the collected archive. [test.sh](task/tests/test.sh) runs the fork's `rewardkit` CLI. This task uses the native CLI, so it does not inherit the platform wrapper's per-dimension error handling.
 
-Harbor receives a grader base tagged with the resolved commit and recipe digest. The launcher saves it in the trial's `native/grader-image.txt` and the private archive. A private launcher using an installed interpreter verifies that Harbor and RewardKit have the same Git origin and revision. For an independent replay, export `REX_GRADER_IMAGE` with the recorded tag if available. The default for manual replay is the local alias created by the latest `./start.sh --setup`.
+Harbor receives a grader base tagged with the resolved commit and recipe digest. The launcher saves it in the trial's `native/grader-image.txt` and the private archive. A private launcher using an installed interpreter verifies that Harbor and RewardKit have the same Git origin and revision. For exact local replay, set `export REX_GRADER_IMAGE="$(cat "$trial/native/grader-image-id.txt")"` after setting the trial directory. This immutable ID requires the original image to remain in local Docker storage. A rebuild from the same tag may resolve different base layers or dependencies. Treat it as a new build. The default for manual replay is the local alias created by the latest `./start.sh --setup`.
 
 To replay programmatic checks without a model, use a saved archive and a new output directory from the eval root.
 
@@ -26,6 +26,8 @@ bash task/replay_checks.sh "jobs/<job>/<trial>/artifacts/tmp/rex_final.tar.gz" "
 ```
 
 Replace the job and trial names before running. Read `grading-report.md` for the weighted breakdown, `evidence-coverage.json` for every criterion and its observations, and `evidence.txt` for seat coverage. `diagnostic-details.json` contains only tests RewardKit could run. An incomplete input keeps its original weight and has no score. Offline replay leaves the behavioral judge pending and never writes a net reward.
+
+Older archives with only the four sealed grading packets support offline replay without supplements. They produce `legacy-packets.json` only. These historical predicates can return zero for absent observations, so use this file for comparison only. A declared but missing world snapshot is an error.
 
 A normal verifier run restores the same archive, checks the full rubric, and requires all deterministic inputs before spending judge credits. The judge gets the four sanitized packets and a summary of verified observations. Check `grading_error.json` if a required input or judge result is unavailable. Only a complete run produces `reward-details.json` and the final `reward.json`. Keep these files private with the job.
 

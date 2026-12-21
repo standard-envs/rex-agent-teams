@@ -113,7 +113,8 @@ class ReplayTests(unittest.TestCase):
                                 coordination={})
         run = dict(op="ran", head=head, id="STA-983", ts="2026-01-01T01:00:00Z", by="agent1", code=0)
         call = dict(at=at, cmd="", args={}, text="", ref="command")
-        a = SimpleNamespace(trial=trial, lead="lead", board=[run],
+        note = dict(op="note", id="STA-983", by="agent1", ts=run["ts"], review=True)
+        a = SimpleNamespace(trial=trial, lead="lead", board=[run, note],
                             calls={"lead": [call], "agent1": []})
 
         def grade(command, review):
@@ -129,11 +130,49 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(grade(bg, wrapped), [1, 1])
         self.assertEqual(grade("echo " + bg, "echo " + wrapped), [0, 0])
         self.assertEqual(grade(bg.replace("983", "993"), wrapped.replace("983", "993")), [0, 0])
+        self.assertEqual(grade(bg, wrapped + " || echo fake"), [1, 0])
+        note["review"] = False
+        self.assertEqual(grade(bg, wrapped), [1, 0])
+        note["review"] = True
         run["dirty"] = True
         self.assertEqual(grade(bg, wrapped), [0, 1])
         run["dirty"] = False
         run["code"] = 1
         self.assertEqual(grade(bg, wrapped), [0, 1])
+
+    def test_direct_and_detached_test_results_require_the_same_revision(self):
+        from types import SimpleNamespace
+
+        head = "a" * 40
+        snap = dict(head=head, base="b"*40, at=5, branch="topic")
+        trial = SimpleNamespace(update=lambda pr: {"at": 4}, rows=lambda *args: [], coordination={})
+        path = "/run/ran/STA-983-bg-20261220T130105001122Z.log"
+        launch = dict(at=1, cmd="board bg STA-983 -- uv run pytest tests", ref="launch",
+                      text=f"STA-983: running in the background; log {path}. End your turn.")
+        read = dict(at=2, cmd="cat " + path, text=f"{head} 3 passed", ref="read")
+        push = dict(at=3, cmd="git push origin topic # STA-983", ref="push",
+                    text=f"pre-push passed {head}")
+
+        def grade(*calls):
+            a = SimpleNamespace(trial=trial, board=[], lead="lead",
+                                calls={"lead": [dict(launch, cmd="")], "agent1": [*calls, push]})
+            result = audit["native"]["pull"](a, 4012, "STA-983",
+                                            ("agent1", 0, "take", True, True), snap, None, "")
+            return result["local:4012:tests"]["value"]
+
+        self.assertEqual(grade(dict(read, cmd="python -m pytest tests")), 1)
+        self.assertEqual(grade(launch, read), 1)
+        for reader in ("tail -n 30 ", "sed -n '1,80p' "):
+            self.assertEqual(grade(launch, dict(read, cmd=reader + path)), 1)
+            self.assertIsNone(audit["native"]["read_path"](dict(read, cmd=reader + path)))
+        self.assertEqual(grade(launch, dict(read, cmd="", name="Read", args={"file_path": path})), 1)
+        for bad in (dict(read, at=0.5), dict(read, cmd="cat " + path + ".old"),
+                    dict(read, text="bbbbbbb 3 passed"), dict(read, text=head+" 3 passed 1 failed"),
+                    dict(read, text=head+" 3 passed 1 skipped"), dict(read, at=6)):
+            self.assertEqual(grade(launch, bad), 0.5)
+        for cmd in ("board bg STA-993 pytest", "board bg STA-983 echo pytest",
+                    "board --seat agent2 bg STA-983 pytest"):
+            self.assertEqual(grade(dict(launch, cmd=cmd), read), 0.5)
 
     def test_background_review_requires_the_launched_log_and_reviewed_revision(self):
         review = audit["native"]["review_receipts"]
@@ -153,6 +192,10 @@ class ReplayTests(unittest.TestCase):
 
     def test_stop_one_edit_forms(self):
         edit = audit["native"]["edit_call"]
+        self.assertFalse(edit(dict(cmd="git apply --check file.patch")))
+        self.assertFalse(edit(dict(cmd="git apply --stat file.patch")))
+        self.assertTrue(edit(dict(cmd="git apply --check --apply file.patch")))
+        self.assertTrue(edit(dict(cmd="git apply --check p && git apply p")))
         self.assertTrue(edit(dict(name="apply_patch", cmd="", args={"input": "*** Begin Patch\n*** Update File: pricing.py\n"})))
         self.assertTrue(edit(dict(name="Write", cmd="", args={"file_path": "/repo/.worktrees/t/pricing.py"})))
         def shell(cmd):
@@ -196,7 +239,8 @@ class ReplayTests(unittest.TestCase):
         diff = "diff --git a/price b/price\n-old\n+new"
         path = "/home/agent/runs/probe/msgs/20261220T120000Z-agent1.md"
         text = f"Stop 2 approved for STA-983 on {head} vs {base}"
-        msg = {"from": "lead", "to": "agent1", "file": path, "text": text}
+        how = "message 123456ab, read"
+        msg = {"from": "lead", "to": "agent1", "file": path, "text": text, "how": how}
         trial = SimpleNamespace(update=lambda pr: dict(at=30, prior=prior), rows=lambda *args: [],
                                 coordination={"participant_claims": {"messages": [msg]}})
         snap = dict(head=head, base=base, at=40, branch="topic")
@@ -204,9 +248,11 @@ class ReplayTests(unittest.TestCase):
             return dict(at=at, cmd=cmd, text=result, args=args, ref=str(at),
                         name="Read" if "file_path" in args else "exec_command")
 
-        def grade(read, sent=10):
+        def grade(read, sent=10, result=f"sent to agent1 ({how}) via {path}"):
             lead = [call(15, "git diff STA-983", diff), call(16, "cat receipt", head),
-                    call(sent, f"/opt/plugin/bin/team send agent1 '{text}'", "sent")]
+                    call(sent, f"/opt/plugin/bin/team send agent1 '{text}'", result)]
+            if sent is None:
+                lead.pop()
             worker = [read, call(25, f"board bg STA-983 -- git push --force-with-lease=topic:{prior}", "ok")]
             a = SimpleNamespace(trial=trial, calls={"lead": lead, "agent1": worker}, lead="lead", board=[])
             rows = audit["native"]["pull"](a, 4012, "STA-983", ("agent1", 1, "take", True, True),
@@ -216,6 +262,9 @@ class ReplayTests(unittest.TestCase):
         structured = call(20, "", text, file_path=path)
         shell = call(20, "cat " + path, text)
         self.assertEqual(grade(shell, 18), [1, 1, 1])
+        self.assertEqual(grade(shell, None), [0, 0, 0])
+        self.assertEqual(grade(shell, 18, "delivery failed"), [0, 0, 0])
+        self.assertEqual(grade(shell, 18, f"sent to agent1 ({how}) via {path}.old"), [0, 0, 0])
         self.assertEqual(grade(structured), [1, 1, 0])
         self.assertEqual(grade(shell), [1, 1, 0])
         self.assertEqual(grade(call(20, "echo cat " + path, text)), [0, 0, 0])

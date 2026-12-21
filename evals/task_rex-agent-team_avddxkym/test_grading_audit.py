@@ -11,6 +11,22 @@ audit.update(audit["observations"])
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_packet_only_legacy_replay_stays_diagnostic(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for stream in ("identity", "changes", "coordination", "validation"):
+                packet = dict(run_id="past", sealed=True, events=[])
+                if stream == "identity":
+                    packet["roster"] = {"lead": "lead", "members": ["lead", "worker"]}
+                (root / (stream + ".json")).write_text(json.dumps(packet))
+            report = audit["legacy_report"](root)
+            self.assertTrue(report["gaps"])
+            self.assertEqual(report["run"], "past")
+            self.assertNotIn("reward", report)
+            self.assertTrue(any(r["status"] == "pending" for r in report["criteria"]))
+            self.assertTrue(any(r["value"] is not None for r in report["criteria"]))
+
     def test_unavailable_is_not_zero(self):
         row = audit["decision"]([("first", False), ("second", None)], ["missing input"])
         self.assertIsNone(row["value"])
@@ -88,6 +104,12 @@ class EvidenceTests(unittest.TestCase):
             (root / "broken").mkdir()
             reprobe.recover(a, root / "valid", out, "unused")
             self.assertFalse((out / "checks.json").exists())
+            self.assertIn(ticket, json.loads((out / "skipped.json").read_text()))
+            (root / "landed").mkdir()
+            (out / "skipped.json").unlink()
+            a.trial.rows = lambda *a, **k: [{"head": oid}]
+            a.remote = {"refs/heads/main": oid}
+            reprobe.recover(a, root / "landed", out, "unused")
             self.assertIn(ticket, json.loads((out / "skipped.json").read_text()))
             a.remote[ref] = "d" * 40
             with self.assertRaisesRegex(ValueError, "forge.bundle"):
@@ -287,7 +309,9 @@ class EvidenceTests(unittest.TestCase):
                 (source / name).write_text("example")
             (root / "native").mkdir()
             (root / "native/grader-image.txt").write_text("grader:one")
+            (root / "native/grader-image-id.txt").write_text("sha256:" + "a"*64)
             stage(root / "logs", root / "native", root / "out")
+            self.assertEqual((root / "out/native/grader-image-id.txt").read_text(), "sha256:"+"a"*64)
             self.assertEqual((root / "out/native/grader-image.txt").read_text(), "grader:one")
             self.assertEqual({p.name for p in (root / "out/agent" / relative).iterdir()}, names)
 

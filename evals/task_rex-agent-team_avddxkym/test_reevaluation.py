@@ -81,6 +81,7 @@ class Readiness(unittest.TestCase):
         from unittest.mock import patch
 
         def screen(cmd, **kwargs):
+            self.assertEqual(kwargs.get("timeout"), 23 if pause.called else 24)
             if cmd[3] == "agent1":
                 return b"Gemini API key" if not pause.called else b"Select login method"
             return b"Starting" if not pause.called else b"Gemini API key"
@@ -91,7 +92,7 @@ class Readiness(unittest.TestCase):
             patch("sys.argv", ["-c", seats]),
             patch("sys.stdout", new_callable=StringIO) as output,
             patch("time.sleep") as pause,
-            patch("time.monotonic", side_effect=[0, 1, 26]),
+            patch("time.monotonic", side_effect=[0, 1, 1, 1, 2, 2, 26]),
             patch.object(Path, "read_text", side_effect=[marker, "agy", "1 (agy) S"] * 4),
             patch("subprocess.check_output", side_effect=screen),
         ):

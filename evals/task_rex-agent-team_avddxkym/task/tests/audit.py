@@ -482,6 +482,26 @@ def rewardkit(report, folder, full, judge=False):
             (folder / "reward.tmp").replace(folder / "reward.json")
 
 
+def legacy_report(packets):
+    """Reproduce the packet predicates without claiming modern evidence coverage."""
+    trial = observations["scorer"]["Trial"](packets)
+    if set(trial.data) != {"identity", "changes", "coordination", "validation"}:
+        raise ValueError("Invalid legacy grading packets")
+    rows, weights = registry()
+    for row in rows:
+        method, *args = row["item"].split(":")
+        if method == "judge":
+            row.update(status="pending", value=None)
+            continue
+        parameters = [int(arg) if arg.isdigit() else arg for arg in args]
+        value = float(getattr(trial, method)(*parameters))
+        row.update(status="legacy", value=value)
+    return dict(
+        run=read(packets / "identity.json")["run_id"], criteria=rows, weights=weights,
+        gaps=["Packet-only replay. Missing observations may appear as zero in legacy predicates."],
+    )
+
+
 def run(offline, diagnostic_judge=False):
     """One entry point for Harbor and network-free replay, including failure diagnostics."""
     folder = Path("/logs/verifier")
@@ -491,6 +511,7 @@ def run(offline, diagnostic_judge=False):
         "reward.txt",
         "reward-details.json",
         "diagnostic-details.json",
+        "legacy-packets.json",
         "grading_error.json",
         "grading-report.md",
         "evidence-coverage.json",
@@ -500,6 +521,15 @@ def run(offline, diagnostic_judge=False):
         packets = Path("/logs/artifacts")
         raw = Path("/tmp/rex-evidence")
         run_path(str(HERE / "restore.py"))["restore"](Path("/tmp/rex_final.tar.gz"), packets, raw)
+        if not (raw / "native/state").exists():
+            if not offline or diagnostic_judge:
+                raise ValueError("A world snapshot is required for grading. Use offline packet replay.")
+            if any((HERE / name).exists() for name in ("recomputed.json", "retained.json")):
+                raise ValueError("Legacy replay uses only the original packets. Unset both supplements.")
+            report = legacy_report(packets)
+            (folder / "legacy-packets.json").write_text(json.dumps(report, allow_nan=False))
+            print(report["gaps"][0], "See legacy-packets.json", flush=True)
+            return
         audit = Audit(raw, packets)
         checks = HERE / "recomputed.json"
         if checks.is_file():

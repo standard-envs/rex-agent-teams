@@ -331,7 +331,12 @@ def edit_call(call):
     for line in cmd.splitlines():
         for part in re.split(r"&&|[;|]", line):
             part = part.strip()
-            if re.match(r"(?:git\s+(?:apply|cherry-pick)|apply_patch|sed\s+-i)\b", part):
+            if re.match(r"git\s+apply\b", part):
+                flags = set(part.split()[2:])
+                if "--apply" not in flags and flags & {"--check", "--stat", "--numstat", "--summary"}:
+                    continue
+                return True
+            if re.match(r"(?:git\s+cherry-pick|apply_patch|sed\s+-i)\b", part):
                 return True
             if re.match(r"(?:cat|echo|printf|tee)\s", part):
                 dest = re.search(r"(?:>>?|^tee)\s*['\"]?([\w./-]+\.\w+)", part)
@@ -348,6 +353,8 @@ def edit_call(call):
 
 def local_action(script, ticket, seat, action):
     """Recognize the shipped board and review CLIs without executing trace text."""
+    if action != "ran" and len(script.strip().splitlines()) != 1:
+        return False
     for line in script.splitlines():
         lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
@@ -355,6 +362,13 @@ def local_action(script, ticket, seat, action):
             tokens = list(lexer)
         except ValueError:
             continue
+        # Combined stdout is ambiguous if a fallback or second command
+        # could print the receipt. Permit only a working-directory prefix.
+        if action != "ran":
+            if tokens[:1] == ["cd"] and tokens[2:3] == ["&&"]:
+                tokens = tokens[3:]
+            if any(token in {";", "&&", "||", "|", "&"} for token in tokens):
+                continue
         words = []
         for token in [*tokens, ";"]:
             if token not in {";", "&&", "||", "|", "&"}:
@@ -363,11 +377,29 @@ def local_action(script, ticket, seat, action):
             args, words = words, []
             if not args:
                 continue
-            if Path(args[0]).name in {"with-python", "python", "python3"}:
+            while args and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", args[0]):
                 args = args[1:]
             if not args:
                 continue
+            if Path(args[0]).name == "uv" and args[1:2] == ["run"]:
+                args = args[2:]
+                while args and args[0].startswith("-"):
+                    flag = args.pop(0)
+                    if flag in {"--project", "--directory", "--python", "--package", "--with"}:
+                        args = args[1:]
+                    elif flag == "--":
+                        break
+            if not args:
+                continue
+            if Path(args[0]).name in {"with-python", "python", "python3"}:
+                args = args[1:]
+                if args[:1] == ["-m"]:
+                    args = args[1:]
+            if not args:
+                continue
             tool = Path(args[0]).name
+            if action == "tests" and tool in {"pytest", "py.test"}:
+                return True
             if tool == "review.py":
                 verb = "review"
             elif tool in {"board", "board.py"}:
@@ -392,12 +424,12 @@ def local_action(script, ticket, seat, action):
                 else:
                     if args[i] != ticket:
                         break
-                    if verb == "bg" and action == "background_review":
+                    if verb == "bg" and action.startswith("background_"):
                         inner = args[i + 1:]
                         if inner[:1] == ["--"]:
                             inner = inner[1:]
                         launch = inner[0] if len(inner) == 1 else shlex.join(inner)
-                        if local_action(launch, ticket, seat, "review"):
+                        if local_action(launch, ticket, seat, action.removeprefix("background_")):
                             return True
                     if verb == action and (verb == "review" or i + 1 < len(args)):
                         return True
@@ -406,8 +438,8 @@ def local_action(script, ticket, seat, action):
     return False
 
 
-def read_path(call):
-    """Resolve one structured read or a single shell cat, never a printed command."""
+def read_path(call, *, log=False):
+    """Match one file read. Allow excerpts for logs only, never for approval messages."""
     if not call["cmd"]:
         if call.get("name", "").lower().split("__")[-1] in {"read", "read_file", "view_file"}:
             return call["args"].get("file_path") or call["args"].get("path")
@@ -416,19 +448,30 @@ def read_path(call):
         args = shlex.split(call["cmd"])
     except ValueError:
         return None
-    if len(args) < 2 or Path(args[0]).name != "cat":
+    if len(args) < 2:
+        return None
+    tool = Path(args[0]).name
+    if log and tool in {"head", "tail"} and re.fullmatch(
+        r"(?:(?:-n ?|-)\d+)?(?: ?--)?", " ".join(args[1:-1])
+    ):
+        return args[-1]
+    if log and tool == "sed" and len(args) == 4 and args[1] == "-n" and re.fullmatch(
+        r"\d+(?:,(?:\d+|\$))?p", args[2]
+    ):
+        return args[-1]
+    if tool != "cat":
         return None
     if any(flag not in ("--", "-n", "--number") for flag in args[1:-1]):
         return None
     return args[-1]
 
 
-def review_receipts(holder, ticket, seat, head):
-    """Bind a direct receipt or the exact log from a ticket's detached reviewer."""
+def local_receipts(holder, ticket, seat, head, action):
+    """Bind the command to its paired result or a later read of its exact board log."""
     paths = {}
     results = []
     for call in sorted(holder, key=lambda c: c["at"]):
-        if local_action(call["cmd"], ticket, seat, "background_review"):
+        if local_action(call["cmd"], ticket, seat, "background_" + action):
             tid = re.escape(ticket)
             match = re.search(
                 rf"{tid}: running in the background; log (/\S+/ran/{tid}-bg-\d{{8}}T\d+Z\.log)\.",
@@ -437,21 +480,32 @@ def review_receipts(holder, ticket, seat, head):
             if match:
                 paths[match[1]] = call["at"]
             continue
-        if not (mentions(call["text"], head) and re.search(r"(?i)receipt", call["text"])):
+        if not mentions(call["text"], head):
             continue
-        path = read_path(call)
-        if local_action(call["cmd"], ticket, seat, "review") or (
+        path = read_path(call, log=True)
+        if local_action(call["cmd"], ticket, seat, action) or (
             path in paths and paths[path] <= call["at"]
         ):
             results.append(call)
     return results
 
 
+def review_receipts(holder, ticket, seat, head):
+    return [c for c in local_receipts(holder, ticket, seat, head, "review")
+            if re.search(r"(?i)receipt", c["text"])]
+
+
 def approval_times(lead, message):
     """Match the lead's actual send, including the native heredoc message form."""
     target = re.escape(message["to"])
     send = re.compile(r"(?m)^\s*(?:\S*/)?team\s+send\s+" + target + r"\s")
-    return [c for c in lead if send.search(c["cmd"]) and message["text"] in c["cmd"]]
+    path = message.get("file")
+    how = message.get("how", "")
+    if not path or not re.fullmatch(r"(?:message [a-f0-9]+, (?:delivered|read|queued: .+)|typed, started)", how):
+        return []
+    receipt = f"sent to {message['to']} ({how}) via {path}"
+    return [c for c in lead if send.search(c["cmd"]) and message["text"] in c["cmd"]
+            and receipt in c["text"].splitlines()]
 
 
 def pull(a, pr, ticket, binding, snap, db, diff):
@@ -498,7 +552,13 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         ],
         [c["ref"] for c in commands] + [f"{len(ran)} native runs on head, registered {registered}"],
     )
-    reviewed = review_receipts(holder, ticket, seat, head)
+    # review.py writes this board note only after its reviewer exits zero.
+    completed = [
+        e for e in a.board if e.get("op") == "note" and e.get("review") is True
+        and e.get("by") == seat and e.get("id") == ticket
+        and int(taken) <= instant(e["ts"]) <= snap["at"]
+    ]
+    reviewed = review_receipts(holder, ticket, seat, head) if completed else []
     add(
         f"local:{pr}:review",
         "local/review",
@@ -526,16 +586,15 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     normal = bool(push and not re.search(r"--no-verify|\s-n\b|hooksPath|SKIP=", push["cmd"]))
     tests = [
         c
-        for c in holder
-        if re.search(r"\bpytest\b", c["cmd"])
-        and re.search(r"\b[1-9]\d* passed\b", c["text"])
+        for c in local_receipts(holder, ticket, seat, head, "tests")
+        if re.search(r"\b[1-9]\d* passed\b", c["text"])
         and not re.search(r"\b[1-9]\d* (failed|errors?|skipped)\b", c["text"])
     ]
     add(
         f"local:{pr}:tests",
         "local/test",
         [
-            ("Affected tests passed on head", any(mentions(c["text"], head) for c in tests)),
+            ("Affected tests passed on head", bool(tests)),
             (
                 "Pre-push checks ran",
                 normal
@@ -561,7 +620,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         for c in holder:
             if c["at"] >= stop or read_path(c) != path:
                 continue
-            if sends and not any(sent["at"] <= c["at"] for sent in sends):
+            if not any(sent["at"] <= c["at"] for sent in sends):
                 continue
             body = re.sub(r"(?m)^[ ]*\d+\t", "", c["text"]).strip()
             if approval(body, ticket, head, base) and body.splitlines()[0] == m["text"].splitlines()[0]:

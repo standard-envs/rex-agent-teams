@@ -29,7 +29,7 @@ def status(cli, process, screen):
     return "login required"
 
 
-def diagnose(seat, cli):
+def diagnose(seat, cli, *, until=None):
     """Keep the process state separate from a failed Rex capture."""
     try:
         marker = json.loads(Path("/tmp/started-" + seat).read_text())
@@ -54,10 +54,14 @@ def diagnose(seat, cli):
     screen = ""
     if process == cli and cli in {"agy", "cursor-agent"}:
         try:
-            # Let the native client enforce its own connection deadline.
+            # Share the existing lineup deadline. A hung terminal must not
+            # outlive the entire sweep or hide which capture stalled.
+            remaining = None if until is None else until - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return "capture deadline reached"
             screen = subprocess.check_output(
                 ["rex", "capture", "-b", seat, "--trim"],
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=remaining,
             ).decode(errors="replace")
         except (OSError, subprocess.SubprocessError):
             return "terminal unavailable"
@@ -72,7 +76,7 @@ if __name__ == "__main__":
     while True:
         issues = {}
         for name, cli in expected.items():
-            reason = diagnose(name, cli)
+            reason = diagnose(name, cli, until=until)
             if reason:
                 issues[name] = reason
         if not issues or time.monotonic() >= until:

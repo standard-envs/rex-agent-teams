@@ -43,9 +43,13 @@ def recover(audit, root, output, image):
             if pr
             else obs["scorer"]["latest"](trial.rows("peer/branch", ticket=ticket, kind="final"))
         )
-        if pr and not row and not trial.rows("peer/landing", pr=pr):
+        if pr and not row:
             seed = next(p for p in audit.state["open_pulls"] if p["number"] == pr)
-            if audit.remote.get("refs/heads/" + branch) == seed["sha"]:
+            landings = trial.rows("peer/landing", pr=pr)
+            heads = {event.get("head") for event in landings}
+            if not landings:
+                heads.add(audit.remote.get("refs/heads/" + branch))
+            if heads == {seed["sha"]}:
                 skipped[ticket] = "No change to the opening head"
                 continue
         if not row or not all(obs["sha"](row.get(k)) for k in ("base", "head")):

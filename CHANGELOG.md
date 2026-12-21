@@ -4,6 +4,11 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model records the Docker image ID for replay, surfaces probe stream failures at sign-off and preserves offline diagnostics for legacy packet archives. Terminal captures share the existing startup deadline.
+- Approval credit now requires the lead's delivery receipt and the worker's matching read. Patch checks alone no longer count as edits.
+
+- The User Model verifier matches background tests and reviews to the log from the same ticket, holder and revision.
+
 - The User Model grader uses Python 3.14 and versioned judge CLIs. A missing board end marker no longer hides a retained trial's gateway and supervisor records.
 
 - User Model captures thread resolutions before landing. Offline probe recovery now handles archives with unchanged branches and reports skipped tickets.

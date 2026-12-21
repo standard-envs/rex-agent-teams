@@ -347,7 +347,7 @@ async def supervise(environment, logs, context):
             )
         if environment.config.get("advance"):
             advance = asyncio.create_task(schedule(environment, watcher, logs, stop))
-        await wait_for_signoff(environment, advance, work)
+        await wait_for_signoff(environment, advance, work, probes)
         done = True
     finally:
         environment.native_signed_off = done
