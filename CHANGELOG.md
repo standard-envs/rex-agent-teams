@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- Lanes and team evals install Claude Code `2.1.354` in place of `2.1.348`.
+- Lanes and team evals install Claude Code `2.1.354`, Codex `0.179.0` and Grok `2.0.25`, in place of `2.1.348`, `0.178.0` and `2.0.21`. Pi stays on `1.10.0`, its newest release.
 
 - A lane no longer hangs at start on Codex's MCP step: `lane-mcp` writes Codex's `docker` server into its settings itself, as Codex's own `mcp add` now waits for a browser sign-in no lane has.
 

@@ -34,7 +34,7 @@ args = ["--plugin-dir", "{plugin}"]
 # Codex reads skills from ~/.agents/skills (lane.dockerfile), and hooks/codex adds the team's hooks
 # to its command line (orchestra.py guarded); they and the seat's folder run without a trust prompt (trust_flags).
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
-install = 'curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.178.0 && rm /tmp/i'
+install = 'curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.179.0 && rm /tmp/i'
 wrap = ["{plugin}/hooks/codex"]
 args = ["--dangerously-bypass-hook-trust", "-c", 'projects={"{workdir}"={trust_level="trusted"}}']
 
@@ -51,7 +51,7 @@ args = ["--add-dir", "{plugin}/hooks/antigravity", "--settings", '{"trustedWorks
 # ~/.agents/skills and installs the plugin for its commands, without its Claude hooks: the launcher
 # writes Grok its own hook file (orchestra.py write_hook_files). seat-proxy gives it a model table
 # per effort on the team's proxy, as lane-proxy does on a lane.
-install = 'curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.21 && rm /tmp/i && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.grok/bin/agent-host" "$HOME/.local/bin/cursor-agent"'
+install = 'curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.25 && rm /tmp/i && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.grok/bin/agent-host" "$HOME/.local/bin/cursor-agent"'
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && grok plugin install "{plugin}" --trust && for p in "$HOME"/.grok/installed-plugins/*/; do if grep -qs "\"name\": \"rex-agent-team\"" "$p.claude-plugin/plugin.json"; then rm -f "${p}hooks/hooks.json"; fi; done && python3 "{plugin}/docker-sandbox-environments/bin/seat-proxy" cursor-agent "{plugin}/lineups/mac-roster.json"'
 
 [team.load.pi]
