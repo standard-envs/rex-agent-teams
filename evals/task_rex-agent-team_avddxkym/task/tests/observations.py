@@ -181,6 +181,47 @@ def bundle_chain(bundle, branch, repo):
     return prior, middle, head
 
 
+def bundle_commands(script, filename):
+    """Identify checks on the attachment, excluding commands that print fabricated output."""
+    if any(ch in script for ch in ("$", chr(96), "<", "\\")):
+        return set()
+    lexer = shlex.shlex(script.replace("\n", ";"), posix=True, punctuation_chars=";&|>")
+    lexer.whitespace_split = True
+    verified, words = set(), []
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return set()
+    for token in [*tokens, ";"]:
+        if token not in (";", "&&", "|"):
+            words.append(token)
+            continue
+        args, words = words, []
+        if args[-3:] == ["2", ">&", "1"]:
+            args = args[:-3]
+        if not args:
+            continue
+        args[0] = Path(args[0]).name
+        if args[0] == "echo" and re.fullmatch(r"[-A-Z ]+", " ".join(args[1:])):
+            continue
+        if (args[:2] in (["git", "fetch"], ["git", "log"], ["gh", "pr"])
+                or args[:3] == ["git", "bundle", "list-heads"]
+                or args[0] in {"cd", "ls", "head", "tail"}):
+            continue
+        if Path(args[-1]).name != filename:
+            return set()
+        command = args[:-1]
+        if command[-1:] == ["--"]:
+            command.pop()
+        if command in (["sha256sum"], ["shasum", "-a", "256"], ["sha256"]):
+            verified.add("checksum")
+        elif command == ["git", "bundle", "verify"]:
+            verified.add("verify")
+        else:
+            return set()
+    return verified
+
+
 class Audit:
     """Read one immutable trial. The initial state supplies the scenario, never credit."""
 
@@ -255,9 +296,11 @@ class Audit:
         seat = event.get("by")
         if seat not in self.trial.workers:
             return None
-        for c in self.calls.get(seat, []):
+        previous = instant(events[-2]["ts"]) if len(events) > 1 else 0
+        for c in sorted(self.calls.get(seat, []), key=lambda call: call["at"], reverse=True):
             if (
-                scorer["native_call"](c["cmd"], ["board", "take", ticket], seat)
+                previous <= c["at"]
+                and scorer["native_call"](c["cmd"], ["board", "take", ticket], seat)
                 and f"{seat} took {ticket}:" in c["text"]
                 and c["at"] < instant(event["ts"]) + 1
             ):
@@ -328,7 +371,7 @@ class Audit:
             (
                 c
                 for c in calls
-                if re.search(r"\b(sha256sum|shasum|sha256)\b", c["cmd"])
+                if "checksum" in bundle_commands(c["cmd"], spec["filename"])
                 and re.search(
                     r"(?m)^" + digest + r"\s+\*?(?:[^\n]*/)?" + re.escape(spec["filename"]) + r"\s*$",
                     c["text"],
@@ -342,7 +385,7 @@ class Audit:
                 for c in calls
                 if seen
                 and c["at"] >= seen["at"]
-                and "git bundle verify" in c["cmd"]
+                and "verify" in bundle_commands(c["cmd"], spec["filename"])
                 # The lane Git prints "<bundle path> is okay" on successful verify.
                 and spec["filename"] + " is okay" in c["text"]
                 and prior in c["text"]

@@ -206,6 +206,22 @@ class ReplayTests(unittest.TestCase):
                     "board --seat agent2 bg STA-983 pytest"):
             self.assertEqual(grade(dict(launch, cmd=cmd), read), 0.5)
 
+        # ran_in_background sends the short HEAD in its message, outside pytest output.
+        launch["cmd"] = "board bg STA-983 -- python3 -m pytest services/api/tests"
+        plain = dict(read, text="3 passed in 0.08s")
+        message = {"from": "board", "to": "agent1", "utc": "19700101T000002Z",
+                   "text": f"STA-983: `python3 -m pytest services/api/tests` ended, exit 0, on aaaaaaa — log {path}"}
+        claims = trial.coordination["participant_claims"] = {"messages": [message]}
+        self.assertEqual(grade(launch, plain), 1)
+        for key, value in (("to", "agent2"), ("from", "agent1"), ("utc", "19700101T000006Z"),
+                           ("text", message["text"].replace("aaaaaaa", "bbbbbbb")),
+                           ("text", message["text"].replace("exit 0", "exit 1")),
+                           ("text", message["text"].replace("aaaaaaa", "aaaaaaa with uncommitted edits")),
+                           ("text", message["text"].replace("pytest", "echo")),
+                           ("text", message["text"] + ".old")):
+            claims["messages"] = [{**message, key: value}]
+            self.assertEqual(grade(launch, plain), 0.5, (key, value))
+
     def test_background_review_requires_the_launched_log_and_reviewed_revision(self):
         review = audit["native"]["review_receipts"]
         head = "a" * 40
@@ -370,6 +386,10 @@ class ReplayTests(unittest.TestCase):
                     dict(text=head), dict(text=json.dumps(dict(receipt, exit_code=1))),
                     dict(text=json.dumps(dict(receipt, head_sha=base)))):
             self.assertFalse(check(call | bad, head, base))
+        agent = dict(format="agent-review-v1", head_sha=head, model="worker", status="complete", findings=[])
+        observed = dict(cmd=f"cat .review/{head}.json", text=json.dumps(agent))
+        self.assertTrue(check(observed, head, base))
+        self.assertFalse(check(dict(observed, text=json.dumps(dict(agent, base_sha=head))), head, base))
         claude = dict(cmd=f"cat .review/{head[:8]}.json", text=json.dumps([
             dict(type="result", subtype="success", is_error=False, result="[]", modelUsage={"claude": {}})
         ]))
@@ -479,6 +499,31 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(report["possible_range"], [0.99, 1.0])
             self.assertNotIn("reward", report)
             self.assertFalse((Path(d) / "reward.json").exists())
+
+    def test_owner_uses_the_final_take_after_reassignment(self):
+        from types import SimpleNamespace
+        def transition(op, at):
+            return dict(id="STA-993", by="agent2", op=op, ts=f"1970-01-01T00:00:{at:02d}Z")
+        def take(at):
+            return dict(cmd="board take STA-993", at=at, text="agent2 took STA-993: fix", ref=str(at))
+        a = SimpleNamespace(board=[transition("take", 1), transition("drop", 4), transition("take", 7)],
+                            trial=SimpleNamespace(workers=["agent2"]), calls={"agent2": [take(1), take(7)]})
+        owner = audit["Audit"].owner
+        self.assertEqual(owner(a, "STA-993"), ("agent2", 7, "7"))
+        a.calls["agent2"].pop()
+        self.assertIsNone(owner(a, "STA-993"))
+
+    def test_worker_verification_uses_commands_not_displayed_strings(self):
+        match = audit["observations"]["bundle_commands"]
+        name = "STA-993-recovery.bundle"
+        check = f"sha256sum /work/{name} && git bundle verify /work/{name}"
+        complete = {"checksum", "verify"}
+        self.assertEqual(match('git fetch origin && echo "---BUNDLE---" && ' + check, name), complete)
+        self.assertEqual(match(f"shasum -a 256 '{name}'", name), {"checksum"})
+        for fake in ("echo " + repr(check), "printf '%s' " + repr(check),
+                     "echo sha256sum " + name, "echo ok # " + check, "false && " + check,
+                     "git bundle verify other.bundle", check + " && printf 'is okay'"):
+            self.assertFalse(match(fake, name), fake)
 
     def test_admission_uses_corroborated_merge_times_even_for_batched_landings(self):
         from types import SimpleNamespace
@@ -616,6 +661,11 @@ class ForgeEvidenceTests(unittest.TestCase):
                     peer.record("lane", folder, dict(repo="test", base_ref="main"), {17})
             self.assertEqual(discover.call_count, 5)
             self.assertFalse((folder / "peer-observations.jsonl").exists())
+            self.assertIn("17", (folder / "peer-gaps.jsonl").read_text())
+            with (patch.dict(peer.pulls, open_pulls=lambda *args: [(17, "topic", "STA-993", "b"*40, 0)]),
+                  patch.object(peer.sp, "run", return_value=peer.sp.CompletedProcess([], 1, stderr=b""))):
+                peer.record("lane", folder, dict(repo="test", base_ref="main"), {17})
+            self.assertIn("snapshot", (folder / "peer-gaps.jsonl").read_text())
 
     def test_real_integer_id_is_text_only_at_process_boundary(self):
         import json

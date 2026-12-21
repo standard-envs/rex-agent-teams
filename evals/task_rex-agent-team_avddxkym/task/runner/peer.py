@@ -54,6 +54,12 @@ def changed_pulls(previous, current, base):
     }
 
 
+def gap(folder, lane, pr, reason):
+    """Retain unavailable reads even if no further notification arrives."""
+    with (folder / "peer-gaps.jsonl").open("a") as f:
+        print(json.dumps(dict(lane=lane, at=time.time(), pr=pr, reason=reason)), file=f)
+
+
 def record(lane, folder, active, changed):
     """Read only changed open PRs through the real forge API and independent Git."""
     if not changed:
@@ -71,6 +77,8 @@ def record(lane, folder, active, changed):
         except sp.CalledProcessError as exc:
             print("Peer discovery failed", exc.returncode, file=sys.stderr, flush=True)
             if attempt:
+                for pr in changed:
+                    gap(folder, lane, pr, "discovery")
                 return
     for pr, branch, title, _, _ in rows:
         if pr not in changed:
@@ -95,6 +103,7 @@ def record(lane, folder, active, changed):
             capture_output=True,
         )
         if proc.returncode:
+            gap(folder, lane, pr, "snapshot")
             if b"No such container" in proc.stderr or b"not running" in proc.stderr:
                 return
             print(

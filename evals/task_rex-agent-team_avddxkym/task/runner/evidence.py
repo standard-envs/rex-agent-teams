@@ -88,6 +88,8 @@ def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
     if watcher:
         if (native / "forge-observer.error").exists():
             errors.append("Unexpected forge observer exit")
+        for missed in records(native / "peer-gaps.jsonl", lane):
+            errors.append(f"Peer {missed['reason']} unavailable for PR {missed['pr']}")
         packets["validation"] = watcher.events(run)
         forge = list(records(native / "forge-observations.jsonl", lane))
         from review_evidence import reviews

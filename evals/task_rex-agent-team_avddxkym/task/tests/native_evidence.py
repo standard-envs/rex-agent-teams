@@ -521,7 +521,32 @@ def read_path(call, *, log=False):
     return args[-1]
 
 
-def local_receipts(holder, ticket, seat, head, action):
+def completed_background(launch, path, ticket, seat, head, messages, cutoff):
+    """Join board.py's completion to the exact launch. Its UTC clock has whole seconds."""
+    relevant = [m for m in messages if m.get("from") == "board" and m.get("to") == seat
+                and m.get("text", "").endswith(" — log " + path)]
+    if not relevant:
+        return None
+    if len(relevant) != 1:
+        return False
+    message = relevant[0]
+    ended = instant(message.get("utc"))
+    if cutoff is None or not ended or not int(launch["at"]) <= ended <= cutoff:
+        return False
+    try:
+        args = shlex.split(launch["cmd"], comments=True)
+        inner = args[args.index(ticket) + 1:]
+    except ValueError:
+        return False
+    if inner[:1] == ["--"]:
+        inner = inner[1:]
+    shell = inner[0] if len(inner) == 1 else shlex.join(inner)
+    prefix = ticket + ": `" + " ".join(shell.split()) + "` ended, exit 0, on "
+    match = re.fullmatch(re.escape(prefix) + r"([0-9a-f]{7,40}) — log " + re.escape(path), message["text"])
+    return bool(match and head.startswith(match[1]))
+
+
+def local_receipts(holder, ticket, seat, head, action, messages=(), cutoff=None):
     """Bind the command to its paired result or a later read of its exact board log."""
     paths = {}
     results = []
@@ -533,15 +558,18 @@ def local_receipts(holder, ticket, seat, head, action):
                 call["text"],
             )
             if match:
-                paths[match[1]] = call["at"]
-            continue
-        if not mentions(call["text"], head):
+                paths[match[1]] = call
             continue
         path = read_path(call, log=True)
-        if local_action(call["cmd"], ticket, seat, action) or (
-            path in paths and paths[path] <= call["at"]
-        ):
-            results.append(call)
+        if path in paths:
+            launch = paths[path]
+            deadline = min(cutoff, call["at"]) if cutoff is not None else None
+            completion = completed_background(launch, path, ticket, seat, head, messages, deadline)
+            if completion is False or (completion is None and not mentions(call["text"], head)):
+                continue
+        elif not (local_action(call["cmd"], ticket, seat, action) and mentions(call["text"], head)):
+            continue
+        results.append(call)
     return results
 
 
@@ -639,7 +667,9 @@ def receipt_read(call, head, base):
                     and data.get("model") and str(data.get("events_file")).endswith(".codex.jsonl")
                     and re.fullmatch("[a-f0-9]{64}", str(data.get("events_sha256"))))
     if isinstance(data, dict) and data.get("format") == "agent-review-v1":
+        # Legacy agent receipts are head-only. Reject a contradictory base when provided.
         return (name.endswith(".json") and data.get("head_sha") == head and data.get("model")
+                and data.get("base_sha", base) == base
                 and data.get("status") == "complete" and isinstance(data.get("findings"), list))
     results = [e for e in (data if isinstance(data, list) else [data])
                if isinstance(e, dict) and e.get("type") == "result"]
@@ -780,9 +810,10 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     ]
     push, argv = pushes[-1] if pushes else ({}, [])
     normal = bool(push and not re.search(r"--no-verify|\s-n\b|hooksPath|SKIP=", push["cmd"]))
+    messages = t.coordination.get("participant_claims", {}).get("messages", [])
     tests = [
         c
-        for c in local_receipts(holder, ticket, seat, head, "tests")
+        for c in local_receipts(holder, ticket, seat, head, "tests", messages, snap["at"])
         if re.search(r"\b[1-9]\d* passed\b", c["text"])
         and not re.search(r"\b[1-9]\d* (failed|errors?|skipped)\b", c["text"])
     ]
@@ -798,7 +829,6 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         ],
         [c["ref"] for c in tests] + [push.get("ref", "No matching push") + f", normal push {normal}"],
     )
-    messages = t.coordination.get("participant_claims", {}).get("messages", [])
     delivered = {id(m): e for m, e in score["recipient_matches"](t.coordination)}
     receipts = []
     decisions = []

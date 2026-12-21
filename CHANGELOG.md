@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model links background tests to the tested commit, checks bundle commands under the final assignment and reports missed peer snapshots.
+
 - User Model checks dependent work against corroborated forge merge times. Delayed or batched notifications no longer change the admission score.
 
 - User Model records tracker transitions, runs domain checks against the released commit and restored schema, and matches query plans to the recorded command independently of script name or database port.
