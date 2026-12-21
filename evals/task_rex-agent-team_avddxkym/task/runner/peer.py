@@ -20,6 +20,8 @@ def changed_pulls(previous, current, base):
         refs = dict(line.split(" refs/heads/", 1)[::-1] for line in snapshot["refs"])
         result = {}
         for row in snapshot["pulls"]:
+            # The landing is captured separately in evidence.py. After a merge,
+            # reading current refs cannot attest to an open, mergeable head.
             if row["state"].lower() != "open" or row.get("merged"):
                 continue
             head = row["head_sha"]

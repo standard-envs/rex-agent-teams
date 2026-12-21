@@ -4,6 +4,8 @@ import ctypes
 import os
 import select
 import struct
+import signal
+import subprocess
 import sys
 
 
@@ -50,10 +52,24 @@ def changes():
         os.close(fd)
 
 
-if __name__ == "__main__":
-    import subprocess
+def snapshot(repo, query, budget):
+    """Bound each local read by Harbor's collection allowance, including its Git child."""
+    with subprocess.Popen(
+        [sys.executable, "-I", "-c", query, repo],
+        stdin=subprocess.DEVNULL, start_new_session=True,
+    ) as child:
+        try:
+            status = child.wait(timeout=budget)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+        if status:
+            raise subprocess.CalledProcessError(status, child.args)
 
+
+if __name__ == "__main__":
     for _ in changes():
-        subprocess.run(
-            [sys.executable, "-I", "-c", sys.argv[2], sys.argv[1]], check=True
-        )
+        snapshot(sys.argv[1], sys.argv[2], float(sys.argv[3]))

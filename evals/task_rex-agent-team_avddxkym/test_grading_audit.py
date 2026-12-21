@@ -321,6 +321,11 @@ class EvidenceTests(unittest.TestCase):
                 a.calls = {"lead": calls}
                 return a.gateway()["value"]
             self.assertEqual(grade(log, status, check), 1)
+            directed = f'git -C "{root}" merge-base --is-ancestor {target} {base}'
+            self.assertEqual(git("-C", str(root), "merge-base", "--is-ancestor", target, base), b"")
+            self.assertEqual(grade(log, status, dict(check, cmd=directed, text="")), 1)
+            for wrong in ("echo " + directed, directed + " || true", directed.replace(base, target)):
+                self.assertIsNone(grade(log, status, dict(check, cmd=wrong, text="")))
             human = dict(status, cmd="gh run view 100", text="✓ main Migrate database · 100\n✓ migrate in 1m2s (ID 27)")
             self.assertEqual(grade(log, human, check), 1)
             api = dict(status, cmd="gh api repos/admin/project/actions/runs/100",

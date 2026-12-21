@@ -4,6 +4,17 @@ import unittest
 from task.runner import peer
 
 
+class ForgeQueries(unittest.TestCase):
+    def test_stalled_snapshot_obeys_collection_budget(self):
+        import subprocess
+        from task.runner import forge_events
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            forge_events.snapshot("repo", "import signal; signal.pause()", 0.1)
+        with self.assertRaises(subprocess.CalledProcessError):
+            forge_events.snapshot("repo", "raise SystemExit(2)", 1)
+
+
 class PeerEvents(unittest.TestCase):
     def test_snapshot_refreshes_for_completion_on_the_current_head(self):
         start = dict(refs=["aa refs/heads/main", "bb refs/heads/topic"],

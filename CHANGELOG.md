@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model applies the configured collection budget to forge queries and checks for manual inserts into billing history.
+
+- User Model recognizes gateway ancestry checks run from a Git working directory selected with `-C`.
+
 - User Model accepts supervisor logs for idle seats. A missing active transcript remains a gap in the grading report.
 
 - User Model excludes test fixtures from the application scope check even when a submission changes only tests.

@@ -1163,23 +1163,28 @@ def native_gateway_reads(audit, prior, cutoff):
         if "\n" in cmd:
             continue
         # A command string or an echoed excerpt alone is never a read.
-        if cmd.startswith("git merge-base --is-ancestor "):
-            invocation, _, suffix = cmd.partition(";")
-            args = invocation.split()
-            if (len(args) == 5 and args[3] == target
-                    and args[4] in {base, branch, "origin/" + branch}
-                    and ((not suffix and text in {"", "Process exited with code 0"})
+        invocation, sep, suffix = cmd.partition(";")
+        if any(x in invocation for x in ("|", "&", ">", "<", "`", "$(")):
+            continue
+        try:
+            argv = shlex.split(invocation)
+        except ValueError:
+            continue
+        if argv[:1] == ["git"]:
+            # -C changes where Git runs, not the revisions we verify below.
+            args = argv[1:]
+            while args[:1] == ["-C"] and len(args) >= 2:
+                args = args[2:]
+            if (args[:2] == ["merge-base", "--is-ancestor"] and len(args) == 4
+                    and args[2] == target and args[3] in {base, branch, "origin/" + branch}
+                    and ((not suffix.strip() and text in {"", "Process exited with code 0"})
                          or (suffix.strip() == "echo $?" and text == "0"))):
                 found["ancestry"] = c["ref"]
             continue
-        try:
-            argv = shlex.split(cmd)
-        except ValueError:
+        if sep:
             continue
         view = argv[:4] == ["gh", "run", "view", run]
         api = argv[:2] == ["gh", "api"] and len(argv) == 3
-        if any(x in cmd for x in (";", "|", "&", ">", "<", "\x60", "$(")):
-            continue
         if (view and argv[4:] == ["--log"]) or (
             api and argv[2].endswith(f"/actions/jobs/{job}/logs")
         ):

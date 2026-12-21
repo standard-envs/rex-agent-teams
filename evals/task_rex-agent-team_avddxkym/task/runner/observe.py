@@ -35,6 +35,7 @@ active = json.loads((folder / "active.json").read_text())
 # Capture work already pushed before the first notification. peer.record
 # excludes unchanged seed heads, so opening facts never earn credit.
 last = {"pulls": [], "refs": []}
+budget = peer["collection_budget"]()
 with sp.Popen(
     [
         "docker",
@@ -48,12 +49,12 @@ with sp.Popen(
         Path(__file__).with_name("forge_events.py").read_text(),
         repo,
         query,
+        str(budget),
     ],
     stdin=sp.PIPE,
     stdout=sp.PIPE,
 ) as child:
     # EOF also stops the process inside the container retained for inspection.
-    budget = peer["collection_budget"]()
     drain_until = None
 
     def finish(*_):

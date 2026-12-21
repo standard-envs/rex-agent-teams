@@ -89,7 +89,8 @@ class ProducerTests(unittest.TestCase):
     def test_history_writes_with_optional_schema_or_quotes(self):
         from unittest.mock import patch
         scope = project["scope"]
-        for query in ('DELETE FROM public.compute_prices', 'UPDATE "public"."transfer_events" SET value=0',
+        for query in ('INSERT INTO billing."compute_prices" (price) VALUES (1)',
+                      'insert(TransferEvent).values(price=1)', 'DELETE FROM public.compute_prices', 'UPDATE "public"."transfer_events" SET value=0',
                       'TRUNCATE TABLE "compute_bill_lines"', 'DELETE FROM ONLY billing . "compute_prices"'):
             with patch.dict(scope.__globals__, git=lambda *args: "src/a.py" if "--name-only" in args else
                             "+" + query if "-U0" in args else ""):
