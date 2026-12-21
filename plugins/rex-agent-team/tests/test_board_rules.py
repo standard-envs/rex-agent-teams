@@ -619,6 +619,24 @@ def test_ready_takes_a_bots_completed_summary_at_the_head_with_no_review(
     assert "every review bot finished" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("security", "held"),
+    [((None, None), False), (("abc123", "completed"), False), (("abc123", "running"), True)],
+    ids=["the other never started", "the other completed", "the other still running"],
+)
+def test_ready_does_not_wait_on_a_review_its_summary_says_failed(run, monkeypatch, capsys, security, held):
+    """Codex out of quota marks its code_review failed: `ready` waited two hours on it (2026-12-19)."""
+    quota = summary(code_review=("abc123", "failed"), security_review=security)
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], [quota, LINK])
+    assert b(run, "ready", "7") == int(held)
+    got = capsys.readouterr()
+    if held:
+        assert "review-bot has not finished its code_review, security_review at the head" in got.err
+    else:
+        assert "did not review: review-bot: code_review failed in its summary" in got.out
+        assert "has not finished" not in got.err
+
+
 EARLIER = [{"author": BOT, "commit": {"oid": "old"}}]  # the bot's only review is on an older commit
 NOT_REVIEWED = "review-bot has not reviewed the head"
 

@@ -87,6 +87,15 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - The orchestrator gives a release with no `qa` ticket to an idle seat before offering to wind idle seats down. It passes on a seat's own verdict word, and approves `--no-verify` only after the hook failed on that push.
 - `push_check` means every check the pre-push hook runs, and `board take` names the hook when it is empty.
 - `lane-repo` points `origin` at a renamed repo's current name.
+- The key in a Docker MCP gateway URL (`…/gateways/sk/<key>/…`, as `pi mcp list` prints it) is hidden wherever secrets are.
+
+- The orchestrator can remove a done, merged worktree it did not create with `board worktree-rm`, under every check the owner's removal passes, so trees inherited from an earlier run no longer fill the disk.
+
+- `board ready` no longer waits on a review bot whose summary says its review failed (Codex out of quota, most often): it prints the bot under `did not review`, as it already did for a bot whose check runs failed.
+
+- `lane-mcp` answers `--help` and refuses an argument that is not a URL, writing nothing: `lane-mcp --help` once wrote `--help` as Claude's gateway URL. `lane-mcp --check` now names Claude when its `docker` URL is not one. Needs `./build && ./lane upload`.
+
+- `board bg` and `board ran` take a `--run`/`--seat` given after the command as board's own, so it no longer reaches `git push`; the command gets `TEAM_RUN` and `TEAM_SEAT`, and the push guard judges the line board runs. The briefs say where the two go.
 
 - User Model trials record linked Git worktrees during the run so the verifier can check ticket ownership after cleanup. Trace evidence cannot authorize a merge or create a delivery receipt.
 

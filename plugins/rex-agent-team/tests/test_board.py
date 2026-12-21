@@ -2172,7 +2172,25 @@ def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_th
     assert json.loads(sent.read_text())[-1] == f"T1: the real run passed, see scope in log {log}"
 
 
-def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run, tmp_path, monkeypatch, capsys):
+BG_R, BG_S, BG_C = "<run>", "agent1", "pwd; echo $TEAM_SEAT; exit 3"
+# Every order board takes its own --run/--seat in, with a `bg` or `ran --bg` command: after the command, they once
+# reached `git push` (2026-12-19).
+BG_ORDERS = [
+    ["--run", BG_R, "--seat", BG_S, "bg", "T1", "--", BG_C],
+    ["bg", "--run", BG_R, "--seat", BG_S, "T1", "--", BG_C],
+    ["bg", "T1", "--run", BG_R, "--seat", BG_S, "--", BG_C],
+    ["bg", "T1", "--", BG_C, "--run", BG_R, "--seat", BG_S],
+    ["bg", "T1", "--seat", BG_S, "--", BG_C, "--run", BG_R],
+    ["bg", "T1", f"--run={BG_R}", f"--seat={BG_S}", "--", BG_C],
+    ["bg", "T1", "--", BG_C, f"--run={BG_R}", f"--seat={BG_S}"],
+    ["ran", "--bg", "T1", "--", BG_C, "--run", BG_R, "--seat", BG_S],
+    ["ran", "T1", "--bg", "--", BG_C, "--run", BG_R, "--seat", BG_S],
+    ["ran", "T1", "--bg", "--run", BG_R, "--seat", BG_S, "--", BG_C],
+]
+
+
+@pytest.mark.parametrize("order", BG_ORDERS, ids=[" ".join(o) for o in BG_ORDERS])
+def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run, tmp_path, monkeypatch, capsys, order):
     wt = tmp_path / "wt"
     subprocess.run(["git", "init", "-q", str(wt)], check=True)
     git = ["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t"]
@@ -2188,22 +2206,29 @@ def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run
 
     class Foreground:  # runs the detached line now, with the send stubbed
         def __init__(self, argv, **kw):
-            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))]).wait()
+            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"]).wait()
 
     monkeypatch.setattr(board.subprocess, "Popen", Foreground)
     capsys.readouterr()
-    assert b(run, "--seat", "agent1", "bg", "T1", "--", "pwd; exit 3") == 0
+    assert board.main([str(run) if w == BG_R else w.replace(BG_R, str(run)) for w in order]) == 0
     log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
-    assert Path(log).name.startswith("T1-bg-") and Path(log).read_text().strip() == str(wt)
-    assert not tickets(run)["T1"]["ran"] and not [e for e in board.read_events(run)[0] if e["op"] == "ran"]
     said = [json.loads(ln) for ln in sent.read_text().splitlines()]
-    assert len(said) == 1 and said[0][-1] == f"T1: `pwd; exit 3` ended, exit 3, on {sha} — log {log}"
+    if order[0] == "ran":  # the real run, recorded, of exactly the command
+        assert Path(log).read_text().splitlines()[:2] == [str(wt), BG_S]
+        assert f"T1: ran `{BG_C}`: exit 3" in Path(log).read_text()
+        assert len(said) == 1 and said[0][-1].startswith("T1: the real run did not pass")
+        return
+    assert Path(log).name.startswith("T1-bg-") and Path(log).read_text().splitlines() == [str(wt), BG_S]
+    assert not tickets(run)["T1"]["ran"] and not [e for e in board.read_events(run)[0] if e["op"] == "ran"]
+    assert len(said) == 1 and said[0][-1] == f"T1: `{BG_C}` ended, exit 3, on {sha} — log {log}"
     (wt / "edit.py").write_text("x = 1\n")  # the check ran on an edit no commit holds
     assert b(run, "--seat", "agent1", "bg", "T1", "--", "true") == 0
     assert f"ended, exit 0, on {sha} with uncommitted edits — log " in json.loads(sent.read_text().splitlines()[-1])[-1]
     key = "sk-ant-api03-" + "A" * 40  # as the shell expanded it into the command
     assert b(run, "--seat", "agent1", "bg", "T1", "--", f"curl -H 'x-api-key: {key}' localhost; true") == 0
     assert "A" * 40 not in sent.read_text().splitlines()[-1]
+    assert b(run, "--seat", "agent1", "bg", "T1", "--", "echo", "--run", "other") == 0  # the command's own, not this run
+    assert "`echo --run other` ended, exit 0" in json.loads(sent.read_text().splitlines()[-1])[-1]
 
 
 def test_scratch_rm_removes_the_tickets_cache_in_its_exact_case_only(run, tmp_path, monkeypatch, capsys):
@@ -2456,11 +2481,51 @@ def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys)
     assert "agent1" in reminder and "board worktree-rm T1" in reminder
     assert tree.exists()
     assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    assert "only its owner or the orchestrator can remove" in capsys.readouterr().err  # it names who may
     assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
     assert not tree.exists()
     assert tickets(run)["T1"]["worktree"] is None
     assert str(tree) not in git(Path.cwd(), "worktree", "list", "--porcelain")
     assert git(Path.cwd(), "rev-parse", "feature") == git(Path.cwd(), "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+def test_the_orchestrator_removes_an_inherited_merged_tree_only_when_clean(run, cleanup_tree, monkeypatch, dirty):
+    """Trees from the run before were refused 17 times while the lane ran out of disk (2026-12-19)."""
+    tree = cleanup_tree
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # all of it was recorded in an earlier run
+    if dirty:
+        (tree / "file").write_text("changed")
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1  # its creator, in a later run
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    assert b(run, "worktree-rm", "T1", "--seat", "orchestrator") == int(dirty)
+    assert tree.exists() is dirty
+    assert (tickets(run)["T1"]["worktree"] is None) is not dirty
+
+
+@pytest.mark.parametrize("handed", [False, True])
+def test_the_orchestrator_keeps_an_inherited_tree_a_server_from_its_run_still_works_in(run, cleanup_tree, monkeypatch, tmp_path, handed):
+    tree = cleanup_tree
+    if handed:  # agent1 started the server, then the ticket went to agent4
+        assert b(run, "reopen", "T1", "handover", "--seat", "user") == 0
+        assert b(run, "take", "T1", "--seat", "agent4") == 0
+        assert b(run, "put", "T1", "--seat", "agent4") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # all of it was recorded in an earlier run
+
+    def output(argv):  # agent1's server from that run, listening, working in the tree
+        if "-sTCP:LISTEN" in argv:
+            return "41"
+        if argv[0] == "lsof":
+            return f"p41\ncnode\nfcwd\nn{tree}\n"
+        return f"node x.js TEAM_SEAT=agent1 TEAM_RUN={tmp_path / 'earlier'}" if "eww" in argv else ""
+
+    monkeypatch.setattr(board.holds, "output", output)
+    assert b(run, "worktree-rm", "T1", "--seat", "orchestrator") == 1
+    assert tree.exists()
 
 
 @pytest.mark.parametrize("reason", ["untracked", "edits", "ahead", "branch", "shared", "locked", "inside", "redirect", "running", "reopened", "handed"])

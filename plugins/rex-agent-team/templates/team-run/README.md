@@ -19,7 +19,7 @@ A run on files also has:
 | File | What |
 |---|---|
 | `agents.json` | the team: seat, role, harness, model, and its Rex block (the session is at the top) |
-| `tickets.jsonl` | the board's record: every take, note, put, drop, block, done, round, handoff, outcome, regression and grade, appended by `board` |
+| `tickets.jsonl` | the board's record: every take, note, put, drop, block, done, round, handoff, outcome, regression and grade, appended by `board`; on a lane, and wherever the team keeps a Postgres store, the record is in Postgres and this file is absent: read it with `board show` |
 | `board.md`, `board.html` | the board and the report cards, rebuilt from `tickets.jsonl` on every change |
 | `logbook.md` | one row per step, appended with `team log` |
 | `ledger.jsonl` | one row per assignment in a pipeline round; `team tally` reads it |

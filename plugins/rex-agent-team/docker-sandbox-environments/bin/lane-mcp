@@ -10,10 +10,14 @@ set -uo pipefail
 listed() { awk '{ sub(/:$/, "", $1) } $1 == "docker" { f = 1 } END { exit !f }'; }
 # pi's list exits 1 when a server fails to answer, and still lists it.
 has() { listed <<<"$("$1" mcp list 2>/dev/null)"; }
+if [[ ${1-} == -h || ${1-} == --help ]]; then
+    sed -n '4,5s/^# *//p' "$0"
+    exit 0
+fi
 if [[ ${1-} == --check ]]; then
     gaps=0
     lacks() { echo "lane-mcp: $1 seats have no tracker tools" >&2; gaps=1; }
-    jq -e '.mcpServers.docker' "$HOME/.claude.json" >/dev/null 2>&1 || lacks Claude
+    jq -e '.mcpServers.docker.url | test("^https?://")' "$HOME/.claude.json" >/dev/null 2>&1 || lacks Claude
     for c in codex:Codex agy:Antigravity grok:Grok pi:pi; do
         command -v "${c%%:*}" >/dev/null || continue
         has "${c%%:*}" || lacks "${c#*:}"
@@ -21,6 +25,7 @@ if [[ ${1-} == --check ]]; then
     exit "$gaps"
 fi
 url=${1:?usage: lane-mcp <gateway url> | --check}
+[[ $url =~ ^https?:// ]] || { echo "lane-mcp: $url is not a gateway URL" >&2; exit 2; }
 mcp=$(jq --arg u "$url" '.mcpServers.docker = {type: "http", url: $u}' ~/.claude.json) &&
     printf '%s\n' "$mcp" > ~/.claude.json || echo "lane-mcp: Claude seats have no MCP servers" >&2
 codex mcp add docker --url "$url" >/dev/null 2>&1 || has codex || echo "lane-mcp: Codex seats have no MCP servers" >&2

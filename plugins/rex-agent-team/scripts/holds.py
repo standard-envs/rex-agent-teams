@@ -104,10 +104,11 @@ def output(argv: list[str]) -> str:
         return ""
 
 
-def left_running(worktree: str, seat: str, run: Path) -> list[str]:
+def left_running(worktree: str, seat: str | None, run: Path) -> list[str]:
     """The servers `seat` left up in `worktree`, as "pid name": processes that listen on a port, work
-    in that folder, and have the seat's TEAM_SEAT and TEAM_RUN. So a person's own server there never
-    counts, nor do the tool servers a seat's CLI talks to over a pipe, nor the CLI itself."""
+    in that folder, and have the seat's TEAM_SEAT and TEAM_RUN (with `seat` None, any seat's from any
+    run, for a folder about to be removed). So a person's own server there never counts, nor do the
+    tool servers a seat's CLI talks to over a pipe, nor the CLI itself."""
     above, pid = set(), str(os.getpid())
     while pid.isdigit() and pid not in above:
         above.add(pid)
@@ -118,9 +119,10 @@ def left_running(worktree: str, seat: str, run: Path) -> list[str]:
     if not pids:
         return []
     try:
-        harness = team.run_roster(run).find(seat).harness
+        roster = team.run_roster(run)
+        harnesses = {roster.find(seat).harness} if seat else {a.harness for a in roster.agents}
     except (team.TeamError, pg.PgError, OSError):
-        harness = ""
+        harnesses = set()
     root = Path(worktree).resolve()
     out = []
     pid = name = ""
@@ -130,17 +132,17 @@ def left_running(worktree: str, seat: str, run: Path) -> list[str]:
             pid = value
         elif kind == "c":
             name = value
-        elif kind == "n" and Path(value).is_relative_to(root) and started_by(pid, seat, run):
-            if not seat_cli(pid, harness):
+        elif kind == "n" and Path(value).is_relative_to(root) and started_by(pid, seat, run if seat else None):
+            if not any(seat_cli(pid, h) for h in harnesses):
                 out.append(f"{pid} {name}")
     return out
 
 
-def started_by(pid: str, seat: str, run: Path) -> bool:
-    """Whether process `pid` has `seat` and `run` in its environment."""
+def started_by(pid: str, seat: str | None, run: Path | None) -> bool:
+    """Whether process `pid` has `seat` (any seat, for None) and `run` (any run, for None) in its environment."""
     env = output(["ps", "eww", "-o", "command=", "-p", pid])
     found = {k: v for k, v in re.findall(r"(?<!\S)(TEAM_SEAT|TEAM_RUN)=(.*?)(?=\s+\w+=|\s*$)", env)}
-    return found.get("TEAM_SEAT") == seat and Path(found.get("TEAM_RUN", "")).resolve() == run.resolve()
+    return (found.get("TEAM_SEAT") == seat if seat else bool(found.get("TEAM_SEAT"))) and (run is None or Path(found.get("TEAM_RUN", "")).resolve() == run.resolve())
 
 
 def seat_cli(pid: str, harness: str) -> bool:

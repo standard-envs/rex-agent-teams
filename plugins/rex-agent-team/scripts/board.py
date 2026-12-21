@@ -1810,7 +1810,8 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
         head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
         dirty = git_ and bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
         try:  # pipefail: `tests | tail` failed when the tests did
-            code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,)).returncode
+            child = {**os.environ, "TEAM_RUN": str(run), "TEAM_SEAT": seat}  # a `--run` lifted off the command still reaches it
+            code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,), env=child).returncode
         except OSError as e:
             raise BoardError(f"cannot run bash: {e.strerror}")
     text = f"ran `{' '.join(line.split())}`: exit {code}"
@@ -1847,6 +1848,43 @@ def cmd_bg(run: Path, args: argparse.Namespace) -> int:
     where_ = must_run_dir(t)
     with using_directory(where_) as fd:
         return ran_in_background(run, seat, t["id"], argv, fd, where_)
+
+
+def own_flags(command: list[str], run: str | None = None, seat: str | None = None,
+              cwd: str | None = None) -> tuple[list[str], dict[str, str]]:
+    """board's own --run/--seat (and `ran`'s --bg) that a `bg`/`ran` command swallowed: a group before the
+    command, and one at its very end, as `git push` was handed them 4 times in one run (2026-12-19). A trailing
+    value other than the `run`/`seat` in effect is the command's own, and stays in it. A relative path is
+    read from `cwd`, the folder the line runs in (this process's, when None)."""
+
+    def flag(i: int, ends: bool = False) -> tuple[str, str, int] | None:
+        for name in ("run", "seat"):
+            if command[i].startswith(f"--{name}="):
+                return name, command[i].split("=", 1)[1], 1
+            if command[i] == f"--{name}" and i + 1 < len(command) and not ends:
+                return name, command[i + 1], 2
+            if ends and i > 0 and command[i - 1] == f"--{name}":
+                return name, command[i], 2
+        return ("bg", "1", 1) if command[i] == "--bg" and not ends else None
+
+    found: dict[str, str] = {}
+    start = 0
+    while start < len(command) and (f := flag(start)):
+        found[f[0]] = f[1]
+        start += f[2]
+    end = len(command)
+    effect = {"run": found.get("run", run), "seat": found.get("seat", seat)}
+    while end > start and (f := flag(end - 1, ends=True)) and end - f[2] > start:
+        name, value, width = f
+        # a `$TEAM_SEAT` or `$TEAM_RUN`, unexpanded as the guard reads it, is read as the shell will read it
+        value, now = os.path.expandvars(value), effect[name] and os.path.expandvars(effect[name])
+        if now is None:
+            found[name] = effect[name] = value
+        elif value != now and "$" not in value + now:
+            if name == "seat" or (Path(cwd or ".") / os.path.expanduser(value)).resolve() != (Path(cwd or ".") / os.path.expanduser(now)).resolve():
+                break
+        end -= width
+    return command[start:end], found
 
 
 def run_dir(t: dict[str, Any]) -> str | None:
@@ -1898,6 +1936,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, 
             stderr=subprocess.DEVNULL,
             start_new_session=True,
             pass_fds=(fd,),
+            env={**os.environ, "TEAM_RUN": str(run), "TEAM_SEAT": seat},
         )
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
@@ -1957,8 +1996,12 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if bad:
             raise Refused("cannot clean up on an unreadable board")
         t = ticket(tickets, args.id)
-        if seat != t["owner"] or not cleanup_due(t) or not ours(t["outcome"], store.store_for(run).run_id):
-            raise Refused(f"{args.id}: only its owner can remove the registered tree after done and a merged outcome")
+        # the orchestrator may remove a merged tree whose creator is gone, or from an earlier run, under every check
+        # below: none could while a lane ran out of disk (2026-12-19)
+        chief = seat in chiefs()
+        mine = seat == t["owner"] and ours(t["outcome"], store.store_for(run).run_id)
+        if not (mine or chief) or not cleanup_due(t):
+            raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome")
         # The first registration since removal owns this checkout. A handoff keeps it,
         # while a new checkout on a reopened ticket can reuse the same path.
         first = None
@@ -1969,7 +2012,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
                 break
             if e.get("worktree") == t["worktree"]:
                 first = e
-        if not first or first.get("by") != seat or not ours(first, store.store_for(run).run_id):
+        if not chief and (not first or first.get("by") != seat or not ours(first, store.store_for(run).run_id)):
             raise Refused(f"{args.id}: keep the inherited worktree; you did not register it in this run")
         path = Path(t["worktree"])
         trees = linked()
@@ -1988,7 +2031,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
                 raise Refused(f"{other['id']} still uses {path}")
         with using_directory(path, removing=True):
-            if holds.left_running(str(path), seat, run):
+            # any seat's server keeps the tree: one from an earlier owner, or an earlier run
+            if holds.left_running(str(path), None, run):
                 raise Refused(f"stop the servers in {path} first")
             if (row.get("HEAD") != o["head"] or row.get("branch") != branch
                     or git(path, "rev-parse", "--show-toplevel") != str(path)
@@ -3180,7 +3224,8 @@ def unreviewed(
     """Why the PR's head is not reviewed yet, one reason per review bot, and the bots that did not
     review it ({bot: why}) without holding it up. The reviewers are the bots that left a review or
     a summary comment with a review state. A bot's summary state decides for it: it must list a
-    review, and every review it lists must be completed at the head. A bot with no summary state
+    review, and every review it lists must be completed at the head; one it says failed, with the rest completed
+    or never started, did not review it. A bot with no summary state
     needs a review on the head commit, or a clean pass of its runs there (`clean_pass`, which reads
     the suites of the commit it last reviewed through `suites_at`). If its check runs there all ended,
     with one failed or none passed (out of quota, most often), it did not finish a review, which
@@ -3230,7 +3275,11 @@ def unreviewed(
                 for name, v in reviews.items()
                 if v.get("status") != "completed" or v.get("commit_sha") != head
             ]
-            if open_ or not reviews:  # a state naming no review is no finished review
+            # a review it says failed (out of quota, 2026-12-19), the rest done or never started, is no review to wait for
+            failed = [n for n in open_ if reviews[n].get("status") == "failed" and reviews[n].get("commit_sha") in (head, None)]
+            if failed and all(n in failed or reviews[n].get("status") is None for n in open_):
+                declined[bot] = f"{', '.join(failed)} failed in its summary"
+            elif open_ or not reviews:  # a state naming no review is no finished review
                 why.append(f"{bot} has not finished its {', '.join(open_ or ['review'])} at the head")
         elif bot not in at_head:  # a review on the head commit is a finished review
             done = [r.get("conclusion") for r in mine if r.get("status") == "COMPLETED"]
@@ -5006,7 +5055,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("bg", "run any command detached in the ticket's worktree or scratch; a message says when it ends")
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
-    c = command("worktree-rm", "owner: remove a clean merged worktree and its ignored files from the root checkout")
+    c = command("worktree-rm", "owner, or the orchestrator for a tree whose creator is gone: remove a clean merged worktree and its ignored files from the root checkout")
     c.add_argument("id")
     c = command("scratch-rm", "delete $HOME/.cache/ID, the ticket's scratch")
     c.add_argument("id")
@@ -5178,6 +5227,10 @@ def main(argv: list[str] | None = None) -> int:
     args, rest = build_parser().parse_known_args(argv)
     if rest:
         args.verb.error(f"unrecognized arguments: {' '.join(rest)}")
+    if args.cmd in ("ran", "bg"):
+        args.command, found = own_flags(args.command, args.run or os.environ.get("TEAM_RUN"), args.seat or os.environ.get("TEAM_SEAT"))
+        args.run, args.seat = args.run or found.get("run"), args.seat or found.get("seat")
+        args.bg = getattr(args, "bg", False) or "bg" in found
     run_s = args.run or os.environ.get("TEAM_RUN")
     run = Path(run_s).expanduser().resolve() if run_s else None
     try:

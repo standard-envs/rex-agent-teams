@@ -538,27 +538,33 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
     return None
 
 
-def board_runs(cmd: list[str], run: str) -> tuple[str, str, str] | None:
+def board_runs(cmd: list[str], run: str, cwd: str | None = None) -> list[tuple[str, str, str]]:
     """The run, ticket and shell line of a `board ran` or `board bg` command (board, board.py, or a
-    python running board.py), read by board's own parser, so it reads them as board will."""
+    python running board.py), read by board's own parser, so it reads them as board will from `cwd`,
+    the folder the command is typed in. A trailing --run/--seat is read both ways, as board's and as
+    the command's own: the hook cannot see every seat or run board will (a `TEAM_SEAT=` before it)."""
     name = Path(cmd[0]).name
     at = 1 if name in ("board", "board.py") else 0
     if name.startswith("python"):
         at = next((i + 1 for i, w in enumerate(cmd[1:], 1) if Path(w).name == "board.py"), 0)
     if not at:
-        return None
+        return []
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             a = board.build_parser().parse_args(cmd[at:])
     except SystemExit:  # board refuses it too, and runs nothing
-        return None
+        return []
     if a.cmd not in ("ran", "bg"):
-        return None
-    words = a.command[1:] if a.command[:1] == ["--"] else a.command
-    if not words:
-        return None
-    given = a.run if a.run and not set("$`") & set(a.run) else run  # `--run "$TEAM_RUN"` is this run
-    return given, a.id, words[0] if len(words) == 1 else shlex.join(words)
+        return []
+    out = []
+    for in_effect in ((a.run or run, a.seat or os.environ.get("TEAM_SEAT")), (None, None)):  # (None, None) lifts them all
+        command, found = board.own_flags(a.command, *in_effect, cwd)
+        words = command[1:] if command[:1] == ["--"] else command  # what board runs, its own --run/--seat lifted off
+        given = a.run or found.get("run")
+        given = given if given and not set("$`") & set(given) else run  # `--run "$TEAM_RUN"` is this run
+        if words and (got := (given, a.id, words[0] if len(words) == 1 else shlex.join(words))) not in out:
+            out.append(got)
+    return out
 
 
 def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
@@ -567,15 +573,13 @@ def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
     out = [(text, cwd)]
     for outer, at in out:  # grows as it goes: a `board ran` inside what one runs is read too
         for w, here in located(outer, at):  # a `cd` before it moves where a relative --run is from
-            got = board_runs(w, run)
-            if not got:
-                continue
-            in_run, tid, line = got
-            try:
-                t = board.tickets_now((here / Path(in_run).expanduser()).resolve()).get(tid)
-            except UNREADABLE:
-                t = None
-            out.append((line, (board.run_dir(t) if t else None) or at))  # board refuses a ticket with none
+            for in_run, tid, line in board_runs(w, run, here):
+                try:
+                    t = board.tickets_now((here / os.path.expanduser(in_run)).resolve()).get(tid)
+                except UNREADABLE:
+                    t = None
+                if (got := (line, (board.run_dir(t) if t else None) or at)) not in out:  # board refuses a ticket with none
+                    out.append(got)
     return out
 
 

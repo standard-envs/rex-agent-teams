@@ -306,9 +306,74 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
     assert guard(bash("board bg T1 -- git push", str(elsewhere)), run) is None
 
 
-def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, checkout):
+PUSH = "git push -u origin HEAD"
+# Every order board takes its own --run/--seat in: the guard judges the push board runs, without them.
+ORDERS = [
+    "board --run {r} --seat agent1 bg {t} -- {c}",
+    "board bg --run {r} --seat agent1 {t} -- {c}",
+    "board bg {t} --run {r} --seat agent1 -- {c}",
+    "board bg {t} -- {c} --run {r} --seat agent1",
+    "board bg {t} --run={r} --seat=agent1 -- {c}",
+    "board bg {t} -- {c} --run={r} --seat=agent1",
+    "board ran --bg {t} -- {c} --run {r} --seat agent1",
+    "board ran {t} --bg -- {c} --run {r} --seat agent1",
+]
+
+
+def test_a_trailing_relative_run_is_read_from_where_the_line_cds_to(run, checkout, tmp_path, monkeypatch):
     wt = checkout / ".worktrees" / "wt"
     board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
+    sys.path.insert(0, str(PLUGIN / "hooks"))
+    import team_guard
+
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    hook = tmp_path / "deeper" / "still" / "hook"
+    hook.mkdir(parents=True)
+    monkeypatch.chdir(hook)  # the hook's own folder: from here the relative --run names no run
+    typed = f"cd {checkout} && board bg T1 -- {PUSH} --run {os.path.relpath(run, checkout)} --seat agent1"
+    assert team_guard.judged(typed, str(tmp_path), str(run))[1:] == [(PUSH, str(wt))]
+    # a home folder nobody has is read as a path, not a crash that would let the line through
+    odd = f"board bg T1 -- {PUSH} --run ~nosuchuser-at-all/run --seat agent1"
+    assert team_guard.judged(odd, str(tmp_path), str(run))[1:] == [(shlex.join([*PUSH.split(), "--run", "~nosuchuser-at-all/run"]), str(wt)), (PUSH, str(tmp_path))]  # as board's: no such run
+
+
+def test_a_trailing_flag_is_read_with_its_variables_as_the_shell_will(run, checkout, tmp_path, monkeypatch):
+    wt = checkout / ".worktrees" / "wt"
+    board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
+    sys.path.insert(0, str(PLUGIN / "hooks"))
+    import team_guard
+
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    monkeypatch.setenv("OTHER_RUN", str(tmp_path / "other"))
+    # "$TEAM_SEAT" is agent1, so the trailing --seat agent1 is board's, and board runs the push
+    typed = f"board --seat \"$TEAM_SEAT\" bg T1 -- '{PUSH}' --seat agent1"
+    assert team_guard.judged(typed, str(checkout), str(run))[1:] == [(PUSH, str(wt))]
+    # a variable naming another run is the command's own, as it is to board; it is judged without it too
+    typed = f'board bg T1 -- tool --run "$OTHER_RUN"'
+    assert team_guard.judged(typed, str(checkout), str(run))[1:] == [(shlex.join(["tool", "--run", "$OTHER_RUN"]), str(wt)), ("tool", str(checkout))]  # T1 is in no other run
+    # a seat set for the command alone is board's to read, not the hook's: the push is judged either way
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    typed = f"TEAM_SEAT=agent1 board bg T1 -- '{PUSH}' --seat agent1"
+    assert (PUSH, str(wt)) in team_guard.judged(typed, str(checkout), str(run))[1:]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_what_board_runs_is_judged_as_if_typed_in_its_tickets_worktree(run, checkout, tmp_path, monkeypatch, order):
+    wt = checkout / ".worktrees" / "wt"
+    board.main(["--run", str(run), "add", "one", "--worktree", str(wt), "--seat", "orchestrator"])
+    sys.path.insert(0, str(PLUGIN / "hooks"))
+    import team_guard
+
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    assert team_guard.judged(order.format(t="T1", r=run, c=PUSH), str(checkout), str(run))[1:] == [(PUSH, str(wt))]
+    stopped = tmp_path / "stopped"
+    subprocess.run(["git", "init", "-q", "-b", "fix/guard", str(stopped)], check=True)
+    board.main(["--run", str(run), "add", "two", "--branch", "fix/guard", "--worktree", str(stopped), "--seat", "orchestrator"])
+    for _ in range(2):
+        board.main(["--run", str(run), "finding", "T2", "quoting", "--seat", "agent1"])
+    typed = order.format(t="T2", r=run, c=PUSH)
+    got = guard(bash(typed, str(checkout / "src")), run)  # past the defect-class stop, in every order
+    assert got and "2 findings of 'quoting'" in got["permissionDecisionReason"], typed
     for wrapped in ("board bg T1 -- git push --force origin main", "board ran T1 'gh pr merge 7 --squash'",
                     "board bg --seat agent1 T1 -- claude -p review", "board bg T1 -- rm -rf ../../src",
                     "board ran T1 'board ran T1 \"git push --force origin main\"'",

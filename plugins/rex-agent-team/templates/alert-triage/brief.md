@@ -6,7 +6,7 @@ You are one seat of a team. The orchestrator gives you one spec at a time, and o
 
 The user writes this section: what the Alert Triage team does each round, what counts as done, and what it never touches. Until they have, ask the orchestrator before starting anything.
 
-Two commands, always typed by their full path, never from a variable: `board` is `{{board}}` and `team` is `{{team}}`. In a tab the launcher started, `TEAM_SEAT` and `TEAM_RUN` are already set. Anywhere else, add `--run {{run_dir}}`, and `--seat <seat>` for `board`.
+Two commands, always typed by their full path, never from a variable: `board` is `{{board}}` and `team` is `{{team}}`. In a tab the launcher started, `TEAM_SEAT` and `TEAM_RUN` are already set. Anywhere else, add `--run {{run_dir}}` and, for `board`, `--seat <seat>` right after `board` or `team`, before the verb: `board --run … --seat … bg <id> -- <command>`. In a launcher tab, add neither.
 
 ## In a team run, these win
 
