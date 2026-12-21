@@ -452,7 +452,7 @@ def roster_lineup(env, change, **extra) -> Path:
 def test_a_running_tab_keeps_its_model_so_a_changed_one_is_refused(env, capsys):
     assert up(env) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
-    changed = roster_lineup(env, lambda r: r["seats"][2].update(model="claude-sonnet-5-5"))
+    changed = roster_lineup(env, lambda r: r["seats"][2].update(model="claude-sonnet-5-6"))
     before = (run / "agents.json").read_text()
     assert up(env, lineup=changed) == 2
     assert "agent3 runs 'claude-haiku-5-5 (xhigh)'" in capsys.readouterr().err
@@ -468,8 +468,8 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
 
     assert up(env, lineup=roster_lineup(env, pick)) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
-    assert "--model claude-opus-5-5 --effort medium" in typed(env, "orchestrator")
-    assert typed(env, "agent1").endswith(f"--model claude-opus-5-5 --effort high --name {run.name}-agent1")
+    assert "--model claude-opus-5-6 --effort medium" in typed(env, "orchestrator")
+    assert typed(env, "agent1").endswith(f"--model claude-opus-5-6 --effort high --name {run.name}-agent1")
     assert typed(env, "agent4").endswith("--model gpt-6.3-astra -c 'model_reasoning_effort=\"low\"'")
     assert typed(env, "agent7").endswith(f"--model gemini-helium-low --add-dir {HOOKS}/antigravity")
     roster = json.loads((run / "agents.json").read_text())["agents"]
@@ -487,7 +487,7 @@ def test_a_running_tabs_reasoning_change_is_refused_and_named(env, capsys):
     changed = roster_lineup(env, lambda r: r["seats"][0].update(reasoning="xhigh"))
     assert up(env, lineup=changed) == 2
     err = capsys.readouterr().err
-    assert "agent1 runs 'claude-opus-5-5 (high)', the lineup asks for 'claude-opus-5-5 (xhigh)'" in err
+    assert "agent1 runs 'claude-opus-5-6 (high)', the lineup asks for 'claude-opus-5-6 (xhigh)'" in err
 
 
 def test_a_tab_whose_command_disagreed_with_its_reasoning_is_refused_by_its_command(env, capsys):
@@ -508,7 +508,7 @@ def test_a_tab_whose_command_disagreed_with_its_reasoning_is_refused_by_its_comm
 @pytest.mark.parametrize(
     ("seat", "needs"),
     [
-        ({"command": "claude --model claude-opus-5-5 --effort {reasoning}"}, "{model} in its command"),
+        ({"command": "claude --model claude-opus-5-6 --effort {reasoning}"}, "{model} in its command"),
         ({"command": "claude --model {model} --effort xhigh"}, "{reasoning} in its command or model"),
     ],
 )
@@ -565,12 +565,12 @@ def lanes_lineup(env, **extra) -> Path:
         "agents": {
             "orchestrator": {
                 "cli": "claude",
-                "model": "claude-opus-5-5",
+                "model": "claude-opus-5-6",
                 "command": "claude --model {model}",
             },
             "lane1": {
                 "cli": "claude",
-                "model": "claude-sonnet-5-5",
+                "model": "claude-sonnet-5-6",
                 "command": "claude --model {model}",
             },
         },
@@ -595,7 +595,7 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_machine(ssh_env, 
     by = tabs(env)
     assert list(by) == ["orchestrator", "lane1", "board"]
     assert typed(env, "lane1") == (
-        f"export TEAM_TRANSPORT=rex TEAM_SEAT=lane1 TEAM_RUN={run}; claude {PLUGIN_ARG} --model claude-sonnet-5-5"
+        f"export TEAM_TRANSPORT=rex TEAM_SEAT=lane1 TEAM_RUN={run}; claude {PLUGIN_ARG} --model claude-sonnet-5-6"
         f" --name {run.name}-lane1"
     )
     assert by["lane1"]["cwd"] == str(env["work"]) and by["orchestrator"]["cwd"] == str(env["work"])
@@ -880,7 +880,7 @@ def test_a_running_postgres_tab_keeps_its_model(pg_env, capsys):
     assert up(env, lineup=env["pg"]) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
     before = store.store_for(run).roster_data()
-    changed = roster_lineup(env, lambda r: r["seats"][2].update(model="claude-sonnet-5-5"), store=env["dsn"])
+    changed = roster_lineup(env, lambda r: r["seats"][2].update(model="claude-sonnet-5-6"), store=env["dsn"])
     assert up(env, lineup=changed) == 2
     assert "agent3 runs 'claude-haiku-5-5 (xhigh)'" in capsys.readouterr().err
     assert store.store_for(run).roster_data() == before

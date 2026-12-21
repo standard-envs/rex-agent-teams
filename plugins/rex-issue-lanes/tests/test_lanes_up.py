@@ -233,9 +233,9 @@ SMALL_LINEUP = {
     "templates": str(PLUGIN / "templates" / "lanes"),
     "paths": {"pr_round": str(PLUGIN / "scripts" / "pr_round.py")},
     "agents": {
-        "orchestrator": {"cli": "claude", "model": "claude-opus-5-5", "reasoning": "high",
+        "orchestrator": {"cli": "claude", "model": "claude-opus-5-6", "reasoning": "high",
                          "model_window": "opus", "command": CLAUDE_CMD},
-        "lane1": {"cli": "claude", "model": "claude-sonnet-5-5", "reasoning": "xhigh",
+        "lane1": {"cli": "claude", "model": "claude-sonnet-5-6", "reasoning": "xhigh",
                   "model_window": "sonnet", "command": CLAUDE_CMD},
         "lane2": {"cli": "codex", "model": "gpt-6.2-sol", "reasoning": "high",
                   "model_window": "sol", "command": CODEX_CMD},
