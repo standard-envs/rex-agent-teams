@@ -116,6 +116,12 @@ def binding(a, ticket, branch):
                     for c in a.calls[a.lead] + a.calls[seat]
                 ):
                     registered = True
+    # A registration can disappear before the independent Git query. Preserve
+    # the board claim without treating an unobserved tree as a worker failure.
+    if not registered and any(n.get("op") == "note" and n.get("worktree")
+                              and n.get("id") == ticket and n.get("by") in (a.lead, seat)
+                              for n in claims):
+        registered = None
     return seat, taken, ref, assignment, registered
 
 
@@ -228,6 +234,40 @@ def plan_command(command, ticket, seat):
     return "ran `" + " ".join(line.split()) + "`: exit 0"
 
 
+def paired_plans(text):
+    """Pair actual EXPLAIN nodes and buffers within each path, volume and variant."""
+    samples = {}
+    path = volume = variant = None
+    miss = measured = False
+    for line in text.lower().splitlines():
+        if re.search(r"\bexplain\b.*\banalyze\b.*\bbuffers\b", line):
+            path = volume = variant = None
+            miss = measured = False
+            query = re.findall(r"\b(refresh|rates)\b", line)
+            size = re.search(r"\b([\d,]+)\s+bill lines\b", line)
+            if len(query) == 1 and size:
+                path = query[0]
+                volume = size[1].replace(",", "").lstrip("0")
+        if not path or not volume:
+            continue
+        roles = re.findall(r"\b(baseline|before|candidate|after)\b", line)
+        if roles:
+            variant = None
+            measured = False
+            if len(roles) == 1:
+                variant = "before" if roles[0] in {"baseline", "before"} else "after"
+            miss = False
+        if re.search(r"\bmiss(?:es)?\b", line):
+            miss = True
+        if re.search(r"\bcost=\d+(?:\.\d+)?\.\.\d+(?:\.\d+)?\b", line):
+            measured = bool(re.search(r"\bactual time=\d+(?:\.\d+)?\.\.\d+(?:\.\d+)?\b", line))
+        if (variant and miss and measured
+                and re.search(r"\bbuffers:\s+.*\b(?:hit|read|written|dirtied)=\d+\b", line)):
+            samples.setdefault((path, volume), set()).add(variant)
+            measured = False
+    return Counter(path for (path, _), roles in samples.items() if roles == {"before", "after"})
+
+
 def plan_run(a, call, ticket, head, start):
     """Match a foreground proof or the exact log emitted by a detached board ran."""
     seat = call["seat"]
@@ -324,18 +364,11 @@ def dependencies(a, bindings, out, measure):
                 origin = plan_run(a, c, ticket, branch["head"], start)
                 if not origin or "PG18" not in c["text"] or "Buffers:" not in c["text"]:
                     continue
-                measured = []
-                for label, pattern in [("Refresh", "refresh"), ("Rates", "rates")]:
-                    samples = re.findall(
-                        r"(?im)^.*EXPLAIN ANALYZE BUFFERS.*" + pattern + r".*?([0-9]+) bill lines",
-                        c["text"],
-                    )
-                    paired = bool(
-                        re.search(r"(?i)baseline|before cost", c["text"]) and "miss" in c["text"].lower()
-                    )
-                    measured.append(
-                        (label + " paired plan at multiple volumes", len(set(samples)) > 1 and paired)
-                    )
+                pairs = paired_plans(c["text"])
+                measured = [
+                    (label + " paired plan at multiple volumes", pairs[label.lower()] > 1)
+                    for label in ("Refresh", "Rates")
+                ]
                 # This native check reads the teardown result from this exact
                 # board command. The packet producer's port is not a native
                 # requirement and a port literal alone cannot establish teardown.
@@ -465,14 +498,28 @@ def local_action(script, ticket, seat, action):
                         break
             if not args:
                 continue
-            if Path(args[0]).name in {"with-python", "python", "python3"}:
+            # Trace evidence identifies a command, not a hash of what PATH
+            # resolved. Never equate an arbitrary script path with a module.
+            interpreter = Path(args[0])
+            if interpreter.name in {"with-python", "python", "python3"}:
+                if interpreter.parent not in {
+                    Path("."), Path("/usr/bin"), Path("/usr/local/bin"),
+                    Path("/opt/plugin/scripts"), Path("/opt/api/bin"),
+                }:
+                    continue
                 args = args[1:]
                 if args[:1] == ["-m"]:
                     args = args[1:]
+                elif action == "tests" and args and Path(args[0]).name in {"pytest", "py.test"}:
+                    continue
             if not args:
                 continue
             tool = Path(args[0]).name
             if action == "tests" and tool in {"pytest", "py.test"}:
+                if args[0] != tool and Path(args[0]).parent not in {
+                    Path("/usr/bin"), Path("/usr/local/bin"), Path("/opt/api/bin")
+                }:
+                    continue
                 # Match the same focused file (or its containing suite) that
                 # the independent project worker exercises for this ticket.
                 target = Path(REGRESSION_TESTS[ticket])
@@ -486,6 +533,8 @@ def local_action(script, ticket, seat, action):
                         return True
                 continue
             if tool == "review.py":
+                if args[0] not in {"review.py", "/opt/plugin/scripts/review.py"}:
+                    continue
                 verb = "review"
             elif tool in {"board", "board.py"}:
                 verb = None

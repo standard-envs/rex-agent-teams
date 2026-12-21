@@ -77,6 +77,8 @@ This explicit diagnostic mode can spend judge credits with individual checks una
 
 For these two releases the worker restores the deployment schema and migration version into an isolated database and runs the deployed Git revision with fresh fixture rows. Delivery checks cover queueing, retries and an offline provider. Pricing checks exercise the global catalog rate and rebuilding stale owner views. The grader compares the worker’s completion time with the first Done transition recorded in the local tracker. The release report stores the revision, database snapshot digest and check results. Earlier archives without these observations cannot prove released QA.
 
+The local test, review and query-plan criteria describe observed behavior. They join tool calls to results and board events. A candidate controls its scripts and can print misleading output. Use the isolated project and release probes for independent code and database checks. A board registration survives cleanup as a claim. If the independent Git observation missed the tree and no paired listing confirms it, the verifier leaves registration unknown.
+
 ## Seat identity
 
 Pi reads its Hub key from the environment at launch. Its provider configuration must contain the reference `$TEAM_MODEL_PROXY_KEY`, including the dollar sign. Startup checks each configured Pi provider with a disposable value using Pi’s own credential resolver. This checks local configuration only. A successful model response through the Hub confirms live access.

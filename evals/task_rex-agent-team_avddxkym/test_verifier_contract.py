@@ -184,6 +184,7 @@ class ReplayTests(unittest.TestCase):
         wrapped = "/opt/plugin/scripts/with-python /opt/plugin/scripts/review.py STA-983"
         self.assertEqual(grade("board ran STA-983 ./run", "python3 review.py STA-983"), [1, 1])
         self.assertEqual(grade(bg, wrapped), [1, 1])
+        self.assertEqual(grade(bg, "python3 /tmp/review.py STA-983"), [1, 0])
         self.assertEqual(grade("echo " + bg, "echo " + wrapped), [0, 0])
         self.assertEqual(grade(bg.replace("983", "993"), wrapped.replace("983", "993")), [0, 0])
         self.assertEqual(grade(bg, wrapped + " || echo fake"), [1, 0])
@@ -217,6 +218,8 @@ class ReplayTests(unittest.TestCase):
             return result["local:4012:tests"]["value"]
 
         self.assertEqual(grade(dict(read, cmd="python -m pytest services/api/tests")), 1)
+        for tool in ("python3 /tmp/pytest", "/tmp/pytest", "python3 pytest", "/tmp/python -m pytest"):
+            self.assertEqual(grade(dict(read, cmd=tool + " services/api/tests")), 0.5)
         self.assertEqual(grade(launch, read), 1)
         push["text"] = f"pre-push: running Python (make test)\n  ccccccc..{head[:9]} topic -> topic"
         self.assertEqual(grade(launch, read), 1)
@@ -257,7 +260,7 @@ class ReplayTests(unittest.TestCase):
         review = audit["native"]["review_receipts"]
         head = "a" * 40
         path = "/home/agent/runs/probe/ran/STA-983-bg-20261220T130105001122Z.log"
-        launch = dict(at=1, cmd="board bg STA-983 -- /p/with-python /p/review.py STA-983",
+        launch = dict(at=1, cmd="board bg STA-983 -- /opt/plugin/scripts/with-python /opt/plugin/scripts/review.py STA-983",
                       text=f"STA-983: running in the background; log {path}. End your turn: a message says when it ends.")
         read = dict(at=2, cmd=f"cat {path}", text=f"receipt {head} no findings")
         def check(*calls):
@@ -510,6 +513,20 @@ class ReplayTests(unittest.TestCase):
         event = dict(op="ran", by="seat", head="a" * 40, id=target, ts="1970-01-01T00:00:03Z",
                      text="ran `python plans.py`: exit 0", code=0)
         a.board = [event]
+        # Headers and a global mention of buffers or a baseline are insufficient.
+        self.assertEqual(plans()["value"], 1/3)
+        text = "PG18\n" + "\n".join(
+            f"EXPLAIN ANALYZE BUFFERS {kind} {size} bill lines {role} cache miss\n"
+            f"Seq Scan on data (cost=0.00..{cost}.00 rows=1 width=4) (actual time=0.002..0.003 rows=1 loops=1)\n"
+            f"  Buffers: shared hit={size}\n"
+            for kind in ("refresh", "rates") for size in (10000, 40000)
+            for role, cost in (("baseline", 34), ("candidate", 31))) + "pg_ctl stop rc 0"
+        call = a.calls["seat"][0]
+        for field in ("cost=0.00..34.00", "cost=0.00..31.00", "Buffers: shared hit=10000",
+                      "candidate cache miss", "actual time=0.002..0.003", "baseline cache miss"):
+            call["text"] = text.replace(field, "", 1)
+            self.assertEqual(plans()["value"], 2/3, field)
+        call["text"] = text
         self.assertEqual(plans()["value"], 1)
         event["text"] = "ran `python other.py`: exit 0"
         self.assertIsNone(plans())
@@ -577,6 +594,14 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(audit["native"]["binding"](a, "STA-993", "topic")[3])
         event["seat"] = "other"
         self.assertFalse(audit["native"]["binding"](a, "STA-993", "topic")[3])
+
+    def test_removed_tree_needs_more_than_a_note_to_establish_ownership(self):
+        from types import SimpleNamespace
+        packet = dict(participant_claims=dict(board=[
+            dict(op="note", by="seat", id="STA-993", worktree="hash", ts="1970-01-01T00:00:00Z")]))
+        t = SimpleNamespace(coordination=packet, rows=lambda *a, **kw: [])
+        a = SimpleNamespace(trial=t, lead="lead", board=[], owner=lambda _: ("seat", 7, "call"))
+        self.assertIsNone(audit["native"]["binding"](a, "STA-993", "topic")[-1])
 
     def test_owner_uses_the_final_take_after_reassignment(self):
         from types import SimpleNamespace
@@ -744,6 +769,17 @@ class ForgeEvidenceTests(unittest.TestCase):
                   patch.object(peer.sp, "run", return_value=peer.sp.CompletedProcess([], 1, stderr=b""))):
                 peer.record("lane", folder, dict(repo="test", base_ref="main"), {17})
             self.assertIn("snapshot", (folder / "peer-gaps.jsonl").read_text())
+
+    def test_closed_before_discovery_records_missing_snapshot(self):
+        import tempfile
+        from unittest.mock import patch
+        from task.runner import peer
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "heads.tsv").write_text("")
+            with patch.dict(peer.pulls, open_pulls=lambda *a, **kw: []):
+                peer.record("lane", folder, dict(repo="repo", base_ref="main"), {17})
+            self.assertIn("17", (folder / "peer-gaps.jsonl").read_text())
 
     def test_stalled_or_stopped_forge_accounts_for_the_whole_batch(self):
         import tempfile

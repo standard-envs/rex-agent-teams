@@ -133,7 +133,10 @@ def record(lane, folder, active, changed, *, deadline=None):
             )
             continue
         data = json.loads(proc.stdout)
-        if data["head"] == old or data.get("state") != "OPEN":
+        if data["head"] == old:
+            continue
+        if data.get("state") != "OPEN":
+            gap(folder, lane, pr, "closed before snapshot")
             continue
         now = time.time()
         with (folder / "peer-observations.jsonl").open("a") as f:
@@ -150,3 +153,5 @@ def record(lane, folder, active, changed, *, deadline=None):
                 ),
                 file=f,
             )
+    # An item can leave the open set between the event and the API read.
+    missing("absent at discovery")
