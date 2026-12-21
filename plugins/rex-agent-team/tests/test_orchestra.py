@@ -484,10 +484,10 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
 def test_a_running_tabs_reasoning_change_is_refused_and_named(env, capsys):
     assert up(env) == 0
     capsys.readouterr()
-    changed = roster_lineup(env, lambda r: r["seats"][0].update(reasoning="high"))
+    changed = roster_lineup(env, lambda r: r["seats"][0].update(reasoning="xhigh"))
     assert up(env, lineup=changed) == 2
     err = capsys.readouterr().err
-    assert "agent1 runs 'claude-opus-5-5 (xhigh)', the lineup asks for 'claude-opus-5-5 (high)'" in err
+    assert "agent1 runs 'claude-opus-5-5 (high)', the lineup asks for 'claude-opus-5-5 (xhigh)'" in err
 
 
 def test_a_tab_whose_command_disagreed_with_its_reasoning_is_refused_by_its_command(env, capsys):
@@ -495,7 +495,8 @@ def test_a_tab_whose_command_disagreed_with_its_reasoning_is_refused_by_its_comm
     assert up(env) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
     record = json.loads((run / "agents.json").read_text())
-    ran = record["agents"]["agent1"]["command"].replace("--effort xhigh", "--effort high")
+    ran = record["agents"]["agent1"]["command"]
+    assert "--effort high" in ran
     record["agents"]["agent1"] |= {"reasoning": "high", "command": ran.replace("high", "xhigh")}
     (run / "agents.json").write_text(json.dumps(record))
     changed = roster_lineup(env, lambda r: r["seats"][0].update(reasoning="high"))

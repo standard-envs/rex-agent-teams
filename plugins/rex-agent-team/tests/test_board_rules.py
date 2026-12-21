@@ -123,7 +123,7 @@ def test_a_seat_never_takes_a_class_above_its_rung_and_a_higher_one_may_help(
 
 
 @pytest.mark.parametrize(
-    ("reasoning", "rung"), [("xhigh", "XHIGH"), ("max", "XHIGH"), ("high", "HIGH"), (None, "HIGH")]
+    ("reasoning", "rung"), [("xhigh", "XHIGH"), ("max", "XHIGH"), ("high", "XHIGH"), ("medium", "HIGH"), (None, "HIGH")]
 )
 def test_a_model_on_both_top_rungs_sits_where_its_launch_effort_puts_it(run, capsys, reasoning, rung):
     lineup = json.loads(json.dumps(LINEUP))

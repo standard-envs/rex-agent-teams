@@ -11,7 +11,7 @@
     {
       "cli": "claude",
       "model": "claude-opus-5-5",
-      "reasoning": "xhigh",
+      "reasoning": "high",
       "model_window": "opus",
       "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
     },

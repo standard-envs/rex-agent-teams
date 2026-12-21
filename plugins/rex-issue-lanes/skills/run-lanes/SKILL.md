@@ -34,9 +34,9 @@ Each seat is a window of the Rex session `lanes` (`triage-lanes` for Alert Triag
 
 The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same seats as the Mac team's (a lineup's `without` drops one this Mac has no CLI for): Claude, Codex, Gemini, Grok and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's roster (`team roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
 
-Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`; Neon is on XHIGH and Astra on HIGH; Opus is listed on both, and sits on XHIGH when started at xhigh or max), and each issue's class sets the rung it needs (rex-agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `board add ... --class <class>`.
+Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`; Neon is on XHIGH and Astra on HIGH; Opus is listed on both, and sits on XHIGH when started at high, xhigh or max), and each issue's class sets the rung it needs (rex-agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `board add ... --class <class>`.
 
-- **XHIGH** (Opus at xhigh, Gemini Neon at high): `review`, the second looks. They also take any HIGH work.
+- **XHIGH** (Opus and Gemini Neon at high): `review`, the second looks. They also take any HIGH work.
 - **HIGH** (Codex Astra at high, and Opus and Gemini Neon): `hard` and `database` work (an unclear cause, interacting parts, a new interface, concurrency, migrations, triggers, locking, query plans, and anything touching auth, scoring or money, and the redesign after a defect-class stop), a larger `build` spec and fixes, and `research` that needs judgment.
 - **MEDIUM** (Sonnet, Codex Terra, DeepSeek on pi, Grok 4.7, Gemini Helium): `build` work with a known pattern or a settled plan, and independent `qa` work (never the builder).
 - **LOW** (Haiku, Codex Luna): simple lookups, data and `mechanical` work, and `watch`, which does board upkeep and the memory check below, and writes nothing outside the run folder.

@@ -496,13 +496,14 @@ def test_a_run_of_another_name_is_refused_while_the_session_is_open(env, capsys)
 
 def test_the_board_places_a_seat_by_what_it_was_started_with(env, capsys):
     rungs = {"XHIGH": ["sol"], "HIGH": ["sol"]}
-    env["small"].write_text(json.dumps({**SMALL_LINEUP, "rungs": rungs}))
+    agents = SMALL_LINEUP["agents"]
+    started = {**agents, "lane2": {**agents["lane2"], "reasoning": "medium"}}
+    env["small"].write_text(json.dumps({**SMALL_LINEUP, "rungs": rungs, "agents": started}))
     assert up(env) == 0
     run = Path(first_line(capsys))
-    agents = SMALL_LINEUP["agents"]
     changed = {**agents, "lane2": {**agents["lane2"], "reasoning": "xhigh"}}
     env["small"].write_text(json.dumps({**SMALL_LINEUP, "rungs": rungs, "agents": changed}))
-    assert up(env, "--roster") == 0  # lane2 is still running at high
+    assert up(env, "--roster") == 0  # lane2 is still running at medium
     assert lanes_up.orchestra.board.seat_rung(run, "lane2") == "HIGH"
 
 

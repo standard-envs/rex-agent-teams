@@ -293,7 +293,7 @@ NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that 
 F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
 CAUSES = ("fix", "spec", "rebase", "note", "repeat")  # why a review round; only fix costs
 RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
-TOP_EFFORTS = ("xhigh", "max")  # a seat launched at one of these may sit on XHIGH
+TOP_EFFORTS = ("high", "xhigh", "max")  # a seat launched at one of these may sit on XHIGH; high since Opus moved to it (2026-12-21)
 FINDINGS_STOP = 2  # findings of one defect class that stop the patching until a redesign ruling
 # The judged deductions a chief records with `grade --deduct`, as the run's report-cards.md lists
 # them: points off that ticket's grade for the seat named, or None for an automatic F.
@@ -744,8 +744,8 @@ def class_rung(run: Path, cls: str | None) -> str | None:
 
 def seat_rung(run: Path, seat: str) -> str | None:
     """The rung the run's lineup puts `seat` on: its `rungs` key names seats by model_window. A
-    model listed on XHIGH and on a lower rung sits on XHIGH only when its seat launches at xhigh
-    or max effort (`reasoning`), else on the highest lower rung that lists it. None when the
+    model listed on XHIGH and on a lower rung sits on XHIGH only when its seat launches at high,
+    xhigh or max effort (`reasoning`), else on the highest lower rung that lists it. None when the
     lineup has no rungs or does not place this seat."""
     try:
         rungs = json.loads((run / "lineup.json").read_text()).get("rungs")

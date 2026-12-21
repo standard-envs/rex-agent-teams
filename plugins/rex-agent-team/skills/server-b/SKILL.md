@@ -19,7 +19,7 @@ Handoffs, the context check and QA are the shared skills' too (`wind-down`, `con
 | Role | Who | Does |
 | --- | --- | --- |
 | Orchestrator | the ruling seat | specs, plan and diff approvals, rulings, merges, grades. Never the runner. |
-| XHIGH | Opus at xhigh, Neon at high | second looks |
+| XHIGH | Opus and Neon at high | second looks |
 | HIGH | Astra at high, and Opus and Neon | open approaches: security, egress, migrations, concurrency, bounced specs; build to a settled spec, fix findings |
 | MEDIUM | Sonnet, Terra, DeepSeek, Grok, Helium | smaller settled specs and fixes, independent QA |
 | LOW | Haiku, Luna at xhigh | clerk and runner work: publish loops, trials, board upkeep |
