@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/env python3
 """Start the Linux server's team: one Rex session with a window per seat of ../lineups/server.json
 (or $AGENT_TEAM_SERVER_LINEUP), which takes its models from its roster (../lineups/server-roster.json).
 launch/server and server/rex-server-orchestra (the Mac's side) call this.
@@ -425,7 +425,7 @@ def ensure_board(t, lineup, run_dir, directory):
         rexcli.close_window(t.session_id, w["window"])
         t.launches.pop(w["block"], None)
     server = plugin / "scripts/board_server.py"
-    line = (f"/usr/bin/python3 {shlex.quote(str(server))} --run {shlex.quote(str(run_dir))}"
+    line = (f"{shlex.quote(sys.executable)} {shlex.quote(str(server))} --run {shlex.quote(str(run_dir))}"
             f" --bind {ip} --port {port}")
     window, block = t.open_window("board", directory)
     rexcli.type_line(block, line)

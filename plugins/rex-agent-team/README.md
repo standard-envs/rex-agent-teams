@@ -40,7 +40,7 @@ Each seat's `command` in the roster is yours to edit. The agents run with your o
 | What | Mac and issue lanes | Linux server |
 |---|---|---|
 | OS and terminal | macOS with the [Rex](https://superlogical.com/rex) app and `rex` on your PATH | Debian or Ubuntu running Rex's server (`rex server install ssh://server`), with `rex` on a non-interactive ssh PATH or in `~/.local/bin` |
-| Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.14 or newer |
+| Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `python3` 3.14 or newer on the PATH |
 | Record | Homebrew `postgresql@18` and `psql` for every Mac lineup (issue lanes and alert triage too), or [files](docs/mac.md#running-on-files-instead) | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
 | Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
 | Other tools | `git`, `gh` (logged in), `rg` (ripgrep) | `git`, `gh`, `rg`, `jq`, `lsof` (to see the servers a seat left up), `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |

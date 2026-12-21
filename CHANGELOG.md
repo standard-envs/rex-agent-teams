@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The server team's start script and its board run on the `python3` first on the PATH, as every other script does, in place of a fixed `/usr/bin/python3`.
+
 - User Model grading follows registered worktrees across branch renames and recognizes verified bundle imports before rebases. It distinguishes an open pull request from a missing snapshot.
 
 - The User Model launch reports Docker memory kills during API startup and names missing evidence before packaging.
