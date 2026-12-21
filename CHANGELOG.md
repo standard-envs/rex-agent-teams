@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model identifies supervised clients by launch PID and process title and recognizes focused tests run from a project subdirectory.
+
 - User Model waits for release observations before announcing Deploy success, retains worker evidence while the lead waits, and requires the correct pre-landing revision. Forge observation and discovery now use the same repository and branch.
 
 - User Model recognizes bundle recovery with Git directory options and parked work without a pull request. Cleanup now checks for seat jobs and listeners outside ticket directories.

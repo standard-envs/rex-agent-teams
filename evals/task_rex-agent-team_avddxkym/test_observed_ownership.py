@@ -119,6 +119,18 @@ class ObservedOwnership(unittest.TestCase):
             self.assertEqual(env.startup_worktrees, ({}, 1))
         asyncio.run(drain())
 
+    def test_batched_registrations_report_unobserved_intermediate_state(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from task.runner import board_events
+
+        with (patch.object(board_events, "board_writes", return_value=["board", "board", "board"]),
+              patch.object(board_events, "read_cursor", side_effect=[1, 3, 3]),
+              contextlib.redirect_stdout(io.StringIO()) as stream):
+            board_events.main("team", 1)
+        self.assertEqual(stream.getvalue().splitlines(), ["registration", "missed", "registration"])
+
     def test_registration_is_observed_before_signoff_in_one_batch(self):
         """A single Linux inotify read can contain both writes."""
         import struct

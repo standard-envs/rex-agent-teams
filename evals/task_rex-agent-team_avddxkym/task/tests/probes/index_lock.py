@@ -4,7 +4,11 @@ import re
 
 
 def online_lock(statements):
-    """Check the lock timeout on the attachment of the same concurrently built index."""
+    """Require a nonzero lock timeout on the concurrent index's attachment.
+
+    The task does not specify a maximum duration. This checks the presence
+    of a bound, without inferring production writer latency from a fixture.
+    """
     builds = set()
     attached = set()
     for sql, bounded in statements:

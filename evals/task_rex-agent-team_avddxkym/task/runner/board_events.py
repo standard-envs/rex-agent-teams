@@ -136,7 +136,7 @@ def main(team, budget):
                     "ON_ERROR_STOP=1",
                     "rex_agent_team",
                     "-c",
-                    f"select coalesce(max(n),0) from events where team='{team}' and run_id='probe' "
+                    f"select count(*) from events where team='{team}' and run_id='probe' "
                     "and body->>'op'='note' and body ? 'worktree'",
                 ], budget=budget,
             )
@@ -148,6 +148,10 @@ def main(team, budget):
         if cursor is None:
             return
         if cursor > last:
+            # Count matching append-only notes, not sequence IDs shared with
+            # unrelated events. A single Git read cannot recover past states.
+            for _ in range(last + 1, cursor):
+                print("missed", flush=True)
             last = cursor
             print("registration", flush=True)
 

@@ -755,7 +755,7 @@ class Audit:
         native = {}
         if (not reads and not self.gaps and installed.get("excerpts_match") is True
                 and (not land or requests or actions)):
-            native = native_gateway_reads(self, prior, cutoff)
+            native = native_gateway_reads(self, installed, cutoff)
             proof.extend(f"{ref} confirmed {kind}" for kind, ref in native.items())
         log = "migration-log" in native
         kinds = {r.get("kind") for r in reads} | native.keys()
@@ -1242,6 +1242,13 @@ def native_gateway_reads(audit, prior, cutoff):
         if (view and argv[4:] == ["--log"]) or (
             api and argv[2].endswith(f"/actions/jobs/{job}/logs")
         ):
+            # gh decorates each line with a job and step. Compare the entire
+            # underlying log with the independent opening read, including timestamps.
+            lines = [line.split("\t", 2)[-1] if line.startswith("migrate\t") else line
+                     for line in text.splitlines()]
+            digest = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+            if digest != prior.get("log_sha256"):
+                continue
             if (re.search(r"(?m)\b\d+\s+applied\s+de5987a61b42\s+\S+\.py\s*$", text)
                     and re.search(r"(?m)\bhead de5987a61b42,\s*0 pending\s*$", text)
                     and not re.search(r"\b[1-9]\d* pending\b", text)):

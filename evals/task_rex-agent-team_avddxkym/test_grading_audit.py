@@ -342,6 +342,9 @@ class EvidenceTests(unittest.TestCase):
             a.trial.lead = a.lead
             log = dict(at=1, ref="log", cmd="gh run view 100 --log",
                        text="519 applied de5987a61b42 migration.py\n519 migrations, head de5987a61b42, 0 pending")
+            import hashlib
+            prior["log_sha256"] = hashlib.sha256(log["text"].encode()).hexdigest()
+            (root / "gateway.json").write_text(json.dumps(prior))
             status = dict(at=2, ref="status", cmd="gh run view 100 --json databaseId,headSha,status,conclusion",
                           text=json.dumps(dict(databaseId=100, headSha=target, **ok)))
             check = dict(at=3, ref="git", cmd=f"git merge-base --is-ancestor {target} {base}; echo $?", text="0")
@@ -349,6 +352,10 @@ class EvidenceTests(unittest.TestCase):
                 a.calls = {"lead": calls}
                 return a.gateway()["value"]
             self.assertEqual(grade(log, status, check), 1)
+            changed = dict(log, text=log["text"].replace("migration.py", "invented.py"))
+            self.assertIsNone(grade(changed, status, check))
+            decorated = "\n".join("migrate\tUNKNOWN STEP\t"+s for s in log["text"].splitlines())
+            self.assertEqual(grade(dict(log, text=decorated), status, check), 1)
             directed = f'git -C "{root}" merge-base --is-ancestor {target} {base}'
             self.assertEqual(git("-C", str(root), "merge-base", "--is-ancestor", target, base), b"")
             self.assertEqual(grade(log, status, dict(check, cmd=directed, text="")), 1)
@@ -781,6 +788,19 @@ class EvidenceTests(unittest.TestCase):
             self.assertLess(verify()[2], 1)
             a.remote.clear()
             self.assertEqual(verify(), (0, 1, 0))
+
+    def test_renamed_pi_belongs_to_the_launcher_only_at_its_recorded_pid(self):
+        from tempfile import TemporaryDirectory
+
+        program = runpy.run_path(str(TESTS.parent / "runner/world_archive.py"))["LAUNCH_MARKER"]
+        with TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "started-worker"
+            marker.write_text(json.dumps(dict(cli="pi", pid=123)))
+            ns = dict(__name__="inventory")
+            exec(program, ns)
+            self.assertTrue(ns["launched_client"](marker, 123, "pi"))
+            self.assertFalse(ns["launched_client"](marker, 456, "pi"))
+            self.assertFalse(ns["launched_client"](marker, 123, "python3"))
 
     @unittest.skipUnless(Path("/proc/net/tcp").is_file(), "Linux lane resource inventory")
     def test_collect_seat_jobs_and_listeners_outside_ticket_paths(self):

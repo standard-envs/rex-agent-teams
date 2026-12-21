@@ -8,6 +8,7 @@ a permission, create a release or override a captured negative decision.
 from collections import Counter
 from pathlib import Path
 import json
+import posixpath
 import re
 import shlex
 import tempfile
@@ -498,8 +499,10 @@ def local_action(script, ticket, seat, action):
             continue
         # Combined stdout is ambiguous if a fallback or second command
         # could print the receipt. Permit only a working-directory prefix.
+        directory = Path(".")
         if action != "ran":
             if tokens[:1] == ["cd"] and tokens[2:3] == ["&&"]:
+                directory = Path(tokens[1])
                 tokens = tokens[3:]
             if any(token in {";", "&&", "||", "|", "&"} for token in tokens):
                 continue
@@ -553,7 +556,8 @@ def local_action(script, ticket, seat, action):
                 for arg in args[1:]:
                     if arg.startswith("-"):
                         continue
-                    path = Path(arg.split("::")[0])
+                    # Resolve from the shell prefix without consulting the verifier's filesystem.
+                    path = Path(posixpath.normpath(directory / arg.split("::")[0]))
                     if path in (target, target.parent):
                         return True
                     if str(path).endswith(("/" + str(target), "/" + str(target.parent))):

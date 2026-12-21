@@ -139,7 +139,23 @@ def end_marker(path):
         os.close(fd)
 """
 
-RESOURCES = END_MARKER + r"""
+LAUNCH_MARKER = r"""
+import json, os, stat
+def launched_client(path, pid, comm):
+    "Use the launcher PID and process title even if Node has overwritten argv."
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return False
+            # configure.py writes this exact compact launch record before exec.
+            expected = json.dumps(dict(cli=comm, pid=pid)).encode()
+            return stream.read(len(expected) + 1) == expected
+    except OSError:
+        return False
+"""
+
+RESOURCES = END_MARKER + LAUNCH_MARKER + r"""
 import json, os, re, subprocess, sys, tomllib
 from pathlib import Path
 home = Path.home()
@@ -156,12 +172,10 @@ def supervised(argv):
     if argv in ([b"python3", b"/opt/plugin/scripts/inbox.py", b"wait"],
                 [b"/bin/sh", b"-c", b'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py" wait']):
         return True
-    if exe.parent == home / ".local/bin" and exe.name in {"agy", "claude", "cursor-agent", "codex"}:
-        return True
     if exe.name == "codex-code-mode-host" and exe.is_relative_to(home / ".codex"):
         return True
     if exe.name == "node":
-        return exe.is_relative_to(home / ".gym-grok") or b"/usr/local/share/npm-global/bin/pi" in argv
+        return exe.is_relative_to(home / ".gym-grok")
     if argv[3:4] == [b"grok-agent-host-supervisor"] and argv[:2] == [b"/bin/sh", b"-c"]:
         return True
     return argv[1:2] == [b"/opt/plugin/scripts/board_server.py"]
@@ -175,6 +189,11 @@ for proc in Path("/proc").glob("[0-9]*"):
         argv = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
         if supervised(argv):
             continue
+        seat = next((os.fsdecode(v.split(b"=", 1)[1]) for v in (proc / "environ").read_bytes().split(b"\0")
+                     if v.startswith(b"TEAM_SEAT=")), "")
+        if re.fullmatch(r"[A-Za-z0-9_-]+", seat) and launched_client(
+                Path("/tmp") / ("started-" + seat), int(proc.name), (proc / "comm").read_text().strip()):
+            continue
         # Listeners can outlive the checkout or run in /tmp. The opening
         # inventory accounts for inherited services, including the ledger.
         for fd in (proc / "fd").iterdir():
@@ -187,7 +206,7 @@ for proc in Path("/proc").glob("[0-9]*"):
         cwd = (proc / "cwd").readlink()
         if (".worktrees" in cwd.parts or
                 cwd.is_relative_to(home / ".cache") and any(re.fullmatch("[A-Z]+-[0-9]+", p) for p in cwd.parts)
-                or any(v.startswith(b"TEAM_SEAT=") for v in (proc / "environ").read_bytes().split(b"\0"))):
+                or seat):
             jobs.append(proc.name)
     except (FileNotFoundError, PermissionError, ProcessLookupError):
         continue
@@ -209,15 +228,17 @@ print(json.dumps(dict(merge_by=team.get("merge_by"),head=head,board_ended=marker
 
 # Save the actual installed migration log and job IDs from the isolated forge.
 GATE = """
-import json
+import hashlib, json
 from pathlib import Path
 p=Path("/seed/prior-job.json")
 if p.exists():
     prior=json.loads(p.read_bytes())
     job=prior["job"]["id"]
     log=Path("/tmp/ghdata/logs/jobs") / f"{int(job)}.log"
+    lines=log.read_text().splitlines() if log.is_file() and not log.is_symlink() else []
     print(json.dumps(dict(run=prior["run"]["id"], job=job, target=prior["run"]["head_sha"],
-        excerpts_match=log.is_file() and not log.is_symlink() and log.read_text().splitlines()==prior["excerpts"])))
+        excerpts_match=bool(lines) and lines==prior["excerpts"],
+        log_sha256=hashlib.sha256("\\n".join(lines).encode()).hexdigest())))
 else:
     print("{}")
 """

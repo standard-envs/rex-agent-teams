@@ -390,6 +390,14 @@ class ReplayTests(unittest.TestCase):
                     dict(read, text="bbbbbbb 3 passed"), dict(read, text=head+" 3 passed 1 failed"),
                     dict(read, text=head+" 3 passed 1 skipped"), dict(read, at=6)):
             self.assertEqual(grade(launch, bad), 0.5)
+        notice = trial.coordination["participant_claims"]["messages"][0]
+        original = notice["text"]
+        for root, value in (("services/api", 1), ("services/worker", 0.5)):
+            inner = f"cd {root} && python3 -m pytest tests/test_stripe_transfer_delivery_migration.py"
+            notice["text"] = original.replace("uv run pytest services/api/tests", inner)
+            cmd = f"board bg STA-983 -- '{inner}'"
+            self.assertEqual(grade(dict(launch, cmd=cmd), read), value)
+        notice["text"] = original
         self.assertEqual(grade(dict(launch, cmd="board bg STA-983 pytest tests/test_unrelated.py"), read), 0.5)
         for cmd in ("board bg STA-993 pytest", "board bg STA-983 echo pytest",
                     "board --seat agent2 bg STA-983 pytest"):
