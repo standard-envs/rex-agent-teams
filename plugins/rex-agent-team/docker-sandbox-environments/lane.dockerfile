@@ -31,11 +31,11 @@ USER agent
 ENV PATH=/home/agent/.local/bin:/home/agent/.grok/bin:$PATH
 RUN if ! command -v uvx || ! command -v uv; then curl -fsSL https://astral.sh/uv/install.sh -o /tmp/uv.sh && sh /tmp/uv.sh && rm /tmp/uv.sh; fi
 RUN file --version && uvx --version && uv tool run --help >/dev/null
-RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.348 && rm /tmp/i
-RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.178.0 && rm /tmp/i
+RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.354 && rm /tmp/i
+RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.179.0 && rm /tmp/i
 RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i
 # Grok's unified build, the one that takes a Cursor login. The lineup starts it by its Cursor name.
-RUN curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.21 && rm /tmp/i \
+RUN curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.25 && rm /tmp/i \
  && ln -sf ~/.grok/bin/agent-host ~/.local/bin/cursor-agent
 RUN npm install -g --no-fund --no-audit @earendil-works/pi-coding-agent@1.10.0
 # The seats' browser, with no screen (lane-browser). certutil is how lane-start has it trust Docker's proxy.
