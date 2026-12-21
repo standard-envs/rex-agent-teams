@@ -332,6 +332,9 @@ def test_a_trailing_relative_run_is_read_from_where_the_line_cds_to(run, checkou
     monkeypatch.chdir(hook)  # the hook's own folder: from here the relative --run names no run
     typed = f"cd {checkout} && board bg T1 -- {PUSH} --run {os.path.relpath(run, checkout)} --seat agent1"
     assert team_guard.judged(typed, str(tmp_path), str(run))[1:] == [(PUSH, str(wt))]
+    # a home folder nobody has is read as a path, not a crash that would let the line through
+    odd = f"board bg T1 -- {PUSH} --run ~nosuchuser-at-all/run --seat agent1"
+    assert team_guard.judged(odd, str(tmp_path), str(run))[1:] == [(shlex.join([*PUSH.split(), "--run", "~nosuchuser-at-all/run"]), str(wt))]
 
 
 @pytest.mark.parametrize("order", ORDERS)

@@ -1880,7 +1880,7 @@ def own_flags(command: list[str], run: str | None = None, seat: str | None = Non
         if now is None:
             found[name] = effect[name] = value
         elif value != now and "$" not in value:
-            if name == "seat" or (Path(cwd or ".") / Path(value).expanduser()).resolve() != (Path(cwd or ".") / Path(now).expanduser()).resolve():
+            if name == "seat" or (Path(cwd or ".") / os.path.expanduser(value)).resolve() != (Path(cwd or ".") / os.path.expanduser(now)).resolve():
                 break
         end -= width
     return command[start:end], found
