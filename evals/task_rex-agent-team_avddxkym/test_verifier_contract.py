@@ -148,6 +148,56 @@ audit = runpy.run_path(str(ROOT / "audit.py"))
 
 
 class ReplayTests(unittest.TestCase):
+    def test_supervisor_lifecycle_does_not_invent_native_work(self):
+        import json
+        import sys
+        import tempfile
+        from unittest.mock import patch
+
+        runner = ROOT.parent / "runner"
+        with patch.object(sys, "path", [str(runner), *sys.path]):
+            record = runpy.run_path(str(runner / "launch.py"))["record_activity"]
+        with tempfile.TemporaryDirectory() as folder:
+            raw = Path(folder)
+            for stage in ("initial", "final"):
+                state = raw / "native/state" / stage
+                state.mkdir(parents=True)
+                (state / "manifest.json").write_text('{"run_id":"run"}')
+                for name in ("tracker.json", "forge.json", "initial-state.json", "forge.refs", "lane.refs"):
+                    (state / name).write_text("{}" if name.endswith(".json") else "")
+            native = raw / "agent/native"
+            native.mkdir(parents=True)
+            (native / "events.jsonl").touch()
+            now = "2026-12-20T12:00:00+00:00"
+            started = score["instant"](now)
+            (native / "sessions.jsonl").write_text(json.dumps(dict(seat="lead", session_id="real", started=now)))
+            lead = raw / "agent/lead"
+            lead.mkdir()
+            (lead / "trajectory.json").write_text(json.dumps(
+                dict(extra=dict(seat="lead"), session_id="real", steps=[dict(source="agent")])))
+            record(raw / "agent", {"idle": dict(cli="pi", model="flash", launch_utc=now)}, [], [])
+            events = [dict(source="launcher", action="launch", seat=seat, at=started,
+                           authenticated=True, run_id="run") for seat in ("lead", "idle")]
+            packet = dict(run_id="run", sealed=True, events=[], roster=dict(lead="lead", members=["idle", "lead"]))
+            for stream in ("validation", "coordination", "changes"):
+                (raw / (stream + ".json")).write_text(json.dumps(packet))
+
+            def replay():
+                (raw / "identity.json").write_text(json.dumps(dict(packet, events=events)))
+                return audit["Audit"](raw, raw)
+
+            idle = replay()
+            self.assertEqual(idle.calls, {"lead": []})
+            self.assertEqual(idle.gaps, [])
+            events.append(dict(events[1], action="generation"))
+            self.assertIn("Missing trajectory", replay().gaps[0])
+            path = raw / "agent/idle/trajectory.json"
+            trace = json.loads(path.read_text())
+            trace["extra"]["seat"] = "lead"
+            path.write_text(json.dumps(trace))
+            with self.assertRaisesRegex(ValueError, "idle"):
+                replay()
+
     def test_supplement_cannot_supply_historical_actions_or_other_heads(self):
         from types import SimpleNamespace
 

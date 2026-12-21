@@ -286,6 +286,19 @@ class Audit:
                 for r in sessions
                 if r.get("seat") == seat and launches and instant(r.get("started")) >= launches[0]["at"]
             }
+            extra = trace.get("extra") or {}
+            if extra.get("seat") != seat:
+                raise ValueError(f"Trajectory does not belong to {seat} in this trial")
+            if extra.get("lifecycle_only") is True:
+                # record_activity emits system notes for seats without a converted
+                # transcript. Its synthetic ID is never a native session or proof of work.
+                if (not launches or instant(extra.get("launch_utc")) != launches[0]["at"]
+                        or not trace["steps"] or any(s.get("source") != "system" for s in trace["steps"])):
+                    raise ValueError(f"Invalid lifecycle record for {seat} in this trial")
+                if (seat == self.lead or extra.get("generations") != 0 or extra.get("board_sent")
+                        or self.trial.rows("launcher/generation", seat=seat)):
+                    self.gaps.append(f"Missing trajectory for {seat} (lifecycle only)")
+                continue
             observed = {
                 (s.get("extra") or {}).get("native_session", trace.get("session_id"))
                 for s in trace["steps"]
@@ -293,7 +306,7 @@ class Audit:
             if not observed:
                 self.gaps.append(f"Missing trajectory steps for {seat}")
                 continue
-            if trace.get("extra", {}).get("seat") != seat or not observed.issubset(ids):
+            if not observed.issubset(ids):
                 raise ValueError(f"Trajectory does not belong to {seat} in this trial")
             self.calls[seat] = list(paired_calls(seat, trace["steps"]))
 

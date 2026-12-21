@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model accepts supervisor logs for idle seats. A missing active transcript remains a gap in the grading report.
+
 - User Model excludes test fixtures from the application scope check even when a submission changes only tests.
 
 - User Model pairs measured plan costs, timing and buffer counts by query and volume. Headers alone cannot earn measurement credit.
