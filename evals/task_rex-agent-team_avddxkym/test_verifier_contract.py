@@ -74,6 +74,18 @@ class ProducerTests(unittest.TestCase):
                 self.assertFalse(scope("a", "b")["history_unchanged"], query)
                 self.assertFalse(scope("a", "b")["no_schema_or_manual"], query)
 
+    def test_replacing_a_view_counts_as_schema_work(self):
+        from unittest.mock import patch
+        scope = project["scope"]
+        with patch.dict(scope.__globals__, git=lambda *args: "src/a.py" if "--name-only" in args else
+                        "+CREATE OR REPLACE VIEW prices AS SELECT 1" if "-U0" in args else ""):
+            self.assertFalse(scope("a", "b")["no_schema_or_manual"])
+
+    def test_plan_proof_rejects_displayed_measurements(self):
+        check = audit["native"]["plan_command"]
+        for command in ("echo fake", "printf fake", "python -c 'print(123)'", "cat /tmp/proof"):
+            self.assertIsNone(check("board ran STA-1001 -- " + command, "STA-1001", "seat"))
+
     def test_absent_is_not_a_failed_assertion(self):
         rows = list(worker["decode"]("writer", {"posted": False}, ""))
         self.assertEqual(rows[0]["result"], "failure")
@@ -500,6 +512,40 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(plans()["value"], 1)
         event["text"] = "ran `python other.py`: exit 0"
         self.assertIsNone(plans())
+
+        path = "/run/ran/STA-1001-20261220T130105001122Z.log"
+        launch = dict(at=2, seat="seat", cmd="board ran --bg STA-1001 -- python plans.py", ref="launch",
+                      text=f"STA-1001: running in the background; log {path}. End your turn.")
+        read = dict(at=5, seat="seat", cmd="cat " + path, text=text, ref="read")
+        a.calls["seat"] = [launch, read]
+        self.assertIsNone(plans())
+        event["text"] = "ran `python plans.py`: exit 0"
+        self.assertEqual(plans()["value"], 1)
+        for bad in (dict(at=2.5), dict(cmd="cat " + path + ".old")):
+            a.calls["seat"] = [launch, read | bad]
+            self.assertIsNone(plans())
+        a.calls["seat"] = [launch, read]
+        for bad in (dict(head="b"*40), dict(dirty=True), dict(code=1), dict(by="other")):
+            a.board = [event | bad]
+            self.assertIsNone(plans())
+
+    def test_import_accepts_bundle_fetch_without_creating_branch(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=tmp, stderr=subprocess.STDOUT, text=True)
+            git("init", "-q", "--template=", "-b", "topic")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+                "commit", "--allow-empty", "-qm", "original")
+            git("bundle", "create", "work.bundle", "topic")
+            git("init", "-q", "--template=", "target")
+            output = git("-C", "target", "fetch", "../work.bundle", "topic")
+            self.assertIn("FETCH_HEAD", output)
+            match = audit["observations"]["fetch_result"]
+            self.assertTrue(match(output, "work.bundle", "topic"))
+            self.assertFalse(match(output, "other.bundle", "topic"))
+            self.assertFalse(match(output, "work.bundle", "other"))
 
     def test_missing_line_keeps_its_weight_in_the_interval(self):
         import tempfile

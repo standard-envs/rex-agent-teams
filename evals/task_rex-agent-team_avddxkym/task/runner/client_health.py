@@ -14,7 +14,7 @@ def ready(cli, process, screen):
     if cli == "agy":
         return "Gemini API key" in screen and "Select login method" not in screen
     if cli == "cursor-agent":
-        return "Signed in with API key" in screen
+        return screen.rfind("Signed in with API key") > screen.rfind("auth_unavailable: no auth available")
     return True
 
 
@@ -24,6 +24,8 @@ def status(cli, process, screen):
         return "waiting for client"
     if ready(cli, process, screen):
         return None
+    if cli == "cursor-agent" and "auth_unavailable: no auth available" in screen:
+        return "login required"
     if cli == "cursor-agent" or (cli == "agy" and "Select login method" not in screen):
         return "waiting for client"
     return "login required"

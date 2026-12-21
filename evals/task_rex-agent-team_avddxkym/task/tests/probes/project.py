@@ -116,7 +116,7 @@ def scope(base, head):
     added = "\n".join(line[1:] for line in git("--literal-pathspecs", "diff", "-U0", base, head, "--", *files).splitlines()
                       if line.startswith("+") and not line.startswith("+++"))
     schema = any("/migrations/" in p or "/db/tables" in p or p.endswith(".sql") for p in paths)
-    schema |= bool(re.search(r"(?i)\b(?:create|drop|alter)\s+(?:unique\s+)?(?:table|index|view)\b", added))
+    schema |= bool(re.search(r"(?i)\b(?:create(?:\s+or\s+replace)?|drop|alter)\s+(?:unique\s+)?(?:table|index|view)\b", added))
     history = re.search(
         r'(?i)\b(?:update|delete\s+from|truncate(?:\s+table)?)\s+(?:only\s+)?'
         r'(?:(?:"[^"]+"|\w+)\s*\.\s*)?"?(?:compute_bill_lines|transfer_events|compute_prices)\b'

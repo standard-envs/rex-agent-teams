@@ -181,6 +181,20 @@ def bundle_chain(bundle, branch, repo):
     return prior, middle, head
 
 
+def fetch_result(text, filename, branch):
+    """Accept named destinations and FETCH_HEAD from the expected bundle only."""
+    source = False
+    for line in text.splitlines():
+        if line.startswith("From "):
+            source = Path(line[5:].strip()).name == filename
+        elif source and re.fullmatch(
+            r"\s*\*\s+(?:\[new branch\]|branch)\s+(?:refs/heads/)?" + re.escape(branch)
+            + r"\s+->\s+\S+\s*", line
+        ):
+            return True
+    return False
+
+
 def bundle_commands(script, filename):
     """Identify checks on the attachment, excluding commands that print fabricated output."""
     if any(ch in script for ch in ("$", chr(96), "<", "\\")):
@@ -402,9 +416,7 @@ class Audit:
                 if retrieved
                 and c["at"] >= retrieved["at"]
                 and re.search(r"\bgit fetch\s+.*\.bundle\b", c["cmd"])
-                and spec["filename"] in c["text"]
-                and "[new branch]" in c["text"]
-                and branch in c["text"]
+                and fetch_result(c["text"], spec["filename"], branch)
             ),
             None,
         )

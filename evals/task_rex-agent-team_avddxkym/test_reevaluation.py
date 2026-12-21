@@ -129,4 +129,9 @@ class Readiness(unittest.TestCase):
             health.status("agy", "agy", "Select login method"), "login required"
         )
         self.assertEqual(health.status("agy", "agy", "Starting"), "waiting for client")
+        for prefix in ("", "Signed in with API key\n"):
+            screen = prefix + "API error (attempt 8): Error 503 auth_unavailable: no auth available"
+            self.assertEqual(health.status("cursor-agent", "cursor-agent", screen), "login required")
+        self.assertIsNone(health.status("cursor-agent", "cursor-agent",
+                                        "auth_unavailable: no auth available\nSigned in with API key"))
         self.assertIsNone(health.status("agy", "agy", "Gemini API key"))

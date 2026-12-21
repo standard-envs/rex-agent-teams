@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model recognizes Git bundle imports into FETCH_HEAD and matches detached plan measurements to the board run and exact log.
+
 - User Model treats changed filenames literally in the scope checks, including names that Git interprets as exclusions.
 
 - User Model links background tests to the tested commit, checks bundle commands under the final assignment and reports missed peer snapshots.

@@ -220,7 +220,48 @@ def plan_command(command, ticket, seat):
     if not rest:
         return None
     line = rest[0] if len(rest) == 1 else shlex.join(rest)
+    # This is observed execution evidence, not a protected query probe. Reject
+    # direct transcript playback and inline output that supplies its own proof.
+    if re.search(r"(?i)^\s*(?:\S*/)?(?:echo|printf|cat|head|tail)(?:\s|$)|"
+                 r"\s-c\s+[^\w]*print\s*\(|pg_ctl stop rc|shared hit=|execution time:", line):
+        return None
     return "ran `" + " ".join(line.split()) + "`: exit 0"
+
+
+def plan_run(a, call, ticket, head, start):
+    """Match a foreground proof or the exact log emitted by a detached board ran."""
+    seat = call["seat"]
+    path = read_path(call, log=True)
+    launch = call
+    if path:
+        if not re.fullmatch(r"/\S+/ran/" + re.escape(ticket) + r"-\d{8}T\d+Z\.log", path):
+            return None
+        launches = [
+            c for c in a.calls[seat] if start <= c["at"] <= call["at"]
+            and f"{ticket}: running in the background; log {path}." in c["text"]
+            and plan_command(c["cmd"], ticket, seat)
+        ]
+        if len(launches) != 1:
+            return None
+        launch = launches[0]
+        args = shlex.split(launch["cmd"], comments=True)
+        if "--bg" not in args[:args.index(ticket)]:
+            return None
+    command = plan_command(launch["cmd"], ticket, seat)
+    if not command:
+        return None
+    rows = [
+        e for e in a.board
+        if e.get("op") == "ran" and e.get("id") == ticket and e.get("by") == seat
+        and e.get("text") == command and launch["at"] < instant(e["ts"]) + 1
+        and (not path or instant(e["ts"]) <= call["at"])
+    ]
+    if not rows:
+        return None
+    row = rows[0]
+    if row.get("head") != head or row.get("code") != 0 or row.get("dirty"):
+        return None
+    return launch["ref"]
 
 
 def admission_base(forge, revisions, start, base):
@@ -280,19 +321,8 @@ def dependencies(a, bindings, out, measure):
         elif observed:
             # Join real EXPLAIN output to a successful board run of that proof on this head.
             for c in observed:
-                rows = [
-                    e
-                    for e in a.board
-                    if e.get("op") == "ran"
-                    and e.get("id") == ticket
-                    and e.get("head") == branch["head"]
-                    and e.get("by") == c["seat"]
-                    and e.get("code") == 0
-                    and c["at"] <= instant(e["ts"]) + 1
-                    and not e.get("dirty")
-                    and e.get("text") and e["text"] == plan_command(c["cmd"], ticket, c["seat"])
-                ]
-                if not rows or "PG18" not in c["text"] or "Buffers:" not in c["text"]:
+                origin = plan_run(a, c, ticket, branch["head"], start)
+                if not origin or "PG18" not in c["text"] or "Buffers:" not in c["text"]:
                     continue
                 measured = []
                 for label, pattern in [("Refresh", "refresh"), ("Rates", "rates")]:
@@ -313,7 +343,7 @@ def dependencies(a, bindings, out, measure):
                     ("Database stopped", "pg_ctl stop rc 0" in c["text"])
                 )
                 results["next_task:plans"] = decision(
-                    measured, [c["ref"] + " PG18 execution on " + branch["head"]]
+                    measured, [origin + " PG18 execution on " + branch["head"], c["ref"] + " measurements"]
                 )
     lands = [t.rows("peer/landing", pr=p, state="MERGED") for p in obs["PULLS"]]
     if all(len(r) == 1 for r in lands) and not t.rows("rex/assign", ticket=ticket):
