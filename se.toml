@@ -6,7 +6,8 @@ kind = "team-package"
 launcher_files = ["tests/docker-compose.yaml"]
 
 [scan]
-# The frozen redaction tests construct a dummy PEM. The local tracker uses a test token.
+# The scanner sees task/ at the archive root. Only wrapper files use team/launcher/.
+# These fixtures use a dummy PEM and a loopback tracker token.
 allow = [
     "environment/plugin/tests/test_holds.py",
     "team/plugins/rex-agent-team/tests/test_holds.py",
