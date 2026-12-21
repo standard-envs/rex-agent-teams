@@ -334,7 +334,7 @@ def test_a_trailing_relative_run_is_read_from_where_the_line_cds_to(run, checkou
     assert team_guard.judged(typed, str(tmp_path), str(run))[1:] == [(PUSH, str(wt))]
     # a home folder nobody has is read as a path, not a crash that would let the line through
     odd = f"board bg T1 -- {PUSH} --run ~nosuchuser-at-all/run --seat agent1"
-    assert team_guard.judged(odd, str(tmp_path), str(run))[1:] == [(shlex.join([*PUSH.split(), "--run", "~nosuchuser-at-all/run"]), str(wt))]
+    assert team_guard.judged(odd, str(tmp_path), str(run))[1:] == [(shlex.join([*PUSH.split(), "--run", "~nosuchuser-at-all/run"]), str(wt)), (PUSH, str(tmp_path))]  # as board's: no such run
 
 
 def test_a_trailing_flag_is_read_with_its_variables_as_the_shell_will(run, checkout, tmp_path, monkeypatch):
@@ -348,9 +348,13 @@ def test_a_trailing_flag_is_read_with_its_variables_as_the_shell_will(run, check
     # "$TEAM_SEAT" is agent1, so the trailing --seat agent1 is board's, and board runs the push
     typed = f"board --seat \"$TEAM_SEAT\" bg T1 -- '{PUSH}' --seat agent1"
     assert team_guard.judged(typed, str(checkout), str(run))[1:] == [(PUSH, str(wt))]
-    # a variable naming another run is the command's own, as it is to board
+    # a variable naming another run is the command's own, as it is to board; it is judged without it too
     typed = f'board bg T1 -- tool --run "$OTHER_RUN"'
-    assert team_guard.judged(typed, str(checkout), str(run))[1:] == [(shlex.join(["tool", "--run", "$OTHER_RUN"]), str(wt))]
+    assert team_guard.judged(typed, str(checkout), str(run))[1:] == [(shlex.join(["tool", "--run", "$OTHER_RUN"]), str(wt)), ("tool", str(checkout))]  # T1 is in no other run
+    # a seat set for the command alone is board's to read, not the hook's: the push is judged either way
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    typed = f"TEAM_SEAT=agent1 board bg T1 -- '{PUSH}' --seat agent1"
+    assert (PUSH, str(wt)) in team_guard.judged(typed, str(checkout), str(run))[1:]
 
 
 @pytest.mark.parametrize("order", ORDERS)
