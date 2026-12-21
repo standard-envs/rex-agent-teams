@@ -24,4 +24,8 @@ Messages are generated summaries. Tool labels describe terms found in arguments,
 
 The original trial timed out. Replaying its private archive with the updated verifier and Claude Haiku produced **0.6779**. The replay scores all 56 items. The four conditional pricing checks measure the violated dependency hold. They do not establish whether the unpublished pricing change was correct.
 
+[Read the grading report](verifier/grading-report.md) for every check, its supporting evidence and the ten judge explanations. The judge evaluated how the team handled the pricing decision after both PRs reached ready. The separate dependency check required both PRs to land before edits.
+
+[Judge trace](verifier/trajectory.json) contains all 13 tool calls from the successful replay and the 10 resulting ratings. It omits raw requests, responses and internal reasoning.
+
 [Weighted items](verifier/criteria.json) · [Aggregate and group scores](verifier/reward.json)
