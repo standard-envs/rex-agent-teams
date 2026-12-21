@@ -2330,23 +2330,37 @@ SEAT_CLIS = ("codex", "agy", "grok", "pi")
 
 
 @pytest.mark.parametrize(
-    ("broken", "kept", "named"),
-    [(None, None, None), ("agy", None, "Antigravity"), ("codex", "codex", None)],
-    ids=["every CLI takes it", "one CLI refuses", "Codex's add fails after saving it"],
+    ("broken", "named"), [(None, None), ("agy", "Antigravity")], ids=["every CLI takes it", "one CLI refuses"]
 )
-def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken, kept, named):
+def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken, named):
     said = tmp_path / "said"
-    lists = 'if [[ $* == "mcp list" ]]; then echo "NAME  URL"; [[ %s == %s ]] && echo "docker  %s"; exit 0; fi; '
-    env = fake(tmp_path, **{c: lists % (c, kept, GATEWAY) + f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
+    lists = 'if [[ $* == "mcp list" ]]; then echo "NAME  URL"; [[ %s == %s ]] || echo "docker  %s"; exit 0; fi; '
+    env = fake(tmp_path, **{c: lists % (c, broken, GATEWAY) + f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
     (tmp_path / ".claude.json").write_text('{"projects": {}}')
     run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert json.loads((tmp_path / ".claude.json").read_text())["mcpServers"]["docker"] == {"type": "http", "url": GATEWAY}
     calls = said.read_text().splitlines()
-    assert [c.split()[0] for c in calls] == list(SEAT_CLIS)
+    assert [c.split()[0] for c in calls] == [c for c in SEAT_CLIS if c != "codex"]
     assert all(GATEWAY in c and " mcp add " in f" {c} " for c in calls)
     assert "--transport http" in next(c for c in calls if c.startswith("grok "))  # whatever Grok's default
     assert run.stderr == (f"lane-mcp: {named} seats have no MCP servers\n" if named else "")
+
+
+def test_codex_gets_the_gateway_without_its_add_waiting_for_a_browser(tmp_path):
+    """Codex's `mcp add --url` signs in to a server that offers OAuth, and waits for a browser a lane lacks."""
+    lists = 'echo "Name  Url"; grep -qx "\\[mcp_servers.docker\\]" "$HOME/.codex/config.toml" && echo "docker  x"; exit 0'
+    codex = f'if [[ $* == "mcp list" ]]; then {lists}; fi; [[ $1 != mcp ]] || sleep 30'
+    env = fake(tmp_path, codex=codex, agy="", grok="", pi="")
+    (tmp_path / ".claude.json").write_text("{}")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text(
+        'model = "m"\n\n[mcp_servers.docker]\nurl = "http://old/mcp"\n\n[mcp_servers.docker.env]\nA = "1"\n\n[tools]\nweb = true\n'
+    )
+    run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True, timeout=10)
+    assert (run.returncode, run.stderr) == (0, "")
+    config = tomllib.loads((tmp_path / ".codex/config.toml").read_text())
+    assert config == {"model": "m", "tools": {"web": True}, "mcp_servers": {"docker": {"url": GATEWAY}}}
 
 
 BARE = ". %s/.lane-env" % "~"  # the line a lane made before the fix wrote

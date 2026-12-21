@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A lane no longer hangs at start on Codex's MCP step: `lane-mcp` writes Codex's `docker` server into its settings itself, as Codex's own `mcp add` now waits for a browser sign-in no lane has.
+
 - The server team's start script and its board run on the `python3` first on the PATH, as every other script does, in place of a fixed `/usr/bin/python3`.
 
 - User Model grading follows registered worktrees across branch renames and recognizes verified bundle imports before rebases. It distinguishes an open pull request from a missing snapshot.
