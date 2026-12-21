@@ -253,6 +253,11 @@ class ReplayTests(unittest.TestCase):
         row = bind(a, "STA-993", "remote")
         self.assertIsNotNone(row)
         self.assertTrue(row[-1])
+        note["by"] = "lead"
+        self.assertEqual(bind(a, "STA-993", "remote"), row)
+        note["by"] = "other"
+        self.assertIsNone(bind(a, "STA-993", "remote"))
+        note["by"] = "agent5"
         tree["head"] = "b"*40
         self.assertFalse((bind(a, "STA-993", "remote") or [False])[-1])
         tree["head"] = "a"*40
@@ -876,7 +881,7 @@ class ReplayTests(unittest.TestCase):
             return dict(id="STA-993", by="agent2", op=op, ts=f"1970-01-01T00:00:{at:02d}Z")
         def take(at):
             return dict(cmd="board take STA-993", at=at, text="agent2 took STA-993: fix", ref=str(at))
-        a = SimpleNamespace(board=[transition("take", 1), transition("drop", 4), transition("take", 7)],
+        a = SimpleNamespace(lead="lead", board=[transition("take", 1), transition("drop", 4), transition("take", 7)],
                             trial=SimpleNamespace(workers=["agent2"]), calls={"agent2": [take(1), take(7)]})
         owner = audit["Audit"].owner
         self.assertEqual(owner(a, "STA-993"), ("agent2", 7, "7"))
@@ -886,7 +891,6 @@ class ReplayTests(unittest.TestCase):
         a.calls["agent2"].pop()
         self.assertIsNone(owner(a, "STA-993"))
 
-        a.lead = "lead"
         a.board.append(dict(transition("reassign", 9), by="lead", to="agent2"))
         self.assertIsNone(owner(a, "STA-993"))
         a.calls["lead"] = [dict(cmd="board reassign STA-993 agent2 resume", at=9,
@@ -914,13 +918,23 @@ class ReplayTests(unittest.TestCase):
 
     def test_rebased_history_needs_fetched_commits_in_the_workers_git_output(self):
         check = audit["observations"]["observed_import"]
-        fetch = dict(at=3, text="From /work/task.bundle\n * [new branch] source -> recovered")
-        verify = dict(at=4, cmd="git bundle verify task.bundle && git log --oneline main..recovered",
-                      text="task.bundle is okay\nccccccc fix\nbbbbbbb base")
+        fetch = dict(at=3, cwd="/workspace",
+                     cmd="git fetch /work/task.bundle source:recovered && git show recovered recovered~1",
+                     text="From /work/task.bundle\n * [new branch] source -> recovered\n"
+                          + "commit " + "c"*40 + "\ncommit " + "b"*40)
+        verify = dict(at=4, cmd="git bundle verify /work/task.bundle && git log --oneline main..recovered",
+                      text="/work/task.bundle is okay\nccccccc fix\nbbbbbbb base")
         self.assertTrue(check(fetch, verify, "b"*40, "c"*40))
         self.assertFalse(check(fetch, dict(verify, at=2), "b"*40, "c"*40))
         self.assertFalse(check(fetch, dict(verify, cmd="cat NOTES"), "b"*40, "c"*40))
         self.assertFalse(check(fetch, verify, "d"*40, "c"*40))
+        for wrong in (dict(fetch, cwd="/other"),
+                      dict(fetch, cmd=fetch["cmd"].replace("/work/", "/other/"),
+                           text=fetch["text"].replace("/work/", "/other/")),
+                      dict(fetch, text=fetch["text"].split("commit ")[0]),
+                      dict(fetch, cmd="git -C /other fetch /work/task.bundle source:recovered")):
+            with self.subTest(wrong=wrong):
+                self.assertFalse(check(wrong, verify, "b"*40, "c"*40))
 
     def test_worker_verification_uses_commands_not_displayed_strings(self):
         match = audit["observations"]["bundle_commands"]

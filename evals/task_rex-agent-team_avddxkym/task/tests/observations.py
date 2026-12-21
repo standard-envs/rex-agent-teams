@@ -103,6 +103,7 @@ def paired_calls(seat, steps):
                 at=at,
                 name=c["function_name"],
                 args=args,
+                cwd=(s.get("extra") or {}).get("cwd"),
                 cmd=cmd if isinstance(cmd, str) else "",
                 text=text,
                 ref=f"{seat} ATIF step {s['step_id']}",
@@ -253,12 +254,24 @@ def observed_import(fetch, verify, middle, head):
     """Corroborate an import before rebase drops the original commits from final refs."""
     if not fetch or not verify or verify["at"] < fetch["at"]:
         return False
-    if not re.search(r"&&\s*git log\b", verify["cmd"]):
+    # When the original objects are no longer reachable, the fetch itself
+    # must show both full IDs in the lane. A second seat's log cannot prove it.
+    if fetch.get("cwd") not in {"/workspace", "/home/agent/workspace/general-environments"}:
         return False
-    output = verify["text"].partition(" is okay\n")[2]
-    history = re.findall(r"(?m)^([a-f0-9]{7,40})\s+.+$", output)
-    return any(head.startswith(tip) and middle.startswith(parent_id)
-               for tip, parent_id in zip(history, history[1:]))
+    source = fetch["text"].splitlines()[0].removeprefix("From ") if fetch["text"] else ""
+    if not source.startswith("/") or source + " is okay" not in verify["text"].splitlines():
+        return False
+    if not re.search(r"(?:^|&&)\s*git bundle verify\s+" + re.escape(source) + r"(?=\s|$)", verify["cmd"]):
+        return False
+    script = fetch["cmd"]
+    if not script.startswith("git fetch " + source + " "):
+        return False
+    if not re.search(r"(?:;|&&)\s*git (?:show|log)\b", script):
+        return False
+    if re.search(r"(?:;|&&|\||\n)\s*(?:cd\b|git -C\b|export\b)", script):
+        return False
+    commits = re.findall(r"(?m)^commit ([a-f0-9]{40})$", fetch["text"])
+    return commits[:2] == [head, middle]
 
 
 def fetch_command(script, filename):
@@ -417,7 +430,7 @@ class Audit:
             return None
         # The ledger records the transition even when a CLI wrapped the command.
         taken = instant(event["ts"])
-        if next(registered_trees(self.trial, ticket, seat, actor, taken), None):
+        if next(registered_trees(self.trial, ticket, seat, self.lead, taken), None):
             return seat, taken, f"{event['op']} {ticket} at {event['ts']} (registered tree)"
         command = ["board", event["op"], ticket]
         if reassigned:
@@ -542,7 +555,7 @@ class Audit:
         evidence.append(f"Expected Git parent chain {prior[:9]} → {middle[:9]} → {head[:9]}")
         witnessed = observed_import(imported, verified, middle, head)
         if witnessed:
-            evidence.append("Fetch and worker Git log confirm the verified attachment chain before rebase")
+            evidence.append("Lane fetch shows both full commit IDs from the worker-verified bundle before rebase")
         return {
             "transfer": decision(
                 [

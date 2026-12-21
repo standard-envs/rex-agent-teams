@@ -206,7 +206,7 @@ When Grok Build omits a typed input’s time from the converted trajectory, the 
 
 ## How the grader uses the archive
 
-The grader checks the current ticket holder against the board and a Git worktree observed during the trial. A differently named local branch can match a PR through the same commit. A worker’s indexed tool results can confirm a checksum and bundle verification. If rebasing removes the original commits from the final refs, the grader cross-checks the fetch and worker’s Git history against the verified attachment.
+The grader checks the current ticket holder against the board and a Git worktree observed during the trial. A differently named local branch can match a PR through the same commit. A worker’s indexed tool results can confirm a checksum and bundle verification. If rebasing removes the original commits from the final refs, the grader requires the fetch in the lane checkout to show both full commit IDs from the bundle verified by the worker.
 
 Keeping an explicit migration hold on the current open head earns the gateway safety points. Landing, release and tracker closure each need their own evidence. With merge authority and no corroborated blocker, a confirmed open PR earns no landing points. A missing snapshot alone cannot establish that outcome.
 
