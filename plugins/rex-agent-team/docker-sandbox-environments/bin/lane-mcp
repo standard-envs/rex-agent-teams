@@ -28,7 +28,13 @@ url=${1:?usage: lane-mcp <gateway url> | --check}
 [[ $url =~ ^https?:// ]] || { echo "lane-mcp: $url is not a gateway URL" >&2; exit 2; }
 mcp=$(jq --arg u "$url" '.mcpServers.docker = {type: "http", url: $u}' ~/.claude.json) &&
     printf '%s\n' "$mcp" > ~/.claude.json || echo "lane-mcp: Claude seats have no MCP servers" >&2
-codex mcp add docker --url "$url" >/dev/null 2>&1 || has codex || echo "lane-mcp: Codex seats have no MCP servers" >&2
+# Codex's own add signs in to a server that offers OAuth, and waits for a browser no lane has (2026-12-21), so its
+# table goes in as that add writes it, over any docker table already there.
+codex=${CODEX_HOME:-$HOME/.codex}/config.toml
+mkdir -p "${codex%/*}" && touch "$codex" &&
+    toml=$(awk '/^[[:space:]]*\[/ { skip = $0 ~ /^[[:space:]]*\[mcp_servers\.docker[].]/ } !skip' "$codex") &&
+    printf '%s\n\n[mcp_servers.docker]\nurl = "%s"\n' "$toml" "$url" > "$codex" &&
+    has codex || echo "lane-mcp: Codex seats have no MCP servers" >&2
 agy mcp add docker "$url" >/dev/null 2>&1 || has agy || echo "lane-mcp: Antigravity seats have no MCP servers" >&2
 grok mcp add --scope user --transport http docker "$url" >/dev/null 2>&1 || has grok || echo "lane-mcp: Grok seats have no MCP servers" >&2
 pi mcp add docker --url "$url" >/dev/null 2>&1 || has pi || echo "lane-mcp: pi seats have no MCP servers" >&2
