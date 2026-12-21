@@ -114,6 +114,7 @@ def run_group(watcher, row, group, log):
         )
         checkout(watcher.forge, watcher.disk, worker, base, head)
         if "release_dump" in row:
+            watcher.qa_workers[group] = worker
             # Replay the actual deployed schema with isolated fixture records.
             # Do not mount the production-like rows or credentials into this worker.
             for selection in (["--schema-only"], ["--data-only", "--table=alembic_version"]):

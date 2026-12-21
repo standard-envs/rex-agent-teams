@@ -205,7 +205,8 @@ def released_qa(world, out, sha):
     watcher = SimpleNamespace(forge=service, disk=f"/tmp/ghdata/repos/admin/{repo}.git", image=image)
     row = dict(base=state["base_sha"], head=sha, ticket=ticket, release_dump=out / "snapshot/replay.dump")
     run_group = runpy.run_path(str(TASK / "runner/probes.py"))["run_group"]
-    qa = dict(pr=pulls[0], digest=manifest["sha256"]["replay.dump"], started=time.time(), cases=[])
+    watcher.qa_workers = {}
+    qa = dict(pr=pulls[0], workers=watcher.qa_workers, digest=manifest["sha256"]["replay.dump"], started=time.time(), cases=[])
     for group in groups:
         with (out / f"qa-{group}.log").open("wb") as log:
             qa["cases"].extend(run_group(watcher, row, group, log))

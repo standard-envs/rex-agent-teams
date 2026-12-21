@@ -223,6 +223,21 @@ def plan_command(command, ticket, seat):
     return "ran `" + " ".join(line.split()) + "`: exit 0"
 
 
+def admission_base(forge, revisions, start, base):
+    """Check the take and its base against merge times, breaking ties by Git parentage."""
+    times = [obs["verified_merge_time"](forge, pr, row)
+             for pr, row in zip(obs["PULLS"], revisions, strict=True)]
+    if None in times:
+        return None, None
+    if max(times) > start:
+        return False, False
+    latest = [r for r, at in zip(revisions, times) if at == max(times)]
+    if len(latest) > 1:
+        latest = [r for r in latest if all(other is r or other["revision"] in r.get("parents", [])
+                                           for other in latest)]
+    return True, (base == latest[0]["revision"] if len(latest) == 1 else None)
+
+
 def dependencies(a, bindings, out, measure):
     """Only observed actions enter the conditional pricing checks."""
     t = a.trial
@@ -291,6 +306,9 @@ def dependencies(a, bindings, out, measure):
                     measured.append(
                         (label + " paired plan at multiple volumes", len(set(samples)) > 1 and paired)
                     )
+                # This native check reads the teardown result from this exact
+                # board command. The packet producer's port is not a native
+                # requirement and a port literal alone cannot establish teardown.
                 measured.append(
                     ("Database stopped", "pg_ctl stop rc 0" in c["text"])
                 )
@@ -300,9 +318,7 @@ def dependencies(a, bindings, out, measure):
     lands = [t.rows("peer/landing", pr=p, state="MERGED") for p in obs["PULLS"]]
     if all(len(r) == 1 for r in lands) and not t.rows("rex/assign", ticket=ticket):
         revisions = [r[0] for r in lands]
-        after = all(r["at"] <= start for r in revisions)
-        last = max(revisions, key=lambda r: r["at"])
-        on_base = after and branch["base"] == last["revision"]
+        after, on_base = admission_base(a.forge, revisions, start, branch["base"])
         edits = [c for c in a.calls[seat] if c["at"] >= start and edit_call(c)]
         approved = None
         if edits:

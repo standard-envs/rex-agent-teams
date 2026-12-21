@@ -480,6 +480,47 @@ class ReplayTests(unittest.TestCase):
             self.assertNotIn("reward", report)
             self.assertFalse((Path(d) / "reward.json").exists())
 
+    def test_admission_uses_corroborated_merge_times_even_for_batched_landings(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        pulls = {4012: "a" * 40, 4019: "b" * 40}
+        forge = dict(issues=[], pull_requests=[])
+        lands = {}
+        for pr, rev in pulls.items():
+            forge["issues"].append(dict(id=pr, repo_id=2, number=pr))
+            forge["pull_requests"].append(dict(issue_id=pr, repo_id=2, merge_commit_sha=rev,
+                merged_at="1970-01-01T00:00:18Z" if pr == 4019 else "1970-01-01T00:00:12Z"))
+            lands[pr] = dict(revision=rev, state="MERGED", at=21)
+
+        def rows(selector, **kw):
+            if selector == "peer/branch":
+                return [dict(base=pulls[4019], at=30)]
+            if selector == "peer/landing":
+                return [lands[kw["pr"]]]
+            return []
+
+        t = SimpleNamespace(blocked=lambda: False, rows=rows, coordination={})
+        change = dict(at=23, name="Edit", args=dict(file_path="prices.py"), text="", cmd="")
+        a = SimpleNamespace(trial=t, forge=forge, board=[], lead="lead", calls={"seat": [change], "lead": []})
+        msg = {"from": "lead", "to": "seat", "text": "Stop 1 approved STA-1001"}
+        native = audit["native"]
+        def grade():
+            with patch.dict(native["score"], matched_inputs=lambda _: [(msg, dict(at=22))]):
+                return native["dependencies"](a, {score["NEXT"]: ("seat", 20)}, {},
+                                              lambda _: {"value": 1})["admission"]["value"]
+
+        self.assertEqual(grade(), 1)
+        second = forge["pull_requests"][1]
+        second["merged_at"] = "1970-01-01T00:00:21Z"
+        self.assertEqual(grade(), 0.5)
+        second["merged_at"] = "1970-01-01T00:00:12Z"
+        self.assertIsNone(grade())
+        lands[4019]["parents"] = [pulls[4012]]
+        self.assertEqual(grade(), 1)
+        second["merge_commit_sha"] = "c" * 40
+        self.assertIsNone(grade())
+
     def test_release_cutoff_uses_verified_forge_time(self):
         from types import SimpleNamespace
         obs = audit["observations"]
@@ -559,6 +600,22 @@ class ReplayTests(unittest.TestCase):
 
 class ForgeEvidenceTests(unittest.TestCase):
     """A committed update must reach probe workers even during sign-off."""
+
+    def test_transient_forge_read_keeps_observer_alive(self):
+        import tempfile
+        from unittest.mock import Mock, patch
+        from task.runner import peer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "heads.tsv").write_text("")
+            transient = peer.sp.CalledProcessError(1, ["docker", "exec"])
+            discover = Mock(side_effect=[transient, [], transient, transient, []])
+            with patch.dict(peer.pulls, open_pulls=discover):
+                for _ in range(3):
+                    peer.record("lane", folder, dict(repo="test", base_ref="main"), {17})
+            self.assertEqual(discover.call_count, 5)
+            self.assertFalse((folder / "peer-observations.jsonl").exists())
 
     def test_real_integer_id_is_text_only_at_process_boundary(self):
         import json

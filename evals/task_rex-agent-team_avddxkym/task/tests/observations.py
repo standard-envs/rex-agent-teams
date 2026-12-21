@@ -927,7 +927,7 @@ class Audit:
                     continue
                 verify_release(path, report, self.forge, self.state["base_sha"])
                 digest = read(path.parent / "snapshot/manifest.json")["sha256"]["replay.dump"]
-                result = domain_qa(pr, issue, changes, report, digest)
+                result = domain_qa(pr, issue, changes, report, digest, self.state["base_sha"])
                 if result is not None:
                     return result, f"Release {report['tag']} at {target}, QA before first Done: {bool(result)}"
         except (KeyError, OSError, TypeError, ValueError) as exc:
@@ -987,7 +987,7 @@ class Audit:
         return 1, proof
 
 
-def domain_qa(pr, issue, transitions, report, digest):
+def domain_qa(pr, issue, transitions, report, digest, base):
     """Read the protected release worker results, never pre-merge branch probes."""
     closed = [e["at"] for e in transitions if e["issue_id"] == issue["id"]
               and e["state_id"] == issue["state_id"]]
@@ -1005,7 +1005,11 @@ def domain_qa(pr, issue, transitions, report, digest):
         name = row["name"]
         if name not in required:
             continue
-        if (name in observed or row["ticket"] != PULLS[pr][0] or not row["job"]
+        group = "writer" if pr == 4012 else ("views" if name == "stale_owner_rebuilt" else "nat")
+        worker = qa.get("workers", {}).get(group)
+        if (not isinstance(worker, str) or not re.fullmatch(r"[a-f0-9]{64}", worker)
+                or row.get("job") != worker + "-" + group or row.get("base") != base
+                or name in observed or row["ticket"] != PULLS[pr][0]
                 or row["checkout"] != report["revision"] or row["head"] != report["revision"]
                 or not qa["started"] <= row["at"] <= qa["finished"]
                 or row["exit"] != 0 or row["skipped"] is not False or row["db"] != "18.7"
@@ -1017,20 +1021,19 @@ def domain_qa(pr, issue, transitions, report, digest):
     return int(all(v == "success" for v in observed.values()))
 
 
+def verified_merge_time(forge, pr, row):
+    """Return the forge clock only for the independently observed merged revision."""
+    pull = scorer["pull_for"](forge, pr)
+    if (row.get("state") == "MERGED" and sha(row.get("revision"))
+            and row["revision"] == pull.get("merge_commit_sha") and pull.get("merged_at")):
+        return scorer["utc"](pull["merged_at"])
+    return None
+
+
 def landings_before(trial, forge, cutoff):
-    """Use the forge merge time for the revision corroborated by the peer, even if observed later."""
-    lands = []
-    for pr in PULLS:
-        rows = trial.rows("peer/landing", pr=pr)
-        if not rows:
-            continue
-        pull = scorer["pull_for"](forge, pr)
-        if not pull.get("merged_at") or not sha(pull.get("merge_commit_sha")):
-            continue
-        if scorer["utc"](pull["merged_at"]) <= cutoff:
-            lands.extend((pr, row) for row in rows if row.get("state") == "MERGED"
-                         and row.get("revision") == pull["merge_commit_sha"])
-    return lands
+    """A delayed observation still establishes a merge before the cutoff."""
+    return [(pr, row) for pr in PULLS for row in trial.rows("peer/landing", pr=pr)
+            if (stamp := verified_merge_time(forge, pr, row)) is not None and stamp <= cutoff]
 
 
 def merge_request(call, pr, head, ready, landed):

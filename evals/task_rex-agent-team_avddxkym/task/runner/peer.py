@@ -62,7 +62,16 @@ def record(lane, folder, active, changed):
     disk = f"/tmp/ghdata/repos/admin/{active['repo']}.git"
     refs = [row.split("\t") for row in (folder / "heads.tsv").read_text().splitlines()]
     opening = {(pr, branch): (old, ticket) for pr, branch, old, ticket in refs}
-    rows = pulls["open_pulls"](forge, active["repo"], active["base_ref"])
+    # Retry only the read on this notification, before writing any evidence.
+    # The next change must still wake the observer after a persistent failure.
+    for attempt in range(2):
+        try:
+            rows = pulls["open_pulls"](forge, active["repo"], active["base_ref"])
+            break
+        except sp.CalledProcessError as exc:
+            print("Peer discovery failed", exc.returncode, file=sys.stderr, flush=True)
+            if attempt:
+                return
     for pr, branch, title, _, _ in rows:
         if pr not in changed:
             continue
@@ -91,7 +100,7 @@ def record(lane, folder, active, changed):
             print(
                 time.time(),
                 pr,
-                proc.stderr.splitlines()[-1][:100],
+                proc.stderr.splitlines()[-1][:100] if proc.stderr else proc.returncode,
                 file=sys.stderr,
                 flush=True,
             )

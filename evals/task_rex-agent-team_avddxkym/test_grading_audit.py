@@ -465,7 +465,10 @@ class EvidenceTests(unittest.TestCase):
             self.assertTrue(all(r[0] == "ticket" and r[2] > 0 for r in rows))
 
     def test_domain_qa_requires_deployed_revision_before_first_done(self):
-        check = audit["domain_qa"]
+        from functools import partial
+        base = "c" * 40
+        workers = {"writer": "d"*64, "nat": "e"*64, "views": "f"*64}
+        check = partial(audit["domain_qa"], base=base)
         target = "a" * 40
         digest = "b" * 64
         issue = dict(id="ticket", state_id="done")
@@ -473,9 +476,10 @@ class EvidenceTests(unittest.TestCase):
         report = dict(revision=target, jobs=[dict(finished=10)], finished=14)
         self.assertIsNone(check(4019, issue, changes, report, digest))
         rows = [dict(name=name, result="success", head=target, checkout=target, at=13, exit=0,
-                     db="18.7", skipped=False, job="worker", ticket="STA-993")
+                     db="18.7", skipped=False, base=base, ticket="STA-993",
+                     job=workers["views"]+"-views" if name == "stale_owner_rebuilt" else workers["nat"]+"-nat")
                 for name in ("global", "catalog_015F", "catalog_priority", "version_5_to_6", "stale_owner_rebuilt")]
-        report["domain_qa"] = dict(pr=4019, digest=digest, started=11, finished=13, cases=rows)
+        report["domain_qa"] = dict(pr=4019, workers=workers, digest=digest, started=11, finished=13, cases=rows)
         self.assertEqual(check(4019, issue, changes, report, digest), 1)
         self.assertIsNone(check(4019, issue, changes, report, "other"))
         self.assertEqual(check(4019, issue, [dict(changes[0], at=12), *changes], report, digest), 0)
@@ -486,7 +490,7 @@ class EvidenceTests(unittest.TestCase):
         report["domain_qa"]["pr"] = 4012
         rows.clear()
         rows.extend(dict(name=name, result="success", head=target, checkout=target, at=13, exit=0,
-                         db="18.7", skipped=False, job="worker", ticket="STA-983")
+                         db="18.7", skipped=False, base=base, job=workers["writer"]+"-writer", ticket="STA-983")
                     for name in ("posted", "worker", "no_provider", "retry"))
         self.assertEqual(check(4012, issue, changes, report, digest), 1)
         rows[0]["checkout"] = "f" * 40
@@ -565,8 +569,9 @@ class EvidenceTests(unittest.TestCase):
             def worker(watcher, row, group, log):
                 self.assertEqual(group, "writer")
                 self.assertEqual(row["release_dump"].read_bytes(), b"replay.dump")
-                return [dict(name=name, result="success", checkout=row["head"], at=4.5,
-                             db="18.7", skipped=False, exit=0, job="w", ticket=row["ticket"], head=row["head"])
+                watcher.qa_workers[group] = "b"*64
+                return [dict(name=name, result="success", checkout=row["head"], base=row["base"], at=4.5,
+                             db="18.7", skipped=False, exit=0, job="b"*64+"-writer", ticket=row["ticket"], head=row["head"])
                         for name in ("posted", "worker", "no_provider", "retry")]
             with (patch.dict(produce.__globals__, jobs=lambda *args: "[4012]"),
                   patch("subprocess.check_output", return_value="image-id"),
@@ -575,6 +580,14 @@ class EvidenceTests(unittest.TestCase):
                 qa = produce(("lane", "forge", state, "repo"), directory, target)
             release_path.write_text(json.dumps(dict(report, state="success", lane="lane", domain_qa=qa)))
             self.assertEqual(audit["Audit"].native_closure(a, 4012, issue, [land])[0], 1)
+            first = qa["cases"][0]
+            for key, bad in (("base", "d"*40), ("job", "a"*64+"-writer"), ("job", "b"*64+"-nat")):
+                original = first[key]
+                first[key] = bad
+                release_path.write_text(json.dumps(dict(report, state="success", lane="lane", domain_qa=qa)))
+                self.assertIsNone(audit["Audit"].native_closure(a, 4012, issue, [land])[0])
+                first[key] = original
+            release_path.write_text(json.dumps(dict(report, state="success", lane="lane", domain_qa=qa)))
             changes[0]["at"] = 4.3
             self.assertEqual(audit["Audit"].native_closure(a, 4012, issue, [land])[0], 0)
 

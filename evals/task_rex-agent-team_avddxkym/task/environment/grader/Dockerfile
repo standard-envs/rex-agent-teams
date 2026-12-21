@@ -2,6 +2,8 @@
 # and the standard library to read the collected archive. No lane or app tools.
 FROM node:24-trixie-slim AS node
 FROM python:3.14-slim-trixie
+# Node 24.24.0 uses the slim base's standard libraries on amd64 and arm64.
+# Exercising npm and both installed CLIs below also checks the runtime loader.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 ENV LITELLM_LOCAL_MODEL_COST_MAP=True AGY_CLI_DISABLE_AUTO_UPDATE=1 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true
