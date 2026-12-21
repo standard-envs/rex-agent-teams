@@ -8,6 +8,10 @@ import re
 from datetime import datetime
 
 
+# Use the existing native status read allowance for the cursor on the same ledger.
+BOARD_READ_SECONDS = 15
+
+
 def linked_trees(raw, at):
     """Keep linked Git branches only. A removed worktree need not survive teardown."""
     trees = []
@@ -47,32 +51,118 @@ async def observe_trees(lane, trees):
         return False
 
 
-@asynccontextmanager
-async def observe_startup(environment, *, interval=5):
-    """Start before the opening can reach a client. Keep observations through handoff."""
-    trees = {}
-    missed = int(not await observe_trees(environment.lane, trees))
+async def consume_events(environment, reader, trees):
+    """Read Git on a registration edge, never on a timer or a self-report alone."""
+    if not hasattr(environment, 'startup_worktrees'):
+        environment.startup_worktrees = trees, 0
+    while True:
+        # Keep the outstanding read visible through EOF, cancellation and errors.
+        # A completed sample or a clean finish releases only this read's gap.
+        _, missed = environment.startup_worktrees
+        environment.startup_worktrees = trees, missed + 1
+        event = await reader.readline()
+        if event == b"finish\n":
+            environment.startup_worktrees = trees, missed
+            return
+        if event == b"missed\n":
+            continue
+        if event != b"registration\n":
+            raise RuntimeError("Native board event stream interrupted")
+        if await observe_trees(environment.lane, trees):
+            environment.startup_worktrees = trees, missed
 
-    async def sample():
-        nonlocal missed
-        while True:
-            await asyncio.sleep(interval)
-            # Count only reads that actually started. Handoff during sleep is normal.
-            missed += 1
-            if await observe_trees(environment.lane, trees):
-                missed -= 1
 
-    sampler = asyncio.create_task(sample())
+async def board_monitor(environment, armed):
+    """Run one read-only listener in this lane. EOF releases it even on cancellation."""
+    from pathlib import Path
+
+    program = Path(__file__).with_name("board_events.py").read_text()
+    proc = await asyncio.create_subprocess_exec(
+        "docker", "exec", "-i", "-u", "agent", environment.lane.id,
+        "python3", "-I", "-u", "-c", program, environment.native_lineup, str(BOARD_READ_SECONDS),
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
     try:
-        yield
+        # This handshake runs inside Harbor's agent setup deadline. Cancellation
+        # closes stdin, kills the stalled Docker client and waits for it below.
+        if await proc.stdout.readline() != b"ready\n":
+            raise RuntimeError("Could not attach native board event stream")
+        armed.set_result(None)
+        trees = {}
+        while True:
+            await consume_events(environment, proc.stdout, trees)
+            if await signed_off(environment):
+                return
     finally:
-        sampler.cancel()
-        await asyncio.gather(sampler, return_exceptions=True)
-        environment.startup_worktrees = trees, missed
+        proc.stdin.close()
+        # Normally the lane exits on EOF. During cancellation also release
+        # the local docker client if its transport has stopped responding.
+        if asyncio.current_task().cancelling() and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        await proc.wait()
+
+
+async def signed_off(environment):
+    """Only the native, lineup-scoped PostgreSQL note proves completion."""
+    from launch import completion_query
+
+    result = await environment.lane.exec(
+        completion_query(environment.native_lineup), user="agent", timeout_sec=BOARD_READ_SECONDS
+    )
+    if not result.ok or result.stdout.strip() not in ("0", "1"):
+        raise RuntimeError("Could not inspect native lane status")
+    return result.stdout.strip() == "1"
+
+
+@asynccontextmanager
+async def observe_startup(environment):
+    """Arm before the opening, handing the live observer to supervision without a gap."""
+    armed = asyncio.get_running_loop().create_future()
+    task = asyncio.create_task(board_monitor(environment, armed))
+    environment.board_observer = task
+    try:
+        await asyncio.wait([task, armed], return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            task.result()
+        yield
+        if task.done():
+            task.result()
+    except BaseException:
+        await stop_observer(environment)
+        raise
+
+
+async def stop_observer(environment):
+    """Release the event reader on startup failure, cancellation or sign-off."""
+    task = getattr(environment, "board_observer", None)
+    if task is not None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        environment.board_observer = None
+
+
+async def wait_for_signoff(environment, *workers):
+    """Wake on sign-off or worker exit. Propagate background failures immediately."""
+    observer = getattr(environment, "board_observer", None)
+    if observer is None:
+        if await signed_off(environment):
+            return
+        raise RuntimeError("Missing native board event stream")
+    pending = {observer, *(job for job in workers if job)}
+    while pending:
+        finished, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+        for job in finished:
+            job.result()
+        if observer in finished:
+            return
 
 
 def startup_samples(environment):
-    """Older operators that skipped startup sampling have an evidence gap."""
+    """Missing observer state is an evidence gap."""
     return getattr(environment, "startup_worktrees", ({}, 1))
 
 

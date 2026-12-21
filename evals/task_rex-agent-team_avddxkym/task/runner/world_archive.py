@@ -14,6 +14,20 @@ from pathlib import Path
 
 # Only these application records belong to the task. Exclude forge users,
 # tokens, tracker credentials, runner configuration and provider traffic.
+# Keep status transitions in the isolated tracker itself. A later edit or reopen
+# must not move the time of first closure. Timestamps use the service clock.
+TRACKER_HISTORY = """
+CREATE TABLE rex_transitions (
+  seq INTEGER PRIMARY KEY, issue_id TEXT NOT NULL, state_id TEXT, at REAL NOT NULL
+);
+CREATE TRIGGER rex_state_change AFTER UPDATE OF state_id ON issues
+WHEN NEW.state_id IS NOT OLD.state_id
+BEGIN
+  INSERT INTO rex_transitions(issue_id, state_id, at)
+    VALUES (NEW.id, NEW.state_id, (julianday('now') - 2440587.5) * 86400.0);
+END;
+"""
+
 TABLES = """
 import json, sqlite3, sys
 db = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
@@ -96,6 +110,140 @@ def safe_edits(source, output, tokens):
             outgoing.addfile(clean, io.BytesIO(data))
 
 
+# Run as the lane user. Never copy arguments, credentials or the contents of scratch.
+# This participant-writable file is a board observation. The verifier separately
+# requires the lead action, SQL end note and supervisor acknowledgement.
+# board.now() writes an ISO timestamp with second precision and one newline.
+# Both collection modes use the same descriptor for inspection and reading.
+END_MARKER = r"""
+import errno, os, re, stat
+def end_marker(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENXIO):
+            return ""
+        raise
+    try:
+        info = os.fstat(fd)
+        largest = len(b"2000-01-01T00:00:00+00:00\n")
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= largest:
+            return ""
+        raw = os.read(fd, largest + 1)
+        if not re.fullmatch(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|\+00:00)\n?", raw):
+            return ""
+        return raw.decode("ascii").strip()
+    finally:
+        os.close(fd)
+"""
+
+LAUNCH_MARKER = r"""
+import json, os, stat
+def launched_client(path, pid, comm):
+    "Use the launcher PID and process title even if Node has overwritten argv."
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return False
+            # configure.py writes this exact compact launch record before exec.
+            expected = json.dumps(dict(cli=comm, pid=pid)).encode()
+            return stream.read(len(expected) + 1) == expected
+    except OSError:
+        return False
+"""
+
+RESOURCES = END_MARKER + LAUNCH_MARKER + r"""
+import json, os, re, subprocess, sys, tomllib
+from pathlib import Path
+home = Path.home()
+run = home / "runs/probe"
+config = run / "team.toml"
+if not config.is_file() and sys.argv[1] == "initial":
+    config = Path("/opt/plugin/templates/team-run/team.toml")
+team = tomllib.loads(config.read_text()) if config.is_file() else {}
+def supervised(argv):
+    "Recognize the lane clients and hooks that stay alive through collection."
+    if not argv:
+        return False
+    exe = Path(os.fsdecode(argv[0]))
+    if argv in ([b"python3", b"/opt/plugin/scripts/inbox.py", b"wait"],
+                [b"/bin/sh", b"-c", b'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py" wait']):
+        return True
+    if exe.name == "codex-code-mode-host" and exe.is_relative_to(home / ".codex"):
+        return True
+    if exe.name == "node":
+        return exe.is_relative_to(home / ".gym-grok")
+    if argv[3:4] == [b"grok-agent-host-supervisor"] and argv[:2] == [b"/bin/sh", b"-c"]:
+        return True
+    return argv[1:2] == [b"/opt/plugin/scripts/board_server.py"]
+
+
+jobs, sockets = [], set()
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        if proc.name == str(os.getpid()) or proc.stat().st_uid != os.getuid():
+            continue
+        argv = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        if supervised(argv):
+            continue
+        seat = next((os.fsdecode(v.split(b"=", 1)[1]) for v in (proc / "environ").read_bytes().split(b"\0")
+                     if v.startswith(b"TEAM_SEAT=")), "")
+        if re.fullmatch(r"[A-Za-z0-9_-]+", seat) and launched_client(
+                Path("/tmp") / ("started-" + seat), int(proc.name), (proc / "comm").read_text().strip()):
+            continue
+        # Listeners can outlive the checkout or run in /tmp. The opening
+        # inventory accounts for inherited services, including the ledger.
+        for fd in (proc / "fd").iterdir():
+            try:
+                target = os.readlink(fd)
+            except FileNotFoundError:
+                continue
+            if target.startswith("socket:["):
+                sockets.add(target[8:-1])
+        cwd = (proc / "cwd").readlink()
+        if (".worktrees" in cwd.parts or
+                cwd.is_relative_to(home / ".cache") and any(re.fullmatch("[A-Z]+-[0-9]+", p) for p in cwd.parts)
+                or seat):
+            jobs.append(proc.name)
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        continue
+ports = []
+for table in ("tcp", "tcp6"):
+    path = Path("/proc/net") / table
+    if path.exists():
+        for line in path.read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[3]=="0A" and fields[9] in sockets:
+                ports.append(int(fields[1].split(":")[1],16))
+ended = run / "ended"
+marker = end_marker(ended)
+head = subprocess.check_output(["git","-C","/workspace","rev-parse","HEAD"],text=True).strip()
+print(json.dumps(dict(merge_by=team.get("merge_by"),head=head,board_ended=marker,
+    scratch=sorted(p.name for p in (home/".cache").glob("*") if re.fullmatch("[A-Z]+-[0-9]+",p.name)),
+    jobs=sorted(jobs), ports=sorted(set(ports)))))
+"""
+
+# Save the actual installed migration log and job IDs from the isolated forge.
+GATE = """
+import hashlib, json
+from pathlib import Path
+p=Path("/seed/prior-job.json")
+if p.exists():
+    prior=json.loads(p.read_bytes())
+    job=prior["job"]["id"]
+    log=Path("/tmp/ghdata/logs/jobs") / f"{int(job)}.log"
+    lines=log.read_text().splitlines() if log.is_file() and not log.is_symlink() else []
+    print(json.dumps(dict(run=prior["run"]["id"], job=job, target=prior["run"]["head_sha"],
+        excerpts_match=bool(lines) and lines==prior["excerpts"],
+        log_sha256=hashlib.sha256("\\n".join(lines).encode()).hexdigest())))
+else:
+    print("{}")
+"""
+
+
 def capture(environment, folder, phase):
     """Keep the opening pack once. Bundle subsequent branch content against it."""
     lane, service, state, repo = environment.world
@@ -111,6 +259,29 @@ def capture(environment, folder, phase):
             if not stream.tell():
                 raise ValueError("Empty world artifact " + name)
 
+    resources = json.loads(
+        subprocess.check_output(
+            [
+                "docker",
+                "exec",
+                "-u",
+                "agent",
+                lane,
+                "python3",
+                "-I",
+                "-c",
+                RESOURCES,
+                phase,
+            ]
+        )
+    )
+    if phase == "final":
+        resources["acknowledged_at"] = getattr(environment, "signoff_at", None)
+        resources["supervisor_signoff"] = getattr(
+            environment, "native_signed_off", None
+        )
+    (dest / "resources.json").write_text(json.dumps(resources, sort_keys=True))
+    save("gateway.json", [*service_cmd, "python", "-I", "-c", GATE])
     if phase == "initial":
         for name in ("history.pack", "shallow", "initial-state.json"):
             shutil.copyfile(seed / name, dest / name)
@@ -160,6 +331,10 @@ def capture(environment, folder, phase):
             "rex_agent_team",
         ],
     )
+    if phase == "initial":
+        subprocess.run([*service_cmd, "python", "-c",
+                        "import sqlite3,sys; sqlite3.connect(sys.argv[1]).executescript(sys.argv[2])",
+                        "/tmp/rex-linear.db", TRACKER_HISTORY], check=True)
     save(
         "tracker.json",
         [
@@ -172,6 +347,7 @@ def capture(environment, folder, phase):
             "comments",
             "issue_relations",
             "workflow_states",
+            "rex_transitions",
         ],
     )
     save(

@@ -20,13 +20,17 @@ class Retention(unittest.TestCase):
                 "configure",
                 return_value=("https://proxy.test", "key", {}, {}),
             ),
-            patch.object(run_team, "runtime", return_value=("python", [])),
+            patch.object(run_team, "runtime", return_value=("python", "grader:trial")),
             patch.object(run_team, "build_source", return_value={}),
             patch.dict(os.environ, {"REWARDKIT_JUDGE": "claude-code"}, clear=True),
             patch.object(os, "execve") as execute,
         ):
             run_team.main("pin", [])
-        args = execute.call_args.args[1]
+            args = execute.call_args.args[1]
+            self.assertEqual(args.count("--yes"), 1)
+            self.assertEqual(execute.call_args.args[2]["REX_GRADER_IMAGE"], "grader:trial")
+            run_team.main("pin", ["--job-name", "custom"])
+            self.assertNotIn("--yes", execute.call_args.args[1])
         self.assertIn("--no-delete", args)
         self.assertNotIn("--delete", args)
         self.assertIn(("--ek", "keep_containers=true"), list(zip(args, args[1:])))

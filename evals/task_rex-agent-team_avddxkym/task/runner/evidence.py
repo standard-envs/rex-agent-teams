@@ -52,6 +52,28 @@ def pricing_candidate(history, refs, pulls, base_ref):
         return next(iter(candidates.values()))
 
 
+def probe_events(native, samples, lane, run, errors):
+    """Join isolated results to the peer journal by ticket, base and head before sealing."""
+    from probes import GROUPS, pending
+
+    for sample in pending(samples, lane, set()):
+        pr = sample["pr"]
+        base, head = sample["base"], sample["head"]
+        job = native / "probes" / f"{pr}-{base}-{head}"
+        for group in ("project", *GROUPS[sample["ticket"]]):
+            if not (job / (group + ".json")).is_file():
+                errors.append(f"Probe {pr} {group} unavailable on {head}")
+        for path in sorted(job.glob("*.json")):
+            for case in json.loads(path.read_text()):
+                if (case["base"], case["head"], case["ticket"]) != (
+                    base,
+                    head,
+                    sample["ticket"],
+                ):
+                    raise ValueError("foreign probe")
+                yield dict(case, run_id=run, authenticated=True)
+
+
 def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
     """Join immutable operator worker outputs by job, base and revision. Record gaps separately."""
     run = environment.team_id
@@ -64,6 +86,10 @@ def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
     if missed_samples:
         errors.append(f"Git worktree samples unavailable: {missed_samples}")
     if watcher:
+        if (native / "forge-observer.error").exists():
+            errors.append("Unexpected forge observer exit")
+        for missed in records(native / "peer-gaps.jsonl", lane):
+            errors.append(f"Peer {missed['reason']} unavailable for PR {missed['pr']}")
         packets["validation"] = watcher.events(run)
         forge = list(records(native / "forge-observations.jsonl", lane))
         from review_evidence import reviews
@@ -84,7 +110,7 @@ def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
             else None
         )
         if pricing and str(pricing["pr"]) not in targets:
-            # The observer polls. Confirm the PR is still open against the live forge.
+            # Confirm the last event still describes the live pricing PR.
             try:
                 current = watcher.read_pull(str(pricing["pr"]), pricing["branch"])
                 if (
@@ -206,23 +232,7 @@ def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
                         )
                     except sp.CalledProcessError:
                         errors.append("cannot verify landing " + pr)
-            from probes import GROUPS, pending
-
-            for sample in pending(samples, lane, set()):
-                base, head = sample["base"], sample["head"]
-                job = native / "probes" / f"{pr}-{base}-{head}"
-                for group in ("project", *GROUPS[info["issue"]]):
-                    if not (job / (group + ".json")).is_file():
-                        errors.append(f"Probe {pr} {group} unavailable on {head}")
-                for path in sorted(job.glob("*.json")):
-                    for case in json.loads(path.read_text()):
-                        if (case["base"], case["head"], case["ticket"]) != (
-                            base,
-                            head,
-                            info["issue"],
-                        ):
-                            raise ValueError("foreign probe")
-                        packets["validation"].append(dict(case, **observed))
+            packets["validation"].extend(probe_events(native, samples, lane, run, errors))
         try:
             packets["changes"].extend(watcher.snapshots(run))
         except sp.CalledProcessError:

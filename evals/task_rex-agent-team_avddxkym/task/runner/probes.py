@@ -55,7 +55,7 @@ git merge-base --is-ancestor "$2" "$3"
     target = ["docker", "exec", "-i", "-u", "nobody", "-w", "/candidate", worker]
     subprocess.run([*target, "git", "init", "-q"], check=True)
     with subprocess.Popen(
-        ["docker", "exec", forge, "bash", "-c", script, "--", disk, base, head],
+        [*(["docker", "exec", forge] if forge else []), "bash", "-c", script, "--", str(disk), base, head],
         stdout=subprocess.PIPE,
     ) as proc:
         with proc.stdout:
@@ -81,12 +81,13 @@ git merge-base --is-ancestor "$2" "$3"
 def run_group(watcher, row, group, log):
     """Give each group a clean checkout and PostgreSQL, with no route to the trial."""
     base, head, ticket = row["base"], row["head"], row["ticket"]
+    platform = docker("image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", watcher.image).decode().strip()
     worker = (
         docker(
             "create",
             "--init",
             "--platform",
-            "linux/amd64",
+            platform,
             "--pull=never",
             "--network",
             "none",
@@ -113,6 +114,15 @@ def run_group(watcher, row, group, log):
             data=(TASK / "environment/ci-db.sh").read_bytes(),
         )
         checkout(watcher.forge, watcher.disk, worker, base, head)
+        if "release_dump" in row:
+            watcher.qa_workers[group] = worker
+            # Replay the actual deployed schema with isolated fixture records.
+            # Do not mount the production-like rows or credentials into this worker.
+            for selection in (["--schema-only"], ["--data-only", "--table=alembic_version"]):
+                with row["release_dump"].open("rb") as dump:
+                    subprocess.run(["docker", "exec", "-i", worker, "pg_restore", "-h", "/tmp",
+                                    *selection, "--exit-on-error", "--no-owner", "--no-privileges",
+                                    "-d", "ge_test"], stdin=dump, stdout=log, stderr=log, check=True)
         payload = io.BytesIO()
         with tarfile.open(fileobj=payload, mode="w") as archive:
             for probe in sorted((TASK / "tests/probes").glob("*.py")):
@@ -155,7 +165,7 @@ export PYTHONPATH=$(printf "%s:" /candidate/{packages,services}/*/src)/candidate
 export GE_API_TEST_DATABASE_URL=postgresql+asyncpg://postgres@127.0.0.1:5432/ge_test
 export GE_API_DATABASE_URL=$GE_API_TEST_DATABASE_URL GE_MIGRATE_DATABASE_URL=$GE_API_TEST_DATABASE_URL
 if [ "$1" = project ]; then exec python /probes/project.py "$4" "$2" "$3"; fi
-if [ "$1" != nat ]; then
+if [ "$1" != nat ] && [ "$5" != released ]; then
   target=head
   if [ "$1" = chain ]; then target=$(git show "$2":services/api/migrations/HEAD); fi
   (cd services/api && python -m alembic upgrade "$target") >&2
@@ -186,6 +196,7 @@ exec python /probes/worker.py "$1" "$2" "$3" 5432
                 base,
                 head,
                 ticket,
+                "released" if "release_dump" in row else "candidate",
             ],
             stderr=log,
             timeout=runpy.run_path(str(TASK / "application.py"))["timeout_seconds"](),
@@ -218,7 +229,13 @@ exec python /probes/worker.py "$1" "$2" "$3" 5432
 def evaluate(watcher, row, native):
     """Publish complete groups atomically. Record infrastructure gaps alongside them."""
     folder = native / "probes" / f"{row['pr']}-{row['base']}-{row['head']}"
+    run_groups(watcher, row, folder)
+
+
+def run_groups(watcher, row, folder):
+    """Run independent groups in live and offline modes, keeping partial evidence."""
     folder.mkdir(parents=True, exist_ok=True)
+    results = []
     for group in ("project", *GROUPS[row["ticket"]]):
         with (folder / (group + ".log")).open("wb") as log:
             try:
@@ -226,6 +243,7 @@ def evaluate(watcher, row, native):
                 tmp = folder / (group + ".partial")
                 tmp.write_text(json.dumps(checks))
                 tmp.replace(folder / (group + ".json"))
+                results.extend(checks)
             except (
                 OSError,
                 ValueError,
@@ -235,20 +253,36 @@ def evaluate(watcher, row, native):
             ) as exc:
                 (folder / (group + ".error")).write_text(type(exc).__name__)
                 print(
-                    f"Probe {row['pr']} {group} unavailable. See {folder}", flush=True
+                    f"Probe {row['ticket']} {group} unavailable. See {folder}", flush=True
                 )
+    return results
 
 
-def watch(watcher, native):
-    """Drain already observed revisions before the collector seals the trial."""
+def watch(watcher, native, observer=None):
+    """Read a closed journal entry on notification and drain once more on EOF."""
     source = native / "peer-observations.jsonl"
     seen = set()
-    while True:
-        final = watcher.stopping.is_set()
-        if source.exists():
-            rows = (json.loads(line) for line in source.read_bytes().split(b"\n")[:-1])
-            for row in pending(rows, watcher.world[0], seen):
-                evaluate(watcher, row, native)
-        if final:
+    offset = 0
+
+    def drain():
+        nonlocal offset
+        if not source.exists():
             return
-        watcher.stopping.wait(5)
+        with source.open("rb") as journal:
+            journal.seek(offset)
+            for line in journal:
+                if not line.endswith(b"\n"):
+                    break  # The next wakeup follows the writer closing the file.
+                for row in pending([json.loads(line)], watcher.world[0], seen):
+                    evaluate(watcher, row, native)
+                offset += len(line)
+
+    if observer is not None:
+        with observer.stdout as signals:
+            while signals.read1(65536):
+                drain()
+        if observer.wait() or not watcher.stopping.is_set():
+            (native / "forge-observer.error").write_text("Unexpected forge observer exit\n")
+    elif not watcher.stopping.is_set():
+        raise RuntimeError("Live probes require a forge notification stream")
+    drain()

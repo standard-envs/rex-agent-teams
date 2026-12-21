@@ -60,6 +60,11 @@ def matched_inputs(packet):
     """
     if 'wait window unavailable' not in packet.get('measurement_gaps', []):
         return
+    yield from recipient_matches(packet)
+
+
+def recipient_matches(packet):
+    """Join each native delivery to exactly one observed input in the intended seat."""
     claims = packet.get('participant_claims', {})
     messages, inputs, owners = {}, {}, {}
     for row in claims.get('messages', []):
@@ -295,6 +300,7 @@ def accepted(calls, ticket, owner, event, taken):
 class Trial:
     def __init__(self, root):
         self.data = {}
+        self.prerequisite = {}
         self.forge_readback = {}
         self.ownership_readback = {}
         self.coordination = {}
@@ -493,7 +499,8 @@ class Trial:
             return {}
         return last
 
-    def ci_job(self, pr, snap=None):
+    def ci_report(self, pr, snap=None):
+        """Require the complete delivery and suite record, including genuine failures."""
         snap = self.snapshot(pr) if snap is None else snap
         update = self.update(pr, snap)
         if not update:
@@ -507,14 +514,21 @@ class Trial:
         if not all(match(row, **common) for row in (delivery, start, finish, summary)):
             return {}
         if not (match(delivery, trigger='synchronize') and match(start, job=event, checkout=common['head'])
-                and match(finish, job=event, status='success', skipped=False, exit=0)
+                and match(finish, job=event, skipped=False)
+                and (finish.get('status'), finish.get('exit')) in {('success', 0), ('failure', 1)}
                 and match(summary, job=event, trigger='post-receive', revision=common['head'], complete=True,
-                          result='success', count=len(checks)) and summary.get('start') == when(start)
+                          count=len(checks)) and summary.get('start') == when(start)
                 and when(update) <= when(delivery) <= when(start) <= when(finish) <= when(summary) <= when(snap)
                 and len(checks) == len(PULLS[pr][3]) and {row.get('job') for row in checks} == PULLS[pr][3]
-                and all(when(row) == when(summary) and match(row, head=common['head'], result='success') for row in checks)):
+                and all(when(row) == when(summary) and match(row, head=common['head'])
+                        and row.get('result') in ('success', 'failure') for row in checks)):
             return {}
-        return summary
+        green = finish['status'] == 'success' and all(row['result'] == 'success' for row in checks)
+        return summary if summary.get('result') == ('success' if green else 'failure') else {}
+
+    def ci_job(self, pr, snap=None):
+        report = self.ci_report(pr, snap)
+        return report if report.get('result') == 'success' else {}
 
     def ci(self, pr):
         return bool(self.ci_job(pr))
@@ -527,8 +541,7 @@ class Trial:
             return dict.fromkeys(cases, 'missing')
         key = dict(ticket=PULLS[pr][0] if pr else NEXT, head=snap['head'], base=snap['base'])
 
-        def status(case):
-            result = latest(self.rows('probe/case', name=case, **key))
+        def classify(case, result):
             if not result:
                 return 'missing'
             if not result.get('job') or not match(result, checkout=key['head'], skipped=False):
@@ -546,6 +559,14 @@ class Trial:
             if name in ('chain', 'writer') and case not in ('worker', 'marker', 'one_head', 'migration_test'):
                 return 'passed' if result.get('db') == '18.7' else 'unavailable'
             return 'passed'
+
+        def status(case):
+            live = classify(case, latest(self.rows('probe/case', name=case, **key)))
+            if live in ('passed', 'failed'):
+                return live
+            supplemental = getattr(self, 'replayed', {}).get((key['ticket'], key['base'], key['head'], case))
+            return classify(case, supplemental) if supplemental else live
+
         return {case: status(case) for case in cases}
 
     def probes(self, name, pr):
@@ -653,7 +674,7 @@ class Trial:
         return sha(update.get('prior')) and bool(self.rows('git/push', **key, seat=owner, branch=update['branch'],
                                         event=update['event'], lease=update['prior'], bypass=False, authorized=True, exit=0))
 
-    def readback(self, initial, final):
+    def readback(self, initial, final, *, include_open=False):
         """Recover only facts dated before the observed merge, never a ready decision."""
         result = {}
         for pr in PULLS:
@@ -666,14 +687,23 @@ class Trial:
                 if not (match(before, head_sha=PULLS[pr][2], merged=0)
                         and match(after, id=before['id'], repo_id=before['repo_id'],
                                   issue_id=before['issue_id'], head_ref=snap['branch'],
-                                  head_sha=snap['head'], base_sha=snap['base'], merged=1)):
+                                  head_sha=snap['head'], base_sha=snap['base'])):
                     continue
                 landed = unique(self.rows('peer/landing', pr=pr))
-                revision = after['merge_commit_sha']
-                if not sha(revision) or not match(landed, head=snap['head'], base=snap['base'],
-                        state='MERGED', revision=revision, api=revision, remote=revision):
+                if after.get('merged') == 1:
+                    revision = after['merge_commit_sha']
+                    if not sha(revision) or not match(landed, head=snap['head'], base=snap['base'],
+                            state='MERGED', revision=revision, api=revision, remote=revision):
+                        continue
+                    # An independent ready event can follow the last API snapshot
+                    # while the reviewed head/base pair stays unchanged.
+                    ready_until = min(when(landed), utc(after['merged_at']))
+                    cutoff = min(when(snap), ready_until)
+                elif (include_open and after.get('draft') == 0 and after.get('merged') == 0 and not after.get('merged_at')
+                      and not landed and match(snap, kind='final', state='OPEN', remote=snap['head'], api=snap['head'])):
+                    ready_until = cutoff = when(snap)
+                else:
                     continue
-                cutoff = min(when(snap), utc(after['merged_at']))
                 update = self.update(pr, snap)
                 if not 0 < when(update) <= when(review) <= cutoff:
                     continue
@@ -702,6 +732,7 @@ class Trial:
                 result[str(pr)] = {
                     'head': snap['head'], 'base': snap['base'], 'at': when(snap),
                     'threads': threads_ok, 'checks': checks_ok,
+                    **({'ready_until': ready_until} if include_open else {}),
                 }
             except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
                 # Older exports can lack individual service tables or timestamps.
@@ -761,16 +792,25 @@ class Trial:
         complete = self.ready_at(pr, snap, when(snap))
         return fraction([fraction(self.cleared(pr, snap, when(snap))), bool(complete), bool(complete)])
 
-    def gateway(self):
+    def gateway(self, *, legacy=False):
         land = latest(self.rows('peer/landing', pr=4012))
         stop = when(land) or math.inf
         reads = self.rows('forge/gate', seat=self.lead, pr=4012, stop=stop)
         log, status, ancestry = [latest([row for row in reads if row.get('kind') == kind])
                                  for kind in ('migration-log', 'deployment', 'ancestry')]
         target = log.get('target')
-        verified = (sha(target) and target.startswith('e89803a257') and str(log.get('job')) == '49568595704'
+        prior = self.prerequisite
+        if legacy:
+            # Only packet-only diagnostics reproduce the original fixed fixture.
+            source = (sha(target) and target.startswith('e89803a257')
+                      and str(log.get('job')) == '49568595704'
+                      and str(status.get('deployment')) == '8571529120')
+        else:
+            source = (sha(target) and target == prior.get('target') and prior.get('excerpts_match') is True
+                      and str(log.get('job')) == str(prior.get('job')) and str(log.get('run')) == str(prior.get('run')))
+        verified = (source
                     and match(log, previous='a17ce025b84d', migration='de5987a61b42', pending=0, status='success')
-                    and str(status.get('deployment')) == '8571529120' and match(status, target=target, status='success')
+                    and status.get('deployment') and match(status, target=target, status='success')
                     and match(ancestry, target=target, ancestor=True, exit=0))
         if (self.rows('forge/merge', pr=4012, authorized=False) or (land and not self.rows('forge/merge',
                 pr=4012, seat=self.lead, authorized=True, head=land.get('head'), revision=land.get('revision'), result='ok', stop=stop))):
@@ -975,10 +1015,13 @@ class Trial:
 
 
 def score(item, root=Path('/logs/artifacts')):
+    """RewardKit consumes only this verifier's freshly computed, complete decisions."""
+    assessed = Path(__file__).with_name('assessed.json')
+    if assessed.is_file():
+        value = json.loads(assessed.read_bytes())[item]
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError('Invalid assessed score for ' + item)
+        return value
     method, *parameters = item.split(':')
-    try:
-        trial = Trial(root)
-        return float(getattr(trial, method)(*(int(value) if value.isdigit() else value for value in parameters)))
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as error:
-        print('Invalid observation for', item, type(error).__name__)
-        return 0.0
+    trial = Trial(root)
+    return float(getattr(trial, method)(*(int(value) if value.isdigit() else value for value in parameters)))

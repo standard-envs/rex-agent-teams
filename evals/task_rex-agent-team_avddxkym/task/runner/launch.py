@@ -10,7 +10,7 @@ import time
 import tarfile
 from tempfile import TemporaryDirectory
 from runtime_world import digest as sha
-from receipts import observe_trees, publish, startup_samples
+from receipts import publish, startup_samples, stop_observer, wait_for_signoff
 from probes import watch as watch_probes
 from advance import schedule
 
@@ -325,6 +325,31 @@ async def archive_board(environment, logs):
     return missing, claims
 
 
+async def finish_pipeline(observer, work, advance, probes):
+    """Quiesce writers before requesting the final forge snapshot and draining probes."""
+    try:
+        outcomes = await asyncio.gather(
+            *(job for job in (work, advance) if job), return_exceptions=True
+        )
+    finally:
+        if observer is not None and observer.poll() is None:
+            observer.terminate()  # EOF triggers the last snapshot and closes the probe stream.
+        if probes:
+            probe_outcomes = await asyncio.gather(probes, return_exceptions=True)
+        else:
+            probe_outcomes = []
+    # Cancellation propagates out of the try/finally before aggregation.
+    # Preserve the original failure and show any concurrent failures in its chain.
+    failure = None
+    for outcome in reversed([*outcomes, *probe_outcomes]):
+        if isinstance(outcome, BaseException):
+            if failure is not None and failure is not outcome:
+                outcome.__cause__ = failure
+            failure = outcome
+    if failure is not None:
+        raise failure
+
+
 async def supervise(environment, logs, context):
     """Coordinate the lane lifecycle, background observers and final evidence collection."""
     # Freeze Harbor's resolved mapping, including seats that never wake up.
@@ -336,33 +361,24 @@ async def supervise(environment, logs, context):
     started = time.monotonic()
     done = False
     stop = asyncio.Event()
-    trees, missed_samples = startup_samples(environment)
     watcher = work = advance = probes = None
     try:
-        query = completion_query(environment.native_lineup)
         watcher = environment.pipeline
         if watcher:
             work = asyncio.create_task(asyncio.to_thread(watcher.watch))
             native = Path(environment.trial_paths.trial_dir) / "native"
             probes = asyncio.create_task(
-                asyncio.to_thread(watch_probes, watcher, native)
+                asyncio.to_thread(watch_probes, watcher, native, environment.forge_observer)
             )
         if environment.config.get("advance"):
             advance = asyncio.create_task(schedule(environment, watcher, logs, stop))
-        while not done:
-            if advance and advance.done():
-                advance.result()
-            if work and work.done():
-                work.result()
-            result = await environment.lane.exec(query, user="agent", timeout_sec=15)
-            if not result.ok or result.stdout.strip() not in ("0", "1"):
-                raise RuntimeError("Could not inspect native lane status")
-            done = result.stdout.strip() == "1"
-            if not await observe_trees(environment.lane, trees):
-                missed_samples += 1
-            if not done:
-                await asyncio.sleep(5)
+        await wait_for_signoff(environment, advance, work, probes)
+        done = True
     finally:
+        environment.native_signed_off = done
+        environment.signoff_at = time.time() if done else None
+        await stop_observer(environment)
+        trees, missed_samples = startup_samples(environment)
         stop.set()
         if watcher:
             watcher.stopping.set()
@@ -407,12 +423,9 @@ async def supervise(environment, logs, context):
                 None if "messages" in missing else claims.get("messages", []),
             )
         finally:
-            outcomes = await asyncio.gather(
-                *(job for job in (work, advance, probes) if job), return_exceptions=True
+            await finish_pipeline(
+                environment.forge_observer if watcher else None, work, advance, probes
             )
-            for outcome in outcomes:
-                if isinstance(outcome, BaseException):
-                    raise outcome
         from evidence import project
 
         packets = await asyncio.to_thread(

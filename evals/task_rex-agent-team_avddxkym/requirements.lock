@@ -35,9 +35,9 @@ fsspec==2026.9.0
 griffelib==2.4.1
 h11==0.16.0
 h2==4.4.1
-harbor @ git+${HARBOR_GIT_URL}@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf
+harbor @ git+${HARBOR_GIT_URL}@${HARBOR_REVISION}
 harbor-framework-client==0.3.0
-harbor-rewardkit @ git+${HARBOR_GIT_URL}@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf#subdirectory=packages/rewardkit
+harbor-rewardkit @ git+${HARBOR_GIT_URL}@${HARBOR_REVISION}#subdirectory=packages/rewardkit
 hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
 hpack==4.2.0
 httpcore==1.0.9

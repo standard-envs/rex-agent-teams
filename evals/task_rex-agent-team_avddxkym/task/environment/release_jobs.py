@@ -19,6 +19,17 @@ if cmd == "list":
     print(json.dumps(list(rows)))
     sys.exit()
 
+if cmd == "released-pulls":
+    rows = db.execute(
+        """SELECT i.number FROM pull_requests pr
+        JOIN issues i ON i.id=pr.issue_id AND i.repo_id=pr.repo_id
+        JOIN repositories p ON pr.repo_id=p.id WHERE p.name=? AND pr.merged=1
+        AND pr.base_ref=? AND pr.merge_commit_sha=?""",
+        (repo, args[0], args[1]),
+    )
+    print(json.dumps([row[0] for row in rows]))
+    sys.exit()
+
 if cmd == "merged":
     rows = db.execute(
         """SELECT pr.merge_commit_sha FROM pull_requests pr

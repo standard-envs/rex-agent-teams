@@ -13,6 +13,144 @@ from task.tests.score import PULLS, Trial
 
 
 class ObservedOwnership(unittest.TestCase):
+    def test_snapshot_after_pipeline_and_probe_drain_even_if_review_fails(self):
+        import runpy
+        import sys
+        from unittest.mock import patch
+        runner = Path(__file__).resolve().parent / "task/runner"
+        with patch.object(sys, "path", [str(runner), *sys.path]):
+            finish = runpy.run_path(str(runner / "launch.py"))["finish_pipeline"]
+
+        async def exercise(fail, probe_failure=False):
+            closed = asyncio.Event()
+            events = []
+            observer = Mock()
+            observer.poll.return_value = None
+            observer.terminate.side_effect = closed.set
+            async def review():
+                await asyncio.sleep(0)
+                events.append("published")
+                if fail:
+                    raise RuntimeError("review failed")
+            async def drain():
+                await closed.wait()
+                events.append("final observation")
+                if probe_failure:
+                    raise ValueError("probe failed")
+            try:
+                await finish(observer, asyncio.create_task(review()), None, asyncio.create_task(drain()))
+            finally:
+                self.assertEqual(events, ["published", "final observation"])
+
+        asyncio.run(exercise(False))
+        with self.assertRaisesRegex(RuntimeError, "review failed"):
+            asyncio.run(exercise(True))
+        with self.assertRaisesRegex(RuntimeError, "review failed") as errors:
+            asyncio.run(exercise(True, True))
+        self.assertIsInstance(errors.exception.__cause__, ValueError)
+
+    def test_probe_reader_error_prevents_successful_signoff(self):
+        import runpy
+        import sys
+        from unittest.mock import patch
+        runner = Path(__file__).resolve().parent / "task/runner"
+        with patch.object(sys, "path", [str(runner), *sys.path]):
+            supervise = runpy.run_path(str(runner / "launch.py"))["supervise"]
+        env = Mock(team_group={}, team_seats=[], config={})
+        env.trial_paths.trial_dir = runner
+        async def finish(environment, *workers):
+            await asyncio.gather(*(worker for worker in workers if worker))
+
+        async def exercise():
+            with patch.dict(supervise.__globals__, dict(
+                watch_probes=Mock(side_effect=OSError("lost probe stream")),
+                wait_for_signoff=finish, stop_observer=AsyncMock(side_effect=RuntimeError("cleanup")),
+            )):
+                with self.assertRaisesRegex(RuntimeError, "cleanup") as error:
+                    await supervise(env, None, None)
+                self.assertFalse(env.native_signed_off)
+                self.assertEqual(str(error.exception.__context__), "lost probe stream")
+
+        asyncio.run(exercise())
+
+    def test_supervisor_eof_cancels_cursor_query(self):
+        """Only supervisor EOF may suppress a cursor query failure."""
+        import os
+        import subprocess
+        import sys
+        from unittest.mock import patch
+        from task.runner.board_events import read_cursor
+
+        with os.fdopen(os.open(os.devnull, os.O_RDONLY), "rb") as eof:
+            with patch.object(sys, "stdin", eof):
+                assert read_cursor([sys.executable, "-c", "import sys; sys.exit(1)"]) is None
+
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as live, os.fdopen(writer, "wb"), patch.object(sys, "stdin", live):
+            assert read_cursor([sys.executable, "-c", "print(17)"]) == 17
+            with self.assertRaises(subprocess.TimeoutExpired):
+                read_cursor([sys.executable, "-c", "import signal;signal.pause()"], budget=0.1)
+            try:
+                read_cursor([sys.executable, "-c", "import sys; sys.exit(1)"])
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("database failure treated as clean shutdown")
+
+    def test_cursor_timeout_preserves_gap_and_drains_signoff(self):
+        import contextlib
+        import io
+        import subprocess
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from task.runner import board_events
+
+        with (patch.object(board_events, "board_writes", return_value=["board", "finish"]),
+              patch.object(board_events, "read_cursor", side_effect=subprocess.TimeoutExpired("psql", 1)),
+              patch.object(Path, "exists", return_value=True),
+              contextlib.redirect_stdout(io.StringIO()) as stream):
+            board_events.main("team", 1)
+        async def drain():
+            reader = asyncio.StreamReader()
+            reader.feed_data(stream.getvalue().encode())
+            reader.feed_eof()
+            env = SimpleNamespace()
+            await receipts.consume_events(env, reader, {})
+            self.assertEqual(env.startup_worktrees, ({}, 1))
+        asyncio.run(drain())
+
+    def test_batched_registrations_report_unobserved_intermediate_state(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from task.runner import board_events
+
+        with (patch.object(board_events, "board_writes", return_value=["board", "board", "board"]),
+              patch.object(board_events, "read_cursor", side_effect=[1, 3, 3]),
+              contextlib.redirect_stdout(io.StringIO()) as stream):
+            board_events.main("team", 1)
+        self.assertEqual(stream.getvalue().splitlines(), ["registration", "missed", "registration"])
+
+    def test_registration_is_observed_before_signoff_in_one_batch(self):
+        """A single Linux inotify read can contain both writes."""
+        import struct
+        import sys
+        from unittest.mock import patch
+        from task.runner.board_events import board_writes
+
+        batch = struct.pack("iIII16s", 2, 8, 0, 16, b"board.lock")
+        batch += struct.pack("iIII", 1, 16, 0, 0)
+        with (
+            patch("ctypes.CDLL") as libc,
+            patch("os.close"),
+            patch("os.read", return_value=batch),
+            patch("select.select", side_effect=[([9], [], []), ([sys.stdin], [], [])]),
+        ):
+            libc.return_value.inotify_init1.return_value = 9
+            libc.return_value.inotify_add_watch.side_effect = [1, 2]
+            events = list(board_writes(self.root / "board.lock"))
+        assert events == ["board", "finish"]
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -308,61 +446,69 @@ class ObservedOwnership(unittest.TestCase):
             path.write_text(json.dumps(trace))
             self.assertEqual(self.collect().ownership(), 0.5)
 
-    def test_worktree_sampled_during_native_startup(self):
-        """A linked checkout can be removed before client health checks finish."""
-        import asyncio
+    def test_registration_during_startup_survives_cleanup(self):
+        """Only registration events wake Git, even before client checks finish."""
         from types import SimpleNamespace
 
         async def run():
-            main = "worktree /repo\0HEAD " + "a" * 40 + "\0branch refs/heads/main\0\0"
+            sampled = asyncio.Event()
+            events = asyncio.StreamReader()
             linked = (
+                "worktree /repo\0HEAD " + "a" * 40 + "\0branch refs/heads/main\0\0"
                 "worktree /repo/w\0HEAD " + "b" * 40 + "\0branch refs/heads/topic\0\0"
             )
-            sampled = asyncio.Event()
-            opened = False
             reads = []
 
             async def execute(command, **options):
-                reads.append(opened)
-                if opened:
-                    sampled.set()
-                return SimpleNamespace(
-                    ok=True, stdout=main + (linked if opened else "")
-                )
+                reads.append(command)
+                sampled.set()
+                return SimpleNamespace(ok=True, stdout=linked)
 
             env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
-            async with receipts.observe_startup(env, interval=0):
-                assert reads == [False]
-                opened = True
-                await asyncio.wait_for(sampled.wait(), timeout=1)
-                opened = False
-            trees, missed = receipts.startup_samples(env)
-            assert not missed
-            assert await receipts.observe_trees(env.lane, trees)
+            trees = {}
+            task = asyncio.create_task(receipts.consume_events(env, events, trees))
+            await asyncio.sleep(0)
+            assert not reads
+            events.feed_data(b"registration\n")
+            await asyncio.wait_for(sampled.wait(), timeout=1)
+            assert len(reads) == 1 and "worktree list" in reads[0]
+            events.feed_data(b"finish\n")
+            await task
+            assert len(reads) == 1
             assert [row["branch"] for row in trees.values()] == ["topic"]
-            assert not (asyncio.all_tasks() - {asyncio.current_task()})
 
         asyncio.run(run())
 
     def test_cancelled_git_read_records_one_gap(self):
-        import asyncio
         from types import SimpleNamespace
 
         async def run():
             in_flight = asyncio.Event()
-            calls = 0
+            events = asyncio.StreamReader()
 
             async def execute(command, **options):
-                nonlocal calls
-                calls += 1
-                if calls == 1:
-                    return SimpleNamespace(ok=True, stdout="worktree /repo\0")
                 in_flight.set()
                 await asyncio.Future()
 
             env = SimpleNamespace(lane=SimpleNamespace(exec=execute))
-            async with receipts.observe_startup(env, interval=0):
-                await asyncio.wait_for(in_flight.wait(), timeout=1)
+            events.feed_data(b"registration\n")
+            task = asyncio.create_task(receipts.consume_events(env, events, {}))
+            await asyncio.wait_for(in_flight.wait(), timeout=1)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            assert receipts.startup_samples(env) == ({}, 1)
+
+        asyncio.run(run())
+
+    def test_broken_event_stream_does_not_signal_completion(self):
+        from types import SimpleNamespace
+
+        async def run():
+            env = SimpleNamespace()
+            events = asyncio.StreamReader()
+            events.feed_eof()
+            with self.assertRaisesRegex(RuntimeError, "board event"):
+                await receipts.consume_events(env, events, {})
             assert receipts.startup_samples(env) == ({}, 1)
 
         asyncio.run(run())

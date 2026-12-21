@@ -4,10 +4,82 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model grader scores missing delivery rows as failed delivery checks, uses the selected image platform for probe workers and replays unusable observations without overwriting valid failures.
+
+- User Model identifies supervised clients by launch PID and process title and recognizes focused tests run from a project subdirectory.
+
+- User Model waits for release observations before announcing Deploy success, retains worker evidence while the lead waits, and requires the correct pre-landing revision. Forge observation and discovery now use the same repository and branch.
+
+- User Model recognizes bundle recovery with Git directory options and parked work without a pull request. Cleanup now checks for seat jobs and listeners outside ticket directories.
+
+- User Model follows reassignment and reopen events, respects the native end marker’s precision, requires a changed test to fail on the baseline and rejects unknown replay judge settings.
+
+- User Model recognizes quoted and argument-list pushes from the assigned ticket and applies the same checks to both.
+
+- User Model distinguishes missing CI records from failed tests, flags a replay with no worker results and follows explicit copy destinations.
+
+- User Model credits local runs after the last forge snapshot through the verified landing of the same revision.
+
+- User Model isolates concurrent grader launches, keeps sign-off available after stalled registration reads and preserves simultaneous pipeline failures. The verifier checks common copy and move edits and literal SKU catalogs.
+
+- User Model scores a missing required test as a failed check and reports a lost checkout file as unavailable.
+
+- User Model waits for a matching successful board completion before crediting background logs. The scope probe also checks inline schema changes and direct ORM writes to billing history.
+
+- User Model applies the configured collection budget to forge queries and checks for manual inserts into billing history.
+
+- User Model recognizes gateway ancestry checks run from a Git working directory selected with `-C`.
+
+- User Model accepts supervisor logs for idle seats. A missing active transcript remains a gap in the grading report.
+
+- User Model excludes test fixtures from the application scope check even when a submission changes only tests.
+
+- User Model pairs measured plan costs, timing and buffer counts by query and volume. Headers alone cannot earn measurement credit.
+
+- User Model validates the end timestamp in live and retained runs, joins recipient observations with and without supervisor timing, and accounts for every affected PR when a forge read stops.
+
+- User Model recognizes Git bundle imports into FETCH_HEAD and matches detached plan measurements to the board run and exact log.
+
+- User Model treats changed filenames literally in the scope checks, including names that Git interprets as exclusions.
+
+- User Model links background tests to the tested commit, checks bundle commands under the final assignment and reports missed peer snapshots.
+
+- User Model checks dependent work against corroborated forge merge times. Delayed or batched notifications no longer change the admission score.
+
+- User Model records tracker transitions, runs domain checks against the released commit and restored schema, and matches query plans to the recorded command independently of script name or database port.
+
+- User Model checks the receipt contents and the push's own hook output, excludes deletion refspecs and reports ambiguous same-second merge ordering. Diagnostic replay accepts Codex native auth.
+
+- User Model correlates inline approvals with recipient input, follows split diff reads across saved slices and compares releases with the verified forge merge time.
+
+- User Model waits for current reviews before the final forge observation, ties lock checks to the transfer index and scores observed nulls as failures. Operator inputs and legacy gateway checks are limited to diagnostic replay.
+
+- User Model recognizes direct branch pushes without ticket labels and checks readiness revocations at merge time. Its RewardKit wheel build omits explicit Git and Docker credentials.
+
+- User Model keeps successful probe groups after a worker failure and supports Claude Code OAuth in diagnostic replay. The verifier checks affected test targets and candidate diff reads, excludes drafts from readiness and uses both PRs’ recorded readiness for dependent work.
+
+- User Model can verify prerequisite checks from the lead’s native commands, the installed migration job and the opening Git history.
+
+- User Model records the Docker image ID for replay, surfaces probe stream failures at sign-off and preserves offline diagnostics for legacy packet archives. Terminal captures share the existing startup deadline.
+- Approval credit now requires the lead's delivery receipt and the worker's matching read. Patch checks alone no longer count as edits.
+
+- The User Model verifier matches background tests and reviews to the log from the same ticket, holder and revision.
+
+- The User Model grader uses Python 3.14 and versioned judge CLIs. A missing board end marker no longer hides a retained trial's gateway and supervisor records.
+
+- User Model captures thread resolutions before landing. Offline probe recovery now handles archives with unchanged branches and reports skipped tickets.
+
+- The User Model verifier reports evidence coverage for each weighted check and withholds the aggregate when required observations are unavailable. Offline replay checks recovery, handoff and release decisions without starting the team.
+
+- The User Model task builds its own grader before starting agents. Harbor and the grader’s RewardKit wheel follow the same patched branch. Setup no longer needs a prebuilt platform image.
+
+- Running the User Model task with plain `./start.sh` accepts the configured environment without waiting for a terminal response.
+
 - Agent teams prepare locked pnpm worktrees before tests, distinguish seat CLIs from leftover servers, mask session cookies in warnings and flag stale runs at review handoff. Assignments explain direct skill reads. Seat guidance covers deferred reviews, safe QA reports, evidence for fixes and causes, and visibility tests.
 - The orchestrator gives a release with no `qa` ticket to an idle seat before offering to wind idle seats down. It passes on a seat's own verdict word, and approves `--no-verify` only after the hook failed on that push.
 - `push_check` means every check the pre-push hook runs, and `board take` names the hook when it is empty.
 - `lane-repo` points `origin` at a renamed repo's current name.
+
 - User Model trials record linked Git worktrees during the run so the verifier can check ticket ownership after cleanup. Trace evidence cannot authorize a merge or create a delivery receipt.
 
 - User Model trials preserve the time of a typed Rex message when Grok Build records it in the active session but the trajectory converter omits it.

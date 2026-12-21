@@ -1,6 +1,6 @@
 # Running the User and Organization Model eval
 
-Start from this directory in a trusted checkout. You need Docker with Linux amd64 support, Git, Python 3 and uv. For paid grading, make the separate `ge-verifier:0.4.7` base image available to Docker. See [setup and private inputs](SETUP.md) for Git access.
+Start from this directory in a trusted checkout. You need Docker with Linux amd64 support, Git, Python 3 and uv. The launcher builds the [separate grader](SETUP.md#build-the-grader) locally from the Harbor fork. See [setup and private inputs](SETUP.md) for Git access.
 
 ```sh
 cp -n .env.example .env
@@ -10,6 +10,8 @@ chmod 600 .env
 ./start.sh --check
 ./start.sh --preflight
 ```
+
+Running `./start.sh` with no arguments starts a live trial and automatically accepts Harbor’s environment confirmation for this task. Review the task and your `.env` first. Custom Harbor arguments keep the normal prompts.
 
 Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a fresh Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
 
@@ -122,7 +124,17 @@ you authorize the verifier to use. Use literal values. Shell references in
 ```
 
 The launcher uses the host's Python 3 standard library. In a clone, setup reads
-the Python release from the header of `requirements.lock` for Harbor alone. It runs
+the Python release from the header of `requirements.lock` for Harbor alone.
+Only configure a Harbor fork whose maintainers you trust to run code on your host.
+Setup, preflight and launches install dependencies with your local user permissions.
+Git credentials may be available to the installer. The virtual environment isolates
+Python packages but does not sandbox installation or execution. Use an isolated
+machine and read-only repository access if needed.
+
+Each launch resolves the default branch of `HARBOR_GIT_URL` once and prints the commit.
+Both Harbor and its RewardKit package use that revision. Harbor supplies that copy of
+RewardKit to the separate Linux grader. Each graded run selects its own revision and recipe tag, recorded in `native/grader-image.txt`. Use the Docker ID in `native/grader-image-id.txt` for an exact local replay of the grader base. The recorded application checkout stays fixed.
+The launcher runs
 `uv pip sync` in a dedicated `.eval-venv/`. Each launch syncs
 this environment, so keep other packages elsewhere. To change Python versions,
 move the old directory aside before setup. Git ignores the installation and `.env`.
@@ -186,4 +198,4 @@ When Grok Build omits a typed input’s time from the converted trajectory, the 
 
 ## Inspect and replay a trial
 
-Open `jobs/<job>/<trial>/agent/<seat>/trajectory.json` after the agent phase. The verifier reads one private `rex_final.tar.gz` archive, including supporting traces and service records. Its original per-item verdicts are in `verifier/reward-details.json`. See [offline replay and job export](runtime/README.md#offline-replay-and-job-export). Keep the archive, job ZIP and raw logs private.
+Open `jobs/<job>/<trial>/agent/<seat>/trajectory.json` after the agent phase. The verifier reads one private `rex_final.tar.gz` archive, including supporting traces and service records. Open `verifier/grading-report.md` for each line item and its evidence. A complete grade also writes `verifier/reward-details.json`. See [offline replay and job export](runtime/README.md#offline-replay-and-job-export). Keep the archive, job ZIP and raw logs private.

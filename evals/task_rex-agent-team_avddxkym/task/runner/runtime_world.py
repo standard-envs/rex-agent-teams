@@ -81,6 +81,12 @@ def start_logs(env, dest, service):
 
 def start(env, dest):
     """Inject the board, PRs and repository after creating a trial-specific sidecar."""
+    if grader := os.environ.get("REX_GRADER_IMAGE"):
+        # Tags select a recipe for new runs. An exact local replay uses the
+        # image ID, which cannot be retargeted by another build of that recipe.
+        image_id = docker("image", "inspect", "--format", "{{.Id}}", grader).decode().strip()
+        (dest / "grader-image-id.txt").write_text(image_id + "\n")
+        (dest / "grader-image.txt").write_text(grader + "\n")
     paths = REHEARSE["validate"](ENV)
     lane = env.lane.id
     seed = Path(env.config["inputs"])
@@ -231,23 +237,15 @@ def start(env, dest):
 
     capture(env, dest, "initial")
     if not env.preflight:
-        for name in ("observe", "peer"):
-            with (dest / (name + ".log")).open("xb") as log:
-                env.observers.append(
-                    subprocess.Popen(
-                        [
-                            sys.executable,
-                            "-I",
-                            "-u",
-                            str(HERE / (name + ".py")),
-                            lane,
-                            str(dest),
-                        ],
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        env=observer_env(),
-                    )
-                )
+        with (dest / "observe.log").open("xb") as log:
+            # The pipe carries wakeups only. The journal remains the source of truth.
+            env.forge_observer = subprocess.Popen(
+                [sys.executable, "-I", "-u", str(HERE / "observe.py"), lane, str(dest)],
+                stdout=subprocess.PIPE,
+                stderr=log,
+                env=observer_env(),
+            )
+            env.observers.append(env.forge_observer)
 
 
 def stop(env, *, delete=True):
@@ -256,6 +254,8 @@ def stop(env, *, delete=True):
         if process.poll() is None:
             process.terminate()
         process.wait()
+        if process.stdout is not None:
+            process.stdout.close()
     env.observers.clear()
     if delete and getattr(env, "sidecar", None):
         docker("rm", "-fv", env.sidecar)

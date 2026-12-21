@@ -112,7 +112,7 @@ This command does not start Team Harness, execute the full upstream CI matrix, d
 
 ## Check a two-way delivery after teardown
 
-Run these commands from the extracted task after building the lane and services. Supply the same prefix and platform you built. The separate verifier needs the base image named in `tests/Dockerfile` available locally. The offline command never pulls images or contacts a model.
+Run these commands from the extracted task after building the lane and services. Supply the same prefix and platform you built. Run [setup](../SETUP.md#build-the-grader) to build the local grader named in `tests/Dockerfile` before going offline. The offline command never pulls images or contacts a model.
 
 ```sh
 python3.14 -I coordination.py --prefix rex-rehearsal --platform linux/amd64 ../control.tar.gz

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import os
 import runpy
 import subprocess
 
@@ -21,7 +22,7 @@ def images(config, state):
         "tts-gym:runtime",
         "tts-gym:build-tools",
         "lane:latest",
-        "ge-verifier:0.4.7",
+        os.environ.get("REX_GRADER_IMAGE", "rex-user-model-grader:local"),
         "sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa",
     ]
 

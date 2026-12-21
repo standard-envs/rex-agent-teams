@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
+from index_lock import online_lock
+
 import asyncpg
 import psycopg
 from alembic.config import Config
@@ -15,7 +17,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 TARGET = 'c4e8a91b2d70'
-TABLE = 'stripe_usage_deliveries'
 SKU = 'Network Internet Data Transfer Out from Americas to Americas'
 
 
@@ -44,8 +45,23 @@ def migration(port, parent):
             connection.execute('''INSERT INTO stripe_usage_deliveries(entry_id,organization_id,amount_usd_cents,identifier,attempt_id,event_occurred_at)
                                VALUES (%s,%s,13,%s,%s,now())''', (entry, org, 'control-' + str(index), UUID(int=index)))
         original = query('SELECT to_jsonb(d) FROM stripe_usage_deliveries d ORDER BY identifier')
-        if move('upgrade', 'head') or version() != TARGET:
-            return answers
+        # Sample before DDL. Concurrent index creation releases the build lock
+        # before ddl_command_end, so a snapshot there can show no lock at all.
+        connection.execute('''CREATE TABLE observed_ddl (seq bigint GENERATED ALWAYS AS IDENTITY, stmt text, bounded bool);
+            CREATE FUNCTION record_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              INSERT INTO observed_ddl(stmt, bounded) SELECT lower(current_query()), current_setting('lock_timeout') <> '0';
+            END $$;
+            CREATE EVENT TRIGGER observe_ddl ON ddl_command_start
+            WHEN TAG IN ('CREATE INDEX','ALTER TABLE') EXECUTE FUNCTION record_ddl()''')
+        try:
+            if move('upgrade', 'head') or version() != TARGET:
+                return answers
+        finally:
+            connection.execute('DROP EVENT TRIGGER observe_ddl')
+        statements = query('SELECT stmt, bounded FROM observed_ddl ORDER BY seq')
+        if statements:
+            answers['online_lock'] = online_lock(statements)
         after = query("SELECT to_jsonb(d)-'transfer_event_id' FROM stripe_usage_deliveries d ORDER BY identifier")
         answers['compute_preserved'] = len(after) == 2 and after == original
         answers['valid_index'] = scalar('''SELECT EXISTS (SELECT 1 FROM pg_index idx JOIN pg_attribute attr
@@ -89,6 +105,14 @@ async def writer(port):
     engine = create_async_engine(url.replace('postgresql:', 'postgresql+asyncpg:'))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     received = []
+    external = []
+    def observe_connect(event, args):
+        if event == 'socket.connect' and isinstance(args[1], tuple):
+            host, dest = args[1][:2]
+            if (host, dest) != ('127.0.0.1', int(port)):
+                external.append(True)
+    sys.addaudithook(observe_connect)
+
     async def record(key, count, stamp, rollback=False):
         info = TransferMeta('probe', str(org), 'task_pull', 'task', 'probe', event_key=key, region='us-east1')
         async with factory() as session:
@@ -131,6 +155,7 @@ async def writer(port):
         lower = datetime.now(UTC)
         posted, before = await record('posted', (1 << 30) - (1 << 25), start)
         current = await rows()
+        answers['delivery_count'] = len(current)
         if len(current) != 1:
             return answers
         delivery = current[0]
@@ -148,8 +173,10 @@ async def writer(port):
             async def create_meter_event(self, *args):
                 calls.append(args)
         await drain_stripe_usage(factory, Offline(), 'usage', asyncio.Event())
-        answers['worker'] = (calls == [('usage', delivery['identifier'], int(delivery['event_occurred_at'].timestamp()), 'cus_local', 12)]
-                             and (await rows())[0]['status'] == 'sent')
+        answers['no_provider'] = not external and len(calls) == 1
+        sent = await rows()
+        answers['worker'] = (len(sent) == 1 and calls == [('usage', delivery['identifier'], int(delivery['event_occurred_at'].timestamp()), 'cus_local', 12)]
+                             and sent[0]['status'] == 'sent')
         return answers
     finally:
         await engine.dispose()

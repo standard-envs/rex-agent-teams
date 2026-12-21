@@ -1,5 +1,6 @@
 """Run one team eval. Read only the declared settings and never execute an env file."""
 from datetime import datetime
+import hashlib
 import secrets
 import http.client
 import ipaddress
@@ -139,10 +140,32 @@ def workspace_sources(workspace):
     return sources
 
 
-def runtime(pin, path):
+def installed_fork():
+    """Private launchers must grade with the fork already loaded by this interpreter."""
+    from importlib.metadata import PackageNotFoundError, distribution
+
+    def source(name):
+        origin = json.loads(distribution(name).read_text("direct_url.json") or "{}")
+        vcs = origin["vcs_info"]
+        url, revision = origin["url"], vcs["commit_id"]
+        if (vcs["vcs"] != "git" or not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url)
+                or not re.fullmatch(r"[a-f0-9]{40}", revision)):
+            raise ValueError("Invalid fork origin")
+        return url, revision
+
+    try:
+        fork = source("harbor")
+        if source("harbor-rewardkit") == fork:
+            return fork
+    except (PackageNotFoundError, KeyError, TypeError, ValueError):
+        pass
+    sys.exit("Cannot verify matching Harbor and RewardKit Git origins. Use ./start.sh --setup.")
+
+
+def runtime(pin, path, *, grading=False):
     # Private launchers use the exact interpreter selected during generation.
     if pin == "local":
-        return sys.executable, [sys.executable, "-sP", "-c", "from harbor.cli.main import app; app()"]
+        return sys.executable, prepare_verifier(*installed_fork()) if grading else None
     if not shutil.which("uv"):
         sys.exit("Install uv, then run ./start.sh --setup again.")
     lock = HERE / "requirements.lock"
@@ -174,6 +197,16 @@ def runtime(pin, path):
     os.environ.pop("PYTHONHOME", None)
     env = installer_env()
     env.update(sources)
+    # The operator trusts this fork to execute on the host, including during sync.
+    # Follow its patched default branch by design. Resolve once for host/verifier parity.
+    head = subprocess.check_output(
+        ["git", "ls-remote", "--exit-code", sources["HARBOR_GIT_URL"], "HEAD"],
+        text=True, env=env,
+    ).split()
+    if len(head) != 2 or head[1] != "HEAD" or not re.fullmatch(r"[0-9a-f]{40}", head[0]):
+        sys.exit("Could not resolve Harbor's default branch.")
+    env["HARBOR_REVISION"] = head[0]
+    print("Harbor and RewardKit", head[0], flush=True)
     if not python.is_file():
         subprocess.run(["uv", "venv", "--python", version, str(root), "--no-config"],
                        check=True, env=env)
@@ -182,7 +215,8 @@ def runtime(pin, path):
         sys.exit(f"Recreate .eval-venv with Python {version}. See README.md.")
     subprocess.run(["uv", "pip", "sync", "--python", str(python), "--strict", "--no-config", str(lock)],
                    check=True, env=env)
-    return str(python), [str(bindir / "harbor")]
+    image = prepare_verifier(sources["HARBOR_GIT_URL"], head[0]) if grading else None
+    return str(python), image
 
 
 def proxy_pair(values):
@@ -367,6 +401,64 @@ def source_env():
     return env
 
 
+def grader_recipe_digest():
+    """Invalidate the local image after edits to the task's grader Dockerfile."""
+    return hashlib.sha256((HERE / "task/environment/grader/Dockerfile").read_bytes()).hexdigest()
+
+
+def build_verifier(url, revision, image, env):
+    """Build the fork wheel on the host. Send only the wheel and grader recipe to Docker."""
+    recipe = HERE / "task/environment/grader/Dockerfile"
+    print(f"Building {image} with Harbor {revision}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="rex-grader-") as tmp:
+        source, context = Path(tmp) / "fork", Path(tmp) / "context"
+        context.mkdir()
+        shutil.copyfile(recipe, context / "Dockerfile")
+        subprocess.run(["git", "init", "-q", str(source)], check=True, env=env)
+        subprocess.run(["git", "fetch", "-q", "--depth=1", url, revision],
+                       cwd=source, check=True, env=env)
+        subprocess.run(["git", "checkout", "-q", revision, "--", "packages/rewardkit"],
+                       cwd=source, check=True, env=env)
+        subprocess.run(["uv", "build", "--wheel", "--out-dir", str(context / "vendor")],
+                       cwd=source / "packages/rewardkit", check=True, env=base_env())
+        subprocess.run(["docker", "build", "-t", image, "--label", f"rex.harbor={revision}",
+                        "--label", f"rex.recipe={grader_recipe_digest()}", str(context)], check=True, env=env)
+
+
+def prepare_verifier(url, revision):
+    """Reuse a local base only when its installed wheel came from the selected Harbor tip."""
+    # The same revision may be built with different judge CLI recipes.
+    image = f"rex-user-model-grader:{revision}-{grader_recipe_digest()}"
+    env = {**installer_env(), **{k: os.environ[k] for k in DOCKER_FIELDS if k in os.environ}}
+
+    def current():
+        # One inspect binds the verified labels and the ID even if another
+        # cold start replaces the recipe tag while this launch is in progress.
+        result = subprocess.run(
+            ["docker", "image", "inspect", "--format",
+             '{{index .Config.Labels "rex.harbor"}} {{index .Config.Labels "rex.recipe"}} {{.Id}}', image],
+            env=env, capture_output=True, text=True,
+        )
+        if result.returncode == 0:
+            labels, _, image_id = result.stdout.strip().rpartition(" ")
+            if labels == f"{revision} {grader_recipe_digest()}" and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+                return image_id
+        return None
+
+    image_id = current()
+    if not image_id:
+        build_verifier(url, revision, image, env)
+        image_id = current()
+        if not image_id:
+            sys.exit(f"The verifier {image} does not contain Harbor RewardKit {revision}.")
+
+    # Dockerfile FROM needs a local name. Only the same ID ever receives this tag.
+    selected = f"rex-user-model-grader:{revision}-id-{image_id.split(':')[1]}"
+    subprocess.run(["docker", "tag", image_id, selected], check=True, env=env)
+    print("REX_GRADER_IMAGE=" + selected, flush=True)
+    return selected
+
+
 def build_source(python):
     """Resolve inputs and build immutable image IDs before Harbor starts its clock."""
     env=installer_env()
@@ -412,12 +504,12 @@ def check_preflight(job):
 def main(pin, args):
     if "-h" in args or "--help" in args:
         print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
-  --setup    Fetch the pinned opening and build the lane and services from source.
+  --setup    Prepare the verifier, fetch the pinned opening and build the lane and services.
   --preflight  Start a retained Harbor lane and services without models or grading.
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
 Local runs keep the lane, hub, services and stopped grader for inspection.
-With no arguments, run a live trial. See README.md for configuration.""")
+With no arguments, run a live trial and accept the configured environment without prompting. See README.md for configuration.""")
         return
     path = HERE / ".env"
     preflight=args==["--preflight"]
@@ -430,7 +522,9 @@ With no arguments, run a live trial. See README.md for configuration.""")
             out.write((HERE / ".env.example").read_bytes())
         print("Created .env. Fill in your own settings before a live trial.", flush=True)
     if args == ["--setup"]:
-        python, _ = runtime(pin, path)
+        python, image = runtime(pin, path, grading=True)
+        # Standalone replay has a default alias. Harbor always receives the scoped tag.
+        subprocess.run(["docker", "tag", image, "rex-user-model-grader:local"], check=True)
         build_source(python)
         cmd = [python, "-sP", "-c", "import team_harness.harbor, importlib.metadata as m; "
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
@@ -460,13 +554,19 @@ With no arguments, run a live trial. See README.md for configuration.""")
     # The private builder links jobs to the selected round. Give converters the real
     # root so a trusted parent link does not look like a linked session inside it.
     jobs = (HERE / "jobs").resolve()
-    python, harbor = runtime(pin, path)
+    python, grader_image = runtime(pin, path, grading=preflight or (
+        "--dry-run" not in args and "--disable-verification" not in args
+    ))
     directory=service_directory()
     module="tts_services"
     harbor = [python, "-sP", "-c",
               "import sys; sys.path.insert(0,sys.argv.pop(1)); from harbor.cli.main import app; app()",
               str(directory)]
     images={} if "--dry-run" in args else build_source(python)
+    # Harbor also treats --yes as consent for custom options such as a diff.
+    # Only the stock task invocation may accept its declared environment here.
+    if not args:
+        args = ["--yes"]
     # Separate launches from the same checkout can start in the same second.
     if not any(a == "--job-name" or a.startswith("--job-name=") for a in args):
         args = ["--job-name", datetime.now().strftime("%Y-%m-%d__%H-%M-%S-") + secrets.token_hex(6), *args]
@@ -479,6 +579,8 @@ With no arguments, run a live trial. See README.md for configuration.""")
         judge=""
         routes={}
         url=key=""
+    if grader_image:
+        env["REX_GRADER_IMAGE"] = grader_image
     if replacements:
         env["TEAM_MODEL_REPLACEMENTS"] = json.dumps(replacements)
     if routes:
