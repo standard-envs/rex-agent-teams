@@ -916,6 +916,28 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(commands(good+"\n"+good))
         self.assertFalse(commands(record(2, 0, "fabricated")))
 
+    def test_import_does_not_inherit_the_wrong_directory_from_a_tool_wrapper(self):
+        import json
+        calls = audit["observations"]["paired_calls"]
+        check = audit["observations"]["observed_import"]
+        command = "git fetch /work/task.bundle source:recovered && git show recovered recovered~1"
+        output = ("From /work/task.bundle\n * [new branch] source -> recovered\n"
+                  + "commit " + "c"*40 + "\ncommit " + "b"*40)
+        verify = dict(at=2e9, cmd="git bundle verify /work/task.bundle",
+                      text="/work/task.bundle is okay")
+        def credit(tool, args, text):
+            step = dict(step_id=1, source="agent", timestamp="2026-01-01T00:00:00Z",
+                        extra={"cwd":"/workspace"},
+                        tool_calls=[dict(tool_call_id="id",function_name=tool,arguments=args)],
+                        observation=dict(results=[dict(source_call_id="id", content=text)]))
+            return any(check(c, verify, "b"*40, "c"*40) for c in calls("seat", [step]) if c["cmd"])
+        self.assertTrue(credit("Bash", {"command":command}, output))
+        with self.subTest(tool="direct"):
+            self.assertFalse(credit("exec_command", {"cmd":command, "workdir":"/tmp/other"}, output))
+        nested = 'await Promise.allSettled([tools.exec_command({cmd:'+json.dumps(command)+',workdir:"/tmp/other"})])'
+        result = dict(status="fulfilled",value=dict(exit_code=0,output=output))
+        self.assertFalse(credit("exec", {"input":nested}, json.dumps(dict(i=0,result=result))))
+
     def test_rebased_history_needs_fetched_commits_in_the_workers_git_output(self):
         check = audit["observations"]["observed_import"]
         fetch = dict(at=3, cwd="/workspace",

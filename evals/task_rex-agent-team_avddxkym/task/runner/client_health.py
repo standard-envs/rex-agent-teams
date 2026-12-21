@@ -75,8 +75,9 @@ def pane_changes():
     if fd < 0:
         raise OSError(ctypes.get_errno(), "inotify_init1")
     try:
-        # Lane launch creates the panes before returning. Linux devpts reports
-        # writes on each slave device, not on the directory containing them.
+        # Each Rex client writes through its PTY slave. The interactive shell
+        # stays alive and writes a new prompt even when the client exits silently.
+        # Watch the devices individually after lane launch creates the panes.
         for pane in Path("/dev/pts").glob("[0-9]*"):
             if libc.inotify_add_watch(fd, os.fsencode(pane), 2) < 0:  # IN_MODIFY
                 raise OSError(ctypes.get_errno(), "watching Rex pane")

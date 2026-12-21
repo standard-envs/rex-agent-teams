@@ -98,12 +98,18 @@ def paired_calls(seat, steps):
                 continue
             args = c.get("arguments") or {}
             cmd = args.get("command") or args.get("cmd") or args.get("CommandLine") or ""
+            # The shell can override the session directory. Conflicting or
+            # unresolvable locations cannot establish which checkout was used.
+            locations = [args[k] for k in ("workdir", "cwd", "WorkingDirectory") if k in args]
+            location = (s.get("extra") or {}).get("cwd")
+            if locations:
+                location = locations[0] if len(locations) == 1 else None
             paired = dict(
                 seat=seat,
                 at=at,
                 name=c["function_name"],
                 args=args,
-                cwd=(s.get("extra") or {}).get("cwd"),
+                cwd=location if isinstance(location, str) else None,
                 cmd=cmd if isinstance(cmd, str) else "",
                 text=text,
                 ref=f"{seat} ATIF step {s['step_id']}",
@@ -112,7 +118,9 @@ def paired_calls(seat, steps):
             yield paired
             if c["function_name"] == "exec" and not cmd:
                 for command, output in batch_commands(args.get("input"), text):
-                    yield dict(paired, cmd=command, text=output)
+                    # Indexed batch results report output and exit status but
+                    # cannot attest the effective directory of a nested shell.
+                    yield dict(paired, cmd=command, text=output, cwd=None)
 
 
 def attachment_result(text, issue, attachment, data):
