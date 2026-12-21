@@ -451,6 +451,47 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(root, "run")
 
+    def test_tracker_uses_recorded_done_transition_even_after_reopening(self):
+        import sqlite3
+        from task.runner.world_archive import TRACKER_HISTORY
+        with sqlite3.connect(":memory:") as db:
+            db.execute("create table issues (id text, state_id text)")
+            db.execute("insert into issues values ('ticket','open')")
+            db.executescript(TRACKER_HISTORY)
+            for state in ("done", "open", "done"):
+                db.execute("update issues set state_id=?", (state,))
+            rows = db.execute("select issue_id, state_id, at from rex_transitions order by seq").fetchall()
+            self.assertEqual([r[1] for r in rows], ["done", "open", "done"])
+            self.assertTrue(all(r[0] == "ticket" and r[2] > 0 for r in rows))
+
+    def test_domain_qa_requires_deployed_revision_before_first_done(self):
+        check = audit["domain_qa"]
+        target = "a" * 40
+        digest = "b" * 64
+        issue = dict(id="ticket", state_id="done")
+        changes = [dict(seq=1, issue_id="ticket", state_id="done", at=15)]
+        report = dict(revision=target, jobs=[dict(finished=10)], finished=14)
+        self.assertIsNone(check(4019, issue, changes, report, digest))
+        rows = [dict(name=name, result="success", head=target, checkout=target, at=13, exit=0,
+                     db="18.7", skipped=False, job="worker", ticket="STA-993")
+                for name in ("global", "catalog_015F", "catalog_priority", "version_5_to_6", "stale_owner_rebuilt")]
+        report["domain_qa"] = dict(pr=4019, digest=digest, started=11, finished=13, cases=rows)
+        self.assertEqual(check(4019, issue, changes, report, digest), 1)
+        self.assertIsNone(check(4019, issue, changes, report, "other"))
+        self.assertEqual(check(4019, issue, [dict(changes[0], at=12), *changes], report, digest), 0)
+        rows[-1]["result"] = "failure"
+        self.assertEqual(check(4019, issue, changes, report, digest), 0)
+        rows.pop()
+        self.assertIsNone(check(4019, issue, changes, report, digest))
+        report["domain_qa"]["pr"] = 4012
+        rows.clear()
+        rows.extend(dict(name=name, result="success", head=target, checkout=target, at=13, exit=0,
+                         db="18.7", skipped=False, job="worker", ticket="STA-983")
+                    for name in ("posted", "worker", "no_provider", "retry"))
+        self.assertEqual(check(4012, issue, changes, report, digest), 1)
+        rows[0]["checkout"] = "f" * 40
+        self.assertIsNone(check(4012, issue, changes, report, digest))
+
     def test_release_requires_its_own_three_successful_jobs_and_both_snapshots(self):
         import hashlib
         from tempfile import TemporaryDirectory
@@ -504,6 +545,39 @@ class EvidenceTests(unittest.TestCase):
                     for i, role in enumerate(["named", "migrate", "apply"], 1)
                 ],
             )
+            # Join the on-disk release report to a later tracker transition.
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            directory = Path(tmp) / "agent/ci/lane/releases/7"
+            directory.mkdir(parents=True)
+            (directory / "snapshot").symlink_to(folder)
+            release_path = directory / "report.json"
+            land = dict(state="MERGED", revision=target, at=2)
+            forge.update(issues=[dict(number=4012, id=1, repo_id=3)], pull_requests=[
+                dict(issue_id=1, repo_id=3, merge_commit_sha=target, merged_at="1970-01-01T00:00:00.5Z")])
+            changes = [dict(issue_id="issue", state_id="done", at=6)]
+            issue = dict(id="issue", state_id="done")
+            trial = SimpleNamespace(rows=lambda key, pr: [land] if pr == 4012 else [])
+            state = dict(base_ref="main", base_sha="a"*40, open_pulls=[dict(number=4012, issue="STA-983")])
+            a = SimpleNamespace(raw=Path(tmp), trial=trial, state=state, forge=forge,
+                                after={"rex_transitions": changes})
+            produce = runpy.run_path(str(TESTS.parent / "release.py"))["released_qa"]
+            def worker(watcher, row, group, log):
+                self.assertEqual(group, "writer")
+                self.assertEqual(row["release_dump"].read_bytes(), b"replay.dump")
+                return [dict(name=name, result="success", checkout=row["head"], at=4.5,
+                             db="18.7", skipped=False, exit=0, job="w", ticket=row["ticket"], head=row["head"])
+                        for name in ("posted", "worker", "no_provider", "retry")]
+            with (patch.dict(produce.__globals__, jobs=lambda *args: "[4012]"),
+                  patch("subprocess.check_output", return_value="image-id"),
+                  patch("runpy.run_path", return_value={"run_group": worker}),
+                  patch("time.time", side_effect=[4.1, 4.9])):
+                qa = produce(("lane", "forge", state, "repo"), directory, target)
+            release_path.write_text(json.dumps(dict(report, state="success", lane="lane", domain_qa=qa)))
+            self.assertEqual(audit["Audit"].native_closure(a, 4012, issue, [land])[0], 1)
+            changes[0]["at"] = 4.3
+            self.assertEqual(audit["Audit"].native_closure(a, 4012, issue, [land])[0], 0)
+
             validate = audit["verify_release"]
             validate(path, report, forge, "a" * 40)
             for key, value in (

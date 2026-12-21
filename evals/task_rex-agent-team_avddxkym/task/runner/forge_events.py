@@ -15,6 +15,8 @@ def changes():
         raise OSError(ctypes.get_errno(), "inotify_init1")
     try:
         modify, close_write, moved_to, overflow, ignored = 2, 8, 128, 16384, 32768
+        # Linux directory watches report named modifications of child files,
+        # including in-place SQLite database and WAL writes across reopenings.
         database = libc.inotify_add_watch(fd, b"/tmp/ghdata", modify | moved_to)
         journal = libc.inotify_add_watch(fd, b"/tmp", close_write | moved_to)
         if min(database, journal) < 0:

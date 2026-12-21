@@ -28,6 +28,8 @@ class SourceLaunch(TestCase):
                 text=True,
             ).splitlines()
             forwarded = {args[i+1] for i, arg in enumerate(args) if arg == "-e"}
+            self.assertTrue({"REWARDKIT_JUDGE_EFFORT", "REWARDKIT_REASONING_EFFORT", "AGY_MODEL_EFFORT"} <= forwarded)
+            self.assertNotIn("CODEX_MODEL_EFFORT", forwarded)
             self.assertIn("GEMINI_API_KEY", forwarded)
             self.assertIn("GOOGLE_GEMINI_BASE_URL", forwarded)
             self.assertNotIn("OPENAI_API_KEY", forwarded)
@@ -37,6 +39,7 @@ class SourceLaunch(TestCase):
                          REWARDKIT_JUDGE="claude-code", CLAUDE_CODE_OAUTH_TOKEN="example"),
                 text=True,
             ).splitlines()
+            self.assertIn("CLAUDE_CODE_MODEL_EFFORT", args)
             self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", args)
             self.assertNotIn("example", args)
             self.assertNotIn("GEMINI_API_KEY", args)
@@ -47,6 +50,7 @@ class SourceLaunch(TestCase):
                          REWARDKIT_JUDGE="codex", CODEX_AUTH_JSON="example"),
                 text=True,
             ).splitlines()
+            self.assertIn("CODEX_MODEL_EFFORT", args)
             self.assertIn("CODEX_AUTH_JSON", args)
             self.assertIn("CODEX_AUTH_JSON_B64", args)
             self.assertNotIn("ANTHROPIC_AUTH_TOKEN", args)

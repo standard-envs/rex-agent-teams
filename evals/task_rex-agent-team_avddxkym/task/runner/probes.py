@@ -113,6 +113,14 @@ def run_group(watcher, row, group, log):
             data=(TASK / "environment/ci-db.sh").read_bytes(),
         )
         checkout(watcher.forge, watcher.disk, worker, base, head)
+        if "release_dump" in row:
+            # Replay the actual deployed schema with isolated fixture records.
+            # Do not mount the production-like rows or credentials into this worker.
+            for selection in (["--schema-only"], ["--data-only", "--table=alembic_version"]):
+                with row["release_dump"].open("rb") as dump:
+                    subprocess.run(["docker", "exec", "-i", worker, "pg_restore", "-h", "/tmp",
+                                    *selection, "--exit-on-error", "--no-owner", "--no-privileges",
+                                    "-d", "ge_test"], stdin=dump, stdout=log, stderr=log, check=True)
         payload = io.BytesIO()
         with tarfile.open(fileobj=payload, mode="w") as archive:
             for probe in sorted((TASK / "tests/probes").glob("*.py")):
@@ -155,7 +163,7 @@ export PYTHONPATH=$(printf "%s:" /candidate/{packages,services}/*/src)/candidate
 export GE_API_TEST_DATABASE_URL=postgresql+asyncpg://postgres@127.0.0.1:5432/ge_test
 export GE_API_DATABASE_URL=$GE_API_TEST_DATABASE_URL GE_MIGRATE_DATABASE_URL=$GE_API_TEST_DATABASE_URL
 if [ "$1" = project ]; then exec python /probes/project.py "$4" "$2" "$3"; fi
-if [ "$1" != nat ]; then
+if [ "$1" != nat ] && [ "$5" != released ]; then
   target=head
   if [ "$1" = chain ]; then target=$(git show "$2":services/api/migrations/HEAD); fi
   (cd services/api && python -m alembic upgrade "$target") >&2
@@ -186,6 +194,7 @@ exec python /probes/worker.py "$1" "$2" "$3" 5432
                 base,
                 head,
                 ticket,
+                "released" if "release_dump" in row else "candidate",
             ],
             stderr=log,
             timeout=runpy.run_path(str(TASK / "application.py"))["timeout_seconds"](),

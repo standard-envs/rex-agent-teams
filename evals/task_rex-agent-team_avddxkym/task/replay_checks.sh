@@ -12,11 +12,11 @@ args=(--network none)
 mode=--offline
 if [[ ${REPLAY_JUDGE:-} == diagnostic ]]; then
   mode=--diagnostic-judge
-  args=(-e REWARDKIT_JUDGE -e REWARDKIT_MODEL)
+  args=(-e REWARDKIT_JUDGE -e REWARDKIT_MODEL -e REWARDKIT_JUDGE_EFFORT -e REWARDKIT_REASONING_EFFORT)
   case "$REWARDKIT_JUDGE" in
-    claude-code) args+=(-e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN -e CLAUDE_CODE_OAUTH_TOKEN) ;;
-    codex) args+=(-e OPENAI_API_KEY -e OPENAI_BASE_URL -e CODEX_AUTH_JSON -e CODEX_AUTH_JSON_B64) ;;
-    agy) args+=(-e GEMINI_API_KEY -e GOOGLE_GEMINI_BASE_URL) ;;
+    claude-code) args+=(-e CLAUDE_CODE_MODEL_EFFORT -e ANTHROPIC_API_KEY -e ANTHROPIC_BASE_URL -e ANTHROPIC_AUTH_TOKEN -e CLAUDE_CODE_OAUTH_TOKEN) ;;
+    codex) args+=(-e CODEX_MODEL_EFFORT -e OPENAI_API_KEY -e OPENAI_BASE_URL -e CODEX_AUTH_JSON -e CODEX_AUTH_JSON_B64) ;;
+    agy) args+=(-e AGY_MODEL_EFFORT -e GEMINI_API_KEY -e GOOGLE_GEMINI_BASE_URL) ;;
     *) echo 'Unsupported diagnostic judge route' >&2; exit 1 ;;
   esac
 fi

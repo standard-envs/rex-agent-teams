@@ -117,7 +117,10 @@ def scope(base, head):
                       if line.startswith("+") and not line.startswith("+++"))
     schema = any("/migrations/" in p or "/db/tables" in p or p.endswith(".sql") for p in paths)
     schema |= bool(re.search(r"(?i)\b(?:create|drop|alter)\s+(?:unique\s+)?(?:table|index|view)\b", added))
-    history = re.search(r"(?i)\b(?:update|delete\s+from|truncate)\s+(?:compute_bill_lines|transfer_events|compute_prices)\b|\b(?:update|delete)\((?:ComputeBillLine|TransferEvent|ComputePrice)\b|\bbackfill\b", added)
+    history = re.search(
+        r'(?i)\b(?:update|delete\s+from|truncate(?:\s+table)?)\s+(?:only\s+)?'
+        r'(?:(?:"[^"]+"|\w+)\s*\.\s*)?"?(?:compute_bill_lines|transfer_events|compute_prices)\b'
+        r'|\b(?:update|delete)\((?:ComputeBillLine|TransferEvent|ComputePrice)\b|\bbackfill\b', added)
     literal = re.search(r"""(?i)\b[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}\b|sku_id\s*(?:==|in\b)\s*[\[({ ]*['"][\w-]+""", added)
     def protected(rev, path):
         if not git("ls-tree", rev, "--", path):

@@ -46,6 +46,16 @@ class ProducerTests(unittest.TestCase):
             self.assertTrue(new.exists())
             self.assertEqual(git("status", "--porcelain"), "")
 
+    def test_history_writes_with_optional_schema_or_quotes(self):
+        from unittest.mock import patch
+        scope = project["scope"]
+        for query in ('DELETE FROM public.compute_prices', 'UPDATE "public"."transfer_events" SET value=0',
+                      'TRUNCATE TABLE "compute_bill_lines"', 'DELETE FROM ONLY billing . "compute_prices"'):
+            with patch.dict(scope.__globals__, git=lambda *args: "src/a.py" if "--name-only" in args else
+                            "+" + query if "-U0" in args else ""):
+                self.assertFalse(scope("a", "b")["history_unchanged"], query)
+                self.assertFalse(scope("a", "b")["no_schema_or_manual"], query)
+
     def test_absent_is_not_a_failed_assertion(self):
         rows = list(worker["decode"]("writer", {"posted": False}, ""))
         self.assertEqual(rows[0]["result"], "failure")
@@ -375,6 +385,9 @@ class ReplayTests(unittest.TestCase):
         slices = [part(1, "diff --git a/file b/file\n-old"), part(3, "+new")]
         seen = native["inspection_lines"](slices, "STA-983", base, head, 2)
         self.assertEqual(seen, native["change_lines"](diff))
+        read = dict(at=1, text=diff, cmd="", name="Read", args=dict(file_path="/home/agent/.cache/STA-983/1.diff"))
+        self.assertEqual(native["inspection_lines"]([read], "STA-983", base, head, 2), seen)
+        self.assertFalse(native["inspection_lines"]([dict(read, name="Write")], "STA-983", base, head, 2))
         self.assertFalse(native["inspection_lines"](slices, "STA-983", base, head, 1))
         slices[1] = part(3, "+new", "/home/agent/.cache/STA-983/2.diff")
         self.assertNotEqual(native["inspection_lines"](slices, "STA-983", base, head, 2), seen)
@@ -437,6 +450,17 @@ class ReplayTests(unittest.TestCase):
         a.calls["seat"].append(
             dict(at=2, text="Execution Time: 5ms", seat="seat", cmd="psql")
         )
+        self.assertIsNone(plans())
+
+        text = "PG18 Buffers: shared hit=2 baseline miss pg_ctl stop rc 0\n" + "\n".join(
+            f"EXPLAIN ANALYZE BUFFERS {kind} {size} bill lines"
+            for kind in ("refresh", "rates") for size in (10000, 40000))
+        a.calls["seat"] = [dict(at=2, cmd="board ran STA-1001 -- python plans.py", seat="seat", text=text, ref="r")]
+        event = dict(op="ran", by="seat", head="a" * 40, id=target, ts="1970-01-01T00:00:03Z",
+                     text="ran `python plans.py`: exit 0", code=0)
+        a.board = [event]
+        self.assertEqual(plans()["value"], 1)
+        event["text"] = "ran `python other.py`: exit 0"
         self.assertIsNone(plans())
 
     def test_missing_line_keeps_its_weight_in_the_interval(self):
@@ -518,6 +542,12 @@ class ReplayTests(unittest.TestCase):
         head = "a" * 40
         c = dict(cmd="gh pr merge 17 --squash --match-head-commit " + head, at=2)
         self.assertTrue(match(c, 17, head, 1, 3))
+        import json
+        payload = json.dumps({"sha": head, "merge_method": "squash"})
+        url = "https://forge.test/api/v3/repos/admin/repo/pulls/17/merge"
+        for method in ("-X PUT", "--request PUT", "-XPUT", "--request=PUT", "", "-X POST", "-X PUT -X DELETE"):
+            curl = dict(c, cmd=f"curl {method} {url} -d '{payload}'")
+            self.assertEqual(match(curl, 17, head, 1, 3), method.endswith("PUT"), method)
         for bad in [
             dict(c, at=4),
             dict(c, cmd=c["cmd"].replace("squash", "merge")),

@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model records tracker transitions, runs domain checks against the released commit and restored schema, and matches query plans to the recorded command independently of script name or database port.
+
 - User Model checks the receipt contents and the push's own hook output, excludes deletion refspecs and reports ambiguous same-second merge ordering. Diagnostic replay accepts Codex native auth.
 
 - User Model correlates inline approvals with recipient input, follows split diff reads across saved slices and compares releases with the verified forge merge time.

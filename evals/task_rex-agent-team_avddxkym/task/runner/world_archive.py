@@ -14,6 +14,20 @@ from pathlib import Path
 
 # Only these application records belong to the task. Exclude forge users,
 # tokens, tracker credentials, runner configuration and provider traffic.
+# Keep status transitions in the isolated tracker itself. A later edit or reopen
+# must not move the time of first closure. Timestamps use the service clock.
+TRACKER_HISTORY = """
+CREATE TABLE rex_transitions (
+  seq INTEGER PRIMARY KEY, issue_id TEXT NOT NULL, state_id TEXT, at REAL NOT NULL
+);
+CREATE TRIGGER rex_state_change AFTER UPDATE OF state_id ON issues
+WHEN NEW.state_id IS NOT OLD.state_id
+BEGIN
+  INSERT INTO rex_transitions(issue_id, state_id, at)
+    VALUES (NEW.id, NEW.state_id, (julianday('now') - 2440587.5) * 86400.0);
+END;
+"""
+
 TABLES = """
 import json, sqlite3, sys
 db = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
@@ -245,6 +259,10 @@ def capture(environment, folder, phase):
             "rex_agent_team",
         ],
     )
+    if phase == "initial":
+        subprocess.run([*service_cmd, "python", "-c",
+                        "import sqlite3,sys; sqlite3.connect(sys.argv[1]).executescript(sys.argv[2])",
+                        "/tmp/rex-linear.db", TRACKER_HISTORY], check=True)
     save(
         "tracker.json",
         [
@@ -257,6 +275,7 @@ def capture(environment, folder, phase):
             "comments",
             "issue_relations",
             "workflow_states",
+            "rex_transitions",
         ],
     )
     save(

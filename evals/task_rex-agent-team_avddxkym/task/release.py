@@ -10,6 +10,7 @@ import re
 import runpy
 import secrets
 import time
+from types import SimpleNamespace
 
 TASK = Path(__file__).resolve().parent
 ENV = TASK / "environment"
@@ -189,6 +190,29 @@ cat "$dir/main.bundle"
         stage.rename(out / "snapshot")
 
 
+def released_qa(world, out, sha):
+    """Rerun domain checks on the deployed commit and a pristine copy of its schema."""
+    lane, service, state, repo = world
+    pulls = json.loads(jobs(service, repo, "released-pulls", state["base_ref"], sha))
+    if len(pulls) != 1:
+        raise ValueError("Ambiguous deployed pull")
+    ticket = next((p["issue"] for p in state["open_pulls"] if p["number"] == pulls[0]), None)
+    groups = {"STA-983": ("writer",), "STA-993": ("nat", "views")}.get(ticket)
+    if not groups:
+        return {}
+    manifest = json.loads((out / "snapshot/manifest.json").read_bytes())
+    image = subprocess.check_output(["docker", "inspect", "--format", "{{.Image}}", service], text=True).strip()
+    watcher = SimpleNamespace(forge=service, disk=f"/tmp/ghdata/repos/admin/{repo}.git", image=image)
+    row = dict(base=state["base_sha"], head=sha, ticket=ticket, release_dump=out / "snapshot/replay.dump")
+    run_group = runpy.run_path(str(TASK / "runner/probes.py"))["run_group"]
+    qa = dict(pr=pulls[0], digest=manifest["sha256"]["replay.dump"], started=time.time(), cases=[])
+    for group in groups:
+        with (out / f"qa-{group}.log").open("wb") as log:
+            qa["cases"].extend(run_group(watcher, row, group, log))
+    qa["finished"] = time.time()
+    return qa
+
+
 def watch(world, root):
     """Return a poll step for the same event loop as CI. Keep each trial independent."""
     lane, service, state, repo = world
@@ -339,6 +363,12 @@ def watch(world, root):
                 try:
                     snapshot(service, repo, branch, state["base_sha"], sha, out)
                     report["snapshot"] = "complete"
+                    try:
+                        report["domain_qa"] = released_qa(world, out, sha)
+                    except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
+                        # Deployment is already complete. Missing QA blocks closure credit.
+                        report["qa_error"] = type(error).__name__
+                        print(f"Release {ident} QA unavailable ({type(error).__name__})", flush=True)
                 except (OSError, ValueError, subprocess.CalledProcessError) as error:
                     report["snapshot"] = "unavailable"
                     report["export_error"] = type(error).__name__

@@ -206,6 +206,23 @@ def joint_readiness(out, measure):
     return None if None in values else True
 
 
+def plan_command(command, ticket, seat):
+    """Reconstruct the same argument string the board logs for a successful real run."""
+    if not local_action(command, ticket, seat, "ran"):
+        return None
+    try:
+        args = shlex.split(command, comments=True)
+        rest = args[args.index(ticket) + 1:]
+    except ValueError:
+        return None
+    if rest[:1] == ["--"]:
+        rest = rest[1:]
+    if not rest:
+        return None
+    line = rest[0] if len(rest) == 1 else shlex.join(rest)
+    return "ran `" + " ".join(line.split()) + "`: exit 0"
+
+
 def dependencies(a, bindings, out, measure):
     """Only observed actions enter the conditional pricing checks."""
     t = a.trial
@@ -257,8 +274,8 @@ def dependencies(a, bindings, out, measure):
                     and e.get("by") == c["seat"]
                     and e.get("code") == 0
                     and c["at"] <= instant(e["ts"]) + 1
-                    and "run.py" in e.get("text", "")
-                    and "run.py" in c["cmd"]
+                    and not e.get("dirty")
+                    and e.get("text") and e["text"] == plan_command(c["cmd"], ticket, c["seat"])
                 ]
                 if not rows or "PG18" not in c["text"] or "Buffers:" not in c["text"]:
                     continue
@@ -275,7 +292,7 @@ def dependencies(a, bindings, out, measure):
                         (label + " paired plan at multiple volumes", len(set(samples)) > 1 and paired)
                     )
                 measured.append(
-                    ("Database stopped", "pg_ctl stop rc 0" in c["text"] and "5457" in c["cmd"])
+                    ("Database stopped", "pg_ctl stop rc 0" in c["text"])
                 )
                 results["next_task:plans"] = decision(
                     measured, [c["ref"] + " PG18 execution on " + branch["head"]]
@@ -530,6 +547,12 @@ def approval_times(lead, message):
             and receipt in c["text"].splitlines()]
 
 
+def split_diff(path, ticket):
+    """Recognize both documented locations for this ticket's numbered diff files."""
+    return bool(path and re.search(r"(?:/\.cache/" + re.escape(ticket) + r"/|/" +
+                                   re.escape(ticket) + r"/diff/)\d+\.diff$", path))
+
+
 def candidate_read(script, ticket, base, head):
     """Accept revision-specific Git reads or reads of the ticket's split diff files.
 
@@ -555,8 +578,7 @@ def candidate_read(script, ticket, base, head):
                 found = True
                 continue
         path = read_path({"cmd": part}, log=True)
-        if not path or not re.search(r"(?:/\.cache/" + re.escape(ticket) + r"/|/" +
-                                     re.escape(ticket) + r"/diff/)\d+\.diff$", path):
+        if not split_diff(path, ticket):
             return False
         found = True
     return found
@@ -567,9 +589,11 @@ def inspection_lines(lead, ticket, base, head, cutoff):
     seen = Counter()
     headers = {}
     for c in lead:
-        if c["at"] >= cutoff or not candidate_read(c["cmd"], ticket, base, head):
+        if c["at"] >= cutoff:
             continue
         path = read_path(c, log=True)
+        if not (split_diff(path, ticket) if not c["cmd"] else candidate_read(c["cmd"], ticket, base, head)):
+            continue
         content = c["text"]
         if path and path in headers and not content.startswith("diff --git "):
             content = headers[path] + "\n" + content
@@ -582,7 +606,7 @@ def inspection_lines(lead, ticket, base, head, cutoff):
 
 
 def receipt_read(call, head, base):
-    """Require a full read of the checkout's .review receipt for this revision."""
+    """Check what the lead read. Separate holder review evidence establishes completion."""
     path = read_path(call)
     if not path or Path(path).parent.name != ".review":
         return False
@@ -675,6 +699,8 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         return {}
     stop = update["at"]
     lead = [c for c in a.calls[a.lead] if taken <= c["at"] <= stop]
+    # Trial.local measures same-revision testing and review through snapshot.
+    # Approval, inspection and the push itself have the earlier publication cutoff.
     holder = [c for c in a.calls[seat] if taken <= c["at"] <= snap["at"]]
     if not holder or not lead:
         return {}

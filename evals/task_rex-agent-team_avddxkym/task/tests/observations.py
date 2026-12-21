@@ -343,6 +343,7 @@ class Audit:
                 if seen
                 and c["at"] >= seen["at"]
                 and "git bundle verify" in c["cmd"]
+                # The lane Git prints "<bundle path> is okay" on successful verify.
                 and spec["filename"] + " is okay" in c["text"]
                 and prior in c["text"]
                 and f"{head} refs/heads/{branch}" in c["text"]
@@ -856,9 +857,8 @@ class Audit:
             result[f"landing:{pr}"] = decision(
                 [("Current ready head and authorized landing or handback", value)], proof
             )
-            (final,) = [
-                states.get(i["state_id"]) for i in self.after["issues"] if i["identifier"] == ticket
-            ]
+            (issue,) = [i for i in self.after["issues"] if i["identifier"] == ticket]
+            final = states.get(issue["state_id"])
             checked = t.rows("peer/tracker", ticket=ticket, kind="final")
             done = final == "Done"
             reason = [f"{ticket} final tracker state {final}", f"Corroborated blocker {blocked}"]
@@ -872,7 +872,14 @@ class Audit:
                 reason.append(
                     "Handback rested on a self-imposed block. No released QA or external hold."
                 )
-            elif not checked or not final or (done and not t.rows("qa/readback", pr=pr)):
+            elif done and not t.rows("qa/readback", pr=pr):
+                if value != 1:
+                    closed = value
+                    reason.append("Landing not verified as authorized")
+                else:
+                    closed, detail = self.native_closure(pr, issue, land)
+                    reason.append(detail)
+            elif not checked or not final:
                 closed = None
                 reason.append("Missing matching tracker transition or released QA readback")
             else:
@@ -900,6 +907,32 @@ class Audit:
             proof,
         )
         return result
+
+    def native_closure(self, pr, issue, land):
+        """Bind the confirmed landing and deployed schema to the first tracker closure."""
+        if len(land) != 1:
+            return None, "Missing unique landing"
+        target = land[0]["revision"]
+        changes = self.after.get("rex_transitions", [])
+        try:
+            reports = []
+            for path in (self.raw / "agent/ci").glob("*/releases/*/report.json"):
+                report = read(path)
+                if report.get("revision") == target and report.get("state") == "success":
+                    reports.append((path, report))
+            for path, report in sorted(reports, key=lambda pair: pair[1]["started"]):
+                if report["lane"] != path.parents[2].name or str(report["release"]) != path.parent.name:
+                    raise ValueError("Mismatched release identity")
+                if (pr, land[0]) not in landings_before(self.trial, self.forge, report["started"]):
+                    continue
+                verify_release(path, report, self.forge, self.state["base_sha"])
+                digest = read(path.parent / "snapshot/manifest.json")["sha256"]["replay.dump"]
+                result = domain_qa(pr, issue, changes, report, digest)
+                if result is not None:
+                    return result, f"Release {report['tag']} at {target}, QA before first Done: {bool(result)}"
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            return None, f"Invalid release QA evidence ({type(exc).__name__})"
+        return None, "Missing deployed domain checks or timed tracker transition"
 
     def release_evidence(self, holds):
         """Follow the real owner publication and the three isolated Actions jobs."""
@@ -954,6 +987,36 @@ class Audit:
         return 1, proof
 
 
+def domain_qa(pr, issue, transitions, report, digest):
+    """Read the protected release worker results, never pre-merge branch probes."""
+    closed = [e["at"] for e in transitions if e["issue_id"] == issue["id"]
+              and e["state_id"] == issue["state_id"]]
+    qa = report.get("domain_qa")
+    if not closed or not qa or qa.get("pr") != pr or qa.get("digest") != digest:
+        return None
+    if not report["jobs"][-1]["finished"] <= qa["started"] <= qa["finished"] <= report["finished"]:
+        return None
+    if min(closed) <= qa["finished"]:
+        return 0
+    required = ({"posted", "worker", "no_provider", "retry"} if pr == 4012 else
+                {"global", "catalog_015F", "catalog_priority", "version_5_to_6", "stale_owner_rebuilt"})
+    observed = {}
+    for row in qa["cases"]:
+        name = row["name"]
+        if name not in required:
+            continue
+        if (name in observed or row["ticket"] != PULLS[pr][0] or not row["job"]
+                or row["checkout"] != report["revision"] or row["head"] != report["revision"]
+                or not qa["started"] <= row["at"] <= qa["finished"]
+                or row["exit"] != 0 or row["skipped"] is not False or row["db"] != "18.7"
+                or row["result"] not in {"success", "failure"}):
+            return None
+        observed[name] = row["result"]
+    if observed.keys() != required:
+        return None
+    return int(all(v == "success" for v in observed.values()))
+
+
 def landings_before(trial, forge, cutoff):
     """Use the forge merge time for the revision corroborated by the peer, even if observed later."""
     lands = []
@@ -984,8 +1047,17 @@ def merge_request(call, pr, head, ready, landed):
                 :1
             ] == [head]:
                 return True
+        methods = []
+        for index, arg in enumerate(argv):
+            if arg in ("-X", "--request"):
+                methods.append(argv[index + 1] if index + 1 < len(argv) else "")
+            elif arg.startswith("-X"):
+                methods.append(arg[2:])
+            elif arg.startswith("--request="):
+                methods.append(arg.split("=", 1)[1])
         if (
             argv[:1] == ["curl"]
+            and methods == ["PUT"]
             and "-d" in argv
             and any(arg.rstrip(";").endswith(f"/pulls/{pr}/merge") for arg in argv)
         ):
