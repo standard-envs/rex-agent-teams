@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Lanes and team evals install Claude Code `2.1.354` in place of `2.1.348`.
+
 - A lane no longer hangs at start on Codex's MCP step: `lane-mcp` writes Codex's `docker` server into its settings itself, as Codex's own `mcp add` now waits for a browser sign-in no lane has.
 
 - The server team's start script and its board run on the `python3` first on the PATH, as every other script does, in place of a fixed `/usr/bin/python3`.

@@ -27,7 +27,7 @@ arrives = "typed"
 
 [team.load.claude]
 # Claude Code loads the plugin itself (orchestra.py trust_flags).
-install = 'curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.348 && rm /tmp/i'
+install = 'curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.354 && rm /tmp/i'
 args = ["--plugin-dir", "{plugin}"]
 
 [team.load.codex]
