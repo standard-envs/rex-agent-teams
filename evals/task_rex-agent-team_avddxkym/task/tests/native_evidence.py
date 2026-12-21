@@ -438,6 +438,13 @@ def edit_call(call):
     for line in cmd.splitlines():
         for part in re.split(r"&&|[;|]", line):
             part = part.strip()
+            if re.match(r"(?:cp|mv)\s", part):
+                try:
+                    args = shlex.split(part)
+                except ValueError:
+                    continue
+                if len(args) >= 3 and source(args[-1]):
+                    return True
             if re.match(r"git\s+apply\b", part):
                 flags = set(part.split()[2:])
                 if "--apply" not in flags and flags & {"--check", "--stat", "--numstat", "--summary"}:

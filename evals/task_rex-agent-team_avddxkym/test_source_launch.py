@@ -108,13 +108,34 @@ class SourceLaunch(TestCase):
             with self.assertRaisesRegex(SystemExit, "Harbor"):
                 run_team.runtime("local", ROOT / ".env", grading=True)
 
+    def test_same_recipe_cannot_retarget_a_launched_verifier(self):
+        import run_team
+
+        tip = "a" * 40
+        ids = iter(["sha256:" + letter * 64 for letter in "bc"])
+        tags = {}
+        def docker(cmd, **kwargs):
+            if cmd[1] == "tag":
+                tags[cmd[-1]] = cmd[-2]
+                return subprocess.CompletedProcess(cmd, 0)
+            stamp = tip + " " + run_team.grader_recipe_digest()
+            if ".Id" in cmd[-2]:
+                stamp += " " + next(ids)
+            return subprocess.CompletedProcess(cmd, 0, stdout=stamp)
+
+        with patch.object(subprocess, "run", side_effect=docker):
+            first, second = [run_team.prepare_verifier("https://example.test/fork", tip) for _ in range(2)]
+        self.assertNotEqual(first, second)
+        self.assertEqual(tags[first], "sha256:" + "b" * 64)
+        self.assertEqual(tags[second], "sha256:" + "c" * 64)
+
     def test_two_launches_build_against_distinct_verifier_images(self):
         import run_team
 
         def cached(cmd, **kwargs):
             if cmd[:3] == ["docker", "image", "inspect"]:
                 revision = cmd[-1].split(":")[1].split("-")[0]
-                return subprocess.CompletedProcess(cmd, 0, stdout=revision+" "+run_team.grader_recipe_digest())
+                return subprocess.CompletedProcess(cmd, 0, stdout=revision+" "+run_team.grader_recipe_digest()+" sha256:"+"c"*64)
             return subprocess.CompletedProcess(cmd, 0)
 
         with patch.object(subprocess, "run", side_effect=cached):
@@ -130,7 +151,7 @@ class SourceLaunch(TestCase):
 
         tip = "a" * 40
         url = "https://example.test/fork"
-        stamp = tip + " " + run_team.grader_recipe_digest()
+        stamp = tip + " " + run_team.grader_recipe_digest() + " sha256:" + "c" * 64
         with (
             patch.object(run_team, "build_verifier") as build,
             patch.object(subprocess, "run") as inspect,
@@ -139,7 +160,7 @@ class SourceLaunch(TestCase):
             run_team.prepare_verifier(url, tip)
             build.assert_not_called()
             for stale in [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0, stdout="b" * 40)]:
-                inspect.side_effect = [stale, subprocess.CompletedProcess([], 0, stdout=stamp)]
+                inspect.side_effect = [stale, subprocess.CompletedProcess([], 0, stdout=stamp), subprocess.CompletedProcess([], 0)]
                 run_team.prepare_verifier(url, tip)
                 self.assertEqual(build.call_args.args[:2], (url, tip))
             inspect.side_effect = [stale, stale]

@@ -8,6 +8,10 @@ import re
 from datetime import datetime
 
 
+# Use the existing native status read allowance for the cursor on the same ledger.
+BOARD_READ_SECONDS = 15
+
+
 def linked_trees(raw, at):
     """Keep linked Git branches only. A removed worktree need not survive teardown."""
     trees = []
@@ -60,6 +64,8 @@ async def consume_events(environment, reader, trees):
         if event == b"finish\n":
             environment.startup_worktrees = trees, missed
             return
+        if event == b"missed\n":
+            continue
         if event != b"registration\n":
             raise RuntimeError("Native board event stream interrupted")
         if await observe_trees(environment.lane, trees):
@@ -73,7 +79,7 @@ async def board_monitor(environment, armed):
     program = Path(__file__).with_name("board_events.py").read_text()
     proc = await asyncio.create_subprocess_exec(
         "docker", "exec", "-i", "-u", "agent", environment.lane.id,
-        "python3", "-I", "-u", "-c", program, environment.native_lineup,
+        "python3", "-I", "-u", "-c", program, environment.native_lineup, str(BOARD_READ_SECONDS),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
@@ -103,7 +109,7 @@ async def signed_off(environment):
     from launch import completion_query
 
     result = await environment.lane.exec(
-        completion_query(environment.native_lineup), user="agent", timeout_sec=15
+        completion_query(environment.native_lineup), user="agent", timeout_sec=BOARD_READ_SECONDS
     )
     if not result.ok or result.stdout.strip() not in ("0", "1"):
         raise RuntimeError("Could not inspect native lane status")

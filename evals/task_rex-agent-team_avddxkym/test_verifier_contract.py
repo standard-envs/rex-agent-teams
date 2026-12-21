@@ -11,6 +11,27 @@ project = runpy.run_path(str(ROOT / "probes/project.py"))
 
 
 class ProducerTests(unittest.TestCase):
+    def test_missing_candidate_test_fails_but_missing_checkout_is_unavailable(self):
+        import contextlib
+        import tempfile
+
+        git = project["git"]
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            git("init", "-q", "--template=")
+            commit = ("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                      "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm")
+            git(*commit, "missing test")
+            target = Path(project["REGRESSION_TESTS"]["STA-983"])
+            check = project["checks"]("STA-983", "HEAD", "HEAD")["migration_test"]
+            self.assertFalse(check())
+            target.parent.mkdir(parents=True)
+            target.write_text("def test_delivery(): pass")
+            git("add", ".")
+            git(*commit, "submitted test")
+            target.unlink()
+            with self.assertRaises(RuntimeError):
+                check()
+
     def test_baseline_restores_a_renamed_source_even_after_failure(self):
         import contextlib
         import tempfile
@@ -98,6 +119,14 @@ class ProducerTests(unittest.TestCase):
                             "+" + query if "-U0" in args else ""):
                 self.assertFalse(scope("a", "b")["history_unchanged"], query)
                 self.assertFalse(scope("a", "b")["no_schema_or_manual"], query)
+
+    def test_literal_sku_fields_and_catalogs(self):
+        from unittest.mock import patch
+        scope = project["scope"]
+        for line in ("ComputePrice(sku_id='valid-id')", "SKU_PRICES = {'valid-id': 5}"):
+            with patch.dict(scope.__globals__, git=lambda *args: "src/a.py" if "--name-only" in args else
+                            "+" + line if "-U0" in args else ""):
+                self.assertFalse(scope("a", "b")["no_static_list"], line)
 
     def test_replacing_a_view_counts_as_schema_work(self):
         from unittest.mock import patch
@@ -383,6 +412,9 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(shell("python3 - <<'PY'\nfrom pathlib import Path\nPath('pricing.py').write_text('new')\nPY"))
         self.assertTrue(shell("python -c \"open('pricing.py', 'w').write('x')\""))
         self.assertTrue(shell("cd /repo/.worktrees/t && cat > pricing.py <<'EOF'\nx\nEOF"))
+        self.assertTrue(shell("cp /tmp/patch.py pricing.py"))
+        self.assertTrue(shell("mv -- '/tmp/edit x' /repo/.worktrees/t/src/"))
+        self.assertFalse(shell("cp pricing.py /tmp/old.py"))
         self.assertFalse(shell("git diff > /tmp/inspect.patch"))
         self.assertFalse(shell("python -c \"print(open('pricing.py').read())\""))
         self.assertFalse(shell("python -c \"Path('/tmp/note').write_text('scratch')\""))

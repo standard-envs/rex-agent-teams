@@ -8,6 +8,7 @@ import select
 import struct
 import subprocess
 import sys
+import time
 
 
 def board_writes(lock):
@@ -81,20 +82,26 @@ def board_writes(lock):
         os.close(fd)
 
 
-def read_cursor(command):
+def read_cursor(command, budget=None):
     """Let supervisor EOF interrupt even a blocked database read in this lane."""
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as query:
+        deadline = time.monotonic() + budget if budget is not None else None
+        def remaining():
+            return max(0, deadline - time.monotonic()) if deadline is not None else None
+
         result = bytearray()
         try:
             while True:
-                ready, _, _ = select.select([sys.stdin, query.stdout], [], [])
+                ready, _, _ = select.select([sys.stdin, query.stdout], [], [], remaining())
+                if not ready:
+                    raise subprocess.TimeoutExpired(command, budget)
                 if sys.stdin in ready:
                     return None
                 chunk = os.read(query.stdout.fileno(), 4096)
                 if not chunk:
                     break
                 result.extend(chunk)
-            if query.wait():
+            if query.wait(timeout=remaining()):
                 raise subprocess.CalledProcessError(query.returncode, command)
             return int(result)
         finally:
@@ -102,7 +109,7 @@ def read_cursor(command):
                 query.kill()
 
 
-def main(team):
+def main(team, budget):
     """Read only the registration cursor. Require independent sign-off verification on the host."""
     if not re.fullmatch(r"[A-Za-z0-9_-]+", team):
         raise ValueError("Invalid lineup")
@@ -116,22 +123,28 @@ def main(team):
             if ended.exists():
                 print("finish", flush=True)
             continue
-        cursor = read_cursor(
-            [
-                "psql",
-                "-XAt",
-                "-h",
-                "/tmp",
-                "-p",
-                "5433",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "rex_agent_team",
-                "-c",
-                f"select coalesce(max(n),0) from events where team='{team}' and run_id='probe' "
-                "and body->>'op'='note' and body ? 'worktree'",
-            ]
-        )
+        try:
+            cursor = read_cursor(
+                [
+                    "psql",
+                    "-XAt",
+                    "-h",
+                    "/tmp",
+                    "-p",
+                    "5433",
+                    "-v",
+                    "ON_ERROR_STOP=1",
+                    "rex_agent_team",
+                    "-c",
+                    f"select coalesce(max(n),0) from events where team='{team}' and run_id='probe' "
+                    "and body->>'op'='note' and body ? 'worktree'",
+                ], budget=budget,
+            )
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+            # A registration read is auxiliary. Keep draining the independent
+            # finish event and let the supervisor verify the SQL sign-off.
+            print("missed", flush=True)
+            continue
         if cursor is None:
             return
         if cursor > last:
@@ -140,4 +153,4 @@ def main(team):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], float(sys.argv[2]))

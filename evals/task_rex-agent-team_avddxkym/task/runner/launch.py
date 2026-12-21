@@ -335,10 +335,18 @@ async def finish_pipeline(observer, work, advance, probes):
         if observer is not None and observer.poll() is None:
             observer.terminate()  # EOF triggers the last snapshot and closes the probe stream.
         if probes:
-            await probes
-    for outcome in outcomes:
+            probe_outcomes = await asyncio.gather(probes, return_exceptions=True)
+        else:
+            probe_outcomes = []
+    # Preserve the original failure and show any concurrent failures in its chain.
+    failure = None
+    for outcome in reversed([*outcomes, *probe_outcomes]):
         if isinstance(outcome, BaseException):
-            raise outcome
+            if failure is not None and failure is not outcome:
+                outcome.__cause__ = failure
+            failure = outcome
+    if failure is not None:
+        raise failure
 
 
 async def supervise(environment, logs, context):

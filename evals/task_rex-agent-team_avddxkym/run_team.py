@@ -432,20 +432,31 @@ def prepare_verifier(url, revision):
     env = {**installer_env(), **{k: os.environ[k] for k in DOCKER_FIELDS if k in os.environ}}
 
     def current():
+        # One inspect binds the verified labels and the ID even if another
+        # cold start replaces the recipe tag while this launch is in progress.
         result = subprocess.run(
             ["docker", "image", "inspect", "--format",
-             '{{index .Config.Labels "rex.harbor"}} {{index .Config.Labels "rex.recipe"}}', image],
+             '{{index .Config.Labels "rex.harbor"}} {{index .Config.Labels "rex.recipe"}} {{.Id}}', image],
             env=env, capture_output=True, text=True,
         )
-        return result.returncode == 0 and result.stdout.strip() == f"{revision} {grader_recipe_digest()}"
+        if result.returncode == 0:
+            labels, _, image_id = result.stdout.strip().rpartition(" ")
+            if labels == f"{revision} {grader_recipe_digest()}" and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+                return image_id
+        return None
 
-    if not current():
+    image_id = current()
+    if not image_id:
         build_verifier(url, revision, image, env)
-        if not current():
+        image_id = current()
+        if not image_id:
             sys.exit(f"The verifier {image} does not contain Harbor RewardKit {revision}.")
 
-    print("REX_GRADER_IMAGE=" + image, flush=True)
-    return image
+    # Dockerfile FROM needs a local name. Only the same ID ever receives this tag.
+    selected = f"rex-user-model-grader:{revision}-id-{image_id.split(':')[1]}"
+    subprocess.run(["docker", "tag", image_id, selected], check=True, env=env)
+    print("REX_GRADER_IMAGE=" + selected, flush=True)
+    return selected
 
 
 def build_source(python):

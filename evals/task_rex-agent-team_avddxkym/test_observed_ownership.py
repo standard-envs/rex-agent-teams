@@ -21,7 +21,7 @@ class ObservedOwnership(unittest.TestCase):
         with patch.object(sys, "path", [str(runner), *sys.path]):
             finish = runpy.run_path(str(runner / "launch.py"))["finish_pipeline"]
 
-        async def exercise(fail):
+        async def exercise(fail, probe_failure=False):
             closed = asyncio.Event()
             events = []
             observer = Mock()
@@ -35,6 +35,8 @@ class ObservedOwnership(unittest.TestCase):
             async def drain():
                 await closed.wait()
                 events.append("final observation")
+                if probe_failure:
+                    raise ValueError("probe failed")
             try:
                 await finish(observer, asyncio.create_task(review()), None, asyncio.create_task(drain()))
             finally:
@@ -43,6 +45,9 @@ class ObservedOwnership(unittest.TestCase):
         asyncio.run(exercise(False))
         with self.assertRaisesRegex(RuntimeError, "review failed"):
             asyncio.run(exercise(True))
+        with self.assertRaisesRegex(RuntimeError, "review failed") as errors:
+            asyncio.run(exercise(True, True))
+        self.assertIsInstance(errors.exception.__cause__, ValueError)
 
     def test_probe_reader_error_prevents_successful_signoff(self):
         import runpy
@@ -83,12 +88,36 @@ class ObservedOwnership(unittest.TestCase):
         reader, writer = os.pipe()
         with os.fdopen(reader, "rb") as live, os.fdopen(writer, "wb"), patch.object(sys, "stdin", live):
             assert read_cursor([sys.executable, "-c", "print(17)"]) == 17
+            with self.assertRaises(subprocess.TimeoutExpired):
+                read_cursor([sys.executable, "-c", "import signal;signal.pause()"], budget=0.1)
             try:
                 read_cursor([sys.executable, "-c", "import sys; sys.exit(1)"])
             except subprocess.CalledProcessError:
                 pass
             else:
                 raise AssertionError("database failure treated as clean shutdown")
+
+    def test_cursor_timeout_preserves_gap_and_drains_signoff(self):
+        import contextlib
+        import io
+        import subprocess
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from task.runner import board_events
+
+        with (patch.object(board_events, "board_writes", return_value=["board", "finish"]),
+              patch.object(board_events, "read_cursor", side_effect=subprocess.TimeoutExpired("psql", 1)),
+              patch.object(Path, "exists", return_value=True),
+              contextlib.redirect_stdout(io.StringIO()) as stream):
+            board_events.main("team", 1)
+        async def drain():
+            reader = asyncio.StreamReader()
+            reader.feed_data(stream.getvalue().encode())
+            reader.feed_eof()
+            env = SimpleNamespace()
+            await receipts.consume_events(env, reader, {})
+            self.assertEqual(env.startup_worktrees, ({}, 1))
+        asyncio.run(drain())
 
     def test_registration_is_observed_before_signoff_in_one_batch(self):
         """A single Linux inotify read can contain both writes."""

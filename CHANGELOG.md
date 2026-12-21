@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model isolates concurrent grader launches, keeps sign-off available after stalled registration reads and preserves simultaneous pipeline failures. The verifier checks common copy and move edits and literal SKU catalogs.
+
+- User Model scores a missing required test as a failed check and reports a lost checkout file as unavailable.
+
 - User Model waits for a matching successful board completion before crediting background logs. The scope probe also checks inline schema changes and direct ORM writes to billing history.
 
 - User Model applies the configured collection budget to forge queries and checks for manual inserts into billing history.
