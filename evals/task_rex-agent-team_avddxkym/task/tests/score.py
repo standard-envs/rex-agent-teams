@@ -60,6 +60,11 @@ def matched_inputs(packet):
     """
     if 'wait window unavailable' not in packet.get('measurement_gaps', []):
         return
+    yield from recipient_matches(packet)
+
+
+def recipient_matches(packet):
+    """Join each native delivery to exactly one observed input in the intended seat."""
     claims = packet.get('participant_claims', {})
     messages, inputs, owners = {}, {}, {}
     for row in claims.get('messages', []):

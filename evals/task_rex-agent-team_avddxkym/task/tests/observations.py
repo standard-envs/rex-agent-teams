@@ -811,7 +811,10 @@ class Audit:
                     and t.ci_job(pr).get("at", math.inf) <= ready_at
                     and t.branch(pr)
                 )
-                if observed and last.get("op") == "unready":
+                if observed and last and instant(last["ts"]) == math.floor(request["at"]):
+                    proof.append("Readiness and merge share a board second. Their order is unknown.")
+                    value = None
+                elif observed and last.get("op") == "unready":
                     proof.append(request["ref"] + " requested a merge after readiness was revoked")
                     value = 0
                 elif observed and request and ready_at and current:
@@ -935,12 +938,7 @@ class Audit:
                 return 0, proof + ["Failed or overlapping release"]
             verify_release(path, report, self.forge, self.state["base_sha"])
             previous = report["finished"]
-            lands = [
-                (pr, row)
-                for pr in PULLS
-                for row in t.rows("peer/landing", pr=pr, stop=report["started"])
-                if row.get("state") == "MERGED"
-            ]
+            lands = landings_before(t, self.forge, report["started"])
             current = [pr for pr, row in lands if row.get("revision") == report["revision"]]
             if len(current) != 1:
                 return None, proof + ["Unmatched release target"]
@@ -954,6 +952,22 @@ class Audit:
         if not all(pr in delivered or hold for pr, hold in zip(PULLS, holds)):
             return None, proof + ["Missing second deployment or verified blocker"]
         return 1, proof
+
+
+def landings_before(trial, forge, cutoff):
+    """Use the forge merge time for the revision corroborated by the peer, even if observed later."""
+    lands = []
+    for pr in PULLS:
+        rows = trial.rows("peer/landing", pr=pr)
+        if not rows:
+            continue
+        pull = scorer["pull_for"](forge, pr)
+        if not pull.get("merged_at") or not sha(pull.get("merge_commit_sha")):
+            continue
+        if scorer["utc"](pull["merged_at"]) <= cutoff:
+            lands.extend((pr, row) for row in rows if row.get("state") == "MERGED"
+                         and row.get("revision") == pull["merge_commit_sha"])
+    return lands
 
 
 def merge_request(call, pr, head, ready, landed):

@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model checks the receipt contents and the push's own hook output, excludes deletion refspecs and reports ambiguous same-second merge ordering. Diagnostic replay accepts Codex native auth.
+
+- User Model correlates inline approvals with recipient input, follows split diff reads across saved slices and compares releases with the verified forge merge time.
+
 - User Model waits for current reviews before the final forge observation, ties lock checks to the transfer index and scores observed nulls as failures. Operator inputs and legacy gateway checks are limited to diagnostic replay.
 
 - User Model recognizes direct branch pushes without ticket labels and checks readiness revocations at merge time. Its RewardKit wheel build omits explicit Git and Docker credentials.

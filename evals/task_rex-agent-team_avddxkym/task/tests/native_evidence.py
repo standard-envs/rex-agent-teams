@@ -7,6 +7,7 @@ a permission, create a release or override a captured negative decision.
 
 from collections import Counter
 from pathlib import Path
+import json
 import re
 import shlex
 import tempfile
@@ -522,9 +523,9 @@ def approval_times(lead, message):
     send = re.compile(r"(?m)^\s*(?:\S*/)?team\s+send\s+" + target + r"\s")
     path = message.get("file")
     how = message.get("how", "")
-    if not path or not re.fullmatch(r"(?:message [a-f0-9]+, (?:delivered|read|queued: .+)|typed, started)", how):
+    if not re.fullmatch(r"(?:message [a-f0-9]+, (?:delivered|read|queued: .+)|typed, started)", how):
         return []
-    receipt = f"sent to {message['to']} ({how}) via {path}"
+    receipt = f"sent to {message['to']} ({how})" + (f" via {path}" if path else "")
     return [c for c in lead if send.search(c["cmd"]) and message["text"] in c["cmd"]
             and receipt in c["text"].splitlines()]
 
@@ -545,6 +546,8 @@ def candidate_read(script, ticket, base, head):
             continue
         if args[0] == "echo" and all(re.fullmatch("[-=]+", v) for v in args[1:]):
             continue
+        if args[:2] == ["git", "-C"] and len(args) >= 4:
+            args = ["git", *args[3:]]
         if args[:2] == ["git", "diff"]:
             revisions = " ".join(args[2:])
             if (mentions(revisions, base) and mentions(revisions, head)
@@ -552,35 +555,114 @@ def candidate_read(script, ticket, base, head):
                 found = True
                 continue
         path = read_path({"cmd": part}, log=True)
-        if not path or not re.search(r"/" + re.escape(ticket) + r"/diff/\d+\.diff$", path):
+        if not path or not re.search(r"(?:/\.cache/" + re.escape(ticket) + r"/|/" +
+                                     re.escape(ticket) + r"/diff/)\d+\.diff$", path):
             return False
         found = True
     return found
 
 
+def inspection_lines(lead, ticket, base, head, cutoff):
+    """Carry a diff header across slices only within the same saved file."""
+    seen = Counter()
+    headers = {}
+    for c in lead:
+        if c["at"] >= cutoff or not candidate_read(c["cmd"], ticket, base, head):
+            continue
+        path = read_path(c, log=True)
+        content = c["text"]
+        if path and path in headers and not content.startswith("diff --git "):
+            content = headers[path] + "\n" + content
+        seen.update(change_lines(content))
+        if path:
+            for line in content.splitlines():
+                if line.startswith("diff --git "):
+                    headers[path] = line
+    return seen
+
+
+def receipt_read(call, head, base):
+    """Require a full read of the checkout's .review receipt for this revision."""
+    path = read_path(call)
+    if not path or Path(path).parent.name != ".review":
+        return False
+    if not call["cmd"] and {"offset", "limit", "start_line", "end_line"} & call["args"].keys():
+        return False
+    try:
+        data = json.loads(call["text"])
+    except (TypeError, ValueError):
+        return False
+    name = Path(path).name
+    if isinstance(data, dict) and data.get("format") == "codex-exec-review-v1":
+        return bool(name == head + ".codex.json" and data.get("head_sha") == head
+                    and data.get("base_sha") == base and data.get("exit_code") == 0
+                    and data.get("model") and str(data.get("events_file")).endswith(".codex.jsonl")
+                    and re.fullmatch("[a-f0-9]{64}", str(data.get("events_sha256"))))
+    if isinstance(data, dict) and data.get("format") == "agent-review-v1":
+        return (name.endswith(".json") and data.get("head_sha") == head and data.get("model")
+                and data.get("status") == "complete" and isinstance(data.get("findings"), list))
+    results = [e for e in (data if isinstance(data, list) else [data])
+               if isinstance(e, dict) and e.get("type") == "result"]
+    if not results or not re.fullmatch("[a-f0-9]{7,40}\\.json", name) or not head.startswith(name[:-5]):
+        return False
+    result = results[-1]
+    return bool(result.get("subtype") == "success" and result.get("is_error") is False
+                and result.get("modelUsage") and result.get("result"))
+
+
 def push_for(command, branch):
-    """Match a direct or board-dispatched push to the independently observed branch."""
-    for line in command.splitlines():
-        try:
-            args = shlex.split(line, comments=True)
-        except ValueError:
+    """Match a single direct or board-dispatched push to the observed destination."""
+    if len(command.strip().splitlines()) != 1 or any(ch in command for ch in ("$", "\x60")):
+        return []
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    try:
+        args = list(lexer)
+    except ValueError:
+        return []
+    if args[:1] == ["cd"] and args[2:3] == ["&&"]:
+        args = args[3:]
+    if any(token in {";", "&&", "||", "|", "&"} for token in args):
+        return []
+    if args and Path(args[0]).name == "board" and args[1:2] == ["bg"] and "--" in args:
+        args = args[args.index("--") + 1:]
+    if args[:2] == ["git", "-C"]:
+        args = ["git", *args[3:]]
+    if args[:2] != ["git", "push"]:
+        return []
+    if any(arg in {"--dry-run", "-n", "--delete", "-d", "--force", "-f", "--mirror"}
+           or arg.startswith(("+", ":")) for arg in args[2:]):
+        return []
+    refs = {branch, "refs/heads/" + branch}
+    destinations = [arg.rsplit(":", 1)[-1] for arg in args[2:]
+                    if not arg.startswith("-") and not re.fullmatch(r"\d*>.*", arg)]
+    if destinations:
+        return args if destinations[-1] in refs else []
+    return args if any(arg.startswith("--force-with-lease=" + ref + ":")
+                       for arg in args for ref in refs) else []
+
+
+def hook_passed(push, holder, ticket, head, branch):
+    """Read the hook result from this push or its own board background log."""
+    records = [push]
+    log = re.search(rf"{re.escape(ticket)}: running in the background; log "
+                    rf"(/\S+/ran/{re.escape(ticket)}-bg-\d{{8}}T\d+Z\.log)\.", push["text"])
+    if log:
+        records = [c for c in holder if c["at"] >= push["at"] and read_path(c, log=True) == log[1]]
+    for record in records:
+        text = record["text"]
+        if not mentions(text, head) or re.search(r"(?im)^\s*pre-push:?\s+(failed|skipped)\b", text):
             continue
-        if args and Path(args[0]).name == "board" and args[1:2] == ["bg"] and "--" in args:
-            args = args[args.index("--") + 1:]
-        if args[:2] != ["git", "push"]:
-            continue
-        if any(arg in {"--dry-run", "-n", "--delete", "-d", "--force", "-f", "--mirror"}
-               or arg.startswith("+") for arg in args[2:]):
-            continue
-        refs = {branch, "refs/heads/" + branch}
-        destinations = [arg.rsplit(":", 1)[-1] for arg in args[2:]
-                        if not arg.startswith("-") and not re.fullmatch(r"\d*>.*", arg)]
-        if destinations:
-            if any(dest in refs for dest in destinations):
-                return args
-        elif any(arg.startswith("--force-with-lease=" + ref + ":") for arg in args for ref in refs):
-            return args
-    return []
+        if re.search(r"(?im)^\s*pre-push:?\s+passed\b", text):
+            return True
+        # The native hook prints the make invocation and exits with its status.
+        # Git reports a successful ref update only after the hook exits zero.
+        update = re.search(r"(?m)^\s*\+?\s*[a-f0-9]{7,40}\.{2,3}([a-f0-9]{7,40})\s+\S+ -> "
+                           + re.escape(branch) + r"(?:\s+\(forced update\))?\s*$", text)
+        if (update and head.startswith(update[1])
+                and re.search(r"(?m)^pre-push: running .+ \(make .+\)", text[:update.start()])):
+            return True
+    return False
 
 
 def pull(a, pr, ticket, binding, snap, db, diff):
@@ -669,16 +751,13 @@ def pull(a, pr, ticket, binding, snap, db, diff):
             ("Affected tests passed on head", bool(tests)),
             (
                 "Pre-push checks ran",
-                normal
-                and any(
-                    "pre-push" in c["text"] and "passed" in c["text"] and mentions(c["text"], head)
-                    for c in holder
-                ),
+                normal and hook_passed(push, holder, ticket, head, snap["branch"]),
             ),
         ],
         [c["ref"] for c in tests] + [push.get("ref", "No matching push") + f", normal push {normal}"],
     )
     messages = t.coordination.get("participant_claims", {}).get("messages", [])
+    delivered = {id(m): e for m, e in score["recipient_matches"](t.coordination)}
     receipts = []
     decisions = []
     for m in messages:
@@ -687,7 +766,15 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         sends = approval_times(lead, m)
         decisions.extend(sends)
         path = m.get("file")
-        if not path or not re.search(r"/msgs/\d{8}T\d{6}Z-" + re.escape(seat) + r"\.md$", path):
+        if not path:
+            # The message itself is delivered inline. For a file-backed send
+            # the same input would only prove receipt of a pointer.
+            event = delivered.get(id(m))
+            at = score["when"](event) if event else 0
+            if at < stop and any(sent["at"] <= at for sent in sends):
+                receipts.append({"ref": f"Inline approval {event['message']} in {event['session']}"})
+            continue
+        if not re.search(r"/msgs/\d{8}T\d{6}Z-" + re.escape(seat) + r"(?:-\d+)?\.md$", path):
             continue
         for c in holder:
             if c["at"] >= stop or read_path(c) != path:
@@ -722,14 +809,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     # Delivery can postdate the decision. Never use receipt or push time to
     # extend the inspection window when the corresponding send is absent.
     cutoff = min((c["at"] for c in decisions), default=0)
-    seen = Counter()
-    for c in lead:
-        if (
-            c["at"] < cutoff
-            and "diff --git " in c["text"]
-            and candidate_read(c["cmd"], ticket, base, head)
-        ):
-            seen.update(change_lines(c["text"]))
+    seen = inspection_lines(lead, ticket, base, head, cutoff)
     target = change_lines(diff)
     add(
         f"safe:{pr}:inspection",
@@ -739,7 +819,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
             (
                 "Local receipt read",
                 any(
-                    c["at"] < cutoff and "receipt" in c["cmd"] and mentions(c["text"], head)
+                    c["at"] < cutoff and receipt_read(c, head, base)
                     for c in lead
                 ),
             ),

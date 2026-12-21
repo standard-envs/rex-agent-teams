@@ -41,6 +41,17 @@ class SourceLaunch(TestCase):
             self.assertNotIn("example", args)
             self.assertNotIn("GEMINI_API_KEY", args)
 
+            args = subprocess.check_output(
+                ["bash", ROOT / "task/replay_checks.sh", archive, root / "codex"],
+                env=dict(PATH=folder + os.pathsep + os.defpath, REPLAY_JUDGE="diagnostic",
+                         REWARDKIT_JUDGE="codex", CODEX_AUTH_JSON="example"),
+                text=True,
+            ).splitlines()
+            self.assertIn("CODEX_AUTH_JSON", args)
+            self.assertIn("CODEX_AUTH_JSON_B64", args)
+            self.assertNotIn("ANTHROPIC_AUTH_TOKEN", args)
+            self.assertNotIn("example", args)
+
     def test_harbor_and_rewardkit_follow_the_same_fork_head(self):
         import os
         import run_team
