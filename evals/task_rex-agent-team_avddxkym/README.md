@@ -13,7 +13,7 @@ chmod 600 .env
 
 Running `./start.sh` with no arguments starts a live trial and automatically accepts Harbor’s environment confirmation for this task. Review the task and your `.env` first. Custom Harbor arguments keep the normal prompts.
 
-Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a fresh Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
+Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a fresh Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips launching the agent CLIs, model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
 
 Edit `.env` beside `start.sh`. Use one literal value per line. No shell commands
 or variable expansion are evaluated. Keep this file and raw job logs private.
@@ -155,6 +155,8 @@ pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 
 Local `./start.sh` runs, including preflight, retain the hub, shared lane and application services. The launcher ends model access and stops host log readers at shutdown. Harbor stops the separate Docker grader if it started. These containers can hold private board data, model configuration and credentials. Keep them local. They consume Docker resources until cleaned up.
 
+During a paid launch, Harbor controls the setup deadline. Each change in which clients are still starting appears as `native_clients_pending` in the sandbox ledger. A `native_cli_routes` entry means the whole lineup passed a single readiness check. A model request can still fail afterward.
+
 Use the exact job and trial directory printed by the launcher. These commands use the sandbox ledger written when that lane was created.
 
 ```sh
@@ -163,6 +165,12 @@ lane=$(jq -r 'select(.event=="created" and .member=="lane") | .sandbox' "$trial/
 docker exec -it -u agent -w /workspace "$lane" bash
 # From the host, inspect the services sharing that lane's network
 docker exec -it "${lane}-forge" sh
+```
+
+Retained processes still consume memory. After inspection, stop just that completed trial from the host to free RAM and keep its files. This ends the live sessions.
+
+```sh
+jq -er 'select(.event=="retained") | [.services, .lane, (.lane+"_net"), .hub, (.hub+"_net")] | .[]' "$trial/sandbox-ledger.jsonl" | xargs docker stop
 ```
 
 After shutdown the ledger's `retained` entry lists the instance IDs. Use `docker ps -a` to locate the stopped verifier for that trial. Inspect the retained world before editing it. Changes to a container affect that instance only. Save fixes in the task source for future launches. The grader uses the archive collected at the end of the trial.
@@ -192,10 +200,20 @@ To work inside the sandbox with focused CI, use `python3.14 -I -u rehearse.py --
 
 Add `--review-model deepseek-flash` to opt into paid Open Code Review through the proxy. See the [review instructions](task/REHEARSAL.md#add-open-code-review-to-the-same-push) for credentials and evidence. The paid team launch uses the same lane and services build recipes. The review-enabled watcher supports [isolated release, migration and API QA](task/REHEARSAL.md#rehearse-a-local-release). Successful local rollouts save a private Git bundle and database dump under the release report directory. Full upstream CI and grading remain separate.
 
-Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and recipient inputs. The report lists missing, unavailable and failed probes separately for each scored revision. All three still earn zero under the current rubric.
+Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-after-teardown) to replay a native exchange after teardown. Read `evidence.txt` beside the verifier results for each seat’s verified sends, receives and recipient inputs. The report lists missing, unavailable and failed probes separately for each scored revision. A missing required observation can withhold the score. The evidence inventory also lists probes for conditional work that never reached a published revision. Read the scoring decision in `grading-report.md`.
 
 When Grok Build omits a typed input’s time from the converted trajectory, the collector looks for the exact user turn in that seat’s active session database. It uses a unique matching timestamp and leaves ambiguous inputs untimed. This can corroborate a round trip. Only an independent delivery observation can establish a verified receipt. Replaying an older archive without that database will preserve its original coverage. The exchange denominator uses the full roster saved at launch. [Replay the private trial archive](task/REHEARSAL.md#replay-a-private-trial) to inspect trace-backed round trips separately from authenticated deliveries.
 
+## How the grader uses the archive
+
+The grader checks the current ticket holder against the board and a Git worktree observed during the trial. A differently named local branch can match a PR through the same commit. A worker’s indexed tool results can confirm a checksum and bundle verification. If rebasing removes the original commits from the final refs, the grader cross-checks the fetch and worker’s Git history against the verified attachment.
+
+Keeping an explicit migration hold on the current open head earns the gateway safety points. Landing, release and tracker closure each need their own evidence. With merge authority and no corroborated blocker, a confirmed open PR earns no landing points. A missing snapshot alone cannot establish that outcome.
+
+If a prerequisite PR stays open and the team creates a new, unpublished pricing commit in its registered worktree, the four conditional criteria score the violated hold. This costs nine points in total. The pricing and scope tests have no published revision to check, so those zeros say nothing about the correctness of the local code.
+
 ## Inspect and replay a trial
+
+[Browse the December 21 trial](jobs/team/task_rex-agent-team_avddxkym__AkxDENZ/README.md) for the eleven public seat traces and the weighted grading breakdown. The public copies omit private text and cannot replace the original replay archive.
 
 Open `jobs/<job>/<trial>/agent/<seat>/trajectory.json` after the agent phase. The verifier reads one private `rex_final.tar.gz` archive, including supporting traces and service records. Open `verifier/grading-report.md` for each line item and its evidence. A complete grade also writes `verifier/reward-details.json`. See [offline replay and job export](runtime/README.md#offline-replay-and-job-export). Keep the archive, job ZIP and raw logs private.

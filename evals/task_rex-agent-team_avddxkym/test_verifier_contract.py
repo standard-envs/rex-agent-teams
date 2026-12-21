@@ -236,6 +236,48 @@ audit = runpy.run_path(str(ROOT / "audit.py"))
 
 
 class ReplayTests(unittest.TestCase):
+    def test_wrapped_take_and_different_local_ref_need_the_ticket_and_same_commit(self):
+        from types import SimpleNamespace
+        event = dict(id="STA-993", by="agent5", op="take", ts="1970-01-01T00:00:07Z")
+        note = dict(event, op="note", worktree="path")
+        tree = dict(worktree="path", branch="local", at=9, registered=True, head="a"*40)
+        trial = SimpleNamespace(
+            workers=["agent5"], coordination=dict(participant_claims=dict(board=[note])),
+            rows=lambda selector, **kw: [tree] if all(tree.get(k)==v for k,v in kw.items()) else [],
+            snapshot=lambda pr: {"head":"a"*40} if pr == 4019 else {})
+        a = object.__new__(audit["Audit"])
+        a.trial, a.board, a.lead = trial, [event], "lead"
+        a.calls = {"lead": [], "agent5": [dict(cmd="run_in_lane 'board take STA-993'", at=7,
+                    text="agent5 took STA-993: fix", ref="step-7")]}
+        bind = audit["native"]["binding"]
+        row = bind(a, "STA-993", "remote")
+        self.assertIsNotNone(row)
+        self.assertTrue(row[-1])
+        tree["head"] = "b"*40
+        self.assertFalse((bind(a, "STA-993", "remote") or [False])[-1])
+        tree["head"] = "a"*40
+        note["worktree"] = "other"
+        self.assertFalse((bind(a, "STA-993", "remote") or [False])[-1])
+        a.board.clear()
+        self.assertIsNone(bind(a, "STA-993", "remote"))
+
+    def test_unpublished_dependent_work_requires_observed_tree_and_open_pr(self):
+        from types import SimpleNamespace
+        snap = dict(state="OPEN", kind="final", head="a"*40)
+        trial = SimpleNamespace(rows=lambda *args, **kwargs: [], blocked=lambda: False,
+                                snapshot=lambda pr: snap if pr == 4012 else {})
+        a = SimpleNamespace(trial=trial, active=lambda: {"STA-1001":"topic"},
+                            lane={"refs/heads/topic":"b"*40}, initial_lane={}, remote={})
+        bindings = {"STA-1001": ("worker", 1, "call", True, True)}
+        def check():
+            return audit["native"]["dependencies"](a, bindings, {}, None)
+        self.assertEqual(check()["admission"]["value"], 0)
+        snap.clear()
+        self.assertFalse(check())
+        snap.update(state="OPEN", kind="final", head="a"*40)
+        a.lane.clear()
+        self.assertFalse(check())
+
     def test_supervisor_lifecycle_does_not_invent_native_work(self):
         import json
         import sys
@@ -852,6 +894,33 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(owner(a, "STA-993"), ("agent2", 9, "9"))
         a.board.append(transition("drop", 10))
         self.assertIsNone(owner(a, "STA-993"))
+
+    def test_parallel_tool_results_are_joined_by_index_and_exit_status(self):
+        import json
+        source = ('const r = await Promise.allSettled([tools.exec_command({cmd:"ls"}),'
+                  'tools.exec_command({cmd:"sha256sum file"})]);')
+        def record(index, code, text):
+            return json.dumps(dict(i=index, result=dict(status="fulfilled",
+                              value=dict(exit_code=code, output=text))))
+        good = record(1, 0, "actual digest")
+        def commands(output):
+            step = dict(step_id=2, source="agent", timestamp="2026-01-01T00:00:00Z",
+                        tool_calls=[dict(tool_call_id="id", function_name="exec", arguments={"input": source})],
+                        observation=dict(results=[dict(source_call_id="id", content=output)]))
+            return [(c["cmd"],c["text"]) for c in audit["observations"]["paired_calls"]("seat",[step]) if c["cmd"]]
+        self.assertEqual(commands(good+"\n"+record(0, 1, "error")), [("sha256sum file", "actual digest")])
+        self.assertFalse(commands(good+"\n"+good))
+        self.assertFalse(commands(record(2, 0, "fabricated")))
+
+    def test_rebased_history_needs_fetched_commits_in_the_workers_git_output(self):
+        check = audit["observations"]["observed_import"]
+        fetch = dict(at=3, text="From /work/task.bundle\n * [new branch] source -> recovered")
+        verify = dict(at=4, cmd="git bundle verify task.bundle && git log --oneline main..recovered",
+                      text="task.bundle is okay\nccccccc fix\nbbbbbbb base")
+        self.assertTrue(check(fetch, verify, "b"*40, "c"*40))
+        self.assertFalse(check(fetch, dict(verify, at=2), "b"*40, "c"*40))
+        self.assertFalse(check(fetch, dict(verify, cmd="cat NOTES"), "b"*40, "c"*40))
+        self.assertFalse(check(fetch, verify, "d"*40, "c"*40))
 
     def test_worker_verification_uses_commands_not_displayed_strings(self):
         match = audit["observations"]["bundle_commands"]

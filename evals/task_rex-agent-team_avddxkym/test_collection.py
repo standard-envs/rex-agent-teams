@@ -165,6 +165,18 @@ class DispatchTests(unittest.TestCase):
 class ArchiveTests(unittest.TestCase):
     """Verify the collector-to-grader transfer without running or trusting a solver."""
 
+    def test_failed_startup_cannot_produce_a_grading_archive(self):
+        package = run_path(str(TASK / "environment/grading/collect.py"))["package"]
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            packets = root / "packets"
+            packets.mkdir()
+            collect(root, packets)
+            archive = root / "rex_final.tar.gz"
+            with self.assertRaisesRegex(ValueError, "observer.*identity"):
+                package(packets, root / "run/rex-observer/replay", archive)
+            self.assertFalse(archive.exists())
+
     def test_archive_carries_evidence_and_no_previous_job_results(self):
         package = run_path(str(TASK / "environment/grading/collect.py"))["package"]
         restore = run_path(str(TASK / "tests/restore.py"))["restore"]

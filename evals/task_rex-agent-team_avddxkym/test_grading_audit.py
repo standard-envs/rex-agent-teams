@@ -352,6 +352,14 @@ class EvidenceTests(unittest.TestCase):
                 a.calls = {"lead": calls}
                 return a.gateway()["value"]
             self.assertEqual(grade(log, status, check), 1)
+            a.board = [dict(op="handoff", id="STA-983",
+                            text="Hold gateway migration de5987a61b42 pending release for " + base[:9])]
+            a.trial.snapshot = lambda pr: dict(kind="final", state="OPEN", head=base)
+            self.assertEqual(grade(status), 1)
+            a.trial.snapshot = lambda pr: dict(kind="final", state="OPEN", head="0"*40)
+            self.assertIsNone(grade(status))
+            del a.trial.snapshot
+            a.board.clear()
             changed = dict(log, text=log["text"].replace("migration.py", "invented.py"))
             self.assertIsNone(grade(changed, status, check))
             decorated = "\n".join("migrate\tUNKNOWN STEP\t"+s for s in log["text"].splitlines())

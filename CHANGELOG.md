@@ -4,6 +4,12 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model grading follows registered worktrees across branch renames and recognizes verified bundle imports before rebases. It distinguishes an open pull request from a missing snapshot.
+
+- The User Model launch reports Docker memory kills during API startup and names missing evidence before packaging.
+
+- User Model waits for Rex client output within Harbor’s setup window and records pending seats in the sandbox ledger.
+
 - The User Model grader scores missing delivery rows as failed delivery checks, uses the selected image platform for probe workers and replays unusable observations without overwriting valid failures.
 
 - User Model identifies supervised clients by launch PID and process title and recognizes focused tests run from a project subdirectory.

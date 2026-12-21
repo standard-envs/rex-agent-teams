@@ -232,6 +232,26 @@ def launch(service, revision, repo):
 
 
 def wait_for_api(service, directory="/candidate"):
+    """Report Docker memory failures at startup, before Harbor tries collection."""
+    try:
+        _wait_for_listener(service, directory)
+    except subprocess.CalledProcessError as exc:
+        try:
+            oom = subprocess.check_output(
+                ["docker", "inspect", "--format", "{{.State.OOMKilled}}", service],
+                stderr=subprocess.DEVNULL,
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            oom = None
+        if oom == b"true":
+            raise RuntimeError(
+                f"API failed to start. Docker ran out of memory in {service}. "
+                "Stop old retained trials or increase Docker memory."
+            ) from exc
+        raise
+
+
+def _wait_for_listener(service, directory):
     """Wait for the listener while the application is alive. The worker checks HTTP."""
     execute(
         service,

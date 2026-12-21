@@ -1,10 +1,12 @@
 """Check the actual native clients inside the lane. Never export terminal contents."""
 
+import ctypes
 import json
+import os
+import select
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 
 def ready(cli, process, screen):
@@ -31,7 +33,7 @@ def status(cli, process, screen):
     return "login required"
 
 
-def diagnose(seat, cli, *, until=None):
+def diagnose(seat, cli):
     """Keep the process state separate from a failed Rex capture."""
     try:
         marker = json.loads(Path("/tmp/started-" + seat).read_text())
@@ -56,32 +58,55 @@ def diagnose(seat, cli, *, until=None):
     screen = ""
     if process == cli and cli in {"agy", "cursor-agent"}:
         try:
-            # Share the existing lineup deadline. A hung terminal must not
-            # outlive the entire sweep or hide which capture stalled.
-            remaining = None if until is None else until - time.monotonic()
-            if remaining is not None and remaining <= 0:
-                return "capture deadline reached"
+            # Rex bounds each individual capture. Harbor owns the setup deadline.
             screen = subprocess.check_output(
                 ["rex", "capture", "-b", seat, "--trim"],
-                stderr=subprocess.DEVNULL, timeout=remaining,
+                stderr=subprocess.DEVNULL,
             ).decode(errors="replace")
         except (OSError, subprocess.SubprocessError):
             return "terminal unavailable"
     return status(cli, process, screen)
 
 
-if __name__ == "__main__":
-    expected = json.loads(sys.argv[1])
-    until = time.monotonic() + 25
-    # A previously ready client can exit or lose its login during another seat's startup.
-    # Report success only when the entire lineup is ready in a single sweep.
-    while True:
+def pane_changes():
+    """Arm before the first sweep. Only observe write notifications, never tty data."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), "inotify_init1")
+    try:
+        # Lane launch creates the panes before returning. Linux devpts reports
+        # writes on each slave device, not on the directory containing them.
+        for pane in Path("/dev/pts").glob("[0-9]*"):
+            if libc.inotify_add_watch(fd, os.fsencode(pane), 2) < 0:  # IN_MODIFY
+                raise OSError(ctypes.get_errno(), "watching Rex pane")
+        yield
+        while True:
+            readable, _, _ = select.select([fd, sys.stdin], [], [])
+            if sys.stdin in readable:  # Host cancelled setup or disconnected.
+                return
+            os.read(fd, 65536)
+            yield
+    finally:
+        os.close(fd)
+
+
+def readiness(expected, changes):
+    """Report transitions only. All clients must pass in the same sweep."""
+    previous = None
+    for _ in changes:
         issues = {}
-        for name, cli in expected.items():
-            reason = diagnose(name, cli, until=until)
+        for seat, cli in expected.items():
+            reason = diagnose(seat, cli)
             if reason:
-                issues[name] = reason
-        if not issues or time.monotonic() >= until:
-            break
-        time.sleep(1)
-    print(json.dumps(issues))
+                issues[seat] = reason
+        if issues != previous:
+            yield issues
+            previous = issues
+        if not issues or "client exited" in issues.values():
+            return
+
+
+if __name__ == "__main__":
+    for issues in readiness(json.loads(sys.argv[1]), pane_changes()):
+        print(json.dumps(issues), flush=True)

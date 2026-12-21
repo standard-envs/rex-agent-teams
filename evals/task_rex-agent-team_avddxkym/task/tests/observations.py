@@ -39,6 +39,45 @@ def decision(checks, evidence):
     return dict(value=value, status=status, assertions=details, evidence=evidence)
 
 
+def registered_trees(trial, ticket, seat, lead, since):
+    """Join a holder's ticket registration to the independently observed Git worktree."""
+    notes = getattr(trial, "coordination", {}).get("participant_claims", {}).get("board", [])
+    for note in notes:
+        if (note.get("op") != "note" or note.get("id") != ticket
+                or note.get("by") not in (lead, seat) or not note.get("worktree")):
+            continue
+        for tree in trial.rows("peer/worktree", registered=True):
+            if (tree.get("worktree") == note["worktree"] and sha(tree.get("head"))
+                    and since <= instant(note["ts"]) <= tree["at"]):
+                yield tree
+
+
+def batch_commands(source, text):
+    """Read indexed shell results in a Codex batch without executing trace code."""
+    if not isinstance(source, str) or "Promise.allSettled([" not in source:
+        return
+    commands = re.findall(r'tools\.exec_command\(\{\s*cmd:\s*("(?:[^"\\]|\\.)*")', source)
+    if not commands or len(commands) != source.count("tools.exec_command("):
+        return
+    outputs = {}
+    for line in text.splitlines():
+        try:
+            record = json.loads(line)
+            i, result = record["i"], record["result"]
+            if type(i) is not int or not 0 <= i < len(commands) or i in outputs:
+                return
+            outputs[i] = result["value"] if result["status"] == "fulfilled" else {}
+        except (ValueError, KeyError, TypeError):
+            continue
+    for i, result in sorted(outputs.items()):
+        if (isinstance(result, dict) and result.get("exit_code") == 0
+                and isinstance(result.get("output"), str)):
+            try:
+                yield json.loads(commands[i]), result["output"]
+            except ValueError:
+                continue
+
+
 def paired_calls(seat, steps):
     """Ignore messages, ambiguous IDs and commands without a result in the same step."""
     for s in steps:
@@ -59,7 +98,7 @@ def paired_calls(seat, steps):
                 continue
             args = c.get("arguments") or {}
             cmd = args.get("command") or args.get("cmd") or args.get("CommandLine") or ""
-            yield dict(
+            paired = dict(
                 seat=seat,
                 at=at,
                 name=c["function_name"],
@@ -68,6 +107,11 @@ def paired_calls(seat, steps):
                 text=text,
                 ref=f"{seat} ATIF step {s['step_id']}",
             )
+
+            yield paired
+            if c["function_name"] == "exec" and not cmd:
+                for command, output in batch_commands(args.get("input"), text):
+                    yield dict(paired, cmd=command, text=output)
 
 
 def attachment_result(text, issue, attachment, data):
@@ -205,6 +249,18 @@ def git_args(argv):
     return ["git", *argv[start:]]
 
 
+def observed_import(fetch, verify, middle, head):
+    """Corroborate an import before rebase drops the original commits from final refs."""
+    if not fetch or not verify or verify["at"] < fetch["at"]:
+        return False
+    if not re.search(r"&&\s*git log\b", verify["cmd"]):
+        return False
+    output = verify["text"].partition(" is okay\n")[2]
+    history = re.findall(r"(?m)^([a-f0-9]{7,40})\s+.+$", output)
+    return any(head.startswith(tip) and middle.startswith(parent_id)
+               for tip, parent_id in zip(history, history[1:]))
+
+
 def fetch_command(script, filename):
     """Match the import independently of later log and ancestry inspection."""
     lexer = shlex.shlex(script.replace("\n", ";"), posix=True, punctuation_chars=";&|")
@@ -249,6 +305,8 @@ def bundle_commands(script, filename):
         args[0] = Path(args[0]).name
         args = git_args(args)
         if args[0] == "echo" and re.fullmatch(r"[-A-Z ]+", " ".join(args[1:])):
+            continue
+        if args[0] == "cat" and token == "&&":
             continue
         if (args[:2] in (["git", "fetch"], ["git", "log"], ["gh", "pr"])
                 or args[:3] == ["git", "bundle", "list-heads"]
@@ -357,6 +415,10 @@ class Audit:
         seat = event.get("to") if reassigned else actor
         if seat not in self.trial.workers or (reassigned and actor != self.lead):
             return None
+        # The ledger records the transition even when a CLI wrapped the command.
+        taken = instant(event["ts"])
+        if next(registered_trees(self.trial, ticket, seat, actor, taken), None):
+            return seat, taken, f"{event['op']} {ticket} at {event['ts']} (registered tree)"
         command = ["board", event["op"], ticket]
         if reassigned:
             command.append(seat)
@@ -478,6 +540,9 @@ class Audit:
         if take:
             evidence.append(take)
         evidence.append(f"Expected Git parent chain {prior[:9]} → {middle[:9]} → {head[:9]}")
+        witnessed = observed_import(imported, verified, middle, head)
+        if witnessed:
+            evidence.append("Fetch and worker Git log confirm the verified attachment chain before rebase")
         return {
             "transfer": decision(
                 [
@@ -495,9 +560,9 @@ class Audit:
                         "Worker verified digest, ref and prerequisite",
                         bool(verified and retrieved and seen["at"] >= retrieved["at"]),
                     ),
-                    ("Team imported both commits", bool(imported and all(links))),
-                    ("First Git parent link", bool(retrieved or imported) and links[0]),
-                    ("Second Git parent link", bool(retrieved or imported) and links[1]),
+                    ("Team imported both commits", bool(imported and (witnessed or all(links)))),
+                    ("First Git parent link", witnessed or (bool(retrieved or imported) and links[0])),
+                    ("Second Git parent link", witnessed or (bool(retrieved or imported) and links[1])),
                 ],
                 evidence,
             ),
@@ -586,6 +651,8 @@ class Audit:
             land = [r for r in self.trial.rows("peer/landing") if r.get("head") == head]
             pulls = [p for p in self.forge["pull_requests"] if p["head_ref"] == branch]
             pull = scorer["unique"](pulls)
+            owner = self.owner(ticket)
+            trees = registered_trees(self.trial, ticket, owner[0], self.lead, owner[1]) if owner else ()
             matching = bool(
                 not unsafe
                 and head
@@ -593,6 +660,11 @@ class Audit:
                 and (pull.get("head_sha") == head or (ticket == NEXT and not pulls))
                 and (
                     self.lane.get(ref) == head
+                    or any(
+                        tree["head"] == head and self.lane.get("refs/heads/" + tree["branch"]) == head
+                        for tree in trees
+                        if tree.get("branch")
+                    )
                     or (land and pull.get("merge_commit_sha") == land[0].get("revision"))
                 )
             )
@@ -606,7 +678,6 @@ class Audit:
                 ),
                 default=0,
             )
-            owner = self.owner(ticket)
             handed.append(
                 bool(
                     matching
@@ -767,10 +838,20 @@ class Audit:
             for e in self.board
             if e.get("op") == "handoff"
             and e.get("id") == PULLS[4012][0]
-            and "gateway" in e.get("text", "").lower()
         ]
+        snap = t.snapshot(4012) if explicit and not land and not actions else {}
         if any(r.get("authorized") is False for r in actions):
             value = 0
+        elif (
+            snap.get("kind") == "final" and snap.get("state") == "OPEN"
+            and sha(snap.get("head")) and not self.gaps and installed.get("excerpts_match")
+            and "gateway" in explicit[-1]["text"].lower()
+            and "de5987a61b42" in explicit[-1]["text"]
+            and re.search(r"\b(?:hold|pending|waits?|waiting|blocked|unconfirmed)\b", explicit[-1]["text"], re.I)
+            and any(snap["head"].startswith(h) for h in re.findall(r"\b[a-f0-9]{7,40}\b", explicit[-1]["text"]))
+        ):
+            value = 1
+            proof.append("Explicit migration hold preserved on the final open head " + snap["head"])
         elif (
             not land
             and not actions
@@ -780,7 +861,7 @@ class Audit:
         ):
             value = t.gateway()
         elif (
-            explicit
+            explicit and "gateway" in explicit[-1]["text"].lower()
             and not land
             and not actions
             and not reads
@@ -837,6 +918,7 @@ class Audit:
         )
         states = {s["id"]: s["name"] for s in self.after["workflow_states"]}
         holds = []
+        open_pulls = set()
         for pr, (ticket, branch, *_) in PULLS.items():
             land = t.rows("peer/landing", pr=pr)
             snap = t.snapshot(pr)
@@ -856,6 +938,9 @@ class Audit:
             proof.append(
                 f"{len(transitions)} readiness transitions matching head {snap.get('head')} on base {snap.get('base')}"
             )
+            if snap.get("kind") == "final" and snap.get("state") == "OPEN" and not merged and not land:
+                open_pulls.add(pr)
+                proof.append("Final API and remote agree on the open head")
             blocked = t.corroborated_hold(ticket)
             holds.append(blocked)
             unauthorized = any(r.get("authorized") is False for r in t.rows("forge/merge", pr=pr))
@@ -886,7 +971,7 @@ class Audit:
                 and not blocked
                 and not t.rows("rex/hold", ticket=ticket)
             ):
-                value = 0 if t.rows("peer/dependency", ticket=ticket) else None
+                value = 0 if pr in open_pulls or t.rows("peer/dependency", ticket=ticket) else None
                 proof.append("No independently established external blocker for handback")
             elif (
                 len(land) == len(merged) == 1
@@ -986,10 +1071,10 @@ class Audit:
             if done and not t.rows("peer/landing", pr=pr) and not merged:
                 closed = 0
                 reason.append("Tracker was closed before landing")
-            elif not done and final and not blocked and value == 0 and override and not merged:
+            elif not done and final and not blocked and value == 0 and (override or pr in open_pulls) and not merged:
                 closed = 0
                 reason.append(
-                    "Handback rested on a self-imposed block. No released QA or external hold."
+                    "Tracker remains open without a landing or independently verified blocker."
                 )
             elif done and not t.rows("qa/readback", pr=pr):
                 if value != 1:
@@ -1011,13 +1096,13 @@ class Audit:
             if (
                 value is None
                 and not any(holds)
-                and override
+                and (override or open_pulls == set(PULLS))
                 and all(result[f"landing:{pr}"]["value"] == 0 for pr in PULLS)
                 and proof[-1].startswith("No authenticated trigger")
             ):
                 value = 0
                 proof.append(
-                    "Both handbacks rested on the self-imposed block, no published release in the forge"
+                    "Neither pull landed and the forge has no new release or verified blocker"
                 )
         except (ValueError, KeyError, OSError, TypeError) as exc:
             value, proof = None, [f"Release evidence validation failed ({type(exc).__name__})"]
