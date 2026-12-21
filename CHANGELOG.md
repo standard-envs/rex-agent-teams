@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- User Model validates the end timestamp in live and retained runs, joins recipient observations with and without supervisor timing, and accounts for every affected PR when a forge read stops.
+
 - User Model recognizes Git bundle imports into FETCH_HEAD and matches detached plan measurements to the board run and exact log.
 
 - User Model treats changed filenames literally in the scope checks, including names that Git interprets as exclusions.

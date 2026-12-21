@@ -53,7 +53,16 @@ with sp.Popen(
     stdout=sp.PIPE,
 ) as child:
     # EOF also stops the process inside the container retained for inspection.
-    signal.signal(signal.SIGTERM, lambda *_: child.stdin.close())
+    budget = peer["collection_budget"]()
+    drain_until = None
+
+    def finish(*_):
+        global drain_until
+        if drain_until is None:
+            drain_until = time.monotonic() + budget
+            child.stdin.close()
+
+    signal.signal(signal.SIGTERM, finish)
     try:
         for raw in child.stdout:
             state = json.loads(raw)
@@ -63,7 +72,7 @@ with sp.Popen(
                 print(json.dumps(dict(at=time.time(), lane=lane, record=state)), file=f)
             changes = peer["changed_pulls"](last, state, active["base_ref"])
             if changes:
-                peer["record"](lane, folder, active, changes)
+                peer["record"](lane, folder, active, changes, deadline=drain_until)
                 # The journal has been closed. Wake the verifier without
                 # duplicating any agent or service content on the pipe.
                 sys.stdout.buffer.write(b".")

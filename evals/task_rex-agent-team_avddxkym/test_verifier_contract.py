@@ -83,7 +83,8 @@ class ProducerTests(unittest.TestCase):
 
     def test_plan_proof_rejects_displayed_measurements(self):
         check = audit["native"]["plan_command"]
-        for command in ("echo fake", "printf fake", "python -c 'print(123)'", "cat /tmp/proof"):
+        for command in ("echo fake", "printf fake", "python -c 'print(123)'", "cat /tmp/proof",
+                        "python3 -c 'import sys; sys.stdout.write(msg)'"):
             self.assertIsNone(check("board ran STA-1001 -- " + command, "STA-1001", "seat"))
 
     def test_absent_is_not_a_failed_assertion(self):
@@ -564,6 +565,19 @@ class ReplayTests(unittest.TestCase):
             self.assertNotIn("reward", report)
             self.assertFalse((Path(d) / "reward.json").exists())
 
+    def test_assignment_requires_the_recipient_even_with_a_wait_window(self):
+        from types import SimpleNamespace
+        msg = {"from": "lead", "to": "seat", "n": 1, "how": "message 01234567, delivered",
+               "text": "Your ticket is STA-993: fix"}
+        event = dict(seat="seat", source="lead", message="01234567", session="s", at=5, authenticated=False,
+                     transport="inbox", kind="native_hook_context")
+        packet = dict(participant_claims=dict(board=[], messages=[msg], recipient_inputs=[event]))
+        trial = SimpleNamespace(coordination=packet, rows=lambda *a, **kw: [])
+        a = SimpleNamespace(trial=trial, lead="lead", board=[], owner=lambda _: ("seat", 7, "call"))
+        self.assertTrue(audit["native"]["binding"](a, "STA-993", "topic")[3])
+        event["seat"] = "other"
+        self.assertFalse(audit["native"]["binding"](a, "STA-993", "topic")[3])
+
     def test_owner_uses_the_final_take_after_reassignment(self):
         from types import SimpleNamespace
         def transition(op, at):
@@ -615,7 +629,7 @@ class ReplayTests(unittest.TestCase):
         msg = {"from": "lead", "to": "seat", "text": "Stop 1 approved STA-1001"}
         native = audit["native"]
         def grade():
-            with patch.dict(native["score"], matched_inputs=lambda _: [(msg, dict(at=22))]):
+            with patch.dict(native["score"], recipient_matches=lambda _: [(msg, dict(at=22))]):
                 return native["dependencies"](a, {score["NEXT"]: ("seat", 20)}, {},
                                               lambda _: {"value": 1})["admission"]["value"]
 
@@ -726,10 +740,33 @@ class ForgeEvidenceTests(unittest.TestCase):
             self.assertEqual(discover.call_count, 5)
             self.assertFalse((folder / "peer-observations.jsonl").exists())
             self.assertIn("17", (folder / "peer-gaps.jsonl").read_text())
-            with (patch.dict(peer.pulls, open_pulls=lambda *args: [(17, "topic", "STA-993", "b"*40, 0)]),
+            with (patch.dict(peer.pulls, open_pulls=lambda *args, **kw: [(17, "topic", "STA-993", "b"*40, 0)]),
                   patch.object(peer.sp, "run", return_value=peer.sp.CompletedProcess([], 1, stderr=b""))):
                 peer.record("lane", folder, dict(repo="test", base_ref="main"), {17})
             self.assertIn("snapshot", (folder / "peer-gaps.jsonl").read_text())
+
+    def test_stalled_or_stopped_forge_accounts_for_the_whole_batch(self):
+        import tempfile
+        import json
+        from unittest.mock import patch
+        from task.runner import peer
+
+        pulls = [(n, "topic", "STA-993", "b"*40, 0) for n in (17, 18)]
+        for failure in (peer.sp.CompletedProcess([], 1, stderr=b"not running"),
+                        peer.sp.TimeoutExpired("docker", 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                (folder / "heads.tsv").write_text("")
+                with (patch.dict(peer.pulls, open_pulls=lambda *args, **kw: pulls),
+                      patch.object(peer.sp, "run") as run):
+                    if isinstance(failure, Exception):
+                        run.side_effect = failure
+                    else:
+                        run.return_value = failure
+                    peer.record("lane", folder, dict(repo="repo", base_ref="main"), {17,18})
+                    gaps = (folder / "peer-gaps.jsonl").read_text().splitlines()
+                    self.assertEqual({json.loads(line)["pr"] for line in gaps}, {17,18})
+                    self.assertGreater(run.call_args.kwargs["timeout"], 0)
 
     def test_real_integer_id_is_text_only_at_process_boundary(self):
         import json
@@ -748,7 +785,7 @@ class ForgeEvidenceTests(unittest.TestCase):
             folder = Path(tmp)
             (folder / "heads.tsv").write_text(f"17\ttopic\t{base}\tSTA-983\n")
             with (
-                patch.dict(peer.pulls, open_pulls=lambda *args: rows),
+                patch.dict(peer.pulls, open_pulls=lambda *args, **kw: rows),
                 patch.object(
                     peer.sp,
                     "run",

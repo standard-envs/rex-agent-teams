@@ -88,6 +88,19 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(retained.records(folder)["supervisor"]["ended"],
                                  data["supervisor"]["finished"])
 
+                import os
+                for bad in ("2026-12-01T02:00:00Z" + " "*1000, "private data"):
+                    marker.write_text(bad)
+                    self.assertIsNone(retained.records(folder)["supervisor"]["ended"])
+                marker.unlink()
+                target = folder / "other"
+                target.write_text("2026-12-01T02:00:00Z")
+                marker.symlink_to(target)
+                self.assertIsNone(retained.records(folder)["supervisor"]["ended"])
+                marker.unlink()
+                os.mkfifo(marker)
+                self.assertIsNone(retained.records(folder)["supervisor"]["ended"])
+
     def test_reprobe_continues_past_one_failed_group(self):
         import tempfile
         from unittest.mock import patch

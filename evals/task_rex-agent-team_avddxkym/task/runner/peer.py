@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess as sp
 import json
 import time
+import tomllib
 import sys
 import runpy
 
@@ -60,10 +61,30 @@ def gap(folder, lane, pr, reason):
         print(json.dumps(dict(lane=lane, at=time.time(), pr=pr, reason=reason)), file=f)
 
 
-def record(lane, folder, active, changed):
+def collection_budget():
+    """Share Harbor's configured collection allowance across all reads in a batch."""
+    spec = tomllib.loads((root.parent / "task.toml").read_text())
+    return spec["verifier"]["collect"][0]["timeout_sec"]
+
+
+def record(lane, folder, active, changed, *, deadline=None):
     """Read only changed open PRs through the real forge API and independent Git."""
     if not changed:
         return
+    if deadline is None:
+        deadline = time.monotonic() + collection_budget()
+    pending = set(changed)
+
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise sp.TimeoutExpired("peer read", 0)
+        return left
+
+    def missing(reason):
+        for number in pending:
+            gap(folder, lane, number, reason)
+
     forge = lane + "-forge"
     disk = f"/tmp/ghdata/repos/admin/{active['repo']}.git"
     refs = [row.split("\t") for row in (folder / "heads.tsv").read_text().splitlines()]
@@ -72,13 +93,15 @@ def record(lane, folder, active, changed):
     # The next change must still wake the observer after a persistent failure.
     for attempt in range(2):
         try:
-            rows = pulls["open_pulls"](forge, active["repo"], active["base_ref"])
+            rows = pulls["open_pulls"](forge, active["repo"], active["base_ref"], timeout=remaining())
             break
+        except sp.TimeoutExpired:
+            missing("discovery timeout")
+            return
         except sp.CalledProcessError as exc:
             print("Peer discovery failed", exc.returncode, file=sys.stderr, flush=True)
             if attempt:
-                for pr in changed:
-                    gap(folder, lane, pr, "discovery")
+                missing("discovery")
                 return
     for pr, branch, title, _, _ in rows:
         if pr not in changed:
@@ -86,26 +109,21 @@ def record(lane, folder, active, changed):
         old, ticket = opening.get(
             (str(pr), branch), (None, pulls["issue"](branch, title))
         )
-        proc = sp.run(
-            [
-                "docker",
-                "exec",
-                "-i",
-                forge,
-                "python",
-                "-",
-                disk,
-                str(pr),
-                branch,
-                active["base_ref"],
-            ],
-            input=(root / "snapshot.py").read_bytes(),
-            capture_output=True,
-        )
+        try:
+            proc = sp.run(
+                ["docker", "exec", "-i", forge, "python", "-", disk, str(pr), branch, active["base_ref"]],
+                input=(root / "snapshot.py").read_bytes(),
+                capture_output=True, timeout=remaining(),
+            )
+        except sp.TimeoutExpired:
+            missing("snapshot timeout")
+            return
+        if proc.returncode and (b"No such container" in proc.stderr or b"not running" in proc.stderr):
+            missing("snapshot")
+            return
+        pending.discard(pr)
         if proc.returncode:
             gap(folder, lane, pr, "snapshot")
-            if b"No such container" in proc.stderr or b"not running" in proc.stderr:
-                return
             print(
                 time.time(),
                 pr,

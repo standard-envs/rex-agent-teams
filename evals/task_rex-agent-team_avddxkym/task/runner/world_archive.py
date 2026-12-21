@@ -111,7 +111,33 @@ def safe_edits(source, output, tokens):
 
 
 # Run as the lane user. Never copy arguments, credentials or the contents of scratch.
-RESOURCES = r"""
+# board.now() writes an ISO timestamp with second precision and one newline.
+# Both collection modes use the same descriptor for inspection and reading.
+END_MARKER = r"""
+import errno, os, re, stat
+def end_marker(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENXIO):
+            return ""
+        raise
+    try:
+        info = os.fstat(fd)
+        largest = len(b"2000-01-01T00:00:00+00:00\n")
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= largest:
+            return ""
+        raw = os.read(fd, largest + 1)
+        if not re.fullmatch(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|\+00:00)\n?", raw):
+            return ""
+        return raw.decode("ascii").strip()
+    finally:
+        os.close(fd)
+"""
+
+RESOURCES = END_MARKER + r"""
 import json, os, re, subprocess, sys, tomllib
 from pathlib import Path
 home = Path.home()
@@ -149,7 +175,7 @@ for table in ("tcp", "tcp6"):
             if fields[3]=="0A" and fields[9] in sockets:
                 ports.append(int(fields[1].split(":")[1],16))
 ended = run / "ended"
-marker = ended.read_text().strip() if ended.is_file() else ""
+marker = end_marker(ended)
 head = subprocess.check_output(["git","-C","/workspace","rev-parse","HEAD"],text=True).strip()
 print(json.dumps(dict(merge_by=team.get("merge_by"),head=head,board_ended=marker,
     scratch=sorted(p.name for p in (home/".cache").glob("*") if re.fullmatch("[A-Z]+-[0-9]+",p.name)),

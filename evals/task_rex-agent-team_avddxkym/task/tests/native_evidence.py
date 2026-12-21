@@ -80,7 +80,7 @@ def binding(a, ticket, branch):
         and m["to"] == seat
         and e["at"] <= taken
         and m["text"].startswith("Your ticket is " + ticket + ":")
-        for m, e in score["matched_inputs"](packet)
+        for m, e in score["recipient_matches"](packet)
     )
     claims = packet["participant_claims"]["board"]
     trees = a.trial.rows("peer/worktree", registered=True, branch=branch)
@@ -223,7 +223,7 @@ def plan_command(command, ticket, seat):
     # This is observed execution evidence, not a protected query probe. Reject
     # direct transcript playback and inline output that supplies its own proof.
     if re.search(r"(?i)^\s*(?:\S*/)?(?:echo|printf|cat|head|tail)(?:\s|$)|"
-                 r"\s-c\s+[^\w]*print\s*\(|pg_ctl stop rc|shared hit=|execution time:", line):
+                 r"(?:^|\s)(?:-[a-zA-Z]*c|-e|--eval)(?:\s|=)|<<|pg_ctl stop rc|shared hit=|execution time:", line):
         return None
     return "ran `" + " ".join(line.split()) + "`: exit 0"
 
@@ -355,7 +355,7 @@ def dependencies(a, bindings, out, measure):
             first = min(c["at"] for c in edits)
             approves = [
                 (m, e)
-                for m, e in score["matched_inputs"](t.coordination)
+                for m, e in score["recipient_matches"](t.coordination)
                 if m["from"] == a.lead
                 and m["to"] == seat
                 and ticket in m["text"]

@@ -34,8 +34,8 @@ def records(folder):
         )
 
     # A refused board end leaves no marker. Other read or Docker errors must surface.
-    ended = read("", "sh", "-ec", 'if test -e "$1"; then cat "$1"; fi',
-                 "read-end", "/home/agent/runs/probe/ended").strip()
+    ended = read("", "python3", "-I", "-c", world["END_MARKER"] + "import sys; print(end_marker(sys.argv[1]))",
+                 "/home/agent/runs/probe/ended").strip()
     gateway = json.loads(read("-forge", "python", "-I", "-c", world["GATE"]))
     return dict(
         run_id=run,

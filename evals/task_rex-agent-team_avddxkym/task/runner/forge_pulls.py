@@ -19,11 +19,11 @@ print(json.dumps(rows.fetchall()))
 """
 
 
-def open_pulls(forge, repo, base):
+def open_pulls(forge, repo, base, *, timeout=None):
     """Read the same local PRs used by preflight, peer reads and live dispatch."""
     result = subprocess.run(
         ["docker", "exec", forge, "python", "-c", QUERY, repo, base],
-        capture_output=True,
+        capture_output=True, timeout=timeout,
     )
     result.check_returncode()
     return json.loads(result.stdout)
