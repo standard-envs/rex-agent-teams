@@ -25,6 +25,74 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse(match(json.dumps(dict(event, **{key: "different"})), "i", "a", b"abc"))
         self.assertFalse(match(json.dumps(event), "i", "a", b"changed"))
 
+    def test_retained_gateway_survives_a_refused_board_end(self):
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+        from task.runner import retained
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / "task__exam"
+            final = folder / "native/state/final"
+            final.mkdir(parents=True)
+            (final / "manifest.json").write_text(json.dumps({"run_id": "task-exam-env-abc"}))
+            execution = dict(started_at="2026-12-01T01:00:00Z", finished_at="2026-12-01T02:00:00Z")
+            result = dict(trial_name=folder.name, agent_execution=execution,
+                          agent_result=dict(metadata=dict(native_lane=dict(done=False))))
+            (folder / "result.json").write_text(json.dumps(result))
+            marker = folder / "ended"
+            check = subprocess.check_output
+
+            def read(command, **kwargs):
+                if command[2].endswith("-forge"):
+                    return '{"job": 27}'
+                args = [part.replace("/home/agent/runs/probe/ended", str(marker))
+                        for part in command[3:]]
+                return check(args, **kwargs)
+
+            with patch.object(retained.subprocess, "check_output", side_effect=read):
+                data = retained.records(folder)
+                self.assertEqual(data["gateway"], {"job": 27})
+                self.assertFalse(data["supervisor"]["done"])
+                self.assertIsNone(data["supervisor"]["ended"])
+                marker.write_text("2026-12-01T02:00:00Z")
+                self.assertEqual(retained.records(folder)["supervisor"]["ended"],
+                                 data["supervisor"]["finished"])
+
+    def test_reprobe_without_a_delta_never_grades_the_opening_head(self):
+        import subprocess
+        import tempfile
+        from types import SimpleNamespace
+        from task.runner import reprobe
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args, data=None):
+                return subprocess.check_output(["git", *args], input=data, cwd=root)
+
+            git("init", "--template=", "-q", "-b", "topic")
+            git("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "seed", "--allow-empty")
+            oid = git("rev-parse", "HEAD").decode().strip()
+            (root / "history.pack").write_bytes(git("pack-objects", "--stdout", "--all"))
+            (root / "shallow").touch()
+            ticket, branch, *_ = audit["PULLS"][4012]
+            ref = "refs/heads/" + branch
+            state = dict(open_pulls=[dict(issue=ticket, number=4012, head=branch, sha=oid)])
+            a = SimpleNamespace(initial=root, final=root, state=state, remote={ref: oid},
+                                active=lambda: {ticket: branch}, gaps=[], run="test",
+                                trial=SimpleNamespace(snapshot=lambda pr: {}, rows=lambda *a, **k: []))
+            out = root / "workers"
+            out.mkdir()
+            (root / "valid").mkdir()
+            (root / "broken").mkdir()
+            reprobe.recover(a, root / "valid", out, "unused")
+            self.assertFalse((out / "checks.json").exists())
+            self.assertIn(ticket, json.loads((out / "skipped.json").read_text()))
+            a.remote[ref] = "d" * 40
+            with self.assertRaisesRegex(ValueError, "forge.bundle"):
+                reprobe.recover(a, root / "broken", out, "unused")
+
     def test_bundle_import_needs_the_objects_but_no_inline_git_log(self):
         import base64
         import hashlib
@@ -51,14 +119,14 @@ class EvidenceTests(unittest.TestCase):
             a = object.__new__(audit["Audit"])
             a.initial = a.final = root
             base = root / "base"
-            audit["load_objects"](base, root / "history.pack")
-            (base / "shallow").touch()
+            (root / "shallow").touch()
             a.remote, a.gaps = {"refs/heads/main": prior}, []
-            objects = audit["native"]["forge_objects"]
-            self.assertEqual(objects(a, root, base), base)
+            objects = audit["forge_objects"]
+            self.assertEqual(objects(a, root), base)
             self.assertFalse(a.gaps)
             a.remote["refs/heads/topic"] = head
-            self.assertIsNone(objects(a, root, base))
+            (root / "incomplete").mkdir()
+            self.assertIsNone(objects(a, root / "incomplete"))
             self.assertTrue(any("forge.bundle" in gap for gap in a.gaps))
 
             a.owner = lambda ticket: ("worker", 1, "claim")

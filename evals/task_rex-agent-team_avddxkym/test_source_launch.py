@@ -122,6 +122,15 @@ class SourceLaunch(TestCase):
             with self.assertRaisesRegex(SystemExit, "verifier"):
                 run_team.prepare_verifier(url, tip)
 
+    def test_grader_recipe_identifies_both_cli_releases_and_supports_rex_scripts(self):
+        import re
+
+        recipe = (ROOT / "task/environment/grader/Dockerfile").read_text()
+        runtime = re.search(r"^FROM python:(\d+)\.(\d+)", recipe, re.M)
+        self.assertGreaterEqual(tuple(map(int, runtime.groups())), (3, 14))
+        for cli in ("@anthropic-ai/claude-code", "@openai/codex"):
+            self.assertRegex(recipe, re.escape(cli) + r"@\d+\.\d+\.\d+\s")
+
     def test_grader_context_only_has_the_recipe_and_the_built_wheel(self):
         import run_team
 

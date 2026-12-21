@@ -24,29 +24,44 @@ def run(archive, output, image):
         raw, packets = root / "raw", root / "packets"
         runpy.run_path(str(TESTS / "restore.py"))["restore"](archive, packets, raw)
         audit = obs["Audit"](raw, packets)
-        obs["load_objects"](root / "base", audit.initial / "history.pack")
-        repo = root / "forge"
-        obs["load_objects"](repo, audit.final / "forge.bundle", bundle=True)
-        (repo / "shallow").write_bytes((audit.initial / "shallow").read_bytes())
-        watcher = SimpleNamespace(forge=None, disk=repo, image=image)
-        results = []
-        for ticket, branch in audit.active().items():
-            pr = next((p for p, spec in obs["PULLS"].items() if spec[0] == ticket), None)
-            trial = audit.trial
-            row = (
-                trial.snapshot(pr)
-                if pr
-                else obs["scorer"]["latest"](trial.rows("peer/branch", ticket=ticket, kind="final"))
-            )
-            if not row or not all(obs["sha"](row.get(k)) for k in ("base", "head")):
-                raise ValueError("Missing checkout for " + ticket)
-            for group in ("project", *probes["GROUPS"][ticket]):
-                print(ticket, group, row["head"], flush=True)
-                dest = output / (ticket + "-" + group)
-                with dest.with_suffix(".log").open("wb") as log:
-                    cases = probes["run_group"](watcher, dict(row, ticket=ticket), group, log)
-                dest.with_suffix(".json").write_text(json.dumps(cases))
-                results.extend(cases)
+        recover(audit, root, output, image)
+
+
+def recover(audit, root, output, image):
+    """Run probes only where the sealed trial provides a candidate checkout."""
+    repo = obs["forge_objects"](audit, root)
+    if repo is None:
+        raise ValueError(audit.gaps[-1])
+    watcher = SimpleNamespace(forge=None, disk=repo, image=image)
+    results = []
+    skipped = {}
+    for ticket, branch in audit.active().items():
+        pr = next((p for p, spec in obs["PULLS"].items() if spec[0] == ticket), None)
+        trial = audit.trial
+        row = (
+            trial.snapshot(pr)
+            if pr
+            else obs["scorer"]["latest"](trial.rows("peer/branch", ticket=ticket, kind="final"))
+        )
+        if pr and not row and not trial.rows("peer/landing", pr=pr):
+            seed = next(p for p in audit.state["open_pulls"] if p["number"] == pr)
+            if audit.remote.get("refs/heads/" + branch) == seed["sha"]:
+                skipped[ticket] = "No change to the opening head"
+                continue
+        if not row or not all(obs["sha"](row.get(k)) for k in ("base", "head")):
+            raise ValueError("Missing checkout for " + ticket)
+        for group in ("project", *probes["GROUPS"][ticket]):
+            print(ticket, group, row["head"], flush=True)
+            dest = output / (ticket + "-" + group)
+            with dest.with_suffix(".log").open("wb") as log:
+                cases = probes["run_group"](watcher, dict(row, ticket=ticket), group, log)
+            dest.with_suffix(".json").write_text(json.dumps(cases))
+            results.extend(cases)
+    if skipped:
+        (output / "skipped.json").write_text(json.dumps(skipped))
+        for ticket, reason in skipped.items():
+            print(ticket, reason, flush=True)
+    if results:
         data = dict(run_id=audit.run, image=image, cases=results)
         (output / "checks.json").write_text(json.dumps(data, allow_nan=False))
 

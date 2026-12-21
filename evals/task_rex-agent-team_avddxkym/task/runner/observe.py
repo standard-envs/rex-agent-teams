@@ -24,6 +24,7 @@ for key,q in {
 'pulls':'select i.number,p.id as pull_request_id,i.state,p.head_ref,p.head_sha,p.base_sha,p.merged,p.mergeable,p.merged_at,p.merge_commit_sha,p.draft from pull_requests p join issues i on i.id=p.issue_id',
 'checks':'select * from check_runs',
 'reviews':'select * from reviews',
+'threads':'select id,pull_request_id,review_id,in_reply_to_id,created_at,thread_resolved_at from pr_review_comments',
 'workflows':'select * from workflow_runs'}.items():
  result[key]=[{k:v for k,v in dict(row).items() if k not in ('body','output','text','logs','payload','raw_data','html_url','url','details_url')} for row in c.execute(q)]
 print(json.dumps(result,sort_keys=True,default=str))

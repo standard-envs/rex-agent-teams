@@ -33,7 +33,9 @@ def records(folder):
             ["docker", "exec", "th_" + run + "_lane" + suffix, *args], text=True
         )
 
-    ended = read("", "cat", "/home/agent/runs/probe/ended").strip()
+    # A refused board end leaves no marker. Other read or Docker errors must surface.
+    ended = read("", "sh", "-ec", 'if test -e "$1"; then cat "$1"; fi',
+                 "read-end", "/home/agent/runs/probe/ended").strip()
     gateway = json.loads(read("-forge", "python", "-I", "-c", world["GATE"]))
     return dict(
         run_id=run,
@@ -42,7 +44,7 @@ def records(folder):
             started=instant(execution["started_at"]),
             finished=instant(execution["finished_at"]),
             done=lane["done"],
-            ended=instant(ended),
+            ended=instant(ended) if ended else None,
         ),
     )
 

@@ -132,6 +132,30 @@ def load_objects(repo, pack, *, bundle=False):
         git(repo, "index-pack", "--stdin", "--fix-thin", stream=stream)
 
 
+def forge_objects(a, root):
+    """The collector omits the bundle when all final objects were already present."""
+    base = root / "base"
+    load_objects(base, a.initial / "history.pack")
+    (base / "shallow").write_bytes((a.initial / "shallow").read_bytes())
+    bundle = a.final / "forge.bundle"
+    repo = base
+    if bundle.is_file():
+        repo = root / "observed"
+        load_objects(repo, bundle, bundle=True)
+        (repo / "shallow").write_bytes((base / "shallow").read_bytes())
+    objects = set(a.remote.values())
+    if not objects:
+        a.gaps.append("Missing final forge references")
+        return None
+    result = git(repo, "cat-file", "--batch-check=%(objectname) %(objecttype)",
+                 query="".join(oid + "\n" for oid in sorted(objects)))
+    available = {line.split()[0] for line in result.splitlines() if line.endswith((" commit", " tag"))}
+    if objects - available:
+        a.gaps.append("Missing forge.bundle objects for final references")
+        return None
+    return repo
+
+
 def parent(repo, oid):
     if not sha(oid):
         raise ValueError("Invalid Git object name")

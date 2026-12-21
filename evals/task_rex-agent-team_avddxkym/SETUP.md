@@ -39,13 +39,16 @@ archive="$trial/artifacts/tmp/rex_final.tar.gz"
 out=$(mktemp -d)
 image=$(docker inspect -f '{{.Image}}' "${TRIAL_FORGE:?Set TRIAL_FORGE to the retained forge container}")
 python3 -IB task/runner/reprobe.py "$archive" "$out/workers" --image "$image"
-export REPLAY_CHECKS="$out/workers/checks.json"
+unset REPLAY_CHECKS
+if test -s "$out/workers/checks.json"; then
+    export REPLAY_CHECKS="$out/workers/checks.json"
+fi
 bash task/replay_checks.sh "$archive" "$out/offline"
 ```
 
-Substitute the paths and container name first. Each worker checks out a revision from the saved Git objects in an isolated offline container. Only missing or unavailable code cases can be filled. A failed original assertion stands. Worker output is private. Supply only files produced by the verifier operator.
+Substitute the paths and container name first. Recovery uses the opening pack when the final refs need no extra objects. It lists unchanged PRs in `skipped.json` and writes `checks.json` only when workers return cases. Missing Git objects still stop recovery. Each worker checks out a revision from the saved Git objects in an isolated offline container. Only missing or unavailable code cases can be filled. A failed original assertion stands. Worker output is private. Supply only files produced by the verifier operator.
 
-For an older trial with its original lane and forge still running, the following optional step reads the installed migration record, the board end marker and Harbor's supervisor result. A later process listing cannot establish the opening inventory.
+For an older trial with its original lane and forge still running, the following optional step reads the installed migration record, the board end marker and Harbor's supervisor result. A refused board end leaves the marker absent. The recovery command still returns the gateway and supervisor records, with no end time. A later process listing cannot establish the opening inventory.
 
 ```sh
 python3 -IB task/runner/retained.py "$trial" "$out/retained.json"
@@ -60,7 +63,7 @@ REPLAY_JUDGE=diagnostic REWARDKIT_JUDGE=claude-code REWARDKIT_MODEL="${JUDGE_MOD
   bash task/replay_checks.sh "$archive" "$out/diagnostic"
 ```
 
-Diagnostic output includes line items and the possible aggregate range. It never writes an official reward. Harbor runs `task/tests/test.sh` to publish a score when every input is available. Keep all replays separate from the original job and from control runs. Actor permissions, past cleanup and actions taken during the trial cannot be restored by rerunning code checks.
+This explicit diagnostic mode can spend judge credits with individual checks unavailable, provided the archive and traces have no gaps. Diagnostic output includes line items and the possible aggregate range. It never writes an official reward. Harbor runs `task/tests/test.sh` to publish a score when every input is available. Keep all replays separate from the original job and from control runs. Actor permissions, past cleanup and actions taken during the trial cannot be restored by rerunning code checks.
 
 ## What the verifier checks
 

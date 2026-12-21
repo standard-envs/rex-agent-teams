@@ -36,7 +36,16 @@ def changed_pulls(previous, current, base):
                 if head and review.get("commit_id") == head
                 and review.get("pull_request_id") == row.get("pull_request_id")
             }
-            result[row["number"]] = (row, refs.get(row["head_ref"]), refs.get(base), jobs, reviews)
+            # A later push does not close earlier review threads. The readiness
+            # check considers every root and reply visible before landing.
+            threads = {
+                comment["id"]: comment
+                for comment in snapshot.get("threads", ())
+                if comment["pull_request_id"] == row.get("pull_request_id")
+            }
+            result[row["number"]] = (
+                row, refs.get(row["head_ref"]), refs.get(base), jobs, reviews, threads
+            )
         return result
 
     old = identities(previous)

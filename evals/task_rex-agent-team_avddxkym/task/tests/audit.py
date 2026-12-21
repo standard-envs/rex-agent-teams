@@ -517,8 +517,10 @@ def run(offline, diagnostic_judge=False):
         report = assess(audit)
         publish_report(folder, report)
         ready = not report["gaps"] and not report["count"].get("incomplete")
+        # Explicit paid diagnostics can bound an unknown criterion (e.g. pre-run
+        # cleanup inventory). Archive gaps still block the judge in every mode.
         if diagnostic_judge and report["gaps"]:
-            raise ValueError("Cannot judge a corrupt or incomplete trace set")
+            raise ValueError("Cannot judge with gaps in the archive or trajectories")
         if (ready and not offline) or diagnostic_judge:
             # Give the judge only verifier-generated facts, never raw nested commands or credentials.
             summary = [

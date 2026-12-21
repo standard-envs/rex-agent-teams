@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The User Model grader uses Python 3.14 and versioned judge CLIs. A missing board end marker no longer hides a retained trial's gateway and supervisor records.
+
+- User Model captures thread resolutions before landing. Offline probe recovery now handles archives with unchanged branches and reports skipped tickets.
+
 - The User Model verifier reports evidence coverage for each weighted check and withholds the aggregate when required observations are unavailable. Offline replay checks recovery, handoff and release decisions without starting the team.
 
 - The User Model task builds its own grader before starting agents. Harbor and the grader’s RewardKit wheel follow the same patched branch. Setup no longer needs a prebuilt platform image.

@@ -21,6 +21,20 @@ class PeerEvents(unittest.TestCase):
             other = dict(passed, reviews=[stale])
             self.assertEqual(peer.changed_pulls(passed, other, "main"), set())
 
+    def test_resolving_a_thread_refreshes_only_its_pull_without_another_push(self):
+        initial = dict(refs=["aa refs/heads/main", "bb refs/heads/topic"],
+                       pulls=[dict(number=n, pull_request_id=n+10, state="open",
+                                   head_ref="topic", head_sha="bb") for n in (3, 4)])
+        root = dict(id=8, pull_request_id=13, in_reply_to_id=None, thread_resolved_at=None)
+        reply = dict(id=9, pull_request_id=13, in_reply_to_id=8)
+        opened = dict(initial, threads=[root])
+        replied = dict(initial, threads=[root, reply])
+        resolved = dict(initial, threads=[reply, dict(root, thread_resolved_at=50)])
+        self.assertEqual(peer.changed_pulls(opened, replied, "main"), {3})
+        self.assertEqual(peer.changed_pulls(replied, resolved, "main"), {3})
+        reordered = dict(initial, threads=[reply, root])
+        self.assertEqual(peer.changed_pulls(replied, reordered, "main"), set())
+
     def test_ignore_opening_idle_duplicate_and_unrelated_changes(self):
         initial = {
             "refs": ["aa refs/heads/main", "bb refs/heads/topic"],
