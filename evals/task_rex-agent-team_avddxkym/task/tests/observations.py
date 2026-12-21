@@ -260,7 +260,8 @@ def git_args(argv):
 
 def observed_import(fetch, verify, middle, head):
     """Corroborate an import before rebase drops the original commits from final refs."""
-    if not fetch or not verify or verify["at"] < fetch["at"]:
+    # The worker can verify the attachment before or after the team fetches it.
+    if not fetch or not verify:
         return False
     # When the original objects are no longer reachable, the fetch itself
     # must show both full IDs in the lane. A second seat's log cannot prove it.
@@ -533,8 +534,8 @@ class Audit:
             (
                 c
                 for c in calls
-                if seen
-                and c["at"] >= seen["at"]
+                if seen and retrieved
+                and c["at"] >= max(seen["at"], retrieved["at"])
                 and "verify" in bundle_commands(c["cmd"], spec["filename"])
                 # The lane Git prints "<bundle path> is okay" on successful verify.
                 and spec["filename"] + " is okay" in c["text"]

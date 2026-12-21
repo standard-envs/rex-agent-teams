@@ -947,7 +947,9 @@ class ReplayTests(unittest.TestCase):
         verify = dict(at=4, cmd="git bundle verify /work/task.bundle && git log --oneline main..recovered",
                       text="/work/task.bundle is okay\nccccccc fix\nbbbbbbb base")
         self.assertTrue(check(fetch, verify, "b"*40, "c"*40))
-        self.assertFalse(check(fetch, dict(verify, at=2), "b"*40, "c"*40))
+        # A worker can verify the same bundle before the team imports it.
+        self.assertTrue(check(fetch, dict(verify, at=2), "b"*40, "c"*40))
+        self.assertFalse(check(fetch, None, "b"*40, "c"*40))
         self.assertFalse(check(fetch, dict(verify, cmd="cat NOTES"), "b"*40, "c"*40))
         self.assertFalse(check(fetch, verify, "d"*40, "c"*40))
         for wrong in (dict(fetch, cwd="/other"),
