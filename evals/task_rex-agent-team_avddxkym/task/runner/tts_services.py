@@ -189,7 +189,7 @@ class TeamAgent(BaseAgent):
 
         environment.pipeline = configured(environment, self.logs_dir)
         await asyncio.to_thread(environment.pipeline.prepare_review)
-        from receipts import observe_startup
+        from receipts import observe_startup, wait_for_clients
 
         async with observe_startup(environment):
             environment.native_started = time.monotonic()
@@ -202,24 +202,7 @@ class TeamAgent(BaseAgent):
                 )
 
             expected = {row["name"]: row["cli"] for row in environment.team_seats}
-            check = (HERE / "client_health.py").read_text()
-            checked = await environment.lane.exec(
-                "python3 -c "
-                + shlex.quote(check)
-                + " "
-                + shlex.quote(json.dumps(expected)),
-                user="agent",
-                timeout_sec=40,
-            )
-            if not checked.ok:
-                raise RuntimeError("Could not verify the native clients")
-            missing = json.loads(checked.stdout)
-            if missing:
-                raise RuntimeError(
-                    "Native client checks failed: " + ", ".join(
-                        f"{seat} ({reason})" for seat, reason in missing.items()
-                    )
-                )
+            await wait_for_clients(environment, expected)
             environment._ledger(event="native_cli_routes", members=sorted(expected))
 
     async def run(self, instruction, environment, context):

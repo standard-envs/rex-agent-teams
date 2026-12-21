@@ -72,28 +72,20 @@ async def consume_events(environment, reader, trees):
             environment.startup_worktrees = trees, missed
 
 
-async def board_monitor(environment, armed):
-    """Run one read-only listener in this lane. EOF releases it even on cancellation."""
+@asynccontextmanager
+async def lane_reader(environment, script, *args):
+    """Keep a lane listener attached only for the lifetime of its host reader."""
     from pathlib import Path
 
-    program = Path(__file__).with_name("board_events.py").read_text()
+    program = Path(__file__).with_name(script).read_text()
     proc = await asyncio.create_subprocess_exec(
         "docker", "exec", "-i", "-u", "agent", environment.lane.id,
-        "python3", "-I", "-u", "-c", program, environment.native_lineup, str(BOARD_READ_SECONDS),
+        "python3", "-I", "-u", "-c", program, *args,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        # This handshake runs inside Harbor's agent setup deadline. Cancellation
-        # closes stdin, kills the stalled Docker client and waits for it below.
-        if await proc.stdout.readline() != b"ready\n":
-            raise RuntimeError("Could not attach native board event stream")
-        armed.set_result(None)
-        trees = {}
-        while True:
-            await consume_events(environment, proc.stdout, trees)
-            if await signed_off(environment):
-                return
+        yield proc.stdout
     finally:
         proc.stdin.close()
         # Normally the lane exits on EOF. During cancellation also release
@@ -104,6 +96,34 @@ async def board_monitor(environment, armed):
             except ProcessLookupError:
                 pass
         await proc.wait()
+
+
+async def board_monitor(environment, armed):
+    """Observe native board writes from launch through sign-off."""
+    async with lane_reader(
+        environment, "board_events.py", environment.native_lineup, str(BOARD_READ_SECONDS)
+    ) as reader:
+        # This handshake runs inside Harbor's agent setup deadline. Cancellation
+        # closes stdin, kills the stalled Docker client and waits for it below.
+        if await reader.readline() != b"ready\n":
+            raise RuntimeError("Could not attach native board event stream")
+        armed.set_result(None)
+        trees = {}
+        while True:
+            await consume_events(environment, reader, trees)
+            if await signed_off(environment):
+                return
+
+
+async def wait_for_clients(environment, expected):
+    """Stay within Harbor setup and retain the last safe diagnosis on cancellation."""
+    async with lane_reader(environment, "client_health.py", json.dumps(expected)) as reader:
+        async for line in reader:
+            issues = json.loads(line)
+            if issues == {}:
+                return
+            environment._ledger(event="native_clients_pending", issues=issues)
+    raise RuntimeError("Native client checks ended before readiness. See sandbox-ledger.jsonl.")
 
 
 async def signed_off(environment):

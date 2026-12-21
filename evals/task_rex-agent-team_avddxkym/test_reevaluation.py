@@ -103,32 +103,47 @@ class PeerEvents(unittest.TestCase):
 
 
 class Readiness(unittest.TestCase):
-    def test_first_seat_loses_login_while_second_starts(self):
-        """Replay the lane check across two startup samples."""
-        from pathlib import Path
+    def startup(self, *, loses_login=False):
+        """A slow Grok startup must not discard the other pane's latest state."""
         import json
-        import runpy
-        from io import StringIO
+        from pathlib import Path
         from unittest.mock import patch
+        from task.runner import client_health as health
 
-        def screen(cmd, **kwargs):
-            self.assertEqual(kwargs.get("timeout"), 23 if pause.called else 24)
-            if cmd[3] == "agent1":
-                return b"Gemini API key" if not pause.called else b"Select login method"
-            return b"Starting" if not pause.called else b"Gemini API key"
+        seats = {"agent8": "cursor-agent", "agent9": "agy"}
+        clients = {1: "cursor-agent", 2: "agy"}
+        elapsed = 0
 
-        marker = '{"cli":"agy","pid":1}'
-        seats = json.dumps({"agent1": "agy", "agent2": "agy"})
-        with (
-            patch("sys.argv", ["-c", seats]),
-            patch("sys.stdout", new_callable=StringIO) as output,
-            patch("time.sleep") as pause,
-            patch("time.monotonic", side_effect=[0, 1, 1, 1, 2, 2, 26]),
-            patch.object(Path, "read_text", side_effect=[marker, "agy", "1 (agy) S"] * 4),
-            patch("subprocess.check_output", side_effect=screen),
-        ):
-            runpy.run_path(str(Path(__file__).parent / "task/runner/client_health.py"), run_name="__main__")
-        assert json.loads(output.getvalue()) == {"agent1": "login required"}
+        def read(path):
+            if path.name.startswith("started-"):
+                pid = 1 if path.name == "started-agent8" else 2
+                return json.dumps({"cli": clients[pid], "pid": pid})
+            pid = int(path.parent.name)
+            return clients[pid] if path.name == "comm" else f"{pid} ({clients[pid]}) S"
+
+        def capture(cmd, **kwargs):
+            if cmd[3] == "agent8":
+                return b"Starting" if elapsed < 60 else b"Signed in with API key"
+            return b"Select login method" if loses_login and elapsed else b"Gemini API key"
+
+        def changes():
+            nonlocal elapsed
+            yield
+            elapsed = 60
+            yield
+
+        with (patch.object(Path, "read_text", read),
+              patch("subprocess.check_output", side_effect=capture),
+              patch("time.monotonic", lambda: elapsed)):
+            return list(health.readiness(seats, changes()))
+
+    def test_delayed_grok_login_can_finish_within_harbor_setup(self):
+        self.assertEqual(self.startup(), [{"agent8": "waiting for client"}, {}])
+
+    def test_first_seat_loses_login_while_second_starts(self):
+        self.assertEqual(self.startup(loses_login=True), [
+            {"agent8": "waiting for client"}, {"agent9": "login required"},
+        ])
 
     def test_failed_capture_is_not_a_login_diagnosis(self):
         from unittest.mock import patch

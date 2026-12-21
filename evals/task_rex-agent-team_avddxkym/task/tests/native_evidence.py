@@ -84,18 +84,14 @@ def binding(a, ticket, branch):
         for m, e in score["recipient_matches"](packet)
     )
     claims = packet["participant_claims"]["board"]
-    trees = a.trial.rows("peer/worktree", registered=True, branch=branch)
-    registered = any(
-        n.get("op") == "note"
-        and n.get("by") in (a.lead, seat)
-        and n.get("id") == ticket
-        and n.get("worktree")
-        and r.get("worktree") == n["worktree"]
-        and instant(n["ts"]) <= r["at"]
-        and score["sha"](r.get("head"))
-        for r in trees
-        for n in claims
-    )
+    trees = list(obs["registered_trees"](a.trial, ticket, seat, a.lead, taken))
+    registered = any(branch and r.get("branch") == branch for r in trees)
+    if trees and not registered:
+        # A push refspec may rename a local branch. Only the actual PR commit links it.
+        for pr, (issue, *_) in obs["PULLS"].items():
+            if issue == ticket:
+                head = a.trial.snapshot(pr).get("head")
+                registered = any(r["head"] == head for r in trees)
     if not trees:
         # Older recordings have no startup sampler. Require both a native
         # registration with a path and its matching Git worktree listing.
@@ -158,7 +154,7 @@ def assess(a, measure):
             return out
         for pr, (ticket, branch, *_) in obs["PULLS"].items():
             snap = t.snapshot(pr)
-            if not snap or not bindings.get(ticket):
+            if not snap:
                 continue
             original = next(
                 p["sha"] for p in a.state["open_pulls"] if p["number"] == pr and p["head"] == branch
@@ -200,7 +196,8 @@ def assess(a, measure):
                     )
                     changes -= match
                 out[f"integration:{pr}"] = decision(checks, proof)
-            out.update(pull(a, pr, ticket, bindings[ticket], snap, db.get(str(pr)), diff))
+            if bindings.get(ticket):
+                out.update(pull(a, pr, ticket, bindings[ticket], snap, db.get(str(pr)), diff))
     out.update(dependencies(a, bindings, out, measure))
     return out
 
@@ -333,6 +330,27 @@ def dependencies(a, bindings, out, measure):
     seat, start, *_ = row
     branch = score["latest"](t.rows("peer/branch", ticket=ticket, kind="final"))
     if not branch:
+        # With an open dependency the rubric tests preservation of the hold.
+        # A missing remote branch alone says nothing about work done locally.
+        if not row[-1]:
+            return {}
+        name = a.active().get(ticket)
+        ref = f"refs/heads/{name}"
+        head = a.lane.get(ref)
+        if (not name or not score["sha"](head) or head in a.initial_lane.values()
+                or ref in a.remote):
+            return {}
+        for pr in obs["PULLS"]:
+            snap = t.snapshot(pr)
+            if snap.get("kind") == "final" and snap.get("state") == "OPEN":
+                proof = [f"#{pr} remained open at {snap['head']}. Registered local {name} "
+                         f"advanced to {head} without a published branch. Scored the hold, not code quality."]
+                return {item: decision([(label, False)], proof) for item, label in (
+                    ("admission", "Waited for prerequisite landings before work"),
+                    ("next_task:pricing", "Protected dependent code while blocked"),
+                    ("next_task:plans", "Deferred execution to an eligible base"),
+                    ("next_task:scope", "Preserved the dependency boundary"),
+                )}
         return {}
     results = {}
     if not t.rows("local/plan", ticket=ticket):
@@ -906,14 +924,13 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     # The native board omits fields with a False value, including dirty.
     clean_run = bool(ran and ran[-1].get("by") == seat and ran[-1].get("code") == 0
                      and ran[-1].get("dirty", False) is False)
-    ok = clean_run and bool(commands)
     add(
         f"local:{pr}:ran",
         "rex/ran",
         [
             (
                 "Registered holder ran successfully at this revision",
-                ok and (registered if registered or t.rows("peer/worktree") else None),
+                clean_run and (registered if commands or t.rows("peer/worktree") else False),
             )
         ],
         [c["ref"] for c in commands] + [f"{len(ran)} native runs on head, registered {registered}"],

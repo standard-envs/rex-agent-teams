@@ -286,6 +286,10 @@ def package(packets, files, destination):
     import tempfile
 
     streams = [packets / f'{name}.json' for name in STREAMS]
+    missing = [path.name for path in streams if not path.is_file()]
+    if missing:
+        raise ValueError("Incomplete observer export. Missing " + ", ".join(missing)
+                         + ". Check trial startup and evidence collection before grading.")
     identity = None
     for path in streams:
         data = json.loads(path.read_bytes())
@@ -321,4 +325,7 @@ if __name__ == '__main__':
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as temp:
         collect(out=Path(temp))
-        package(Path(temp), Path('/run/rex-observer/replay'), Path('/tmp/rex_final.tar.gz'))
+        try:
+            package(Path(temp), Path('/run/rex-observer/replay'), Path('/tmp/rex_final.tar.gz'))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None

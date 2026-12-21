@@ -11,6 +11,21 @@ ROOT = Path(__file__).resolve().parent
 
 
 class SourceLaunch(TestCase):
+    def test_dead_api_distinguishes_docker_oom_from_other_failures(self):
+        from task.application import wait_for_api
+
+        for state in (b"true", b"false"):
+            failure = subprocess.CalledProcessError(1, "docker exec")
+            with self.subTest(state=state), patch("subprocess.check_output",
+                    side_effect=[failure, state]):
+                if state == b"true":
+                    with self.assertRaisesRegex(RuntimeError, "out of memory"):
+                        wait_for_api("trial-forge")
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError) as raised:
+                        wait_for_api("trial-forge")
+                    self.assertIs(raised.exception, failure)
+
     def test_replay_rejects_unknown_judge_mode_before_creating_output(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "out"
