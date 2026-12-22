@@ -20,7 +20,7 @@ roster; moving any other seat is an edit to the lineup's `rungs`.
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
 Reasoning levels are set in each roster and are not changed from here. With every roster as it
-ships, Opus and Neon run at high, both on XHIGH, and both still take HIGH work; Astra runs at
+ships but lane roster E, whose seats are all Claude, Opus and Neon run at high, both on XHIGH, and both still take HIGH work; Astra runs at
 high, on HIGH. Neon ran at xhigh until 2026-12-20 and Opus until 2026-12-21: xhigh had shown little gain
 over high and cost far more usage, and high reaches XHIGH since. Neon stays
 on XHIGH so a second model family can review. Until 2026-12-09 only Opus was there, and a database ticket
@@ -58,8 +58,8 @@ guards, migrations and query-plan work on MEDIUM and LOW seats grew into five-PR
 
 In each lineup (`lineups/*.json`, and issue-lanes' `lineups/lanes.json`), under `rungs`: each rung
 lists `model_window` names from the lineup's roster. Every seat is listed once, except a model listed
-on both XHIGH and HIGH, whose seat's `reasoning` picks between them (`board.py`'s `seat_rung`). A cloud lane's are in
-`docker-sandbox-environments/lane.json`, or in the lane's own roster (`rosters/e.json`) when that has other seats.
+on both XHIGH and HIGH, whose seat's `reasoning` picks between them (`board.py`'s `seat_rung`). A cloud lane's
+rungs are in `docker-sandbox-environments/lane.json`, or in the lane's own roster when that has `rungs` (`rosters/e.json`).
 
 ## Trying and moving a seat
 
