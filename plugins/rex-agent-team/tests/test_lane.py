@@ -2390,8 +2390,9 @@ def test_persistent_shell_finds_installed_shims_last_once(tmp_path):
 
 
 def test_lane_image_supplies_file():
-    packages = (HERE / "lane.dockerfile").read_text().split("apt-get install ", 1)[1].split("&&", 1)[0]
-    assert "file" in packages.split()
+    lines = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
+    [step] = [line for line in lines if line.startswith("RUN apt-get update && apt-get install ")]  # every build's own
+    assert "file" in step.split("apt-get install ", 1)[1].split("&&", 1)[0].split()
 
 
 def test_a_shell_whose_home_has_no_lane_env_still_starts(tmp_path):
@@ -2487,6 +2488,51 @@ def test_build_records_a_github_ssh_origin_as_https(tmp_path, origin):
 
 def test_build_with_no_origin_records_no_plugin_repo(tmp_path):
     assert "plugin_repo" not in build_with_origin(tmp_path, None)
+
+
+@pytest.mark.parametrize(("platform", "tag"), [("", "lane:latest"), ("linux/amd64", "lane:linux-amd64")],
+                         ids=["unset", "amd64"])  # fmt: skip
+def test_build_for_another_platform_keeps_its_own_tag(tmp_path, platform, tag):
+    """./lane upload sends $image:latest, so a LANE_PLATFORM build never takes that tag; unset, both builds are as before."""
+    here = tmp_path / "env"
+    shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env", "saved", "*.log"))
+    env = fake(tmp_path, docker=f'echo "$*" >> {tmp_path}/docker', git="exec tar -cf - -T /dev/null")
+    env |= {"TMPDIR": str(tmp_path)} | ({"LANE_PLATFORM": platform} if platform else {})
+    run = subprocess.run([here / "build", "check"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    built, checked = re.sub(r"\S*lane-build\.\w+", "STAGE", (tmp_path / "docker").read_text()).splitlines()
+    flag = f"--platform {platform} " if platform else ""
+    assert built == f"build {flag}--pull --progress=plain -f STAGE/lane.dockerfile --target lane -t {tag} STAGE"
+    assert checked == (f"build {flag}--progress=plain -f STAGE/lane.dockerfile --target check --no-cache-filter check "
+                       "--output type=cacheonly STAGE")  # fmt: skip
+
+
+@pytest.mark.parametrize(("cpuinfo", "emulated"), [("vendor_id\t: VirtualApple\n", True), ("CPU implementer\t: 0x61\n", False)],
+                         ids=["rosetta", "native"])  # fmt: skip
+def test_the_lane_image_borrows_busybox_tar_only_while_rosetta_builds_it(tmp_path, cpuinfo, emulated):
+    """Ubuntu's tar cannot make nested folders under Rosetta, so Codex's installer failed the linux/amd64 build (2026-12-22)."""
+    lines = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
+    steps = [i for i, line in enumerate(lines) if line.startswith("RUN ") and "VirtualApple" in line]
+    assert len(steps) == 2, "one step puts busybox's tar on PATH, one takes it away"
+    installs = [i for i, line in enumerate(lines) if line.startswith("RUN ") and re.search(r"curl -fsSL|npm install", line)]
+    [versions] = [i for i, line in enumerate(lines) if line.startswith("RUN lane-versions")]
+    assert steps[0] < min(installs) and max(installs) < steps[1] < versions
+    (tmp_path / "cpuinfo").write_text(cpuinfo)
+    link = tmp_path / "tar"
+    env = fake(tmp_path, busybox="", sudo='exec "$@"', **{"apt-get": f'echo "$*" >> {tmp_path}/apt'})
+    linked = []
+    for i in steps:
+        step = lines[i].removeprefix("RUN ")
+        for real, stand_in in (("/proc/cpuinfo", "cpuinfo"), ("/usr/local/bin/tar", "tar"), ("/var/lib/apt/lists", "lists")):
+            step = step.replace(real, str(tmp_path / stand_in))
+        assert not re.search(r"(^|\s)/(usr|var|etc|proc)/", step), f"this test would run it on the real machine: {step}"
+        run = subprocess.run(["sh", "-c", step], env=env, capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        linked.append(link.is_symlink() and link.readlink() == tmp_path / "bin/busybox")
+    assert linked == [emulated, False] and not link.exists()
+    calls = (tmp_path / "apt").read_text().splitlines() if emulated else []
+    assert calls == (["update", "install -y --no-install-recommends busybox-static", "purge -y busybox-static"] if emulated else [])
+    assert emulated or not (tmp_path / "apt").exists()
 
 
 @pytest.mark.parametrize("clones", [True, False], ids=["cloned", "clone failed"])

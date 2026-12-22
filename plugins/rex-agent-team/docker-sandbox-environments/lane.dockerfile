@@ -3,6 +3,10 @@
 FROM docker.io/sbx/shell-image:latest AS lane
 
 USER root
+# Rosetta, which builds linux/amd64 on an Apple silicon Mac, cannot run Ubuntu's tar on nested folders ("Function not
+# implemented", at Codex's installer). There alone, the installs below get busybox's tar, taken off again at the end.
+RUN if grep -qs VirtualApple /proc/cpuinfo; then apt-get update && apt-get install -y --no-install-recommends busybox-static \
+ && ln -s "$(command -v busybox)" /usr/local/bin/tar && rm -rf /var/lib/apt/lists/*; fi
 RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh -o /tmp/rex.sh && sh /tmp/rex.sh && rm /tmp/rex.sh
 # For LANE_PROXY only: nothing starts it until lane-join does.
 RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tmp/i
@@ -43,8 +47,8 @@ RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
  && playwright-cli install-browser chromium --with-deps --only-shell \
  && sudo apt-get install -y --no-install-recommends libnss3-tools && sudo rm -rf /var/lib/apt/lists/*
 
-# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: this image is ARM, and a
-# repo may lock only Intel Linux; the versions stay the ones in its mise.toml.
+# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: the image is ARM unless
+# LANE_PLATFORM says otherwise, and a repo may lock only Intel Linux; the versions stay the ones in its mise.toml.
 RUN curl -fsSL https://mise.run -o /tmp/i && sh /tmp/i && rm /tmp/i
 # npm links Corepack's pnpm commands too. lane-ready enables them for pnpm pins and legacy tool setups.
 RUN npm install -g --no-fund --no-audit bun@1.4.5 corepack n \
@@ -93,6 +97,8 @@ RUN grok plugin install /opt/lane/plugin --trust && rm "$(dirname "$(dirname "$(
 RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt/lane/sandbox.md' brief.md && grep -q lane-done brief.md \
  && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \
  && grep -q '^review_command = "lane-review"' team.toml; fi
+# The image keeps Ubuntu's own tar, whichever way it was built.
+RUN if grep -qs VirtualApple /proc/cpuinfo; then sudo rm /usr/local/bin/tar && sudo apt-get purge -y busybox-static; fi
 RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt
 
 # ./build check only; never part of the image.
