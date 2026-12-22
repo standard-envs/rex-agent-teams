@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `LANE_PLATFORM=linux/amd64 ./build` builds the lane image for AMD64 under a tag of its own, which `./lane upload` never sends; unset, `./build` runs as before. Limits: [other processors](plugins/rex-agent-team/docker-sandbox-environments/README.md#other-processors).
+
 - Roster E for cloud lanes: `rosters/e.json` puts ten Claude seats under roster A's orchestrator, started with `LANE_ROSTER=e ./lane up <name>`: three Opus 5.6 at xhigh effort, two at high, three Sonnet 5.6 at xhigh, and Haiku 5.5 at xhigh and at max. A lane roster with seats of its own can now bring the `rungs` that place them, which `lane-start` puts over `lane.json`'s. Needs a new build: `./build && ./lane upload`.
 
 - Every roster runs Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`) in place of 5.5, at the same efforts; Haiku stays on 5.5.

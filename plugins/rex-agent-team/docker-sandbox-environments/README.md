@@ -67,6 +67,7 @@ After `LANE_IDLE` seconds of quiet (1200 by default), your Mac notifies you. If 
 | Which agents to leave out | `LANE_WITHOUT=neon,helium,grok` |
 | rtk on every seat, or on some for a comparison ([plugin README](../README.md)); `./lane rtk <lane>` shows what it saved | `LANE_RTK=true` or `LANE_RTK=opus,terra` |
 | Another roster for one lane: the orchestrator on Neon (B), GPT-6.3 Astra (C) or Grok 4.7 (D), or every seat on Claude (E) | `LANE_ROSTER=b`, `c`, `d` or `e` ([rosters](docs/starting.md#rosters)) |
+| The image for Intel or AMD machines ([other processors](#other-processors)) | `LANE_PLATFORM=linux/amd64 ./build` |
 | Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |
 | Your own CLI API proxy | `LANE_PROXY`, `LANE_PROXY_KEY`, `LANE_TAILSCALE_KEY` ([below](#your-own-cli-api-proxy)) |
 | Tools every seat has, whatever its CLI, once connected at agentic-platform.docker.com/mcp | `LANE_MCP=linear,notion` ([Linear](docs/starting.md#while-it-runs)) |
@@ -75,6 +76,10 @@ After `LANE_IDLE` seconds of quiet (1200 by default), your Mac notifies you. If 
 GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear's sign-in: connect it once on Docker's MCP page and put `LANE_MCP=linear` in `.env` (empty means no tracker tools). The sign-in stays in Docker's MCP gateway, and `lane-start` gives the gateway to every seat's CLI. A CLI that refuses it is named and the lane still starts. A template built before this needs `./build && ./lane upload`.
 
 **Python:** the team's own scripts need 3.14, which Docker's image has. If your repo has a `uv.lock`, its code runs on the version it asks for, which `uv` installs.
+
+### Other processors
+
+`./build` makes the image for the machine it runs on. `LANE_PLATFORM=linux/amd64 ./build`, or `LANE_PLATFORM=linux/amd64 ./build check`, makes it for Intel and AMD, tagged `<LANE_IMAGE>:linux-amd64` (`lane:linux-amd64` by default). `./lane upload` sends only `<LANE_IMAGE>:latest`, so it never sends this one. When Docker Desktop emulates AMD64 with Rosetta, the image's updated `tar` cannot make nested folders: the build borrows the `tar` that Ubuntu release shipped with for its installs and takes it off again, so such an unpack still fails inside a running emulated image. `LANE_PLATFORM=linux/amd64 ./build` has passed on a real AMD machine, where no `tar` is borrowed. Not tried: `./build check` there, a real Intel machine, and an emulated build without Rosetta.
 
 ### Lane disk space
 

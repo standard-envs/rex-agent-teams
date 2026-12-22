@@ -3,6 +3,14 @@
 FROM docker.io/sbx/shell-image:latest AS lane
 
 USER root
+# Under Rosetta, with which Docker Desktop can build linux/amd64 on an Apple silicon Mac, Ubuntu's updated tar cannot make
+# nested folders ("Function not implemented", at Codex's installer). There alone, the installs below get the tar that
+# release shipped with, outside the package system, taken off again at the end. Its version is pinned because no later
+# update works there; change it when the base moves to a newer Ubuntu (a Rosetta build then stops with "Version ... for
+# 'tar' was not found").
+RUN if grep -qs VirtualApple /proc/cpuinfo; then apt-get update && cd /tmp && apt-get download tar=1.35+dfsg-4 \
+ && dpkg-deb --fsys-tarfile tar_*.deb | /usr/bin/tar -xO ./usr/bin/tar > /usr/local/bin/tar && chmod 755 /usr/local/bin/tar \
+ && rm tar_*.deb && rm -rf /var/lib/apt/lists/*; fi
 RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh -o /tmp/rex.sh && sh /tmp/rex.sh && rm /tmp/rex.sh
 # For LANE_PROXY only: nothing starts it until lane-join does.
 RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tmp/i
@@ -43,8 +51,8 @@ RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
  && playwright-cli install-browser chromium --with-deps --only-shell \
  && sudo apt-get install -y --no-install-recommends libnss3-tools && sudo rm -rf /var/lib/apt/lists/*
 
-# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: this image is ARM, and a
-# repo may lock only Intel Linux; the versions stay the ones in its mise.toml.
+# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: a repo may lock only Intel Linux,
+# which an ARM image is not; the versions stay the ones in its mise.toml.
 RUN curl -fsSL https://mise.run -o /tmp/i && sh /tmp/i && rm /tmp/i
 # npm links Corepack's pnpm commands too. lane-ready enables them for pnpm pins and legacy tool setups.
 RUN npm install -g --no-fund --no-audit bun@1.4.5 corepack n \
@@ -93,6 +101,8 @@ RUN grok plugin install /opt/lane/plugin --trust && rm "$(dirname "$(dirname "$(
 RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt/lane/sandbox.md' brief.md && grep -q lane-done brief.md \
  && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \
  && grep -q '^review_command = "lane-review"' team.toml; fi
+# The image keeps Ubuntu's own tar, whichever way it was built.
+RUN if grep -qs VirtualApple /proc/cpuinfo; then sudo rm /usr/local/bin/tar; fi
 RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt
 
 # ./build check only; never part of the image.
