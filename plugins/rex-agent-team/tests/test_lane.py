@@ -2500,6 +2500,8 @@ def test_build_for_another_platform_keeps_its_own_tag(tmp_path, platform, tag):
     env |= {"TMPDIR": str(tmp_path)} | ({"LANE_PLATFORM": platform} if platform else {})
     run = subprocess.run([here / "build", "check"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
+    # an upload after this build sends an older image, or none, so the build says which tag goes
+    assert ("./lane upload sends only lane:latest" in run.stdout) == bool(platform)
     built, checked = re.sub(r"\S*lane-build\.\w+", "STAGE", (tmp_path / "docker").read_text()).splitlines()
     flag = f"--platform {platform} " if platform else ""
     assert built == f"build {flag}--pull --progress=plain -f STAGE/lane.dockerfile --target lane -t {tag} STAGE"

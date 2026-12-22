@@ -4,7 +4,7 @@ FROM docker.io/sbx/shell-image:latest AS lane
 
 USER root
 # Rosetta, which builds linux/amd64 on an Apple silicon Mac, cannot run Ubuntu's updated tar on nested folders ("Function
-# not implemented", at Codex's installer). There alone, the installs below get the tar of the release's first day, outside
+# not implemented", at Codex's installer). There alone, the installs below get the tar that release shipped with, outside
 # the package system, taken off again at the end. Its version is pinned because no later update works there; change it
 # when the base moves to a newer Ubuntu (a Rosetta build then stops with "Version ... for 'tar' was not found").
 RUN if grep -qs VirtualApple /proc/cpuinfo; then apt-get update && cd /tmp && apt-get download tar=1.35+dfsg-4 \
