@@ -12,7 +12,6 @@ set -euo pipefail
 main() {
 exec 3>&1 >&2
 cd ~
-[[ ! -r ~/.lane-env ]] || . ~/.lane-env
 keep=/dev/shm/lane-saved
 mkdir -p "$keep"
 # Two saves at once would each delete what the other has gathered.
@@ -82,7 +81,8 @@ export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
 stage=$(mktemp -d /tmp/lane-save.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/lane-saved"
-[[ -z ${SE_WORKFLOW_ID-} ]] || printf '%s\n' "$SE_WORKFLOW_ID" > "$stage/lane-saved/workflow_id"
+workflow=$(. ~/.lane-env >/dev/null 2>&1; printf %s "${SE_WORKFLOW_ID-}") || workflow=
+[[ -z $workflow ]] || printf '%s\n' "$workflow" > "$stage/lane-saved/workflow_id"
 for item in panes session; do
     [[ ! -e $keep/$item ]] || cp -R "$keep/$item" "$stage/lane-saved/"
 done

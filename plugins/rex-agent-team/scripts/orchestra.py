@@ -627,7 +627,7 @@ def launch_line(seat: dict[str, Any], run: Path, trust: list[str]) -> str:
     )
     if lane := os.environ.get("SE_WORKFLOW_LANE"):
         exports += (
-            f" SE_WORKFLOW_RUN={shlex.quote(str(run))}"
+            f" SE_WORKFLOW_RUN={shlex.quote(run.name)}"
             f" SE_WORKFLOW_SEAT={shlex.quote(seat['tab'])}"
             f" SE_WORKFLOW_LANE={shlex.quote(lane)}"
         )

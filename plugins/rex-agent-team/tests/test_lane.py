@@ -1412,7 +1412,8 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
     step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
     workflow_id = "12345678-1234-4234-8234-123456789abc"
     env = fake(tmp_path, se=f'''printf '%s\\n' "$*" >> {tmp_path}/se-calls
-        if [[ $1 == workflow ]]; then cat > {tmp_path}/connect-stdin; pwd > {tmp_path}/connect-cwd; else cat > {tmp_path}/auth-stdin; fi''') | {
+        if [[ $1 == workflow ]]; then cat > {tmp_path}/connect-stdin; pwd > {tmp_path}/connect-cwd; else cat > {tmp_path}/auth-stdin; fi''',
+               timeout=f'echo "$*" >> {tmp_path}/timeout-calls; shift; exec "$@"') | {
         "LANE_WORKFLOW_ID": workflow_id, "LANE_WORKFLOW_URL": "https://example.test/api/ge",
         "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
     }  # fmt: skip
@@ -1420,6 +1421,10 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
                          env=env, capture_output=True, text=True)  # fmt: skip
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == f"{workflow_id}|billing"
+    assert (tmp_path / "timeout-calls").read_text().splitlines() == [
+        "10 se auth --url https://example.test/api/ge --key-stdin",
+        f"10 se workflow connect {workflow_id} --key-stdin",
+    ]
     assert (tmp_path / "se-calls").read_text().splitlines() == [
         "auth --url https://example.test/api/ge --key-stdin",
         f"workflow connect {workflow_id} --key-stdin",
@@ -1441,7 +1446,7 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
 def test_lane_start_keeps_tracing_off_and_does_not_record_the_workflow_when_se_fails(tmp_path, se, warn):
     start = (HERE / "bin/lane-start").read_text()
     step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
-    env = fake(tmp_path, se=se) | {
+    env = fake(tmp_path, se=se, timeout=f'echo "$*" >> {tmp_path}/timeout-calls; shift; exec "$@"') | {
         "LANE_WORKFLOW_ID": "12345678-1234-4234-8234-123456789abc",
         "LANE_WORKFLOW_URL": "https://example.test/api/ge", "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
     }
@@ -1449,6 +1454,20 @@ def test_lane_start_keeps_tracing_off_and_does_not_record_the_workflow_when_se_f
                          env=env, capture_output=True, text=True)  # fmt: skip
     assert run.returncode == 0 and warn in run.stderr and run.stdout == "|\n"
     assert not (tmp_path / ".lane-env").exists() or "SE_WORKFLOW_ID" not in (tmp_path / ".lane-env").read_text()
+
+
+def test_lane_start_stops_waiting_for_se_auth_at_the_limit(tmp_path):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
+    env = fake(tmp_path, se=f'cat > {tmp_path}/auth-stdin; exit 0',
+               timeout=f'echo "$*" >> {tmp_path}/timeout-calls; exit 124') | {  # fmt: skip
+        "LANE_WORKFLOW_ID": "12345678-1234-4234-8234-123456789abc",
+        "LANE_WORKFLOW_URL": "https://example.test/api/ge", "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
+    }
+    run = subprocess.run(["bash", "-c", step], env=env, capture_output=True, text=True)
+    assert run.returncode == 0 and "se auth failed; live tracing is off" in run.stderr
+    assert (tmp_path / "timeout-calls").read_text() == "10 se auth --url https://example.test/api/ge --key-stdin\n"
+    assert not (tmp_path / ".lane-env").exists()
 
 
 def test_lane_done_records_where_the_repo_ended_once_nothing_is_left(tmp_path):
@@ -2801,6 +2820,22 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
         assert hashlib.sha256(b"trace").hexdigest().encode() in saved.extractfile("lane-saved/files.sha256").read()
         assert saved.extractfile("lane-saved/unpushed/r/commits.bundle").read().startswith(b"# v")
         assert saved.extractfile("lane-saved/workflow_id").read() == b"wf-id\n"
+
+
+def test_pack_keeps_a_full_save_when_a_lane_env_line_fails(tmp_path):
+    env = fake(tmp_path, flock="", pg_isready="", psql="cat >/dev/null; echo 'events|1'") | {"COPYFILE_DISABLE": "1"}
+    (tmp_path / ".lane-env").write_text("true\nexport SE_WORKFLOW_ID=wf-id\nfalse\n")
+    (tmp_path / LOG).parent.mkdir(parents=True)
+    (tmp_path / LOG).write_text("trace")
+    shm = tmp_path / "shm"
+    shm.mkdir()
+    script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
+    script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
+    packed = subprocess.run(["bash", "-s"], input=script.encode(), capture_output=True, env=env)
+    assert packed.returncode == 0, packed.stderr
+    with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as saved:
+        assert saved.extractfile(LOG).read() == b"trace"
+        assert "lane-saved/counts" in saved.getnames() and "lane-saved/files.sha256" in saved.getnames()
 
 
 def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):

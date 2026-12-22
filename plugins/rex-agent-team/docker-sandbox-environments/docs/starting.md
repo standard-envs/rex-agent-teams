@@ -114,7 +114,7 @@ put LINEAR_API_KEY "${LINEAR_API_KEY:?set LINEAR_API_KEY on the Mac}" set-custom
 put LANE_WORKFLOW_KEY "${LANE_WORKFLOW_KEY-}" set-custom --env LANE_WORKFLOW_KEY --host dev.standardenvs.com --value-stdin
 ```
 
-The last line is what `./secrets` sends for live workflow tracing, with the host of your `LANE_WORKFLOW_URL` (here `dev.standardenvs.com`); keep it when your `local/secrets` replaces `./secrets`. Only the key is proxied, so a lane gets the `se` stand-in and never the real key. Whether Docker's proxy swaps the stand-in in the `Authorization` header `se` sends is not checked yet; a real lane run proves it.
+The last line is what `./secrets` sends for live workflow tracing, with the host of your `LANE_WORKFLOW_URL` (here `dev.standardenvs.com`); keep it when your `local/secrets` replaces `./secrets`. Only the key is proxied, so a lane gets the `se` stand-in and never the real key.
 
 For a private Linear download, supply a personal API key on the Mac and restrict its proxy entry to
 `uploads.linear.app`. The orchestrator can then [stage the file](../../docs/trackers.md) when the

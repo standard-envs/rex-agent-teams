@@ -444,7 +444,7 @@ def test_a_workflow_lane_launch_line_also_names_its_run_seat_and_lane(tmp_path, 
     line = orchestra.launch_line(seat, tmp_path / "a run", [str(tmp_path)])
     run = shlex.quote(str(tmp_path / "a run"))
     assert line == (
-        f"export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN={run} SE_WORKFLOW_RUN={run}"
+        f"export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN={run} SE_WORKFLOW_RUN='a run'"
         f" SE_WORKFLOW_SEAT=agent1 SE_WORKFLOW_LANE=billing; {codex_line(tmp_path)}"
     )
 

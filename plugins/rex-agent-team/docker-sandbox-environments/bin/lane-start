@@ -55,11 +55,11 @@ if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
         echo "lane-start: se is not installed, so live tracing is off" >&2
     elif [[ -z ${LANE_WORKFLOW_KEY-} || -z ${LANE_WORKFLOW_URL-} ]]; then
         echo "lane-start: LANE_WORKFLOW_KEY or LANE_WORKFLOW_URL is missing, so live tracing is off" >&2
-    elif ! printf '%s\n' "$LANE_WORKFLOW_KEY" | se auth --url "$LANE_WORKFLOW_URL" --key-stdin >/dev/null 2>&1; then
+    elif ! printf '%s\n' "$LANE_WORKFLOW_KEY" | timeout 10 se auth --url "$LANE_WORKFLOW_URL" --key-stdin >/dev/null 2>&1; then
         echo "lane-start: se auth failed; live tracing is off" >&2
     else
         dir_se=$(mktemp -d) || dir_se=
-        if [[ -n $dir_se ]] && (cd "$dir_se" && printf '%s\n' "$LANE_WORKFLOW_KEY" | se workflow connect "$LANE_WORKFLOW_ID" --key-stdin >/dev/null 2>&1); then
+        if [[ -n $dir_se ]] && (cd "$dir_se" && printf '%s\n' "$LANE_WORKFLOW_KEY" | timeout 10 se workflow connect "$LANE_WORKFLOW_ID" --key-stdin >/dev/null 2>&1); then
             export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=$lane
             printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$lane" >> "$HOME/.lane-env"
         else
