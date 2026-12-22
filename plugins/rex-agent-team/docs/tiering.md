@@ -58,7 +58,8 @@ guards, migrations and query-plan work on MEDIUM and LOW seats grew into five-PR
 
 In each lineup (`lineups/*.json`, and issue-lanes' `lineups/lanes.json`), under `rungs`: each rung
 lists `model_window` names from the lineup's roster. Every seat is listed once, except a model listed
-on both XHIGH and HIGH, whose seat's `reasoning` picks between them (`board.py`'s `seat_rung`).
+on both XHIGH and HIGH, whose seat's `reasoning` picks between them (`board.py`'s `seat_rung`). A cloud lane's are in
+`docker-sandbox-environments/lane.json`, or in the lane's own roster (`rosters/e.json`) when that has other seats.
 
 ## Trying and moving a seat
 
