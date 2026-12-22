@@ -111,10 +111,26 @@ A ticket that calls a service of your app, such as Stripe's test mode, needs tha
 ```
 put STRIPE_SECRET_KEY "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin
 put LINEAR_API_KEY "${LINEAR_API_KEY:?set LINEAR_API_KEY on the Mac}" set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin
-put LANE_WORKFLOW_KEY "$(. "$(dirname "$0")/../.env"; printf %s "${LANE_WORKFLOW_KEY-}")" set-custom --env LANE_WORKFLOW_KEY --host dev.standardenvs.com --value-stdin
 ```
 
-The last line is what `./secrets` sends for live workflow tracing, with the host of your `LANE_WORKFLOW_URL` (here `dev.standardenvs.com`); keep it when your `local/secrets` replaces `./secrets`. It reads the key from this folder's `.env`, which `local/secrets` does not source itself. Only the key is proxied, so a lane gets the `se` stand-in and never the real key.
+For live workflow tracing, add this block, which sends the key only when all three settings are in this folder's `.env` (which `local/secrets` does not source itself), to the host of `LANE_WORKFLOW_URL`:
+
+```
+workflow_id=$(. "$(dirname "$0")/../.env"; printf %s "${LANE_WORKFLOW_ID-}")
+workflow_url=$(. "$(dirname "$0")/../.env"; printf %s "${LANE_WORKFLOW_URL-}")
+workflow_key=$(. "$(dirname "$0")/../.env"; printf %s "${LANE_WORKFLOW_KEY-}")
+if [[ -n $workflow_id || -n $workflow_url || -n $workflow_key ]]; then
+    [[ -n $workflow_id && -n $workflow_url && -n $workflow_key ]] ||
+        { echo "secrets: LANE_WORKFLOW_ID, LANE_WORKFLOW_URL and LANE_WORKFLOW_KEY must all be set, or none" >&2; exit 1; }
+    workflow_host=${workflow_url#*://}
+    workflow_host=${workflow_host%%/*}
+    workflow_host=${workflow_host##*@}
+    workflow_host=${workflow_host%%:*}
+    put LANE_WORKFLOW_KEY "$workflow_key" set-custom --env LANE_WORKFLOW_KEY --host "$workflow_host" --value-stdin
+fi
+```
+
+Keep this block when your `local/secrets` replaces `./secrets`. Only the key is proxied, so a lane gets the `se` stand-in and never the real key.
 
 For a private Linear download, supply a personal API key on the Mac and restrict its proxy entry to
 `uploads.linear.app`. The orchestrator can then [stage the file](../../docs/trackers.md) when the

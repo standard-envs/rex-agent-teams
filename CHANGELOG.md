@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- Cloud lanes can record each lane as a live workflow run: `LANE_WORKFLOW_ID`, `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` in `.env` set `SE_WORKFLOW_RUN`, `SE_WORKFLOW_SEAT`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_ID` for seats, `lane-done` calls `se workflow done` with a 10-second limit and still ends the lane if `se` is missing or fails, and `run.json` carries `workflow_id`. The key goes to Docker's proxy by `./secrets`, never into the lane. A lane with none set behaves as before.
+- Cloud lanes can record each lane as a live workflow run: `LANE_WORKFLOW_ID`, `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` in `.env` set `SE_WORKFLOW_RUN`, `SE_WORKFLOW_SEAT`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_ID` for seats, `lane-done` calls `se workflow done` with a 10-second limit and still ends the lane if `se` is missing or fails, and `run.json` carries `workflow_id`. The key goes to Docker's proxy by `./secrets`, never into the lane. A lane with none set behaves as before. Needs a new image: `./build && ./lane upload`. `./lane rm` and Docker's 24-hour limit do not call `se workflow done`, so those workflow runs stay open.
 
 - Roster E for cloud lanes: `rosters/e.json` puts ten Claude seats under roster A's orchestrator, started with `LANE_ROSTER=e ./lane up <name>`: three Opus 5.6 at xhigh effort, two at high, three Sonnet 5.6 at xhigh, and Haiku 5.5 at xhigh and at max. A lane roster with seats of its own can now bring the `rungs` that place them, which `lane-start` puts over `lane.json`'s. Needs a new build: `./build && ./lane upload`.
 

@@ -858,7 +858,10 @@ def test_up_passes_workflow_id_and_url_and_never_the_key(tmp_path):
     "LANE_REPO=o/r\nLANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n",
     "LANE_REPO=o/r\nLANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_URL=https://example.test/api/ge\n",
     "LANE_REPO=o/r\nLANE_WORKFLOW_KEY=workflow-secret\n",
-], ids=["id only", "no key", "key only"])
+    "LANE_REPO=o/r\nLANE_WORKFLOW_URL=https://example.test/api/ge\n",
+    "LANE_REPO=o/r\nLANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_KEY=workflow-secret\n",
+    "LANE_REPO=o/r\nLANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n",
+], ids=["id only", "no key", "key only", "url only", "no url", "no id"])
 def test_up_refuses_half_workflow_settings_before_making_a_lane(tmp_path, dotenv):
     did, run = up(tmp_path, dotenv)
     assert run.returncode == 2 and "must all be set, or none" in run.stderr
@@ -868,7 +871,10 @@ def test_up_refuses_half_workflow_settings_before_making_a_lane(tmp_path, dotenv
 def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path):
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
     (tmp_path / "secrets").chmod(0o755)
-    (tmp_path / ".env").write_text("LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n")
+    (tmp_path / ".env").write_text(
+        "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
+        "LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n"
+    )
     args_log, stdin_log = tmp_path / "args", tmp_path / "stdin"
     env = fake(tmp_path, gh="echo github-token",
                sbx=f'printf "%s\\n" "$*" >> {args_log}; cat >> {stdin_log}; echo "-" >> {stdin_log}')  # fmt: skip
@@ -878,6 +884,39 @@ def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path):
     assert any(c == "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" for c in calls)
     assert "workflow-secret" not in args_log.read_text()
     assert "workflow-secret" in stdin_log.read_text()
+
+
+@pytest.mark.parametrize("dotenv", [
+    "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_URL=https://example.test/api/ge\n",
+    "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_KEY=workflow-secret\n",
+    "LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n",
+    "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n",
+    "LANE_WORKFLOW_URL=https://example.test/api/ge\n",
+    "LANE_WORKFLOW_KEY=workflow-secret\n",
+], ids=["no key", "no url", "no id", "id only", "url only", "key only"])
+def test_secrets_refuses_incomplete_workflow_settings_before_putting_the_key(tmp_path, dotenv):
+    shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    (tmp_path / "secrets").chmod(0o755)
+    (tmp_path / ".env").write_text(dotenv)
+    args_log = tmp_path / "args"
+    env = fake(tmp_path, gh="echo github-token", sbx=f'cat >/dev/null; printf "%s\\n" "$*" >> {args_log}')
+    run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
+    assert run.returncode == 1 and "must all be set, or none" in run.stderr
+    assert not args_log.exists()
+
+
+def test_secrets_gets_the_workflow_host_from_a_url_with_userinfo_and_a_port(tmp_path):
+    shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    (tmp_path / "secrets").chmod(0o755)
+    (tmp_path / ".env").write_text(
+        "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
+        "LANE_WORKFLOW_URL=https://user:pass@example.test:8443/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n"
+    )
+    args_log = tmp_path / "args"
+    env = fake(tmp_path, gh="echo github-token", sbx=f'cat >/dev/null; printf "%s\\n" "$*" >> {args_log}')
+    run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" in args_log.read_text().splitlines()
 
 
 PROXY = "LANE_REPO=o/r\nLANE_PROXY=https://Box.example.ts.net:8317/\nLANE_PROXY_KEY=client\n"
@@ -1456,6 +1495,21 @@ def test_lane_start_keeps_tracing_off_and_does_not_record_the_workflow_when_se_f
     assert not (tmp_path / ".lane-env").exists() or "SE_WORKFLOW_ID" not in (tmp_path / ".lane-env").read_text()
 
 
+def test_lane_start_turns_tracing_off_when_se_is_missing(tmp_path):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
+    env = fake(tmp_path) | {
+        "PATH": str(tmp_path / "bin"),
+        "LANE_WORKFLOW_ID": "12345678-1234-4234-8234-123456789abc",
+        "LANE_WORKFLOW_URL": "https://example.test/api/ge", "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
+    }
+    run = subprocess.run([shutil.which("bash"), "-c", step + '\nprintf "%s|%s\\n" "${SE_WORKFLOW_ID-}" "${SE_WORKFLOW_LANE-}"'],
+                         env=env, capture_output=True, text=True)  # fmt: skip
+    assert run.returncode == 0 and "se is not installed, so live tracing is off" in run.stderr
+    assert run.stdout == "|\n"
+    assert not (tmp_path / ".lane-env").exists()
+
+
 def test_lane_start_stops_waiting_for_se_auth_at_the_limit(tmp_path):
     start = (HERE / "bin/lane-start").read_text()
     step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
@@ -1494,6 +1548,25 @@ def test_lane_done_ends_the_workflow_run_once_and_still_ends_if_se_fails(tmp_pat
     assert run.returncode == 0 and "Signalled" in run.stdout
     assert calls.read_text().splitlines() == ["psql", "timeout 10 se workflow done", "se workflow done"]
     assert ("se workflow done failed" in run.stderr) is fails
+
+
+def test_lane_done_still_ends_when_se_is_missing(tmp_path):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    calls = tmp_path / "calls"
+    env = fake(tmp_path, psql=f"echo psql >> {calls}; cat >/dev/null", board="exit 0",
+               **{"lane-commits": "exit 0"})  # fmt: skip
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for cmd in ("bash", "cat", "jq"):
+        (tools / cmd).symlink_to(shutil.which(cmd))
+    env |= {
+        "PATH": f"{tmp_path}/bin:{tools}", "TEAM_SEAT": "orchestrator",
+        "LANE_PLUGIN": str(tmp_path), "SE_WORKFLOW_RUN": "/runs/this-run",
+    }
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0 and "Signalled" in run.stdout
+    assert calls.read_text().splitlines() == ["psql"]
+    assert "se workflow done failed" in run.stderr
 
 
 def test_lane_done_does_not_call_se_without_a_workflow_run(tmp_path):
@@ -2824,7 +2897,7 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
 
 def test_pack_keeps_a_full_save_when_a_lane_env_line_fails(tmp_path):
     env = fake(tmp_path, flock="", pg_isready="", psql="cat >/dev/null; echo 'events|1'") | {"COPYFILE_DISABLE": "1"}
-    (tmp_path / ".lane-env").write_text("true\nexport SE_WORKFLOW_ID=wf-id\nfalse\n")
+    (tmp_path / ".lane-env").write_text("export SE_WORKFLOW_ID=wf-id\nexit 1\n")
     (tmp_path / LOG).parent.mkdir(parents=True)
     (tmp_path / LOG).write_text("trace")
     shm = tmp_path / "shm"
@@ -2836,6 +2909,7 @@ def test_pack_keeps_a_full_save_when_a_lane_env_line_fails(tmp_path):
     with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as saved:
         assert saved.extractfile(LOG).read() == b"trace"
         assert "lane-saved/counts" in saved.getnames() and "lane-saved/files.sha256" in saved.getnames()
+        assert "lane-saved/workflow_id" not in saved.getnames()
 
 
 def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
