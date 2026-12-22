@@ -2489,6 +2489,30 @@ def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys)
     assert git(Path.cwd(), "rev-parse", "feature") == git(Path.cwd(), "rev-parse", "HEAD")
 
 
+@pytest.mark.parametrize("with_tree", [False, True], ids=["no-tree", "with-tree"])
+@pytest.mark.parametrize("seat", ["agent1", "orchestrator"])
+def test_worktree_rm_refuses_no_pr_done_ticket_with_run_id(run, tmp_path, monkeypatch, capsys, with_tree, seat):
+    monkeypatch.setattr(board.store.FileStore, "run_id", "cur")
+    assert b(run, "add", "research", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    if with_tree:
+        repo, tree = tmp_path / "repo", tmp_path / "tree"
+        git(tmp_path, "init", "-q", "-b", "main", str(repo))
+        (repo / "file").write_text("base")
+        git(repo, "add", "file")
+        git(repo, "commit", "-qm", "base")
+        git(repo, "worktree", "add", "-qb", "feature", str(tree))
+        monkeypatch.chdir(repo)
+        assert b(run, "note", "T1", "checkout", "--worktree", str(tree), "--seat", "agent1") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert tickets(run)["T1"]["outcome"] is None
+    capsys.readouterr()
+    assert b(run, "worktree-rm", "T1", "--seat", seat) == 1
+    assert "only its owner or the orchestrator can remove" in capsys.readouterr().err
+    if with_tree:
+        assert tree.is_dir()
+
+
 @pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
 def test_the_orchestrator_removes_an_inherited_merged_tree_only_when_clean(run, cleanup_tree, monkeypatch, dirty):
     """Trees from the run before were refused 17 times while the lane ran out of disk (2026-12-19)."""

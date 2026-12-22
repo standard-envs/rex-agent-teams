@@ -1999,8 +1999,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         # the orchestrator may remove a merged tree whose creator is gone, or from an earlier run, under every check
         # below: none could while a lane ran out of disk (2026-12-19)
         chief = seat in chiefs()
-        mine = seat == t["owner"] and ours(t["outcome"], store.store_for(run).run_id)
-        if not (mine or chief) or not cleanup_due(t):
+        if not cleanup_due(t) or not (chief or (seat == t["owner"] and ours(t["outcome"], store.store_for(run).run_id))):
             raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome")
         # The first registration since removal owns this checkout. A handoff keeps it,
         # while a new checkout on a reopened ticket can reuse the same path.
