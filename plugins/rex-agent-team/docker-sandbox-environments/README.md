@@ -79,7 +79,7 @@ GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear's s
 
 ### Other processors
 
-`./build` makes the image for the machine it runs on, ARM on an Apple silicon Mac. `LANE_PLATFORM=linux/amd64 ./build` (or `./build check`) makes it for Intel and AMD, tagged `lane:linux-amd64`. `./lane upload` sends only `lane:latest`, the image built with `LANE_PLATFORM` empty, so it never sends this one. On an Apple silicon Mac Docker emulates the other processor with Rosetta, where the image's updated `tar` cannot make nested folders. The build borrows the `tar` that Ubuntu release shipped with for its installs and takes it off again, so unpacking nested folders with `tar` still fails inside the emulated image. A build on a real Intel or AMD machine has not been tried.
+`./build` makes the image for the machine it runs on. `LANE_PLATFORM=linux/amd64 ./build`, or `LANE_PLATFORM=linux/amd64 ./build check`, makes it for Intel and AMD, tagged `<LANE_IMAGE>:linux-amd64` (`lane:linux-amd64` by default). `./lane upload` sends only `<LANE_IMAGE>:latest`, so it never sends this one. When Docker Desktop emulates AMD64 with Rosetta, the image's updated `tar` cannot make nested folders: the build borrows the `tar` that Ubuntu release shipped with for its installs and takes it off again, so such an unpack still fails inside a running emulated image. `LANE_PLATFORM=linux/amd64 ./build` has passed on a real AMD machine, where no `tar` is borrowed. Not tried: `./build check` there, a real Intel machine, and an emulated build without Rosetta.
 
 ### Lane disk space
 

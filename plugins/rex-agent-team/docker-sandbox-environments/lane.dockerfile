@@ -3,10 +3,11 @@
 FROM docker.io/sbx/shell-image:latest AS lane
 
 USER root
-# Rosetta, which builds linux/amd64 on an Apple silicon Mac, cannot run Ubuntu's updated tar on nested folders ("Function
-# not implemented", at Codex's installer). There alone, the installs below get the tar that release shipped with, outside
-# the package system, taken off again at the end. Its version is pinned because no later update works there; change it
-# when the base moves to a newer Ubuntu (a Rosetta build then stops with "Version ... for 'tar' was not found").
+# Under Rosetta, with which Docker Desktop can build linux/amd64 on an Apple silicon Mac, Ubuntu's updated tar cannot make
+# nested folders ("Function not implemented", at Codex's installer). There alone, the installs below get the tar that
+# release shipped with, outside the package system, taken off again at the end. Its version is pinned because no later
+# update works there; change it when the base moves to a newer Ubuntu (a Rosetta build then stops with "Version ... for
+# 'tar' was not found").
 RUN if grep -qs VirtualApple /proc/cpuinfo; then apt-get update && cd /tmp && apt-get download tar=1.35+dfsg-4 \
  && dpkg-deb --fsys-tarfile tar_*.deb | /usr/bin/tar -xO ./usr/bin/tar > /usr/local/bin/tar && chmod 755 /usr/local/bin/tar \
  && rm tar_*.deb && rm -rf /var/lib/apt/lists/*; fi
@@ -50,8 +51,8 @@ RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
  && playwright-cli install-browser chromium --with-deps --only-shell \
  && sudo apt-get install -y --no-install-recommends libnss3-tools && sudo rm -rf /var/lib/apt/lists/*
 
-# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: the image is ARM unless
-# LANE_PLATFORM says otherwise, and a repo may lock only Intel Linux; the versions stay the ones in its mise.toml.
+# mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: a repo may lock only Intel Linux,
+# which an ARM image is not; the versions stay the ones in its mise.toml.
 RUN curl -fsSL https://mise.run -o /tmp/i && sh /tmp/i && rm /tmp/i
 # npm links Corepack's pnpm commands too. lane-ready enables them for pnpm pins and legacy tool setups.
 RUN npm install -g --no-fund --no-audit bun@1.4.5 corepack n \

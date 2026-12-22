@@ -2,7 +2,7 @@
 # Build the lane image. Starts nothing.
 #   ./build            the image, tagged lane:latest (or LANE_IMAGE:latest)
 #   ./build check      the image, then open the team in it once and print every seat's screen
-# LANE_PLATFORM=linux/amd64 builds either for that processor, tagged lane:linux-amd64, which ./lane upload never sends.
+# LANE_PLATFORM=<platform> on either builds for that processor, under a tag of its own (README.md, Other processors).
 # What goes in is listed here and nowhere else: the files named in `cp` below, the team plugin as last committed, and,
 # over them, your own home/, bin/ and etc/ files in local/, if you have any, and the plugins in local/plugins/. Never logins.
 set -euo pipefail

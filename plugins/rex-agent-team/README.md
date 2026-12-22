@@ -165,6 +165,8 @@ Name a lane after its board: the name is the team's. A lane starts with the boar
 
 `local/plugins/<name>/` ships a plugin your repo's rules call to every seat (see [`docker-sandbox-environments/docs/starting.md`](docker-sandbox-environments/docs/starting.md#making-it-yours)).
 
+`LANE_PLATFORM` builds the lane image for another processor, under a tag of its own that `./lane upload` does not send: see [other processors](docker-sandbox-environments/README.md#other-processors).
+
 Your Mac [warns you about quiet lanes](docker-sandbox-environments/docs/starting.md#how-long-it-lasts) after `LANE_IDLE` seconds (default 1200). A started team gets one nudge per quiet spell and a wrap-up warning with an hour left. Before the team starts, the warnings go to you alone. The Mac keeps a receipt in `sync/` for each lane’s latest nudge.
 
 To stop a cloud lane yourself, run `./lane rm billing`. Choose `y` to ask every seat directly for a handoff and wait for acknowledgements. If a seat cannot reply, `now` stops the team and starts the same checked save. The save archives independent nested Git checkouts separately and respects each checkout’s ignore rules. [Manual shutdown](docker-sandbox-environments/docs/ending.md#ending-one-yourself) explains how to leave it running.
