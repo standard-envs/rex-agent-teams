@@ -310,10 +310,12 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
     brief = (tmp_path / "brief.md").read_text()
     assert '--worktree "$(git rev-parse --show-toplevel)"' in brief
     assert "scope and revision" in brief.split("**Stop 2,")[1]
+    assert brief.count("pi mcp list") == brief.count("pi mcp list | grep tools:") == 1  # unfiltered, it prints a key
 
 
 @pytest.mark.parametrize("skill, phrases", [
-    ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body"]),
+    ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit"]),
+    ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition"]),
     ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back"]),

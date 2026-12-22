@@ -8,6 +8,16 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - `LANE_PLATFORM=linux/amd64 ./build` builds the lane image for AMD64 under a tag of its own, which `./lane upload` never sends; unset, `./build` runs as before. Limits: [other processors](plugins/rex-agent-team/docker-sandbox-environments/README.md#other-processors).
 
+- Board commands on a Postgres run hold the board lock for less time: they no longer draw a page nobody reads, and stored rows get the full secret search only when they could hold a secret. A skill read is recorded without waiting for the lock, so a seat is no longer held for a skill it read, and a held call says it did not run.
+
+- The PR queue looks at a PR on none of the run's tickets at every tenth read in place of every one, which spares the GitHub quota the team shares.
+
+- `board worktree-rm` removes the clean worktree of a done ticket that never had a PR, once its commit is on the remote's default branch, in place of ending in a traceback.
+
+- The run's brief has pi seats list their tools with `pi mcp list | grep tools:`, which leaves out the gateway address and the key in it.
+
+- The stop hook no longer tells a seat to stop a server while its own `board bg` job on that ticket runs, and a null check suite in GitHub's reply no longer ends the PR queue.
+
 - Roster E for cloud lanes: `rosters/e.json` puts ten Claude seats under roster A's orchestrator, started with `LANE_ROSTER=e ./lane up <name>`: three Opus 5.6 at xhigh effort, two at high, three Sonnet 5.6 at xhigh, and Haiku 5.5 at xhigh and at max. A lane roster with seats of its own can now bring the `rungs` that place them, which `lane-start` puts over `lane.json`'s. Needs a new build: `./build && ./lane upload`.
 
 - Every roster runs Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`) in place of 5.5, at the same efforts; Haiku stays on 5.5.

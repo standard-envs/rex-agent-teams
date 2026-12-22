@@ -17,7 +17,8 @@ nothing is decided by one:
      says to rebase: its tests ran on the older base. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
-     last row's, so a push, threads answered or opened again, or a new thread clears it again.
+     last row's, so a push, threads answered or opened again, or a new thread clears it again. A PR on no
+     ticket of the run is looked at in every tenth read only (OTHERS), to spare the account's GitHub quota.
   2. The ping: each PR's newest `clear` row the orchestrator has not been told, of a PR on one of the
      run's tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
      `pinged` row with the same key is written once the message has gone. One that does not go is
@@ -54,6 +55,7 @@ import team
 import wake
 
 EVERY = 60  # seconds between reads
+OTHERS = 10  # a PR on no ticket is read every this many reads: 123 of 157 were, and used up the GitHub quota (2026-12-22)
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
 COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
 COMPARED = ("clean", "stale")  # the states a comparison of the base decided
@@ -111,7 +113,7 @@ def pushed_at(commit: dict[str, Any]) -> str:
     """When the commit reached GitHub: the first check suite or commit status made at it, which follow the push
     (a repo may report only statuses); else, in a repo with neither, its commit date, which is older when a seat
     committed long before it pushed."""
-    made = [s["createdAt"] for s in (commit.get("checkSuites") or {}).get("nodes") or []]
+    made = [s["createdAt"] for s in (commit.get("checkSuites") or {}).get("nodes") or [] if s]
     made += [c["createdAt"] for c in (commit.get("status") or {}).get("contexts") or []]
     return max(made, key=minder.since) if made else commit["committedDate"]  # the longest ago
 
@@ -228,16 +230,18 @@ def ours(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     return every, [e for e in every if board.ours(e, run_id)]
 
 
-def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
-    """Step 1: write a row for each PR GitHub is done with, unless its last row says the same."""
+def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]], others: bool = True) -> None:
+    """Step 1: write a row for each PR GitHub is done with, unless its last row says the same. Without
+    `others`, GitHub is asked nothing about a PR on none of the run's tickets."""
     every, mine = ours(run)
+    tickets = board.fold(every).values()
     if board.orchestrator_started(run, every):  # a red trunk is told once the run has started
         minder.trunk(run, os.environ["GH_REPO"], ref, mine)
     here = os.environ["GH_REPO"].lower()  # PR numbers repeat across repos, and a run can move
     last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched
         was = last.get(pr["number"]) or {}
-        got = clear(pr, was) if minder.insider(pr) else None
+        got = clear(pr, was) if minder.insider(pr) and (others or ticket(run, tickets, pr["number"])) else None
         if not got:
             continue
         base = pr.get("compared")  # the base tip GitHub answered for; none when the read failed
@@ -329,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as e:  # no pipe can be made here: it reads each minute, as it did before there was one
             minder.complain(f"pr_queue: no wake pipe, reading every {EVERY}s: {e}")
             rfd = wfd = None
+        reads = 0
         try:
             while run.is_dir():
                 if rfd is not None:
@@ -338,10 +343,13 @@ def main(argv: list[str] | None = None) -> int:
                         break
                     os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
                     ref, prs = queue()
-                    record(run, ref, prs)
+                    reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
+                    record(run, ref, prs, reads % OTHERS == 1)
                     ping(run, prs)
                 except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                     minder.complain(f"pr_queue: {e}")
+                except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
+                    minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
                 if args.once:
                     break
                 if rfd is None:

@@ -134,6 +134,22 @@ def test_restart_recomputes_skills_and_hides_secrets(run, hook, monkeypatch, cap
     assert "builder/database-work" in hook("agent2", "Bash", "new", command="git push")
 
 
+@pytest.mark.parametrize("files", [False, True], ids=["postgres", "files"])
+def test_only_a_run_kept_in_files_waits_for_the_board_lock_to_record_a_skill_read(run, hook, monkeypatch, files):
+    monkeypatch.setattr(store.FileStore, "writes_views", files)
+    monkeypatch.setenv("BOARD_LOCK_WAIT", "0.1")
+    skill = "everyone/seat-basics"
+    with board.locked(run):
+        assert hook("agent2", "Read", file_path=str(roles.SKILLS / skill / "SKILL.md")) is None
+    read = [e["skill"] for e in board.read_events(run)[0] if e["op"] == "read"]
+    assert read == ([] if files else [skill])
+
+
+def test_a_held_call_says_it_did_not_run(run, hook):
+    started(run)
+    assert "This call did not run. Repeat it once the hold is gone." in hook("agent2", "Write", file_path="plan.md")
+
+
 def test_a_trace_ticket_needs_only_everyones_skills(run, hook):
     assert roles.skills("trace") == roles.table()["workers"]["everyone"]
     with (run / "team.toml").open("a") as f:
@@ -995,6 +1011,31 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
 def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
     assert secrets_hidden.hide(text) == left
     assert secrets_hidden.hide(left) == left  # hidden text read back, as an old event is, stays as it was
+    if text != left:  # the quick look at a stored line sends it to `hide`
+        assert secrets_hidden.may_hold(json.dumps(text), [])
+
+
+@pytest.mark.parametrize("text", [
+    "sk-ant-" + "a1" * 12, *(f"gh{c}_" + "a1" * 16 for c in "pousr"), "github_pat_" + "a1" * 16, "AKIA" + "A1" * 8, "ASIA" + "A1" * 8,
+    "AIza" + "a" * 35, "ya29." + "a1" * 12, *(f"xox{c}-" + "a1" * 8 for c in "abprs"), "sk_live_" + "a1" * 10, "rk_live_" + "a1" * 10,
+    "lin_api_" + "a1" * 16, "hf_" + "a1" * 16, "npm_" + "a1" * 16, ".".join(["eyJ" + "a1" * 8, "eyJ" + "b1" * 8, "c1" * 8]),
+    "x/gateways/sk/" + "a1" * 10, *(f"MY_{n}=" + "a1" * 10 for n in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD")),
+    "AWS_SECRET_ACCESS_KEY: " + "q1W2/" * 8, "HTTPS://u:" + "hunter2@h/db", "COOKIE: sid=opaque",
+])
+def test_the_quick_look_finds_every_kind_of_secret(text):
+    assert secrets_hidden.hide(text) != text
+    assert secrets_hidden.may_hold(json.dumps({"text": text}), [])
+    assert secrets_hidden.may_hold(json.dumps({"text": text}).replace(text[1], f"\\u{ord(text[1]):04x}"), [])  # spelled in JSON escapes
+
+
+def test_stored_rows_come_back_hidden_and_plain_ones_as_they_are(run, monkeypatch):
+    own = 'a "quoted" value\\of my own'
+    monkeypatch.setenv("SOME_API_KEY", own)
+    said = ["took it", f"it is {own}.", f"with {KEY}", "Cookie: sid=opaque"]
+    store.append_lines(run / "tickets.jsonl", [{"op": "note", "id": "T1", "text": t} for t in said])
+    assert not secrets_hidden.may_hold(json.dumps({"op": "note", "id": "T1", "text": said[0]}), [own])
+    texts = [e["text"] for e in board.read_events(run)[0]]
+    assert texts == ["took it", "it is [secret hidden].", "with [secret hidden]", "Cookie: [secret hidden]"]
 
 
 def test_a_secret_on_a_run_command_is_not_put_on_the_record(run):
@@ -1869,6 +1910,21 @@ def test_the_stop_hook_names_a_server_left_running_in_the_tickets_scratch(run, m
     assert b(run, "put", "T1", "--seat", "agent2") == 0
     monkeypatch.setattr(team_stop.holds, "left_running", lambda wt, seat, r: ["41 node"] if wt == str(scratch) else [])
     assert f"still running in {scratch}: 41 node" in (team_stop.unfinished(run, "agent2") or "")
+
+
+def test_the_stop_hook_leaves_a_server_its_own_bg_job_is_using(run, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache" / "T1").mkdir(parents=True)
+    started(run)
+    assert b(run, "put", "T1", "--seat", "agent2") == 0
+    monkeypatch.setattr(team_stop.holds, "left_running", lambda *a: ["41 node"])
+    log = run / "ran" / "T1-bg-20260101T000000000000Z.log"
+    log.parent.mkdir()
+    log.write_text("")
+    monkeypatch.setattr(team_stop, "processes", lambda: f"bash -c npm test >{log}")
+    assert team_stop.unfinished(run, "agent2") is None
+    monkeypatch.setattr(team_stop, "processes", lambda: "")  # the job ended and left the server up
+    assert "41 node" in (team_stop.unfinished(run, "agent2") or "")
 
 
 # ----------------------------------------------------------------------- event-driven, quiet minder
