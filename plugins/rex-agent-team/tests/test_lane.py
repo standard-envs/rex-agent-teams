@@ -1594,11 +1594,11 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
     assert run.stdout.strip() == f"{workflow_id}|billing"
     assert (tmp_path / "timeout-calls").read_text().splitlines() == [
         "10 se auth --url https://example.test/api/ge --key-stdin",
-        f"10 se workflow connect {workflow_id} --key-stdin",
+        f"10 se workflow connect {workflow_id} --key-stdin --cli codex",
     ]
     assert (tmp_path / "se-calls").read_text().splitlines() == [
         "auth --url https://example.test/api/ge --key-stdin",
-        f"workflow connect {workflow_id} --key-stdin",
+        f"workflow connect {workflow_id} --key-stdin --cli codex",
     ]
     assert "workflow-secret" not in (tmp_path / "se-calls").read_text()
     assert (tmp_path / "auth-stdin").read_text() == "workflow-secret\n"
@@ -1624,6 +1624,26 @@ def test_lane_start_keeps_tracing_off_and_does_not_record_the_workflow_when_se_f
     run = subprocess.run(["bash", "-c", step + '\nprintf "%s|%s\\n" "${SE_WORKFLOW_ID-}" "${SE_WORKFLOW_LANE-}"'],
                          env=env, capture_output=True, text=True)  # fmt: skip
     assert run.returncode == 0 and warn in run.stderr and run.stdout == "|\n"
+    assert not (tmp_path / ".lane-env").exists() or "SE_WORKFLOW_ID" not in (tmp_path / ".lane-env").read_text()
+
+
+def test_lane_start_keeps_tracing_off_when_se_does_not_know_the_cli_option(tmp_path):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
+    se = (
+        "cat >/dev/null\n"
+        "[[ $1 != workflow ]] && exit 0\n"
+        '[[ " $* " != *" --cli "* ]] || { echo "No such option: --cli" >&2; exit 2; }\n'
+        "exit 0"
+    )
+    env = fake(tmp_path, se=se, timeout='shift; exec "$@"') | {
+        "LANE_WORKFLOW_ID": "12345678-1234-4234-8234-123456789abc",
+        "LANE_WORKFLOW_URL": "https://example.test/api/ge", "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
+    }  # fmt: skip
+    run = subprocess.run(["bash", "-c", step + '\nprintf "%s|%s\\n" "${SE_WORKFLOW_ID-}" "${SE_WORKFLOW_LANE-}"'],
+                         env=env, capture_output=True, text=True)  # fmt: skip
+    assert run.returncode == 0 and "se workflow connect failed; live tracing is off" in run.stderr
+    assert run.stdout == "|\n"
     assert not (tmp_path / ".lane-env").exists() or "SE_WORKFLOW_ID" not in (tmp_path / ".lane-env").read_text()
 
 

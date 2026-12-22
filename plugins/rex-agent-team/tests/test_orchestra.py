@@ -220,6 +220,13 @@ def test_a_claude_seat_loads_each_plugin_a_lane_put_in_TEAM_PLUGINS_ROOT_after_t
     assert orchestra.trust_flags("claude", []) == ["--plugin-dir", str(PLUGIN)]
 
 
+def test_codex_trust_flags_also_keep_a_seat_off_the_shared_background_process():
+    flags = orchestra.trust_flags("codex", ["/work"])
+    assert "--dangerously-bypass-hook-trust" in flags
+    assert "-c" in flags and 'projects={"/work"={trust_level="trusted"}}' in flags
+    assert "--no-daemon" not in flags
+
+
 def test_a_rerun_adds_nothing_and_a_closed_tab_comes_back(env, capsys):
     assert up(env) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])

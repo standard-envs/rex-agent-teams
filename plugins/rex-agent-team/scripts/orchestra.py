@@ -473,8 +473,8 @@ def trust_flags(name: str, trust: list[str]) -> list[str]:
         return ["--plugin-dir", str(PLUGIN_DIR), *(f for p in extra for f in ("--plugin-dir", str(p)))]
     if name == "codex":
         folders = ",".join(f'{json.dumps(d)}={{trust_level="trusted"}}' for d in trust)
-        # bypass: Codex would stop at the hooks for a person to review them. The folder's own hooks run
-        # too, as its MCP servers do in any trusted folder (SECURITY.md: a team runs what its repo holds)
+        # bypass stops the hook-review prompt; -c trusts the folders, whose own hooks and MCP servers then
+        # run (SECURITY.md). Both also keep a seat off Codex's shared process: removing them mixes seats.
         return ["--dangerously-bypass-hook-trust", "-c", f"projects={{{folders}}}"]
     if name == "agy":  # and the folder its hooks are in (guarded)
         return ["--settings", json.dumps({"trustedWorkspaces": [*trust, str(HOOKS / "antigravity")]})]
