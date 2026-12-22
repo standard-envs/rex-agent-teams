@@ -5,6 +5,8 @@ rung never names a seat the lineup lacks."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -61,3 +63,45 @@ def test_a_cloud_lanes_rungs_are_the_mac_teams():
     lane = PLUGINS / "rex-agent-team" / "docker-sandbox-environments" / "lane.json"
     mac = PLUGINS / "rex-agent-team" / "lineups" / "mac.json"
     assert json.loads(lane.read_text())["rungs"] == json.loads(mac.read_text())["rungs"]
+
+
+LANES = PLUGINS / "rex-agent-team" / "docker-sandbox-environments"
+
+
+def lane_lineup(tmp_path, roster, without=""):
+    """The lineup a lane starts on with this file of rosters/, by lane-roster and lane-start's own step."""
+    env = {"PATH": f"{LANES / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp_path), "LANE_ROSTER_JSON": roster.read_text(), "LANE_WITHOUT": without}
+    start = (LANES / "bin" / "lane-start").read_text()
+    step = start[start.index('jq --arg l "$lane"') : start.index("run=/opt/lane/plugin")].replace("/opt/lane/lane.json", str(LANES / "lane.json"))
+    roster_a = PLUGINS / "rex-agent-team" / "lineups" / "mac-roster.json"
+    script = f'set -e; lane=x port=1; roster=$(lane-roster "{roster_a}"); {step}'
+    subprocess.run(["bash", "-c", script], env=env, check=True)
+    raw, seats = orchestra.load_lineup(tmp_path / ".lane.json")
+    (tmp_path / "lineup.json").write_bytes(raw)
+    return json.loads(raw), [s for s in seats if s["role"] != "orchestrator"]
+
+
+@pytest.mark.parametrize("roster", sorted((LANES / "rosters").glob("*.json")), ids=lambda p: p.stem)
+def test_every_seat_of_a_lane_roster_sits_on_a_rung(roster, tmp_path):
+    lineup, seats = lane_lineup(tmp_path, roster)
+    assert list(lineup["rungs"]) == RUNGS
+    assert {n for names in lineup["rungs"].values() for n in names} == {s["model_window"] for s in seats}
+
+
+def test_roster_e_tiers_claude_seats_by_model_and_effort_under_roster_as_orchestrator(tmp_path):
+    lineup, seats = lane_lineup(tmp_path, LANES / "rosters" / "e.json")
+    tiers = [(orchestra.board.seat_rung(tmp_path, s["tab"]), s["model"].split("-")[1], s["reasoning"]) for s in seats]
+    assert tiers == [
+        *[("XHIGH", "opus", "xhigh")] * 3,
+        *[("HIGH", "opus", "high")] * 2,
+        *[("MEDIUM", "sonnet", "xhigh")] * 3,
+        ("LOW", "haiku", "xhigh"),
+        ("LOW", "haiku", "max"),
+    ]
+    lead = lineup["agents"]["orchestrator"]
+    assert (lead["model_window"], lead["reasoning"]) == ("opus", "high")
+
+
+def test_a_seat_left_out_of_a_roster_with_its_own_rungs_leaves_its_rung_too(tmp_path):
+    lineup, seats = lane_lineup(tmp_path, LANES / "rosters" / "e.json", without="haiku-max")
+    assert lineup["rungs"]["LOW"] == ["haiku-xhigh"] and len(seats) == 9

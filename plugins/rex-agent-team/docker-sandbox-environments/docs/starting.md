@@ -23,7 +23,7 @@ This goes over Docker's own SSH. It needs no Tailscale and no open port. Do not 
 
 ## Rosters
 
-Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it unless told otherwise. Each file in `rosters/` on your Mac goes over roster A for one lane, field by field, so it can be only another orchestrator, or a seat list of its own. Change one whenever you like; it needs no new build. As shipped, each keeps roster A's seats:
+Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it unless told otherwise. Each file in `rosters/` on your Mac goes over roster A for one lane, field by field, so it can be only another orchestrator, or a seat list of its own. Change one whenever you like; it needs no new build. As shipped, B, C and D keep roster A's seats, and E keeps its orchestrator:
 
 | Roster | Orchestrator | Start a lane with it |
 | --- | --- | --- |
@@ -31,6 +31,20 @@ Roster A is the image's own, `lineups/mac-roster.json`, and every lane uses it u
 | B (`rosters/b.json`) | Antigravity, Gemini 4 Neon at high effort | `LANE_ROSTER=b ./lane up <name>` |
 | C (`rosters/c.json`) | Codex, GPT-6.3 Astra at high effort | `LANE_ROSTER=c ./lane up <name>` |
 | D (`rosters/d.json`) | Cursor, Grok 4.7 at high effort | `LANE_ROSTER=d ./lane up <name>` |
+| E (`rosters/e.json`), every seat on Claude Code | Claude Code, Opus 5.6 at high effort | `LANE_ROSTER=e ./lane up <name>` |
+
+Roster E's ten seats, by [rung](../../docs/tiering.md):
+
+| Rung | Seats |
+| --- | --- |
+| XHIGH | three Opus 5.6 at xhigh effort |
+| HIGH | two Opus 5.6 at high effort |
+| MEDIUM | three Sonnet 5.6 at xhigh effort |
+| LOW | Haiku 5.5 at xhigh effort, and another at max |
+
+With one model family, a review there goes to another seat but never to another family.
+
+A roster with seats of its own gives each its own `model_window`, and `rungs` that list those names, as `rosters/e.json` does. A lane on an image built before `lane-start` read them starts those seats on no rung, so any seat may take any ticket: `./build && ./lane upload` first.
 
 The board is still the lane's name, so every roster shares one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Give a roster a lane name of its own and it gets its own VM, board database and clone; give it an existing name and it shares that board. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
 

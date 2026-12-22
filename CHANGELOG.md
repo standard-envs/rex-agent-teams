@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Roster E for cloud lanes: `rosters/e.json` puts ten Claude seats under roster A's orchestrator, started with `LANE_ROSTER=e ./lane up <name>`: three Opus 5.6 at xhigh effort, two at high, three Sonnet 5.6 at xhigh, and Haiku 5.5 at xhigh and at max. A lane roster with seats of its own can now bring the `rungs` that place them, which `lane-start` puts over `lane.json`'s. Needs a new build: `./build && ./lane upload`.
+
 - Every roster runs Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`) in place of 5.5, at the same efforts; Haiku stays on 5.5.
 
 - Lanes and team evals install Claude Code `2.1.354`, Codex `0.179.0` and Grok `2.0.25`, in place of `2.1.348`, `0.178.0` and `2.0.21`. Pi stays on `1.10.0`, its newest release.
@@ -18,7 +20,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - User Model waits for Rex client output within Harbor’s setup window and records pending seats in the sandbox ledger.
 
-- Opus seats launch at high effort instead of xhigh, in every roster, and still sit on XHIGH: a seat listed on both top rungs reaches XHIGH at high, xhigh or max.
+- Opus seats launch at high effort instead of xhigh, in every roster but lane roster E, and still sit on XHIGH: a seat listed on both top rungs reaches XHIGH at high, xhigh or max.
 
 - The User Model grader scores missing delivery rows as failed delivery checks, uses the selected image platform for probe workers and replays unusable observations without overwriting valid failures.
 
