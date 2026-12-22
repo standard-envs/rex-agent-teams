@@ -51,6 +51,7 @@ fi
 lane-plugin >> "$HOME/.lane-env"
 # Live tracing: connect before recording the workflow, and hand se its stand-in key on stdin only.
 if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
+    # LANE_WORKFLOW_KEY is Docker's proxy stand-in for the set-custom secret; ./lane does not forward it.
     if ! command -v se >/dev/null 2>&1; then
         echo "lane-start: se is not installed, so live tracing is off" >&2
     elif [[ -z ${LANE_WORKFLOW_KEY-} || -z ${LANE_WORKFLOW_URL-} ]]; then

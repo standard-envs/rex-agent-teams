@@ -870,6 +870,7 @@ def test_up_refuses_half_workflow_settings_before_making_a_lane(tmp_path, dotenv
 
 def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path):
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".env").write_text(
         "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
@@ -896,6 +897,7 @@ def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path):
 ], ids=["no key", "no url", "no id", "id only", "url only", "key only"])
 def test_secrets_refuses_incomplete_workflow_settings_before_putting_the_key(tmp_path, dotenv):
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".env").write_text(dotenv)
     args_log = tmp_path / "args"
@@ -907,6 +909,7 @@ def test_secrets_refuses_incomplete_workflow_settings_before_putting_the_key(tmp
 
 def test_secrets_ignores_workflow_settings_in_the_environment(tmp_path):
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".env").write_text("")
     args_log = tmp_path / "args"
@@ -921,6 +924,7 @@ def test_secrets_ignores_workflow_settings_in_the_environment(tmp_path):
 
 def test_secrets_needs_a_host_in_the_workflow_url(tmp_path):
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".env").write_text(
         "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
@@ -935,6 +939,7 @@ def test_secrets_needs_a_host_in_the_workflow_url(tmp_path):
 
 def test_secrets_gets_the_workflow_host_from_a_url_with_userinfo_and_a_port(tmp_path):
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".env").write_text(
         "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
@@ -947,55 +952,46 @@ def test_secrets_gets_the_workflow_host_from_a_url_with_userinfo_and_a_port(tmp_
     assert "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" in args_log.read_text().splitlines()
 
 
-def test_the_starting_docs_workflow_secrets_block_uses_the_env_trio_and_url_host(tmp_path):
+def test_local_secrets_sources_the_workflow_file_and_ignores_exported_settings(tmp_path):
     script = (HERE / "secrets").read_text()
     put = re.search(r"put\(\) \{.*?\n\}", script, re.S).group(0)
-    docs = (HERE / "docs/starting.md").read_text()
-    block = docs[docs.index("For live workflow tracing"):].split("```")[1].strip("\n")
     (tmp_path / "local").mkdir()
     local = tmp_path / "local/secrets"
-    local.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + put + "\n" + block + "\n")
+    local.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + put + '\n. "$(dirname "$0")/../secrets-workflow"\n')
     local.chmod(0o755)
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
     args_log, stdin_log = tmp_path / "args", tmp_path / "stdin"
-    env = fake(tmp_path, gh="echo github-token",
+    env = fake(tmp_path,
                sbx=f'printf "%s\\n" "$*" >> {args_log}; cat >> {stdin_log}; echo "-" >> {stdin_log}')  # fmt: skip
-    for dotenv, host, key in [
-        ("LANE_WORKFLOW_ID=x\nLANE_WORKFLOW_URL=https://standardenvs.com/api/ge   # comment\n"
-         "LANE_WORKFLOW_KEY=abc   # comment\n", "standardenvs.com", "abc"),
-        ("LANE_WORKFLOW_ID=x\nLANE_WORKFLOW_URL=https://user:pass@example.test:8443/api/ge\n"
-         "LANE_WORKFLOW_KEY=xyz\n", "example.test", "xyz"),
+    for dotenv, stale in [
+        ("LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n",
+         {"LANE_WORKFLOW_ID": "12345678-1234-4234-8234-123456789abc"}),
+        ("LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_KEY=workflow-secret\n",
+         {"LANE_WORKFLOW_URL": "https://example.test/api/ge"}),
+        ("LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_URL=https://example.test/api/ge\n",
+         {"LANE_WORKFLOW_KEY": "stale-secret"}),
     ]:
         (tmp_path / ".env").write_text(dotenv)
         for f in (args_log, stdin_log):
             if f.exists():
                 f.unlink()
-        run = subprocess.run([local, "--cloud"], env=env, capture_output=True, text=True)
-        assert run.returncode == 0, run.stderr
-        assert f"--cloud secret set-custom --env LANE_WORKFLOW_KEY --host {host} --value-stdin" in args_log.read_text().splitlines()
-        assert key in stdin_log.read_text() and "#" not in stdin_log.read_text()
-    (tmp_path / ".env").write_text("")
-    if args_log.exists():
-        args_log.unlink()
-    run = subprocess.run([local, "--cloud"], env=env, capture_output=True, text=True)
-    assert run.returncode == 0 and not args_log.exists()
-    for dotenv in [
-        "LANE_WORKFLOW_ID=x\nLANE_WORKFLOW_KEY=abc\n",
-        "LANE_WORKFLOW_ID=x\nLANE_WORKFLOW_URL=https://example.test/api/ge\n",
-    ]:
-        (tmp_path / ".env").write_text(dotenv)
-        if args_log.exists():
-            args_log.unlink()
-        run = subprocess.run([local, "--cloud"], env=env, capture_output=True, text=True)
+        run = subprocess.run([local, "--cloud"], env=env | stale, capture_output=True, text=True)
         assert run.returncode == 1 and "must all be set, or none" in run.stderr
         assert not args_log.exists()
     (tmp_path / ".env").write_text(
-        "LANE_WORKFLOW_ID=x\nLANE_WORKFLOW_URL=https:///api/ge\nLANE_WORKFLOW_KEY=abc\n"
+        "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
+        "LANE_WORKFLOW_URL=https://example.test/api/ge   # comment\nLANE_WORKFLOW_KEY=workflow-secret   # comment\n"
     )
-    if args_log.exists():
-        args_log.unlink()
-    run = subprocess.run([local, "--cloud"], env=env, capture_output=True, text=True)
-    assert run.returncode == 1 and "needs LANE_WORKFLOW_URL to know its host" in run.stderr
-    assert not args_log.exists()
+    for f in (args_log, stdin_log):
+        if f.exists():
+            f.unlink()
+    run = subprocess.run([local, "--cloud"], env=env | {
+        "LANE_WORKFLOW_ID": "stale-id", "LANE_WORKFLOW_URL": "https://stale.test/api/ge", "LANE_WORKFLOW_KEY": "stale-key",
+    }, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" in args_log.read_text().splitlines()
+    assert "workflow-secret" in stdin_log.read_text()
+    assert "stale-key" not in stdin_log.read_text() and "stale.test" not in args_log.read_text()
 
 
 PROXY = "LANE_REPO=o/r\nLANE_PROXY=https://Box.example.ts.net:8317/\nLANE_PROXY_KEY=client\n"
