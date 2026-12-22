@@ -2329,13 +2329,91 @@ GATEWAY = "http://gateway.example:8811/mcp"
 SEAT_CLIS = ("codex", "agy", "grok", "pi")
 
 
+def mcp_env(tmp_path, cli=None, broken=False):
+    """An isolated PATH with system helpers and at most one agent CLI."""
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for name in ("bash", "jq", "awk", "mkdir", "touch"):
+        (commands / name).symlink_to(shutil.which(name))
+    if cli:
+        binary = commands / cli
+        binary.write_text(f'#!/bin/bash\necho "$*" >> "$HOME/calls"\n'
+                          f'[[ $* != "mcp list" ]] || {{ {"exit 1" if broken else "echo docker; exit 0"}; }}\n'
+                          f'exit {1 if broken else 0}\n')
+        binary.chmod(0o755)
+    return {"PATH": str(commands), "HOME": str(tmp_path)}
+
+
+def test_mcp_with_only_claude_creates_its_missing_config(tmp_path):
+    """A partial image gets Claude's server without attempts to set up other CLIs."""
+    env = mcp_env(tmp_path, "claude")
+    script = HERE / "bin/lane-mcp"
+    setup = subprocess.run([script, GATEWAY], env=env, capture_output=True, text=True)
+    assert (setup.returncode, setup.stdout, setup.stderr) == (0, "", "")
+    assert json.loads((tmp_path / ".claude.json").read_text()) == {
+        "mcpServers": {"docker": {"type": "http", "url": GATEWAY}}
+    }
+    assert not (tmp_path / ".codex").exists()
+    check = subprocess.run([script, "--check"], env=env, capture_output=True, text=True)
+    assert (check.returncode, check.stdout, check.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("cli", SEAT_CLIS)
+def test_mcp_with_one_non_claude_cli_skips_absent_clis(tmp_path, cli):
+    env = mcp_env(tmp_path, cli)
+    script = HERE / "bin/lane-mcp"
+    setup = subprocess.run([script, GATEWAY], env=env, capture_output=True, text=True)
+    assert (setup.returncode, setup.stdout, setup.stderr) == (0, "", "")
+    assert not (tmp_path / ".claude.json").exists()
+    if cli == "codex":
+        assert tomllib.loads((tmp_path / ".codex/config.toml").read_text()) == {"mcp_servers": {"docker": {"url": GATEWAY}}}
+    else:
+        args = {"agy": "mcp add docker", "grok": "mcp add --scope user --transport http docker", "pi": "mcp add docker --url"}
+        assert (tmp_path / "calls").read_text().splitlines() == [f"{args[cli]} {GATEWAY}"]
+        assert not (tmp_path / ".codex").exists()
+    check = subprocess.run([script, "--check"], env=env, capture_output=True, text=True)
+    assert (check.returncode, check.stdout, check.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("arg", [GATEWAY, "--check"])
+def test_mcp_says_when_no_cli_is_installed(tmp_path, arg):
+    env = mcp_env(tmp_path)
+    run = subprocess.run([HERE / "bin/lane-mcp", arg], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "", "lane-mcp: no supported CLIs installed\n")
+    assert not (tmp_path / ".claude.json").exists()
+    assert not (tmp_path / ".codex").exists()
+
+
+def test_mcp_preserves_existing_claude_settings_on_repeated_setup(tmp_path):
+    env = mcp_env(tmp_path, "claude")
+    settings = tmp_path / ".claude.json"
+    settings.write_text('{"projects": {"example": {}}, "mcpServers": {"other": {"url": "http://other"}}}')
+    script = HERE / "bin/lane-mcp"
+    for _ in range(2):
+        run = subprocess.run([script, GATEWAY], env=env, capture_output=True, text=True)
+        assert (run.returncode, run.stderr) == (0, "")
+    assert json.loads(settings.read_text()) == {
+        "projects": {"example": {}}, "mcpServers": {"other": {"url": "http://other"}, "docker": {"type": "http", "url": GATEWAY}}
+    }
+
+
+@pytest.mark.parametrize(("cli", "name"), [("codex", "Codex"), ("agy", "Antigravity"), ("grok", "Grok"), ("pi", "pi")])
+def test_mcp_reports_an_installed_cli_that_lacks_the_server(tmp_path, cli, name):
+    env = mcp_env(tmp_path, cli, broken=True)
+    script = HERE / "bin/lane-mcp"
+    setup = subprocess.run([script, GATEWAY], env=env, capture_output=True, text=True)
+    assert (setup.returncode, setup.stderr) == (0, f"lane-mcp: {name} seats have no MCP servers\n")
+    check = subprocess.run([script, "--check"], env=env, capture_output=True, text=True)
+    assert (check.returncode, check.stderr) == (1, f"lane-mcp: {name} seats have no tracker tools\n")
+
+
 @pytest.mark.parametrize(
     ("broken", "named"), [(None, None), ("agy", "Antigravity")], ids=["every CLI takes it", "one CLI refuses"]
 )
 def test_every_seats_cli_gets_the_lanes_mcp_servers(tmp_path, broken, named):
     said = tmp_path / "said"
     lists = 'if [[ $* == "mcp list" ]]; then echo "NAME  URL"; [[ %s == %s ]] || echo "docker  %s"; exit 0; fi; '
-    env = fake(tmp_path, **{c: lists % (c, broken, GATEWAY) + f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
+    env = fake(tmp_path, claude="", **{c: lists % (c, broken, GATEWAY) + f'echo "{c} $*" >> {said}; [[ {c} != {broken} ]]' for c in SEAT_CLIS})
     (tmp_path / ".claude.json").write_text('{"projects": {}}')
     run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
@@ -2351,7 +2429,7 @@ def test_codex_gets_the_gateway_without_its_add_waiting_for_a_browser(tmp_path):
     """Codex's `mcp add --url` signs in to a server that offers OAuth, and waits for a browser a lane lacks."""
     lists = 'echo "Name  Url"; grep -qx "\\[mcp_servers.docker\\]" "$HOME/.codex/config.toml" && echo "docker  x"; exit 0'
     codex = f'if [[ $* == "mcp list" ]]; then {lists}; fi; [[ $1 != mcp ]] || sleep 30'
-    env = fake(tmp_path, codex=codex, agy="", grok="", pi="")
+    env = fake(tmp_path, claude="", codex=codex, agy="", grok="", pi="")
     (tmp_path / ".claude.json").write_text("{}")
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex/config.toml").write_text(
@@ -2426,7 +2504,7 @@ def mcp_lists(tmp_path, lacking=None):
     """lane-mcp --check, with each seat CLI's list as it prints one; pi's exits 1, as it does when a server fails."""
     lists = {c: f"echo 'NAME  TYPE  URL'; echo '{'linear' if c == lacking else 'docker'}  http  {GATEWAY}'" for c in SEAT_CLIS}
     lists["pi"] += "; exit 1"
-    env = fake(tmp_path, **{c: f'[[ $* == "mcp list" ]] || exit 9; {body}' for c, body in lists.items()})
+    env = fake(tmp_path, claude="", **{c: f'[[ $* == "mcp list" ]] || exit 9; {body}' for c, body in lists.items()})
     (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"docker": {"type": "http", "url": GATEWAY}}}))
     return subprocess.run([HERE / "bin/lane-mcp", "--check"], env=env, capture_output=True, text=True)
 
@@ -2457,7 +2535,7 @@ def test_lane_mcp_writes_nothing_for_help_or_a_non_url(tmp_path, arg, code):
 
 
 def test_the_setup_check_names_claude_when_its_docker_url_is_not_one(tmp_path):
-    env = fake(tmp_path, **{c: f"echo 'NAME  TYPE  URL'; echo 'docker  http  {GATEWAY}'" for c in SEAT_CLIS})
+    env = fake(tmp_path, claude="", **{c: f"echo 'NAME  TYPE  URL'; echo 'docker  http  {GATEWAY}'" for c in SEAT_CLIS})
     (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"docker": {"type": "http", "url": "--help"}}}))
     run = subprocess.run([HERE / "bin/lane-mcp", "--check"], env=env, capture_output=True, text=True)
     assert (run.returncode, run.stderr) == (1, "lane-mcp: Claude seats have no tracker tools\n")
