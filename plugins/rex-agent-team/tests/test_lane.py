@@ -246,6 +246,21 @@ def test_a_saved_run_keeps_where_the_repo_started_and_ended(tmp_path):
     assert json.loads((kept / "run.json").read_text())["commits"] == {"start": start, "end": finish}
 
 
+def test_a_saved_run_records_its_workflow_id_or_null(tmp_path):
+    workflow_id = "12345678-1234-4234-8234-123456789abc"
+    with_id, without_id = tmp_path / "with", tmp_path / "without"
+    with_id.mkdir()
+    without_id.mkdir()
+    for folder, files, expected in [
+        (with_id, GOOD | {"lane-saved/workflow_id": (workflow_id + "\n").encode()}, workflow_id),
+        (without_id, GOOD, None),
+    ]:
+        deleted, run = end(folder, copy_of(files))
+        assert deleted == ["--cloud rm x --force"], run.stderr
+        (kept,) = (folder / "saved" / "x").iterdir()
+        assert json.loads((kept / "run.json").read_text())["workflow_id"] == expected
+
+
 def test_a_reading_that_is_not_json_is_null_and_the_run_still_saved(tmp_path):
     files = GOOD | {"lane-saved/commits/start.json": b"{cut off"}
     deleted, run = end(tmp_path, copy_of(files))
@@ -827,6 +842,44 @@ def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_
     assert "create --name x -t img-20260101-000000 --static-mcp linear --ttl 23h50m --on-timeout stop" in did
 
 
+def test_up_passes_workflow_id_and_url_and_never_the_key(tmp_path):
+    workflow_id = "12345678-1234-4234-8234-123456789abc"
+    did, run = up(
+        tmp_path,
+        f"LANE_REPO=o/r\nLANE_WORKFLOW_ID={workflow_id}\nLANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n",
+    )
+    assert run.returncode == 0, run.stderr
+    assert f"export LANE_WORKFLOW_ID={workflow_id}\n" in did
+    assert "export LANE_WORKFLOW_URL=https://example.test/api/ge\n" in did
+    assert "workflow-secret" not in did
+
+
+@pytest.mark.parametrize("dotenv", [
+    "LANE_REPO=o/r\nLANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n",
+    "LANE_REPO=o/r\nLANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_URL=https://example.test/api/ge\n",
+    "LANE_REPO=o/r\nLANE_WORKFLOW_KEY=workflow-secret\n",
+], ids=["id only", "no key", "key only"])
+def test_up_refuses_half_workflow_settings_before_making_a_lane(tmp_path, dotenv):
+    did, run = up(tmp_path, dotenv)
+    assert run.returncode == 2 and "must all be set, or none" in run.stderr
+    assert "create" not in did
+
+
+def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path):
+    shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    (tmp_path / "secrets").chmod(0o755)
+    (tmp_path / ".env").write_text("LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n")
+    args_log, stdin_log = tmp_path / "args", tmp_path / "stdin"
+    env = fake(tmp_path, gh="echo github-token",
+               sbx=f'printf "%s\\n" "$*" >> {args_log}; cat >> {stdin_log}; echo "-" >> {stdin_log}')  # fmt: skip
+    run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    calls = args_log.read_text().splitlines()
+    assert any(c == "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" for c in calls)
+    assert "workflow-secret" not in args_log.read_text()
+    assert "workflow-secret" in stdin_log.read_text()
+
+
 PROXY = "LANE_REPO=o/r\nLANE_PROXY=https://Box.example.ts.net:8317/\nLANE_PROXY_KEY=client\n"
 
 
@@ -1354,6 +1407,46 @@ def test_lane_start_records_where_the_repo_starts_before_the_team_starts():
     assert start.index('lane-commits start "$dir"') < start.index("exec /opt/lane/plugin/launch/mac")
 
 
+def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_path):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
+    workflow_id = "12345678-1234-4234-8234-123456789abc"
+    env = fake(tmp_path, se=f'''printf '%s\\n' "$*" >> {tmp_path}/se-calls
+        if [[ $1 == workflow ]]; then cat > {tmp_path}/connect-stdin; pwd > {tmp_path}/connect-cwd; else cat > {tmp_path}/auth-stdin; fi''') | {
+        "LANE_WORKFLOW_ID": workflow_id, "LANE_WORKFLOW_URL": "https://example.test/api/ge",
+        "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
+    }  # fmt: skip
+    run = subprocess.run(["bash", "-c", step + '\nprintf "%s|%s\\n" "${SE_WORKFLOW_ID-}" "${SE_WORKFLOW_LANE-}"'],
+                         env=env, capture_output=True, text=True)  # fmt: skip
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == f"{workflow_id}|billing"
+    assert (tmp_path / "se-calls").read_text().splitlines() == [
+        "auth --url https://example.test/api/ge --key-stdin",
+        f"workflow connect {workflow_id} --key-stdin",
+    ]
+    assert "workflow-secret" not in (tmp_path / "se-calls").read_text()
+    assert (tmp_path / "auth-stdin").read_text() == "workflow-secret\n"
+    assert (tmp_path / "connect-stdin").read_text() == "workflow-secret\n"
+    connect_cwd = Path((tmp_path / "connect-cwd").read_text().strip())
+    assert connect_cwd != tmp_path and not connect_cwd.exists()
+    env_file = (tmp_path / ".lane-env").read_text()
+    assert f"export SE_WORKFLOW_ID={workflow_id}\n" in env_file and "export SE_WORKFLOW_LANE=billing\n" in env_file
+    assert "workflow-secret" not in env_file and "workflow-secret" not in run.stdout + run.stderr
+
+
+def test_lane_start_warns_and_still_starts_when_se_fails(tmp_path):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
+    env = fake(tmp_path, se="exit 1") | {
+        "LANE_WORKFLOW_ID": "12345678-1234-4234-8234-123456789abc",
+        "LANE_WORKFLOW_URL": "https://example.test/api/ge", "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
+    }
+    run = subprocess.run(["bash", "-c", step], env=env, capture_output=True, text=True)
+    assert run.returncode == 0
+    assert "se auth failed" in run.stderr and "se workflow connect failed" in run.stderr
+    assert "export SE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n" in (tmp_path / ".lane-env").read_text()
+
+
 def test_lane_done_records_where_the_repo_ended_once_nothing_is_left(tmp_path):
     (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
     env = fake(tmp_path, psql=f"echo psql >> {tmp_path}/did; cat > /dev/null", board="exit 0",
@@ -1362,6 +1455,31 @@ def test_lane_done_records_where_the_repo_ended_once_nothing_is_left(tmp_path):
     run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert (tmp_path / "did").read_text().splitlines() == ["lane-commits end", "psql"]
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["se ok", "se fails"])
+def test_lane_done_ends_the_workflow_run_once_and_still_ends_if_se_fails(tmp_path, fails):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    calls = tmp_path / "calls"
+    se = f'echo "se $*" >> {calls}' + ("; exit 1" if fails else "")
+    timeout = f'echo "timeout $*" >> {calls}; shift; exec "$@"'
+    env = fake(tmp_path, psql=f"echo psql >> {calls}; cat >/dev/null", board="exit 0", timeout=timeout, se=se,
+               **{"lane-commits": "exit 0"}) | {  # fmt: skip
+        "TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path), "SE_WORKFLOW_RUN": "/runs/this-run",
+    }
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0 and "Signalled" in run.stdout
+    assert calls.read_text().splitlines() == ["psql", "timeout 10 se workflow done", "se workflow done"]
+    assert ("se workflow done failed" in run.stderr) is fails
+
+
+def test_lane_done_does_not_call_se_without_a_workflow_run(tmp_path):
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    env = fake(tmp_path, psql="cat >/dev/null", board="exit 0", se=f"touch {tmp_path}/called") | {
+        "TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path),
+    }
+    run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0 and not (tmp_path / "called").exists()
 
 
 def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
@@ -2640,7 +2758,7 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
     repo = tmp_path / "workspace/r"
     tree = repo / ".worktrees/fix"
     env = fake(tmp_path, flock="", pg_isready="",
-               psql="cat >/dev/null; echo 'events|1'") | {"COPYFILE_DISABLE": "1"}
+               psql="cat >/dev/null; echo 'events|1'") | {"COPYFILE_DISABLE": "1", "SE_WORKFLOW_ID": "wf-id"}
     (tmp_path / ".gitconfig").write_text("[user]\n name = a\n email = a@example.com\n")
     git("init", "-q", repo, env=env)
     (repo / "tracked").write_text("start\n")
@@ -2677,6 +2795,7 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
         # On the Mac bsdtar reads only the last -T. Check the trace in the VM manifest.
         assert hashlib.sha256(b"trace").hexdigest().encode() in saved.extractfile("lane-saved/files.sha256").read()
         assert saved.extractfile("lane-saved/unpushed/r/commits.bundle").read().startswith(b"# v")
+        assert saved.extractfile("lane-saved/workflow_id").read() == b"wf-id\n"
 
 
 def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):

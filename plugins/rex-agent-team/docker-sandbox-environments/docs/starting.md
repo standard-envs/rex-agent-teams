@@ -93,6 +93,7 @@ A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex
 | | How a lane gets it | Can an agent in the lane read it? |
 |---|---|---|
 | GitHub, and the keys in `.env` | Docker's proxy adds it to each request | No, it sees a stand-in |
+| `LANE_WORKFLOW_KEY`, sent by `./secrets` to the host of `LANE_WORKFLOW_URL` | Docker's proxy adds it to each request; one key serves every lane on that host | No, it sees a stand-in |
 | A key your own `local/secrets` sends with `sbx --cloud secret set-custom` (see [App keys](#app-keys)) | Docker's proxy adds it to each request to its hosts; `$HOME/.lane-keys` names its variable and hosts | No, it sees a stand-in |
 | Whatever your own `local/secrets` prints with `--lane` | `./lane up` pipes it in, into `~/.lane-env` | Yes, until the lane is deleted |
 | `LANE_PROXY_KEY` | The same | Yes, until the lane is deleted |
@@ -110,7 +111,10 @@ A ticket that calls a service of your app, such as Stripe's test mode, needs tha
 ```
 put STRIPE_SECRET_KEY "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin
 put LINEAR_API_KEY "${LINEAR_API_KEY:?set LINEAR_API_KEY on the Mac}" set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin
+put LANE_WORKFLOW_KEY "${LANE_WORKFLOW_KEY-}" set-custom --env LANE_WORKFLOW_KEY --host dev.standardenvs.com --value-stdin
 ```
+
+The last line is what `./secrets` sends for live workflow tracing, with the host of your `LANE_WORKFLOW_URL` (here `dev.standardenvs.com`); keep it when your `local/secrets` replaces `./secrets`. Only the key is proxied, so a lane gets the `se` stand-in and never the real key. Whether Docker's proxy swaps the stand-in in the `Authorization` header `se` sends is not checked yet; a real lane run proves it.
 
 For a private Linear download, supply a personal API key on the Mac and restrict its proxy entry to
 `uploads.linear.app`. The orchestrator can then [stage the file](../../docs/trackers.md) when the

@@ -186,8 +186,10 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         # Where the repo started and ended (lane-commits); one the lane could not give is null, and never stops the save.
         from=$(jq -c . lane-saved/commits/start.json 2>/dev/null) || from=null
         to=$(jq -c . lane-saved/commits/end.json 2>/dev/null) || to=null
-        jq -n --arg lane "$lane" --arg session "$session" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" \
-            '{lane: $lane, session: (if $session == $vm then null else $session end), vm: $vm, saved_at: $at,
+        workflow=$(cat lane-saved/workflow_id 2>/dev/null) || workflow=
+        jq -n --arg lane "$lane" --arg session "$session" --arg workflow "$workflow" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" \
+            '{lane: $lane, session: (if $session == $vm then null else $session end),
+              workflow_id: (if $workflow == "" then null else $workflow end), vm: $vm, saved_at: $at,
               commits: {start: $from, end: $to}}' >run.json ||
             keep "could not write its run.json"
         # The follow loop and ./lane rm can save one lane at once: mv onto a folder that is there moves into it.
@@ -488,6 +490,10 @@ case "${1-}" in
             { echo "lane: name a lane after its board, in letters, digits, '.', '_' and '-': $2 has others" >&2; exit 2; }
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
+        workflow_set=()
+        for v in LANE_WORKFLOW_ID LANE_WORKFLOW_KEY LANE_WORKFLOW_URL; do [[ -z ${!v-} ]] || workflow_set+=("$v"); done
+        (( ${#workflow_set[@]} == 0 || ${#workflow_set[@]} == 3 )) ||
+            { echo "lane: LANE_WORKFLOW_ID, LANE_WORKFLOW_KEY and LANE_WORKFLOW_URL must all be set, or none" >&2; exit 2; }
         # Your own CLI API proxy, on a Tailscale network, where the lane joins it. It answers every agent, so no
         # agent's own login goes in (lane-start would drop it): secrets is asked for them only without one.
         address='^https?://([a-z0-9-]+([.][a-z0-9-]+)+)(:[0-9]+)?$' host= keys=
@@ -510,7 +516,7 @@ case "${1-}" in
         fi
         [[ -z ${LANE_RTK-} || $LANE_RTK =~ ^[A-Za-z0-9._-]+([[:space:]]*,[[:space:]]*[A-Za-z0-9._-]+)*$ ]] ||
             { echo "lane: LANE_RTK is true or seats by name, as opus,agent3, not: $LANE_RTK" >&2; exit 2; }
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         from=$(images | tail -1)

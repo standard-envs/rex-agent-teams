@@ -2,6 +2,7 @@
 # In it: every CLI's session logs, the team's run folders, and lane-saved/, which holds
 #   files.sha256   the checksum of every other file, for the Mac to check its copy against
 #   session        the orchestrator's session id
+#   workflow_id    the live workflow id, when this lane was connected to one
 #   counts         how many rows each table of the record has
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
 #   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
@@ -11,6 +12,7 @@ set -euo pipefail
 main() {
 exec 3>&1 >&2
 cd ~
+[[ ! -r ~/.lane-env ]] || . ~/.lane-env
 keep=/dev/shm/lane-saved
 mkdir -p "$keep"
 # Two saves at once would each delete what the other has gathered.
@@ -80,6 +82,7 @@ export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
 stage=$(mktemp -d /tmp/lane-save.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/lane-saved"
+[[ -z ${SE_WORKFLOW_ID-} ]] || printf '%s\n' "$SE_WORKFLOW_ID" > "$stage/lane-saved/workflow_id"
 for item in panes session; do
     [[ ! -e $keep/$item ]] || cp -R "$keep/$item" "$stage/lane-saved/"
 done

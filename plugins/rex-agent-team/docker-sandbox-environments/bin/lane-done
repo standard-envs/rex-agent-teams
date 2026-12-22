@@ -7,6 +7,12 @@ set -euo pipefail
 (($# == 0)) || { echo "usage: lane-done (no arguments). It ends this lane: the Mac saves everything, then deletes it." >&2; exit 2; }
 [[ ${TEAM_SEAT-} == orchestrator ]] || { echo "lane-done: only the orchestrator ends the lane" >&2; exit 2; }
 team=$(jq -er .lineup ~/.lane.json)  # the lane's name, which lane-start made the team's
+done_limit() {  # cap se workflow done at 10 s: a hung API must not hold the lane open
+    if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then gtimeout 10 "$@"
+    elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 127' 10 "$@"
+    else "$@"; fi
+}
 # A deleted lane takes its seats with it: nobody is left to carry an open PR or a ticket in flight.
 # A board that cannot be read refuses too, as it may hide exactly that. --end closes the board in the
 # same hold as the check, so no seat starts work between the check and the note below.
@@ -35,5 +41,9 @@ SQL
         echo "lane-done: the end was not recorded and the board could not be opened again: run \`board left --resume\`" >&2
     fi
     exit 1
+fi
+if [[ -n ${SE_WORKFLOW_RUN-} ]]; then
+    if command -v se >/dev/null 2>&1 && done_limit se workflow done >/dev/null 2>&1; then :
+    else echo "lane-done: se workflow done failed; the live run may stay open" >&2; fi
 fi
 echo "Signalled. The Mac will save everything and delete this lane in a couple of minutes. Stop here."

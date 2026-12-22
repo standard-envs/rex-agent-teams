@@ -438,6 +438,17 @@ def test_the_launch_line_quotes_the_tab_and_run(tmp_path):
     )
 
 
+def test_a_workflow_lane_launch_line_also_names_its_run_seat_and_lane(tmp_path, monkeypatch):
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "billing")
+    seat = {"tab": "agent1", "command": "codex"}
+    line = orchestra.launch_line(seat, tmp_path / "a run", [str(tmp_path)])
+    run = shlex.quote(str(tmp_path / "a run"))
+    assert line == (
+        f"export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN={run} SE_WORKFLOW_RUN={run}"
+        f" SE_WORKFLOW_SEAT=agent1 SE_WORKFLOW_LANE=billing; {codex_line(tmp_path)}"
+    )
+
+
 def roster_lineup(env, change, **extra) -> Path:
     """The tests' mac lineup on a copy of its roster, with `change` applied to the copy."""
     mac = json.loads(env["lineup"].read_text())
