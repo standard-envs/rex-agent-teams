@@ -933,11 +933,27 @@ def test_secrets_needs_a_host_in_the_workflow_url(tmp_path):
     args_log = tmp_path / "args"
     env = fake(tmp_path, gh="echo github-token", sbx=f'cat >/dev/null; printf "%s\\n" "$*" >> {args_log}')
     run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
-    assert run.returncode == 1 and "needs LANE_WORKFLOW_URL to know its host" in run.stderr
-    assert "LANE_WORKFLOW_KEY" not in (args_log.read_text() if args_log.exists() else "")
+    assert run.returncode == 1
+    assert "needs LANE_WORKFLOW_URL to know its host; the address must look like https://host/api/ge" in run.stderr
+    assert not args_log.exists() and "workflow-secret" not in run.stdout + run.stderr
 
 
-def test_secrets_gets_the_workflow_host_from_a_url_with_userinfo_and_a_port(tmp_path):
+def test_secrets_gets_the_workflow_host_from_a_url_with_a_port(tmp_path):
+    shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
+    (tmp_path / "secrets").chmod(0o755)
+    (tmp_path / ".env").write_text(
+        "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
+        "LANE_WORKFLOW_URL=https://example.test:8443/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n"
+    )
+    args_log = tmp_path / "args"
+    env = fake(tmp_path, gh="echo github-token", sbx=f'cat >/dev/null; printf "%s\\n" "$*" >> {args_log}')
+    run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" in args_log.read_text().splitlines()
+
+
+def test_secrets_refuses_a_workflow_url_with_userinfo(tmp_path):
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
     shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
     (tmp_path / "secrets").chmod(0o755)
@@ -948,8 +964,10 @@ def test_secrets_gets_the_workflow_host_from_a_url_with_userinfo_and_a_port(tmp_
     args_log = tmp_path / "args"
     env = fake(tmp_path, gh="echo github-token", sbx=f'cat >/dev/null; printf "%s\\n" "$*" >> {args_log}')
     run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-    assert "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" in args_log.read_text().splitlines()
+    assert run.returncode == 1
+    assert "needs LANE_WORKFLOW_URL to know its host; the address must look like https://host/api/ge" in run.stderr
+    assert not args_log.exists()
+    assert all(s not in run.stdout + run.stderr for s in ("workflow-secret", "user", "pass"))
 
 
 def test_local_secrets_sources_the_workflow_file_and_ignores_exported_settings(tmp_path):
@@ -992,6 +1010,45 @@ def test_local_secrets_sources_the_workflow_file_and_ignores_exported_settings(t
     assert "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin" in args_log.read_text().splitlines()
     assert "workflow-secret" in stdin_log.read_text()
     assert "stale-key" not in stdin_log.read_text() and "stale.test" not in args_log.read_text()
+
+
+def test_secrets_puts_the_workflow_key_after_the_other_secrets_even_when_sbx_refuses_it(tmp_path):
+    shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
+    (tmp_path / "secrets").chmod(0o755)
+    (tmp_path / ".env").write_text(
+        "ANTHROPIC_API_KEY=anthropic-secret\nOPENAI_API_KEY=openai-secret\nDEEPSEEK_API_KEY=deepseek-secret\n"
+        "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
+        "LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n"
+    )
+    args_log = tmp_path / "args"
+    env = fake(tmp_path, gh="echo github-token",
+               sbx=f'printf "%s\\n" "$*" >> {args_log}; cat >/dev/null; [[ $* != *LANE_WORKFLOW_KEY* ]]')  # fmt: skip
+    run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
+    assert run.returncode == 1
+    assert args_log.read_text().splitlines() == [
+        "--cloud secret set github",
+        "--cloud secret set anthropic",
+        "--cloud secret set openai",
+        "--cloud secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin",
+        "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin",
+    ]
+
+
+def test_secrets_refuses_a_workflow_url_with_an_ipv6_host(tmp_path):
+    shutil.copy(HERE / "secrets", tmp_path / "secrets")
+    shutil.copy(HERE / "secrets-workflow", tmp_path / "secrets-workflow")
+    (tmp_path / "secrets").chmod(0o755)
+    (tmp_path / ".env").write_text(
+        "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
+        "LANE_WORKFLOW_URL=https://[2001:db8::1]:8443/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n"
+    )
+    args_log = tmp_path / "args"
+    env = fake(tmp_path, gh="echo github-token", sbx=f'cat >/dev/null; printf "%s\\n" "$*" >> {args_log}')
+    run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
+    assert run.returncode == 1
+    assert "needs LANE_WORKFLOW_URL to know its host; the address must look like https://host/api/ge" in run.stderr
+    assert not args_log.exists() and "workflow-secret" not in run.stdout + run.stderr
 
 
 PROXY = "LANE_REPO=o/r\nLANE_PROXY=https://Box.example.ts.net:8317/\nLANE_PROXY_KEY=client\n"
@@ -3327,6 +3384,12 @@ def test_lane_image_checks_the_seats_tools():
     root, seat = image.split("USER agent", 1)
     assert " file " in root and "command -v uvx" in seat
     assert "file --version" in seat and "uvx --version" in seat and "uv tool run --help" in seat
+
+
+def test_the_lane_image_installs_the_pinned_workflow_cli():
+    image = (HERE / "lane.dockerfile").read_text()
+    _, seat = image.split("USER agent", 1)
+    assert "RUN uv tool install standardenvs==0.2.0\n" in seat
 
 def test_a_lock_that_cannot_be_taken_still_lets_the_list_be_written(tmp_path):
     lane_in(tmp_path)
