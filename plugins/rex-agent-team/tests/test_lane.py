@@ -1434,17 +1434,21 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
     assert "workflow-secret" not in env_file and "workflow-secret" not in run.stdout + run.stderr
 
 
-def test_lane_start_warns_and_still_starts_when_se_fails(tmp_path):
+@pytest.mark.parametrize(("se", "warn"), [
+    ("exit 1", "se auth failed"),
+    ("cat >/dev/null; [[ $1 == workflow ]] && exit 1; exit 0", "se workflow connect failed"),
+], ids=["auth fails", "connect fails"])
+def test_lane_start_keeps_tracing_off_and_does_not_record_the_workflow_when_se_fails(tmp_path, se, warn):
     start = (HERE / "bin/lane-start").read_text()
     step = start[start.index("# Live tracing:"):start.index("# The browser trusts")]
-    env = fake(tmp_path, se="exit 1") | {
+    env = fake(tmp_path, se=se) | {
         "LANE_WORKFLOW_ID": "12345678-1234-4234-8234-123456789abc",
         "LANE_WORKFLOW_URL": "https://example.test/api/ge", "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
     }
-    run = subprocess.run(["bash", "-c", step], env=env, capture_output=True, text=True)
-    assert run.returncode == 0
-    assert "se auth failed" in run.stderr and "se workflow connect failed" in run.stderr
-    assert "export SE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n" in (tmp_path / ".lane-env").read_text()
+    run = subprocess.run(["bash", "-c", step + '\nprintf "%s|%s\\n" "${SE_WORKFLOW_ID-}" "${SE_WORKFLOW_LANE-}"'],
+                         env=env, capture_output=True, text=True)  # fmt: skip
+    assert run.returncode == 0 and warn in run.stderr and run.stdout == "|\n"
+    assert not (tmp_path / ".lane-env").exists() or "SE_WORKFLOW_ID" not in (tmp_path / ".lane-env").read_text()
 
 
 def test_lane_done_records_where_the_repo_ended_once_nothing_is_left(tmp_path):
@@ -2758,7 +2762,8 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
     repo = tmp_path / "workspace/r"
     tree = repo / ".worktrees/fix"
     env = fake(tmp_path, flock="", pg_isready="",
-               psql="cat >/dev/null; echo 'events|1'") | {"COPYFILE_DISABLE": "1", "SE_WORKFLOW_ID": "wf-id"}
+               psql="cat >/dev/null; echo 'events|1'") | {"COPYFILE_DISABLE": "1"}
+    (tmp_path / ".lane-env").write_text("export SE_WORKFLOW_ID=wf-id\n")
     (tmp_path / ".gitconfig").write_text("[user]\n name = a\n email = a@example.com\n")
     git("init", "-q", repo, env=env)
     (repo / "tracked").write_text("start\n")

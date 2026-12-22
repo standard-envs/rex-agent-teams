@@ -49,22 +49,21 @@ if [[ -z ${GH_REPO-} ]]; then
 fi
 # The plugin's own repo, for the wind-down's plugin PR: its folder is LANE_PLUGIN_CHECKOUT.
 lane-plugin >> "$HOME/.lane-env"
-# Live tracing: name the lane's workspace and hand se its stand-in key on stdin, never on argv.
+# Live tracing: connect before recording the workflow, and hand se its stand-in key on stdin only.
 if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
-    export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=$lane
-    printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$lane" >> "$HOME/.lane-env"
     if ! command -v se >/dev/null 2>&1; then
         echo "lane-start: se is not installed, so live tracing is off" >&2
     elif [[ -z ${LANE_WORKFLOW_KEY-} || -z ${LANE_WORKFLOW_URL-} ]]; then
         echo "lane-start: LANE_WORKFLOW_KEY or LANE_WORKFLOW_URL is missing, so live tracing is off" >&2
+    elif ! printf '%s\n' "$LANE_WORKFLOW_KEY" | se auth --url "$LANE_WORKFLOW_URL" --key-stdin >/dev/null 2>&1; then
+        echo "lane-start: se auth failed; live tracing is off" >&2
     else
-        printf '%s\n' "$LANE_WORKFLOW_KEY" | se auth --url "$LANE_WORKFLOW_URL" --key-stdin >/dev/null 2>&1 ||
-            echo "lane-start: se auth failed; live tracing may not work" >&2
         dir_se=$(mktemp -d) || dir_se=
         if [[ -n $dir_se ]] && (cd "$dir_se" && printf '%s\n' "$LANE_WORKFLOW_KEY" | se workflow connect "$LANE_WORKFLOW_ID" --key-stdin >/dev/null 2>&1); then
-            :
+            export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=$lane
+            printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$lane" >> "$HOME/.lane-env"
         else
-            echo "lane-start: se workflow connect failed; live tracing may not work" >&2
+            echo "lane-start: se workflow connect failed; live tracing is off" >&2
         fi
         [[ -z $dir_se ]] || rm -rf -- "$dir_se"
     fi
