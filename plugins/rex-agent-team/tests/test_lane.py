@@ -2509,30 +2509,37 @@ def test_build_for_another_platform_keeps_its_own_tag(tmp_path, platform, tag):
 
 @pytest.mark.parametrize(("cpuinfo", "emulated"), [("vendor_id\t: VirtualApple\n", True), ("CPU implementer\t: 0x61\n", False)],
                          ids=["rosetta", "native"])  # fmt: skip
-def test_the_lane_image_borrows_busybox_tar_only_while_rosetta_builds_it(tmp_path, cpuinfo, emulated):
-    """Ubuntu's tar cannot make nested folders under Rosetta, so Codex's installer failed the linux/amd64 build (2026-12-22)."""
+def test_the_lane_image_borrows_a_working_tar_only_while_rosetta_builds_it(tmp_path, cpuinfo, emulated):
+    """Ubuntu's updated tar cannot make nested folders under Rosetta, so Codex's installer failed the linux/amd64 build (2026-12-22)."""
     lines = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
     steps = [i for i, line in enumerate(lines) if line.startswith("RUN ") and "VirtualApple" in line]
-    assert len(steps) == 2, "one step puts busybox's tar on PATH, one takes it away"
+    assert len(steps) == 2, "one step puts a working tar on PATH, one takes it away"
     installs = [i for i, line in enumerate(lines) if line.startswith("RUN ") and re.search(r"curl -fsSL|npm install", line)]
     [versions] = [i for i, line in enumerate(lines) if line.startswith("RUN lane-versions")]
     assert steps[0] < min(installs) and max(installs) < steps[1] < versions
     (tmp_path / "cpuinfo").write_text(cpuinfo)
-    link = tmp_path / "tar"
-    env = fake(tmp_path, busybox="", sudo='exec "$@"', **{"apt-get": f'echo "$*" >> {tmp_path}/apt'})
-    linked = []
+    borrowed = tmp_path / "tar"
+    env = fake(tmp_path, sudo='exec "$@"', **{
+        "apt-get": f'echo "$*" >> {tmp_path}/apt; [[ $1 != download ]] || echo deb > tar_x_amd64.deb',
+        "dpkg-deb": 'cat "${@: -1}"',
+        "usr-bin-tar": '[[ $* == "-xO ./usr/bin/tar" ]] && sed "s/^/unpacked /"'})  # fmt: skip
+    stand_ins = {"/proc/cpuinfo": tmp_path / "cpuinfo", "/usr/local/bin/tar": borrowed, "/usr/bin/tar": tmp_path / "bin/usr-bin-tar",
+                 "/var/lib/apt/lists": tmp_path / "lists", "/tmp": tmp_path}  # fmt: skip
+    found = []
     for i in steps:
-        step = lines[i].removeprefix("RUN ")
-        for real, stand_in in (("/proc/cpuinfo", "cpuinfo"), ("/usr/local/bin/tar", "tar"), ("/var/lib/apt/lists", "lists")):
-            step = step.replace(real, str(tmp_path / stand_in))
+        real = r"(?<![\w.])(" + "|".join(map(re.escape, stand_ins)) + ")"  # ./usr/bin/tar names a file in the package
+        step = re.sub(real, lambda m: str(stand_ins[m[1]]), lines[i].removeprefix("RUN "))
         assert not re.search(r"(^|\s)/(usr|var|etc|proc)/", step), f"this test would run it on the real machine: {step}"
-        run = subprocess.run(["sh", "-c", step], env=env, capture_output=True, text=True)
+        run = subprocess.run(["sh", "-c", step], cwd=tmp_path, env=env, capture_output=True, text=True)
         assert run.returncode == 0, run.stderr
-        linked.append(link.is_symlink() and link.readlink() == tmp_path / "bin/busybox")
-    assert linked == [emulated, False] and not link.exists()
-    calls = (tmp_path / "apt").read_text().splitlines() if emulated else []
-    assert calls == (["update", "install -y --no-install-recommends busybox-static", "purge -y busybox-static"] if emulated else [])
-    assert emulated or not (tmp_path / "apt").exists()
+        found.append(borrowed.read_text() if borrowed.exists() and os.access(borrowed, os.X_OK) else None)
+    assert found == ["unpacked deb\n" if emulated else None, None] and not borrowed.exists()
+    if not emulated:
+        assert not (tmp_path / "apt").exists()
+        return
+    update, download = (tmp_path / "apt").read_text().splitlines()
+    # the release's own version: every update of it (…ubuntu0.N) is the one that fails
+    assert update == "update" and re.fullmatch(r"download tar=[\d.]+\+dfsg-\d+", download)
 
 
 @pytest.mark.parametrize("clones", [True, False], ids=["cloned", "clone failed"])

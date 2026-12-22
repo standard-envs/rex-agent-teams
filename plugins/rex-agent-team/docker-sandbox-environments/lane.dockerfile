@@ -3,10 +3,13 @@
 FROM docker.io/sbx/shell-image:latest AS lane
 
 USER root
-# Rosetta, which builds linux/amd64 on an Apple silicon Mac, cannot run Ubuntu's tar on nested folders ("Function not
-# implemented", at Codex's installer). There alone, the installs below get busybox's tar, taken off again at the end.
-RUN if grep -qs VirtualApple /proc/cpuinfo; then apt-get update && apt-get install -y --no-install-recommends busybox-static \
- && ln -s "$(command -v busybox)" /usr/local/bin/tar && rm -rf /var/lib/apt/lists/*; fi
+# Rosetta, which builds linux/amd64 on an Apple silicon Mac, cannot run Ubuntu's updated tar on nested folders ("Function
+# not implemented", at Codex's installer). There alone, the installs below get the tar of the release's first day, outside
+# the package system, taken off again at the end. Its version is pinned because no later update works there; change it
+# when the base moves to a newer Ubuntu (a Rosetta build then stops with "Version ... for 'tar' was not found").
+RUN if grep -qs VirtualApple /proc/cpuinfo; then apt-get update && cd /tmp && apt-get download tar=1.35+dfsg-4 \
+ && dpkg-deb --fsys-tarfile tar_*.deb | /usr/bin/tar -xO ./usr/bin/tar > /usr/local/bin/tar && chmod 755 /usr/local/bin/tar \
+ && rm tar_*.deb && rm -rf /var/lib/apt/lists/*; fi
 RUN curl -fsSL https://pkgs.superlogical.com/rex/install.sh -o /tmp/rex.sh && sh /tmp/rex.sh && rm /tmp/rex.sh
 # For LANE_PROXY only: nothing starts it until lane-join does.
 RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tmp/i
@@ -98,7 +101,7 @@ RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt
  && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \
  && grep -q '^review_command = "lane-review"' team.toml; fi
 # The image keeps Ubuntu's own tar, whichever way it was built.
-RUN if grep -qs VirtualApple /proc/cpuinfo; then sudo rm /usr/local/bin/tar && sudo apt-get purge -y busybox-static; fi
+RUN if grep -qs VirtualApple /proc/cpuinfo; then sudo rm /usr/local/bin/tar; fi
 RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt
 
 # ./build check only; never part of the image.
