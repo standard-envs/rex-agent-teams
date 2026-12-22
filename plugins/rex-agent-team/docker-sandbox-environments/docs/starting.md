@@ -126,6 +126,7 @@ if [[ -n $workflow_id || -n $workflow_url || -n $workflow_key ]]; then
     workflow_host=${workflow_host%%/*}
     workflow_host=${workflow_host##*@}
     workflow_host=${workflow_host%%:*}
+    [[ -n $workflow_host ]] || { echo "secrets: LANE_WORKFLOW_KEY needs LANE_WORKFLOW_URL to know its host" >&2; exit 1; }
     put LANE_WORKFLOW_KEY "$workflow_key" set-custom --env LANE_WORKFLOW_KEY --host "$workflow_host" --value-stdin
 fi
 ```
