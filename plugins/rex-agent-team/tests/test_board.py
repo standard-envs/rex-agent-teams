@@ -129,6 +129,17 @@ def test_block_and_waiting_on_the_user_free_the_seat(run):
     assert tickets(run)["T1"]["state"] == "open"
 
 
+def test_put_on_a_blocked_or_waiting_ticket_names_reopen_in_its_refusal(run, capsys):
+    for tid, flag, state in (("T1", [], "blocked"), ("T2", ["--human"], "waiting")):
+        b(run, "add", tid, "--seat", "user")
+        b(run, "take", tid, "--seat", "agent1")
+        assert b(run, "block", tid, "needs input", *flag, "--seat", "agent1") == 0
+        capsys.readouterr()
+        assert b(run, "put", tid, "--seat", "agent1") == 1
+        err = capsys.readouterr().err
+        assert f"{tid} is {state}" in err and f"board reopen {tid}" in err
+
+
 def github(monkeypatch, prs: dict) -> list:
     """Serve each PR to board.gh_graphql as GitHub does, two nodes a page: `prs` maps a number to
     (merged, the commit each review landed on, its files as (path, additions, deletions))."""
@@ -2488,6 +2499,67 @@ def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys)
     assert tickets(run)["T1"]["worktree"] is None
     assert str(tree) not in git(Path.cwd(), "worktree", "list", "--porcelain")
     assert git(Path.cwd(), "rev-parse", "feature") == git(Path.cwd(), "rev-parse", "HEAD")
+
+
+def test_ready_names_the_graphql_rate_limit_and_its_reset_time(run, tmp_path, monkeypatch, capsys):
+    gh = tmp_path / "gh"
+    gh.write_text("""#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = "--include" ]; then
+    printf 'HTTP/2.0 200 OK\\r\\nx-ratelimit-remaining: 0\\r\\nx-ratelimit-reset: 1797984900\\r\\n\\r\\n'
+  fi
+done
+echo 'GraphQL: API rate limit already exceeded for user ID 1.' >&2
+exit 1
+""")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    capsys.readouterr()
+    assert b(run, "ready", "123") == 2
+    err = capsys.readouterr().err
+    assert "GitHub GraphQL rate limit is used up" in err
+    assert "2026-12-23 00:15:00 UTC" in err
+
+
+def test_gh_graphql_parses_the_body_after_crlf_headers(tmp_path, monkeypatch):
+    gh = tmp_path / "gh"
+    gh.write_text("""#!/bin/sh
+printf 'HTTP/2.0 200 OK\\r\\nx-test: 1\\r\\n\\r\\n{"data":{"ok":true}}\\r\\n'
+""")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    assert board.gh_graphql({"number": 1}, None, "owner/repo") == {"data": {"ok": True}}
+
+
+def test_ready_ignores_rate_limit_words_in_pr_data_on_a_gh_error(run, tmp_path, monkeypatch, capsys):
+    gh = tmp_path / "gh"
+    gh.write_text("""#!/bin/sh
+printf 'HTTP/2.0 200 OK\\r\\nx-ratelimit-remaining: 100\\r\\nx-ratelimit-reset: 1797984900\\r\\n\\r\\n'
+printf '{"errors":[{"message":"Resource not accessible"}],"data":{"comment":"rate limit"}}'
+echo 'GraphQL: Resource not accessible' >&2
+exit 1
+""")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    capsys.readouterr()
+    assert b(run, "ready", "123") == 2
+    err = capsys.readouterr().err
+    assert "Resource not accessible" in err and "rate limit is used up" not in err
+
+
+def test_ready_passes_through_a_secondary_rate_limit_with_retry_after(run, tmp_path, monkeypatch, capsys):
+    gh = tmp_path / "gh"
+    gh.write_text("""#!/bin/sh
+printf 'HTTP/2.0 200 OK\\r\\nx-ratelimit-remaining: 4999\\r\\nx-ratelimit-reset: 1797984900\\r\\nretry-after: 60\\r\\n\\r\\n'
+echo 'GraphQL: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' >&2
+exit 1
+""")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    capsys.readouterr()
+    assert b(run, "ready", "123") == 2
+    err = capsys.readouterr().err
+    assert "secondary rate limit" in err and "Retry-After: 60" in err and "used up" not in err
 
 
 @pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])

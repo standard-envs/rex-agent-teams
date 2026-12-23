@@ -14,6 +14,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - `LANE_PLATFORM=linux/amd64 ./build` builds the lane image for AMD64 under a tag of its own, which `./lane upload` never sends; unset, `./build` runs as before. Limits: [other processors](plugins/rex-agent-team/docker-sandbox-environments/README.md#other-processors).
 
+- `board put` on a blocked or waiting ticket names `board reopen`, and a GitHub rate limit is reported as one, with the time it resets when GitHub gives it.
+
 - Board commands on a Postgres run hold the board lock for less time: they no longer draw a page nobody reads, and stored rows get the full secret search only when they could hold a secret. A skill read is recorded without waiting for the lock, so a seat is no longer held for a skill it read, and a held call says it did not run.
 
 - The PR queue looks at a PR on none of the run's tickets at every tenth read in place of every one, which spares the GitHub quota the team shares.

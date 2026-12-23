@@ -2227,6 +2227,8 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
         if t["state"] == "review" and (seat == t["owner"] or seat in chiefs()):
             return True
         if t["state"] != "taken":
+            if t["state"] in ("blocked", "waiting"):
+                raise Refused(f"{t['id']} is {t['state']}; run board reopen {t['id']} '<why>' first, then take it")
             raise Refused(f"{t['id']} is {t['state']}; only a taken ticket is put back")
         holder_or_chief(seat, t, "put it back")
         return False
@@ -2414,7 +2416,7 @@ def gh_graphql(
 ) -> dict[str, Any]:
     """One `gh api graphql` read of `query`; gh fills {owner} and {repo} from `repo`, else from the
     git remote of `cwd`, else from the GH_REPO this process has."""
-    argv = ["gh", "api", "graphql", "-f", f"query={query}"]
+    argv = ["gh", "api", "graphql", "--include", "-f", f"query={query}"]
     argv += ["-F", "owner={owner}", "-F", "name={repo}"]
     # -F types the number; -f keeps a cursor a plain string
     for k, v in variables.items():
@@ -2433,12 +2435,40 @@ def gh_graphql(
         )
     except (OSError, subprocess.SubprocessError) as e:
         raise BoardError(f"cannot run gh: {e}")
+    heads, body = "", r.stdout
+    if body.startswith("HTTP/"):
+        parts = re.split(r"\r?\n\r?\n", body, maxsplit=1)
+        heads, body = parts[0], parts[1] if len(parts) == 2 else ""
     if r.returncode != 0:
-        raise BoardError(
-            f"gh could not read the PR: {(r.stderr or r.stdout).strip()[:300]}"
-        )
+        errors: list[str] = []
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            for e in parsed.get("errors") or []:
+                if isinstance(e, dict):
+                    errors.append(" ".join(str(e.get(k) or "") for k in ("type", "message")).strip())
+            if parsed.get("message"):
+                errors.append(str(parsed["message"]))
+        detail = r.stderr.strip() or "\n".join(x for x in errors if x) or body.strip() or r.stdout.strip()
+        signal = "\n".join([r.stderr, *errors])
+        if re.search(r"rate limit|RATE_LIMITED", signal, re.IGNORECASE):
+            def header(name: str) -> str | None:
+                m = re.search(rf"(?im)^{re.escape(name)}:\s*([^\r\n]+)", heads)
+                return m.group(1).strip() if m else None
+            remaining, retry, reset = header("x-ratelimit-remaining"), header("retry-after"), header("x-ratelimit-reset")
+            if remaining == "0" and not re.search(r"secondary rate limit", signal, re.IGNORECASE):
+                when = ""
+                if reset and reset.isdigit():
+                    stamp = datetime.fromtimestamp(int(reset), UTC)
+                    when = f"; it resets at {stamp.strftime('%Y-%m-%d %H:%M:%S')} UTC"
+                raise BoardError(f"GitHub GraphQL rate limit is used up{when}")
+            extra = f"; Retry-After: {retry}" if retry else ""
+            raise BoardError(f"GitHub rate limit: {detail[:240]}{extra}")
+        raise BoardError(f"gh could not read the PR: {detail[:300]}")
     try:
-        return json.loads(r.stdout)
+        return json.loads(body)
     except ValueError:
         raise BoardError("gh answered with something that is not JSON")
 
