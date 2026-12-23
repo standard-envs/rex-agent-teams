@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- `LANE_HOST=build-box` runs a lane on a Linux machine of yours in place of Docker's cloud: the same image, team, board and save, with no credits and no time limit. `./secrets` and `./lane upload` go there too (`./secrets --cloud` still means the cloud, and a `local/secrets` of your own is called with `--host <machine>`), and every other `./lane` command finds the lane by its row in `lanes.csv`. Set-up: [lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md).
+- `LANE_HOST=build-box` runs a lane on a Linux machine of yours in place of Docker's cloud: the same image, team, board and save, with no credits and no time limit. A lane's name has no dot in either place (Docker's cloud never took one). `./secrets` and `./lane upload` go there too (`./secrets --cloud` still means the cloud, and a `local/secrets` of your own is called with `--host <machine>`), and every other `./lane` command finds the lane by its row in `lanes.csv`. Set-up: [lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md).
 
 - The second AI's readings run at medium effort. They used to take the effort saved for their model on that machine, and at `xhigh` a long session's readings never ended inside their 15 minutes. While one check of a session runs, at most one more waits for it: 997 once did, holding 11 GB of memory.
 

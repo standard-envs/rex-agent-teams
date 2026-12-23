@@ -45,7 +45,7 @@ reach() (  # this Mac's ssh, taught the address of a lane on any machine of your
 # Written by ./lane upload: <lane>.<machine>.lane-host is a lane in the Docker of <machine>, reached through your own ssh to it.
 # That ssh checks the machine's key. The lane's own key is new each time and goes no further than the machine, so any is taken.
 # LogLevel INFO: Docker's ssh there carries no Unix socket, and Rex goes another way only once it reads that from ssh.
-# ssh makes each %% below one %, so the lane is all before the last dot: a machine's own sbx takes a dot in a name.
+# ssh makes each %% below one %.
 Match originalhost "*.lane-host"
   User _default_user_
   ProxyCommand bash -c 'n=${0%%.lane-host}; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 "${n##*.}" sbx ssh proxy "${n%%.*}.sbx"' %n
@@ -598,8 +598,9 @@ case "${1-}" in
     up)
         [[ $# == 2 || $# == 3 ]] || usage
         # The team is the lane's name, as the board's history in Postgres is filed under it: one name, one board.
-        [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
-            { echo "lane: name a lane after its board, in letters, digits, '.', '_' and '-': $2 has others" >&2; exit 2; }
+        # No dot, which Docker's cloud refuses too: a lane's address ends at one, and a process is found by its name.
+        [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
+            { echo "lane: name a lane after its board, in letters, digits, '_' and '-': $2 has others" >&2; exit 2; }
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
         # Your own CLI API proxy, on a Tailscale network, where the lane joins it. It answers every agent, so no

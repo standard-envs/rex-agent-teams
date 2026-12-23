@@ -1330,9 +1330,10 @@ def test_a_row_is_not_dropped_when_docker_does_not_answer(tmp_path):
     assert "Docker did not say which VM x is" in run.stderr
 
 
-def test_a_lane_is_named_after_its_board(tmp_path):
+@pytest.mark.parametrize("name", ["my board", "my.board"])
+def test_a_lane_is_named_after_its_board(tmp_path, name):
     lane_in(tmp_path)
-    run = subprocess.run([tmp_path / "lane", "up", "my board"], check=False, env=fake(tmp_path, sbx=f"echo \"$*\" >> {tmp_path}/sbx"),
+    run = subprocess.run([tmp_path / "lane", "up", name], check=False, env=fake(tmp_path, sbx=f"echo \"$*\" >> {tmp_path}/sbx"),
                          capture_output=True, text=True)  # fmt: skip
     assert run.returncode == 2 and "name a lane after its board" in run.stderr
     assert not (tmp_path / "sbx").exists()  # no lane, no credits
