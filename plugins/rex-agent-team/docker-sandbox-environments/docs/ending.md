@@ -4,11 +4,11 @@
 
 1. Saves each Rex pane's screen and scrollback that it can read, then stops the team, so the logs stop changing. A pane it cannot read is left out, and doesn't stop the lane being saved and deleted.
 2. Copies every seat's session logs, the panes, the run folder, and any work that was not pushed.
-3. Checks the copy: every file against its checksum in the lane, and the board and messages against the lane's own count.
+3. Checks the copy: every file against its checksum in the lane, and the board and messages against the lane's own count. A file that did not come whole is named in the run's `save.log`. Only a missing trace (a session log) holds the lane; any other file does not.
 4. Deletes the lane.
 5. Converts the logs to ATIF, one shared format for every CLI's logs, if `.env` sets `LANE_CONVERT`.
 
-**If any check fails, the lane stays up**, still billing, and the Mac shows a notification, once. `sync/<lane>.log` says why. The Mac tries again every 5 minutes while it can reach the lane and read its record, which every save copies (a try that fell due while it could not waits until it can), and keeps no copy that failed; `./lane rm <lane>` tries at once. A lane saved before a step after it failed (Docker would not delete it) is not copied again: the next try, or `./lane rm <lane>`, goes straight to deleting it. A lane that stops before the next try is not tried again: the notification says so, and `./lane rm <lane>` saves and deletes it.
+**If a trace, the record or unpushed work could not be saved, the lane stays up**, still billing, and the Mac shows a notification, once. `sync/<lane>.log` says why. What did come stays on the Mac, in `incomplete-<vm id>` in the lane's folder, so its traces are there even if the lane runs out of time. It is the fullest copy of all the tries, and goes once a save passes. It is not a saved run: trace-to-skill is not told of it. The Mac tries again every 5 minutes while it can reach the lane and read its record, which every save copies (a try that fell due while it could not waits until it can); `./lane rm <lane>` tries at once. A lane saved before a step after it failed (Docker would not delete it) is not copied again: the next try, or `./lane rm <lane>`, goes straight to deleting it. A lane that stops before the next try is not tried again: the notification says so, and `./lane rm <lane>` saves and deletes it.
 
 The Mac has to be awake, and copying the lane's record. `./lane up` starts that, and `./lane sync <lane>` starts it again after a Mac restart. It keeps copying while the lane runs, however quiet, so a late `lane-done` is still seen. After 20 minutes of quiet, the Mac notifies you once and nudges the orchestrator if the team has started. That copy is also what the next lane of the same name starts from: a board's report cards last only as long as the Mac's database `lanes` does.
 
@@ -44,7 +44,9 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
 | `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
 | `lane-saved/commits/` | `start.json` and `end.json`, the readings `lane-commits` took (run.json's `commits`) |
+| `lane-saved/same-name/<n>/` | a file whose path differs from another's only in upper and lower case, which a Mac takes for one name, under its own path |
 | `atif/` | the converted logs |
+| `save.log` | how the save went: how many files came whole, each that did not, each saved under another name, what the lane said, and every earlier try |
 | `run.json` | the lane's name, the orchestrator's session id (null when none ran), the VM id, when it was saved, and `commits`: where the repo started and ended |
 
 `commits` is `{"start": ..., "end": ...}`. Each reading has `at` (UTC), `repo` (owner/name), `remote` (the default branch on GitHub at that moment: `ref` and `sha`, or `error` when GitHub could not be read) and `checkout` (the lane's clone: `path`, `sha`, `branch`, and `dirty` when it held changes not committed). `start` is taken by `lane-start` right after the repo is pulled, before any seat starts, and is never taken again in that lane; `end` by `lane-done`, or by the save when the lane ended without it. A reading the lane could not give is null. A run of the work is `start.checkout.sha` to `end.remote.sha`.
@@ -53,7 +55,7 @@ The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` t
 
 Each registered worktree is saved once. The parent’s untracked-file archive skips nested checkouts, including their Git metadata and ignored files. An independent checkout listed by Git as an untracked directory gets its own save under `lane-saved/unpushed/<repo>/nested/<checkout path from home>/`. To restore it, use that folder as `U` in the instructions below.
 
-Work inside a git submodule stops the save: the lane stays up until you push that work yourself.
+Work inside a git submodule is not saved, and neither is that of a checkout git cannot read: the rest is copied to `incomplete-<vm id>`, and the lane stays up until you push that work yourself.
 
 Not saved: files git ignores, `~/.cache`, and anything else on the lane's disk.
 

@@ -140,31 +140,59 @@ kept() {  # <lane> <vm id>: set dir to the folder of this VM’s checked save
     return 1
 }
 end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it
+    say() { tee -a "$log" <<<"$1" >&2; }  # here, and in the save.log that stays with the traces
+    files() { find "$1" -type f 2>/dev/null | wc -l; }
     keep() {
-        echo "lane: $lane was NOT deleted: $1" >&2
-        # A copy that did not pass is not kept: a save tried again makes a new one (2026-12-15).
-        [[ -z $part || ! -d $part ]] || rm -rf -- "$part"
+        say "lane: $lane was NOT deleted: $1"
+        # What came stays, whatever is wrong with it: on 2026-12-22 a lane's time ran out after 20 failed saves, and
+        # its traces were gone with it. The fullest copy, one per VM; with no run.json it is not a saved run.
+        if [[ -n $part && -d $part ]]; then
+            find "$part" ! -type f ! -type d -delete
+            rm -f -- "$part/run.json"
+            if (($(files "$part") > 0 && $(files "$part") >= $(files "$some"))); then
+                mkdir -p "$saved/$lane" && rm -rf -- "$some" && mv "$part" "$some" && say "lane: what came is in $some"
+            fi
+            rm -rf -- "$part"
+            [[ ! -d $some ]] || mv "$log" "$some/save.log"
+            rm -f -- "$log"
+        fi
         exit 1
     }
-    lane=$1 vm=$2 part=
+    lane=$1 vm=$2 part= log=/dev/null some=$saved/$1/incomplete-$2
     umask 077
     if kept "$lane" "$vm"; then
         cd "$dir" || keep "could not open $dir"
         echo "$lane is saved already, in $dir"
     else
         mkdir -p "$saved" && part=$(mktemp -d "$saved/.unchecked-$vm.XXXXXX") && cd "$part" || keep "could not make a folder in $saved"
+        log=$part.log
+        cat "$some/save.log" >"$log" 2>/dev/null || true  # what earlier tries said
+        say "$(date '+%F %T') saving $lane ($vm)"
         for ((try = 0; ; try++)); do
-            ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$vm@sbx_cloud" bash -s <"$here/sync/pack.sh" |
-                tar -xz && break
+            { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$vm@sbx_cloud" bash -s <"$here/sync/pack.sh" |
+                tar -xz; } 2> >(tee -a "$log" >&2) && break
             st=("${PIPESTATUS[@]}")
             # Again only when nothing came, so no try mixes its files with another's; pack.sh may run twice.
             ((st[0] == 255 && try < tries)) && [[ -z $(ls -A) ]] || keep "its session logs could not be copied"
             sleep 3
         done
         [[ -z $(find . ! -type f ! -type d) ]] || keep "its copy holds something other than files"
-        # Not shasum -c, which would open any path on this Mac that the lane put in the list.
-        diff <(LC_ALL=C sort lane-saved/files.sha256) <(find . -type f ! -path ./lane-saved/files.sha256 -print0 |
-            xargs -0 shasum -a 256 | sed 's|  \./|  |' | LC_ALL=C sort) >/dev/null || keep "the copy does not match the lane's list of files"
+        # The list is the last file a lane sends, so with it here the lane had sent every other.
+        [[ -s lane-saved/files.sha256 ]] || keep "the lane's list of files did not come"
+        # Not shasum -c, which would open any path on this Mac that the lane put in the list. Names are compared in one
+        # case: a Mac puts the files of -cache-STA-1/ and -cache-sta-1/ in one folder.
+        lost=$(LC_ALL=C awk 'FILENAME == ARGV[1] { came[tolower($0)]; next } !(tolower($0) in came)' \
+            <(find . -type f ! -path ./lane-saved/files.sha256 -print0 | xargs -0 shasum -a 256 | sed 's|  \./|  |') \
+            lane-saved/files.sha256 | sed -E 's/^\\?[0-9a-f]{64}  //') || keep "its copy could not be checked"
+        total=$(wc -l <lane-saved/files.sha256 | tr -d ' ')
+        whole=$((total - $(grep -c . <<<"$lost")))
+        say "$whole of $total files came whole"
+        [[ -z $lost ]] || say "$(sed 's/^/did not come whole: /' <<<"$lost")"
+        twins=$(find lane-saved/same-name -type f 2>/dev/null)
+        [[ -z $twins ]] || say "$(sed 's/^/saved under another name: /' <<<"$twins")"
+        # A trace that did not come is worth another try. Any other file is named above, and holds nothing up.
+        ! grep -qvE '^(\.local/state/|lane-saved/|$)' <<<"$lost" || keep "a trace did not come whole"
+        [[ ! -s lane-saved/not-saved ]] || keep "work in $(paste -sd ' ' lane-saved/not-saved) is not on GitHub and could not be saved"
         session=$(cat lane-saved/session 2>/dev/null || true)
         if [[ $session =~ ^[0-9a-f-]{36}$ ]]; then
             ls .claude/projects/*/"$session.jsonl" >/dev/null || keep "the orchestrator's own log is missing"
@@ -199,15 +227,18 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         trap 'rmdir "$lock"' EXIT
         if kept "$lane" "$vm"; then  # by the other, while this one was copying
             cd "$dir" || keep "could not open $dir"
-            rm -rf -- "$part"
+            rm -rf -- "$part" "$log"
             echo "$lane is saved already, in $dir"
         else
             [[ ! -e $dir ]] || keep "$dir is already there"
             mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
-            echo "Saved $lane in $dir: $(wc -l <lane-saved/files.sha256 | tr -d ' ') files, all checked; its record is in psql $db"
+            mv "$log" save.log
+            echo "Saved $lane in $dir: $whole of $total files came whole (its save.log says more); its record is in psql $db"
         fi
+        rm -rf -- "$some"
         rmdir "$lock" && trap - EXIT
     fi
+    part= log=$dir/save.log
     [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
     sbx --cloud rm "$lane" --force || keep "Docker would not delete it"
     revoke "$vm"

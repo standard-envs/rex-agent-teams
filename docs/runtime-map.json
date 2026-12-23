@@ -1277,7 +1277,7 @@
       "marker": "run.json",
       "what": "Cloud only. The Mac publishes the complete run directory. The saved row can notify a listener on run_saved.",
       "source": [
-        "plugins/rex-agent-team/docker-sandbox-environments/lane:180-203",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:208-236",
         "plugins/rex-agent-team/docker-sandbox-environments/lane:223-227",
         "plugins/rex-agent-team/se.toml:65-70",
         "plugins/rex-agent-team/docker-sandbox-environments/sync/setup.sql:42-54"
@@ -1340,8 +1340,8 @@
       ],
       "source": [
         "plugins/rex-agent-team/docker-sandbox-environments/lane:131-133",
-        "plugins/rex-agent-team/docker-sandbox-environments/lane:180-203",
-        "plugins/rex-agent-team/docker-sandbox-environments/sync/pack.sh:112-125",
+        "plugins/rex-agent-team/docker-sandbox-environments/lane:208-236",
+        "plugins/rex-agent-team/docker-sandbox-environments/sync/pack.sh:162-195",
         "plugins/rex-agent-team/se.toml:65-70",
         "docs/architecture.md:97-105"
       ]
