@@ -639,8 +639,10 @@ def test_a_null_check_suite_does_not_time_the_push():
 
 
 def clone(folder: Path, **remotes: str) -> str:
-    """A worktree with these remotes (remote=OWNER/NAME)."""
-    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    """A worktree with these remotes (remote=OWNER/NAME), on the branch `work`."""
+    subprocess.run(["git", "init", "-q", "-b", "work", str(folder)], check=True)
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "-C", str(folder), *who, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
     for remote, repo in remotes.items():
         subprocess.run(["git", "-C", str(folder), "remote", "add", remote, f"git@github.com:{repo}.git"], check=True)
     return str(folder)
@@ -694,8 +696,8 @@ def many(monkeypatch, tmp_path, tickets, prs, refused=()):
     return once, read, looked, sent, said
 
 
-def pr(number: int, *threads: str) -> dict:
-    return {"number": number, "headRefOid": "a" * 40, "state": "OPEN", "open": list(threads)}
+def pr(number: int, *threads: str, branch: str = "work", head: str = "a" * 40) -> dict:
+    return {"number": number, "headRefName": branch, "headRefOid": head, "state": "OPEN", "open": list(threads)}
 
 
 def test_a_second_repo_with_a_tickets_pr_is_read_after_the_first(monkeypatch, tmp_path):
@@ -738,6 +740,20 @@ def test_the_pr_of_a_fork_is_found_in_the_fork_or_its_upstream(monkeypatch, tmp_
     _, read, looked, sent, _ = many(monkeypatch, tmp_path, [on("T2", 7, fork)], {its: [pr(7)]})
     assert read == ["o/first", ("me/second", [7]), ("o/second", [7])]
     assert looked == [(its, 7)] and len(sent) == 1 and f"It is in {its}:" in sent[0]
+
+
+def test_a_pr_of_the_same_number_in_the_other_repo_of_a_fork_is_not_the_tickets(monkeypatch, tmp_path):
+    fork = clone(tmp_path / "fork", origin="me/second", upstream="o/second")
+    head = subprocess.run(["git", "-C", fork, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    theirs = pr(7, "PRRT_x", branch="someone-elses")
+    for n, mine in enumerate((pr(7), pr(7, branch="pushed-by-another-name", head=head))):
+        prs = {"me/second": [mine], "o/second": [theirs]}
+        *_, looked, sent, _ = many(monkeypatch, tmp_path / str(n), [on("T2", 7, fork)], prs)
+        assert looked == [("me/second", 7)] and len(sent) == 1 and "It is in me/second:" in sent[0]
+    first = clone(tmp_path / "first", origin="me/first", upstream="o/first")  # the run's own repo has another's PR 7
+    prs = {"o/first": [theirs], "me/first": [pr(7)]}
+    _, read, _, sent, _ = many(monkeypatch, tmp_path / "2", [on("T2", 7, first)], prs)
+    assert read == ["o/first", ("me/first", [7])] and len(sent) == 1 and "It is in me/first:" in sent[0]
 
 
 def test_a_pr_not_open_in_the_first_repo_is_asked_for_in_the_worktrees_other_repos(monkeypatch, tmp_path):

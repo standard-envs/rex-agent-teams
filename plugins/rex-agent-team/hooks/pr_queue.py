@@ -65,7 +65,7 @@ COMPARED = ("clean", "stale")  # the states a comparison of the base decided
 STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
 TRUNK = " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
 PR = (
-    " number state headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
+    " number state headRefName headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } }"
 )
@@ -98,7 +98,22 @@ def repo_of(run: Path, given: str | None) -> str:
     return repo
 
 
-def elsewhere(run: Path, first: str, seen: set[int] | None) -> dict[str, list[int]]:
+def own(tickets: Any, pr: dict[str, Any]) -> list[dict[str, Any]]:
+    """The tickets open PR `pr` can be of. Its number says so where a ticket's worktree names one repo. A fork and its
+    upstream can each have an open PR of that number, so where it names more, the repo of the worktree also has
+    the PR's branch, or the worktree's commits the PR's head (pushed under another name)."""
+
+    def its(t: dict[str, Any]) -> bool:
+        if len(board.repos_of(t)) < 2:
+            return True
+        cwd = str(board.workdir(t))
+        branch = board.git(cwd, "rev-parse", "--verify", "--quiet", f"refs/heads/{pr['headRefName']}")
+        return bool(branch) or board.git(cwd, "merge-base", "--is-ancestor", pr["headRefOid"], "HEAD") is not None
+
+    return [t for t in tickets if str(t["pr"]) == str(pr["number"]) and its(t)]
+
+
+def elsewhere(run: Path, first: str, seen: list[dict[str, Any]] | None) -> dict[str, list[int]]:
     """The other repos to ask, each with the PR numbers to ask it for: every repo a remote of a ticket's worktree
     names, as a fork's PR is in the fork or in its upstream and the worktree does not say which. A ticket whose
     worktree names the `first` repo too is left out when its PR is among the open ones `seen` there, or when that
@@ -106,7 +121,7 @@ def elsewhere(run: Path, first: str, seen: set[int] | None) -> dict[str, list[in
     out: dict[str, list[int]] = {}
     for t in board.fold(ours(run)[0]).values():
         named = board.repos_of(t) if board.unmerged(t) else frozenset()
-        if first.lower() in named and (seen is None or int(t["pr"]) in seen):
+        if first.lower() in named and (seen is None or any(own([t], pr) for pr in seen)):
             continue
         for repo in sorted(named - {first.lower()}):
             out.setdefault(repo, []).append(int(t["pr"]))
@@ -282,7 +297,7 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]], others: bo
     last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched
         was = last.get(pr["number"]) or {}
-        got = clear(pr, was) if minder.insider(pr) and (others or ticket(run, tickets, pr["number"])) else None
+        got = clear(pr, was) if minder.insider(pr) and (others or ticket(run, own(tickets, pr), pr["number"])) else None
         if not got:
             continue
         base = pr.get("compared")  # the base tip GitHub answered for; none when the read failed
@@ -331,7 +346,7 @@ def ping(run: Path, prs: list[dict[str, Any]], second: bool = False) -> None:
         now = next((p for p in prs if p["number"] == e["pr"]), None)
         if not now or now["headRefOid"] != e["head"]:  # closed or merged, or pushed since: its row is a state already past
             continue
-        t = ticket(run, tickets, e["pr"])
+        t = ticket(run, own(tickets, now), e["pr"])
         if not t:
             continue
         # One ping per head while its ticket waits on the user: one parked PR's rows flapped between a failed
@@ -399,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:
                         break
                     first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
                     ref, prs = queue()
-                    seen = {pr["number"] for pr in prs}
+                    seen = prs
                     reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
                     record(run, ref, prs, reads % OTHERS == 1)
                     ping(run, prs)
