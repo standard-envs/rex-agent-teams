@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A Grok seat of a team eval can run on a saved login. `seat-proxy` used to stop with a `KeyError` when the harness gave the seat no `TEAM_MODEL_PROXY`; it now leaves the address and the key out of Grok's model tables, so Grok uses the login it has. A Pi seat keeps its settings and gets no provider entry.
+
 - `board bg` makes the ticket's `$HOME/.cache/<ID>` scratch when it has no worktree and no scratch yet, and says so, in place of refusing. The guard judges the command there from the start, and also in the folder a `board note --worktree` earlier on the line gives the ticket.
 
 - The message that a `board bg` command ended repeats at most 200 characters of the command, so it no longer goes to a file the seat has to open for the exit code.

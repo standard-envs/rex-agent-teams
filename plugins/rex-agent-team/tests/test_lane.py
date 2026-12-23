@@ -1808,6 +1808,21 @@ def test_seat_proxy_points_each_grok_effort_at_the_teams_proxy_and_replaces_its_
         "grok-4.7", "http://hub/proxy/v1", "TEAM_MODEL_PROXY_KEY", "high")
 
 
+@pytest.mark.parametrize("cli", ["cursor-agent", "pi"])
+def test_seat_proxy_leaves_a_seat_with_a_login_of_its_own_to_that_login(tmp_path, cli):
+    """A seat on a saved login has no TEAM_MODEL_PROXY. Grok uses the login for a table that names no address and no key."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    run = subprocess.run(["python3", HERE / "bin/seat-proxy", cli, HERE.parent / "lineups/mac-roster.json"],
+                         env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    if cli == "pi":
+        assert (tmp_path / ".pi/agent/settings.json").exists() and not (tmp_path / ".pi/agent/models.json").exists()
+        return
+    high = tomllib.loads((tmp_path / ".grok/config.toml").read_text())["model"]["grok-4.7-high"]
+    assert high["model"] == "grok-4.7" and high["reasoning_effort"] == "high"
+    assert not {"base_url", "env_key", "api_key"} & set(high)
+
+
 @pytest.mark.parametrize("extra", [True, False], ids=["local plugins", "none"])
 def test_build_puts_the_plugins_in_local_into_the_image_and_hands_their_root_on(tmp_path, extra):
     """The build context holds local/plugins/ as plugins/, and Claude seats find it through TEAM_PLUGINS_ROOT."""
