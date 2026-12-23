@@ -101,7 +101,8 @@ carried over from an earlier run) is refused, so nothing is added twice.
 
 **The issue's text, for the seat.** Before you assign an issue, write it to
 `RUN_DIR/plans/issues/<ID>.md`: its URL, title, status, description, every comment by people whose words are work, and the links of
-its attachments and screenshots. The assignment names that file. Rewrite it when the issue changes.
+its attachments and screenshots. The assignment names that file. It is a copy: before each Stop 1 and Stop 2
+approval, read the live issue, its comments and its parent's comments, and rewrite the file when they changed.
 When it names a scratch folder, write `$HOME/.cache/<ID>` with the board id in its exact case (`ENG-42`,
 never `eng-42`). The branch is lower case; the scratch is not.
 

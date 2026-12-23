@@ -129,6 +129,56 @@ def test_block_and_waiting_on_the_user_free_the_seat(run):
     assert tickets(run)["T1"]["state"] == "open"
 
 
+BLOCK_R, BLOCK_S = ["--run", "<run>"], ["--seat", "agent1"]
+
+
+@pytest.mark.parametrize("human", [[], ["--human"]], ids=["plain", "human"])
+@pytest.mark.parametrize("order", [
+    lambda h: [*BLOCK_R, *BLOCK_S, "block", "T1", *h, "new reason"],
+    lambda h: [*BLOCK_S, *BLOCK_R, "block", *h, "T1", "new reason"],
+    lambda h: ["block", *BLOCK_S, *BLOCK_R, "T1", "new reason", *h],
+    lambda h: ["block", "T1", "new reason", *h, *BLOCK_R, *BLOCK_S],
+    lambda h: ["block", "T1", *h, "new reason", *BLOCK_S, *BLOCK_R],
+    lambda h: [*BLOCK_R, "block", "T1", "new reason", *BLOCK_S, *h],
+], ids=["before", "seat-first", "after-verb", "after-reason", "human-first", "split"])
+def test_block_on_a_blocked_ticket_replaces_its_reason(run, order, human):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "block", "T1", "old reason", "--seat", "agent1") == 0
+
+    def card() -> dict:
+        got = board.cards(board.read_events(run)[0], tickets(run))["seats"]["agent1"]
+        return {k: v for k, v in got.items() if k != "last"}
+
+    before = card()
+    assert board.main([str(run) if w == "<run>" else w for w in order(human)]) == 0
+    t = tickets(run)["T1"]
+    assert (t["state"], t["last"]["text"], t["reopens"]) == ("waiting" if human else "blocked", "new reason", 0)
+    assert card() == before
+
+
+def test_only_the_last_holder_or_the_orchestrator_changes_a_block_and_never_a_question(run, capsys):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "block", "T1", "old reason", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "block", "T1", "mine now", "--seat", "agent4") == 1
+    assert "was last held by agent1" in capsys.readouterr().err
+    assert tickets(run)["T1"]["last"]["text"] == "old reason"
+    assert b(run, "block", "T1", "still working", "--human", "--keep", "--seat", "agent1") == 1  # nobody has it
+    key = "sk-ant-api03-" + "A" * 40
+    assert b(run, "block", "T1", f"waits on {key}", "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["last"]["text"] == "waits on [secret hidden]"
+    assert b(run, "block", "T1", f"{'long ' * 70}{key}", "--seat", "orchestrator") == 0  # kept whole in notes/
+    assert not [p for p in run.rglob("*") if p.is_file() and key in p.read_text()]
+    assert b(run, "block", "T1", "which one, a or b?", "--human", "--seat", "orchestrator") == 0
+    for state, end in (("waiting", ()), ("done", ("done", "T1", "--seat", "user"))):
+        assert not end or b(run, *end) == 0
+        for more in ([], ["--human"]):
+            assert b(run, "block", "T1", "another", *more, "--seat", "orchestrator") == 1
+        assert tickets(run)["T1"]["state"] == state
+
+
 def test_put_on_a_blocked_or_waiting_ticket_names_reopen_in_its_refusal(run, capsys):
     for tid, flag, state in (("T1", [], "blocked"), ("T2", ["--human"], "waiting")):
         b(run, "add", tid, "--seat", "user")
@@ -2289,6 +2339,64 @@ def test_bg_shortens_a_long_command_in_its_message_and_never_cuts_a_key_in_half(
         assert "sk-" not in got and "AAA" not in got
 
 
+@pytest.fixture
+def typed_tree(run, tmp_path, monkeypatch):
+    """T1's worktree; a detached line runs at once, with its message dropped."""
+    wt = tmp_path / "wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "one")
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    (tmp_path / "team_stub.py").write_text("")
+    real = subprocess.Popen
+
+    class Foreground:
+        def __init__(self, argv, **kw):
+            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(tmp_path / "team_stub.py"))], env=kw["env"]).wait()
+
+    def detach() -> None:
+        monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+
+    return wt, detach
+
+
+TYPED = [*BG_ORDERS, *([w for w in o if w != "--bg"] for o in BG_ORDERS if "ran" in o),
+         ["--seat", BG_S, "--run", BG_R, "ran", "T1", BG_C], ["ran", "--seat", BG_S, "--run", BG_R, "T1", "--", BG_C]]
+
+
+@pytest.mark.parametrize("order", TYPED, ids=[" ".join(o) for o in TYPED])
+def test_ran_and_bg_typed_in_a_subfolder_say_they_run_in_the_root(run, typed_tree, monkeypatch, capsys, order):
+    wt, detach = typed_tree
+    (wt / "my app").mkdir()
+    monkeypatch.chdir(wt / "my app")
+    if "bg" in order or "--bg" in order:
+        detach()
+    capsys.readouterr()
+    argv = ["pwd > where" if w == BG_C else w.replace(BG_R, str(run)) for w in order]
+    assert board.main(argv) == 0
+    said = capsys.readouterr().err.splitlines()
+    assert said[0] == f"T1: runs in {wt}, not in the folder you typed it in: put `cd 'my app' &&` in the command"
+    assert len([ln for ln in said if "runs in" in ln]) == 1
+    assert (wt / "where").read_text().strip() == str(wt)
+
+
+@pytest.mark.parametrize("verb", ["ran", "bg"])
+@pytest.mark.parametrize("typed", ["root", "outside", "gone", "secret"])
+def test_ran_and_bg_say_nothing_more_when_typed_elsewhere_and_hide_a_secret(run, typed_tree, tmp_path, monkeypatch, capsys, verb, typed):
+    wt, detach = typed_tree
+    folder = {"root": wt, "outside": tmp_path, "gone": wt / "gone", "secret": wt / ("sk-ant-api03-" + "A" * 40)}[typed]
+    folder.mkdir(exist_ok=True)
+    monkeypatch.chdir(folder)
+    if typed == "gone":
+        folder.rmdir()
+    if verb == "bg":
+        detach()
+    capsys.readouterr()
+    assert b(run, "--seat", "agent1", verb, "T1", "--", "true") == 0
+    err = capsys.readouterr().err
+    assert ("runs in" in err) is (typed == "secret") and "A" * 40 not in err
+
+
 def test_scratch_rm_removes_the_tickets_cache_in_its_exact_case_only(run, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     b(run, "add", "one", "--id", "ENG-7", "--seat", "user")
@@ -2534,12 +2642,14 @@ def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys)
     assert b(run, *actions.pop(first)) == 0
     assert "worktree-rm" not in capsys.readouterr().out
     assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    assert "the orchestrator runs `board worktree-rm" not in capsys.readouterr().err  # its turn is not the reason
     assert b(run, *next(iter(actions.values()))) == 0
     reminder = capsys.readouterr().out
     assert "agent1" in reminder and "board worktree-rm T1" in reminder
     assert tree.exists()
     assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
-    assert "only its owner or the orchestrator can remove" in capsys.readouterr().err  # it names who may
+    err = capsys.readouterr().err  # it names who may
+    assert "only its owner or the orchestrator can remove" in err and "the orchestrator runs `board worktree-rm T1`" in err
     assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
     assert not tree.exists()
     assert tickets(run)["T1"]["worktree"] is None
@@ -2852,9 +2962,9 @@ def test_worktree_rm_of_a_tree_that_is_gone_needs_its_own_repository(run, cleanu
 
 @pytest.mark.parametrize(("reason", "why"), [
     ("open", "`board done T1`"), ("pr", "once PR 9 merges, the orchestrator runs `board outcome T1`"),
-    ("ahead", "is not on the remote's default branch"), ("edits", "expected a clean checkout"), ("seat", "only its owner"),
+    ("ahead", "is not on the remote's default branch"), ("edits", "expected a clean checkout"), ("seat", "only its owner or the orchestrator can remove the registered tree after done and a merged outcome; the orchestrator runs `board worktree-rm T1`"),
     ("shared", "T2 still uses"), ("bg", "still in use by a board job"), ("server", "stop the servers"),
-    ("locked", "must be an unlocked linked worktree"), ("inside", "from the root checkout"), ("handed", "keep the inherited worktree"),
+    ("locked", "must be an unlocked linked worktree"), ("inside", "from the root checkout"), ("handed", "keep the inherited worktree; you did not register it in this run; the orchestrator runs `board worktree-rm T1`"),
 ])
 def test_worktree_rm_keeps_a_no_pr_tree_that_may_hold_work(run, no_pr_tree, monkeypatch, capsys, reason, why):
     tree, seat = no_pr_tree, "agent1"

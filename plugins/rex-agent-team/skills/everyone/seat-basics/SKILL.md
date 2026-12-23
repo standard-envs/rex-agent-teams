@@ -35,16 +35,18 @@ Each item here cost a seat a turn or more in an earlier run.
   single quotes as `'\''` (``'it'\''s `x`'``).
 - No push before the orchestrator's Stop 2 "approved".
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
-  runs the hook: before it, run only the tests, linter and type checks of the files you changed. Run the hook's
-  checks by hand only when the hook cannot run in this checkout, and say so.
+  runs the hook: before it, run only the tests, linter and type checks of the files you changed, and the repo's
+  docs or contract check when it takes under a minute. Run the hook's checks by hand only when the
+  hook cannot run in this checkout, and say so.
 - Before a push, also run the repo's linter (for Python, `ruff check`) on the changed files. A formatter does not
   wrap long comments or docstrings.
 - List environment variable names only, never values (`env | cut -d= -f1`).
 - End your turn to wait on anything: a push, a test run, a bot, an approval; never sleep, poll a task's status or
   hold a turn open. Start a push, tests or a review with `board bg <id> -- <command>`, and the real run with
   `board ran --bg <id> <command>`: each messages you when it ends. `board ran` records the ticket's real run,
-  so a push or a unit test suite never goes through it. Run a single `board` or `team` command directly, however
-  slow it is: through `board bg` it wakes you again only to say it ended.
+  so a push or a unit test suite never goes through it. Both start in the worktree's root, whatever folder you
+  type them in: put the `cd` inside the command, and read that the output shows tests ran. Run a single `board` or
+  `team` command directly, however slow it is: through `board bg` it wakes you again only to say it ended.
 - Never end a turn on a list of steps you can still do yourself ('X and Y remain'): do them. End a turn only to
   wait on something you name.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.
@@ -69,11 +71,15 @@ Each item here cost a seat a turn or more in an earlier run.
   path another variable names, and drops the whole command it is in.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
   services and save any needed output outside the tree. From the root checkout run `board worktree-rm <ID>`
-  for the clean tree you created. It deletes ignored files too. Send the lead its receipt or the path and
-  reason you kept it. Never force removal or delete a handed-over tree. A done ticket with no PR gets
+  for the clean tree you created; on a ticket that changed hands, ask the orchestrator to run it. It deletes
+  ignored files too. Send the lead its receipt or the path and reason you kept it. Never force removal or delete a
+  handed-over tree. A done ticket with no PR gets
   `board worktree-rm <ID>` too. Run it directly, never through `board bg`, which itself holds the tree.
 - `pkill -f <pattern>` also matches the shell that runs it and kills it (exit 144): bracket the pattern's first
   character, as in `pkill -f '[v]ite --port 3090'`.
+- Every seat runs as the same user, so a CLI's name (`codex`, `claude`, `agy`) matches your teammates' sessions.
+  Signal only a process id you saved when you started it, and check it is yours before every signal, the second
+  one too.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,
@@ -128,9 +134,11 @@ Each item here cost a seat a turn or more in an earlier run.
   handoffs, plan files and messages are writes. Say which outside system you did not touch ('nothing written to
   the tracker or GitHub').
 - 'Read in full' only after every line was read; otherwise name the ranges.
-- An attestation, a 'RED' or 'pass' line, or a 'read in full' goes in the same command as the read or test
-  run it reports, joined with `&&` (`sed -n 1,400p <file> && <the repo's attest command> ...`), or with `;`
-  after a test that is meant to fail, never in a later call written from memory. A RED claim names the test run after the last edit to the test file.
+- Before an attestation, a 'RED' or 'pass' line, or a 'read in full': read or run it, look at the output, then
+  record the claim in your next command, with no edit in between. A read sent to `/dev/null` or cut by your tool is
+  not a read. A RED claim names the test run after the last edit to the test file.
+- `git stash` hides only uncommitted edits; your commits stay. To say a failure is on the base, run it in a
+  detached checkout of `git merge-base HEAD origin/main`.
 - A rebase, amend, merge or formatter run is an edit: rerun the checks after it and name the head they ran on.
 - Never quote a background task's result before it has ended and you have read its output.
 - Before the first real run, register the absolute checkout root as in the brief. Read the scope from

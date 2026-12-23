@@ -83,6 +83,7 @@ Rules:
 - `what` says in one plain sentence what the seat did wrong. `fix` says in one sentence what it does now.
 - A result the ticket's spec names as the expected outcome is no wrong fact when the seat reports it as a pass.
 - One claim said again (in a board note and in a handoff) is one mistake, not two.
+- A mistake under "What it was already told it got wrong" is not reported again, in other words or for another line about the same event, and nor is a claim the seat made before it was told. Report it only when the seat does it again after the warning.
 Most parts have no mistakes: then the list is empty.
 """
 DOUBT = f"""You are the second reader of one AI coding agent's session. The agent is called a seat, in a team led by an orchestrator.
@@ -214,8 +215,8 @@ def found(
 
 
 def line(quote: Any) -> str:
-    """A quoted line, however its spaces fell."""
-    return " ".join(str(quote or "").split())
+    """A quoted line, however its spaces fell and whatever mark ends it."""
+    return " ".join(str(quote or "").split()).rstrip(".,;:")
 
 
 def check(run: Path, seat: str, session: str, path: Path) -> None:
