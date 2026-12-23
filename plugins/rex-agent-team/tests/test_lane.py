@@ -3485,3 +3485,23 @@ def test_the_app_keys_recipe_sends_each_key_where_the_lanes_run(tmp_path, host):
     assert f"> {cloud}secret set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin\nstripe-key" in did
     assert f"> {cloud}secret set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin\nlinear-key" in did
     assert "-key" not in run.stdout
+
+
+def test_every_command_and_roster_is_in_the_usage_and_on_the_commands_page(tmp_path):
+    lane_in(tmp_path)
+    usage = subprocess.run([tmp_path / "lane"], env=fake(tmp_path), capture_output=True, text=True).stderr
+    page = (HERE / "docs/commands.md").read_text()
+    dispatch = (HERE / "lane").read_text().rsplit('case "${1-}" in', 1)[1]
+    commands = set(re.findall(r"^    ([a-z-]+)\)", dispatch, re.M)) - {"follow"}  # follow is what sync leaves running
+    assert {"up", "sign-in", "rm"} <= commands
+    for command in commands:
+        assert f"  ./lane {command}" in usage and f"./lane {command}" in page, command
+    assert usage.splitlines()[-1] == "and every command with examples in docs/commands.md."
+    for roster in (HERE / "rosters").glob("*.json"):
+        assert f"| `{roster.stem}` |" in page, roster.name
+
+
+def test_every_setting_the_lane_scripts_read_is_in_the_example():
+    read = {s for f in ("lane", "settings", "build", "secrets") for s in re.findall(r"\$\{(LANE_[A-Z_]+)", (HERE / f).read_text())}
+    assert "LANE_HOST" in read
+    assert read - set(re.findall(r"^(LANE_[A-Z_]+)=", (HERE / ".env.example").read_text(), re.M)) == set()

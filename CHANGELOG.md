@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Every lane command is on one page, ready to copy: [`docs/commands.md`](plugins/rex-agent-team/docker-sandbox-environments/docs/commands.md) of the cloud lanes. It has each roster, rtk, lanes on your own machine and how to combine them, and what to run after a change. `./lane` with no command shows how settings go in front, and `.env.example` now lists `LANE_LIST`.
+
 - `LANE_HOST=build-box` runs a lane on a Linux machine of yours in place of Docker's cloud: the same image, team, board and save, with no credits and no time limit. A lane's name has no dot in either place (Docker's cloud never took one). `./secrets` and `./lane upload` go there too (`./secrets --cloud` still means the cloud, and a `local/secrets` of your own is called with `--host <machine>`), and every other `./lane` command finds the lane by its row in `lanes.csv`. Set-up: [lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md).
 
 - The ssh rule for lanes on your own machine reads the machine in an address only as a name. A crafted address, as a submodule can hold, could pass options to ssh. If you have run `./lane upload` with `LANE_HOST` set, run it once more: that writes the new rule.

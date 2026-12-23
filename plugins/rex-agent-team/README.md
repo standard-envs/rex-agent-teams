@@ -159,6 +159,8 @@ One repo and the whole team in a VM in Docker's cloud, watched from the Mac's Re
 ./lane up billing     # clones the repo in .env's LANE_REPO
 ```
 
+[Every lane command](docker-sandbox-environments/docs/commands.md) is on one page, ready to copy: each roster, rtk, a Linux machine of yours, and what to run after a change.
+
 `lane-repo` points `origin` at the repo's current GitHub name after a rename.
 
 Name a lane after its board: the name is the team's. A lane starts with the board of the last lane of that name, as the Mac saved it (tickets, report cards, notes, comments, messages, logbook), even when it clones another repo. A name never used before starts an empty board. `LANE_ROSTER=b ./lane up billing` runs that lane with roster B, another orchestrator (Neon, as shipped) over the same seats, on the same board and report cards; [the rosters table](docker-sandbox-environments/docs/starting.md#rosters) lists them all.
