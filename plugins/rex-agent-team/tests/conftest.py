@@ -46,6 +46,14 @@ def no_apps_cmux(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_inherited_team_cli():
+    """Each test chooses its own CLI, independent of the seat running the suite."""
+    with pytest.MonkeyPatch.context() as env:
+        env.delenv("TEAM_CLI", raising=False)
+        yield
+
+
+@pytest.fixture(autouse=True)
 def no_real_github(monkeypatch):
     """`board take` asks GitHub about a seat's open PRs; in a test each one is clean unless the test
     says otherwise. Nor does a held seat message a real orchestrator."""
