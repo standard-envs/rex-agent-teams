@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The Harbor roll call names its base images by digest and the one host its build needs, so a hosted run can build it. `agent9` now runs `gemini-4-neon-high`, in the lineup and in the grader; the recorded trial ran it on `gemini-4-neon-xhigh`.
+
 - The minder no longer counts a seat as idle while its own ticket is in review. A seat with a blocked ticket is still counted, and a ready ticket still lists either as free.
 
 - The briefs, skills and `review.py` allow one more local review (`--again`) when the push hook refuses the old one after a rebase or a squash-merged parent.

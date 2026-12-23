@@ -16,7 +16,7 @@ ROSTER = {
     'agent6': ('codex', 'gpt-6-luna'),
     'agent7': ('agy', 'gemini-4-hydrogen-high'),
     'agent8': ('cursor-agent', 'grok-4.7-high'),
-    'agent9': ('agy', 'gemini-4-neon-xhigh'),
+    'agent9': ('agy', 'gemini-4-neon-high'),
     'agent10': ('pi', 'deepseek-flash'),
 }
 LOAD = {

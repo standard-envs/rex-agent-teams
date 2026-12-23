@@ -2,7 +2,7 @@
 
 [Task](task/task.toml) · [Instructions](task/instruction.md) · [Judge criteria](task/tests/rubric/quality/judge.toml) · [Scores](gate.json) · [Messages and inbox receipts](jobs/team/task_rex-agent-team_zjzk2evx__kQaQZJn/exchange.json) · [Startup and shutdown](jobs/team/task_rex-agent-team_zjzk2evx__kQaQZJn/startup.json)
 
-This Harbor eval checks plugin registration across eleven CLIs, ten individual greetings and replies, the orchestrator's sign-off and supervised shutdown. It runs the Mac roster in Linux containers. The trial used the plugin snapshot from revision `11b73b1`.
+This Harbor eval checks plugin registration across eleven CLIs, ten individual greetings and replies, the orchestrator's sign-off and supervised shutdown. It runs the Mac roster in Linux containers. The trial used the plugin snapshot from revision `11b73b1` and ran `agent9` on `gemini-4-neon-xhigh`. The task now runs `agent9` on `gemini-4-neon-high`, which has no recorded trial yet.
 
 ## Run it locally
 

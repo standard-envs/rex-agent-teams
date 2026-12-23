@@ -1,9 +1,12 @@
 """The roll call runs independently of an unrelated Harbor on PATH."""
+import ast
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import tomllib
 
 
 def test_roll_call_bootstraps_and_routes_seats_and_judge(tmp_path):
@@ -83,3 +86,26 @@ def test_roll_call_help_before_setup(tmp_path):
                                          env={"PATH": os.environ["PATH"]}, text=True)
         assert "--setup" in result and "--dry-run" in result
     assert not (tmp_path / ".env").exists()
+
+
+def test_roll_call_approves_every_base_image_by_digest():
+    task = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx/task"
+    bases = set()
+    for recipe in ("environment/Dockerfile", "tests/Dockerfile"):
+        bases |= set(re.findall(r"^FROM (\S+)", (task / recipe).read_text(), re.M))
+    # A hosted build refuses a base image missing from this table, and a row no recipe uses.
+    approved = tomllib.loads((task / "task.toml").read_text())["metadata"]["ge"]["source_images"]
+    assert len(bases) == 3 and set(approved) == bases
+    for base, image in approved.items():
+        assert re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+/[a-z0-9/_-]+@sha256:[0-9a-f]{64}", image)
+        if "@" in base:
+            assert image.endswith("/" + base.split(":")[0] + "@" + base.split("@")[1])
+
+
+def test_roll_call_grader_expects_the_lineup():
+    task = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx/task"
+    members = tomllib.loads((task / "task.toml").read_text())["metadata"]["team"]["members"]
+    grader = ast.parse((task / "tests/rubric/initialization/registration.py").read_text())
+    roster = next(ast.literal_eval(node.value) for node in grader.body
+                  if isinstance(node, ast.Assign) and node.targets[0].id == "ROSTER")
+    assert roster == {member["name"]: (member["cli"], member["model"]) for member in members}

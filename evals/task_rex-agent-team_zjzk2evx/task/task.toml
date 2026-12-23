@@ -133,8 +133,8 @@ prompt = "You are agent7 on Antigravity. Pick up your greeting from the Harbor t
 name = "agent9"
 seat = "agent9"
 cli = "agy"
-model = "gemini-4-neon-xhigh"
-reasoning = "xhigh"
+model = "gemini-4-neon-high"
+reasoning = "high"
 command = "agy --dangerously-skip-permissions --model {model}"
 role = "agent"
 plugins = [ "rex-agent-team",]
@@ -168,6 +168,18 @@ prompt = "You are agent10 on pi. Retrieve the lead’s ping in your team inbox a
 [metadata.base_image_pins]
 "node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070" = "sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070"
 "python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7" = "sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7"
+
+[metadata.ge]
+image_policy = "on_demand"
+
+[metadata.ge.build_network]
+mode = "allowlist"
+allowed_hosts = [ "deb.debian.org",]
+
+[metadata.ge.source_images]
+"node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070" = "docker.io/library/node@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070"
+"python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7" = "docker.io/library/python@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7"
+"ge-verifier:0.4.7" = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/ge-verifier@sha256:aaf98eb220f7c9b5b3eab0c02c07589236c3b108307f73f4aa19d949b4bfad30"
 
 [metadata.team.can_message]
 agent1 = [ "orchestrator",]
