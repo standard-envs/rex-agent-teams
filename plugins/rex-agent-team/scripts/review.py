@@ -7,8 +7,9 @@ that starts other agents.
 It diffs the ticket's worktree against the merge base with --base (default origin/main), records a
 `local review` note on the board, and runs `claude -p --model sonnet --disallowedTools
 Agent,Task,Workflow` on the diff; the review prints to stdout. A ticket gets one local review: a
-rebase does not call for another. When the code changed after the review, --again WHY runs one more
-and records why. After that, CI and the review bots on GitHub review each push.
+rebase does not call for another. When the code changed after the review, or the repo's push hook refuses
+the old review after a rebase or a squash-merged parent, --again WHY runs one more and records why. After
+that, CI and the review bots on GitHub review each push.
 
 When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), or
 `review_commands` for the seat's CLI (`claude`, `codex`, ...), that command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
@@ -66,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ticket")
     p.add_argument("--base", default="origin/main")
     p.add_argument(
-        "--again", metavar="WHY", help="the code changed since the last review"
+        "--again", metavar="WHY", help="the code changed since the last review, or the push hook refuses it after a rebase"
     )
     args = p.parse_args(argv)
     run_s = args.run or os.environ.get("TEAM_RUN")
@@ -81,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
         if done and not args.again:
             raise board.Refused(
                 f"{t['id']} had its local review ({done[-1].get('ts')}); CI and the review bots "
-                "take it from here. --again WHY only when the code changed since"
+                "take it from here. --again WHY only when the code changed since, or when the "
+                "push hook refuses that review after a rebase or a squash-merged parent"
             )
         wt = board.workdir(t)
         if not wt:

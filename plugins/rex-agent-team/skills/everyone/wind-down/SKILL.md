@@ -37,7 +37,8 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
    stays with it. After merge the creator confirms the tree is clean and output is no longer needed,
    runs `board worktree-rm <ID>` from the root checkout and sends its receipt to the lead. This
    deletes ignored files too. On refusal, keep the tree and report the path and reason.
-   Use `board scratch-rm <ID>` for finished scratch. Preserve dirty or handed-over work.
+   Use `board scratch-rm <ID>` for finished scratch. Before it, list the whole folder uncut and check your handoffs
+   for files in it: a listing cut at 30 lines hid scripts that were still needed. Preserve dirty or handed-over work.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
    first. Leaving it out is a deduction (`no-what-went-wrong`). Each mistake of yours not struck gets its cause, fix

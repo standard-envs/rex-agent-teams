@@ -70,7 +70,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
    user's words on the ticket as they came.
-3. **The minder's line.** Arrives on change (after your first message, deferred while you are mid-turn, and not repeated while unchanged): free seats, idle seats with nothing on the board at their rung, quiet tickets and held messages. Act
+3. **The minder's line.** Arrives on change (after your first message, deferred while you are mid-turn, and not repeated while unchanged): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
    On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
@@ -250,7 +250,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    now.
 3. Before `board ready`, a ticket with no real run at the PR head gets one from you: `board note <id> "<line>" --worktree <path>`
    for a worktree at the PR head, then `board ran <id> <command>` running what the PR changed (`board norun <id> "<why>"`
-   for docs only). Read `board ready`'s whole output; never pipe it through grep or tail.
+   for docs only). Only you or the user can run `board norun`, on any ticket, taken or not: when a seat says nothing in
+   its ticket can run, run it yourself, never hand the seat the command. Read `board ready`'s whole output; never pipe it through grep or tail.
    `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
    the branch does not require (Aikido, a review bot's check) never holds a merge.
 4. `gh pr merge` goes in its own Bash call, after `board ready` printed ready: the guard judges the whole line
@@ -259,7 +260,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
    the approval, and only after the hook has failed on that push and you have read its log: never approve it in
-   advance. A transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
+   advance. When the hook refuses the old local review after a rebase or a squash-merged parent, the answer is one
+   `review.py --again`, not `--no-verify`. A transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
    tested at its head first. When `board ready` says GitHub still blocks the merge with `approval: review_required`
    (the approval no seat can give): with the run's yes, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;
    the guard still checks `board ready` at that head. With the run's no, `board block <ticket> "approval: needs a person's approving review" --human`

@@ -63,7 +63,10 @@ On the first valid finding test neighboring transitions too. At the second of on
 6. A fix that filters paths or names first looks for the repo's own helper or registry that already
    classifies them, and uses it.
 7. Say "fixed" only of findings each listed with its verdict.
-8. Only the orchestrator records rounds. A Stop hook naming open PR threads waits for the orchestrator's
+8. When the push hook refuses the old review after a rebase or a squash-merged parent (the reviewed commit is no
+   longer in the branch), run one `review.py <id> --again "<why>"`; the refusal alone is no
+   reason for `--no-verify`.
+9. Only the orchestrator records rounds. A Stop hook naming open PR threads waits for the orchestrator's
    round, as in step 1.
 
 There is no round limit and no follow-up PR for leftover findings: the redesign is what ends a

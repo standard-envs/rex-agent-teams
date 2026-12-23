@@ -4,6 +4,12 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The minder no longer counts a seat as idle while its own ticket is in review. A seat with a blocked ticket is still counted, and a ready ticket still lists either as free.
+
+- The briefs, skills and `review.py` allow one more local review (`--again`) when the push hook refuses the old one after a rebase or a squash-merged parent.
+
+- Skills: only the orchestrator or the user runs `board norun`; QA looks for each page on `main` before writing a check and tries one sign-in and a small page before a production sweep; a plan searches every place that stores a figure before saying it is unchanged; QA opens every screenshot it took and bounds its browser wait loops; `pkill -f` patterns are bracketed; scratch is listed uncut before it is deleted.
+
 - `lane-mcp` configures and checks installed CLIs only, creates Claude's config when missing, and reports when no supported CLI is installed.
 
 - `LANE_PLATFORM=linux/amd64 ./build` builds the lane image for AMD64 under a tag of its own, which `./lane upload` never sends; unset, `./build` runs as before. Limits: [other processors](plugins/rex-agent-team/docker-sandbox-environments/README.md#other-processors).
