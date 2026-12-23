@@ -85,7 +85,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
    `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on;
    while one seat still works, tell the user and let it finish. On a Mac or server, when a release has no `qa` ticket
-   yet, give its QA to an idle seat at the `qa` rung first; otherwise offer to wind down the idle seats. Make no other
+   yet, give its QA to an idle seat at the `qa` rung first; otherwise offer to wind down the idle seats. Before you
+   offer that, read this run's own issues in the tracker: one whose acceptance criteria nobody has checked goes on
+   the board as a `trace` ticket for a LOW seat. Make no other
    work for a seat only to keep it busy: every turn of a seat costs the user's usage.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by
    message is a `board block <ticket> "<why>"` in the same turn; until the board says it is held, the stop hook tells the
@@ -117,6 +119,8 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
 - A command the hook refused is rewritten with a typed path and run again, not dropped.
 - A teammate's state (in review, merged, a time it saw) is copied from its report read in this turn, never from memory.
+- Before you tell the user what the seats are doing, run `team inbox orchestrator`: a `queued` row is a report you
+  have not read, so read and answer it first.
 - A 'reproduced' or 're-ran' claim lists each test id with the line its own run printed. A test you took from a
   seat's report is named as the seat's.
 - What a seat or the user said is only what arrived as a message in this session: never write a

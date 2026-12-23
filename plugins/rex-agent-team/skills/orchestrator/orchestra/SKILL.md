@@ -41,7 +41,7 @@ A lineup with `ssh: <host>` (or `O up --ssh <host>`) puts every seat on that mac
 
 | Seat | How a message reaches it |
 |---|---|
-| claude | a file in the run's inbox, any time; the seat's hooks hand it over: an idle seat wakes, a busy one gets it at its next step |
+| claude | a file in the run's inbox, any time; the seat's hooks hand it over: an idle seat wakes, a busy one gets it at its next step. An idle one without the hooks gets it typed |
 | codex, agy, cursor-agent, grok, pi | typed when idle; a busy one gets a file in the run's inbox, handed over with its next tool result or before its turn ends (`team_after.py`, `team_stop.py`) |
 
 Rex has no agent messages, so an idle seat that is not Claude is typed to, as on the server. Their busy shapes in `team.py` were captured live. Cursor's agent keeps the last prompt in its input, so `team` sends Ctrl-U before typing to it. Every seat replies with `team send orchestrator "<line>"`, which reaches the orchestrator as a message from that seat (`team` signs it with `TEAM_SEAT`).
@@ -79,6 +79,8 @@ On a live board (a Postgres run) the user comments on any ticket from its box. T
 `board recover --repo <repo> --since <date>` lists every worktree with unfinished work: uncommitted changes, or commits with no merged or closed PR. For each one it shows the branch, the PR, the last commit, and the last Claude session whose cwd was inside it ("ended there" means the session was still in that worktree when it stopped), with the command that resumes it. `--add` puts a `Take over <branch>` ticket on the board for each, at prio 0.
 
 A seat that takes one over goes to that worktree and reads its `git status` and `git log origin/main..` first. It reads the old session's last steps only if those leave the state unclear. Resuming the old session itself (`claude --resume`) is the user's call: it reloads that seat's whole context.
+
+A seat's own session is resumed in its own pane: up-arrow to the launch line, and add `--resume <session id>`. The `claude --resume` command `board recover` prints, run in another shell, opens it for reading only: no seat, no messages, no guard.
 
 ## Never
 

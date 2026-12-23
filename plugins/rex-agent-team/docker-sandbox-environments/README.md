@@ -85,7 +85,7 @@ GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear's s
 
 The launcher gives the sampler the active run path once the roster is ready.
 Every 15 seconds the lane checks free space on `/`. Below 3 GiB it warns the lead once per run, retrying failed
-delivery. A reading of at least 3 GiB resets the warning. Defer heavy jobs while owners remove clean merged
+delivery. A reading of at least 4 GiB resets the warning. Defer heavy jobs while owners remove clean merged
 worktrees (`board worktree-rm <ID>`) and finished scratch (`board scratch-rm <ID>`). Confirm cleanup and check `df -Pk /` before resuming.
 
 ### The repo's pre-push hook

@@ -34,8 +34,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Single-quote board text that holds backticks: inside double quotes, bash runs them. Write an apostrophe inside
   single quotes as `'\''` (``'it'\''s `x`'``).
 - No push before the orchestrator's Stop 2 "approved".
-- Before you push, run every check the pre-push hook runs (tests, lint, type and contract checks): the run's
-  `push_check`, or, when `board take` says it is empty, the checks in the hook it names.
+- Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
+  runs the hook: before it, run only the tests, linter and type checks of the files you changed. Run the hook's
+  checks by hand only when the hook cannot run in this checkout, and say so.
 - Before a push, also run the repo's linter (for Python, `ruff check`) on the changed files. A formatter does not
   wrap long comments or docstrings.
 - List environment variable names only, never values (`env | cut -d= -f1`).
@@ -50,8 +51,12 @@ Each item here cost a seat a turn or more in an earlier run.
   `waitFor`), never `sleep`. To wait for an outside job (a paid run, a CI run), use `board bg <id> -- <a command that exits
   when the job ends>`. Never poll a task's status (`manage_task status`). Say a timer is set only after the
   call that set it.
-- A failed bounded run uses up its approval: keep its first failure and its output, and ask the
-  orchestrator before running it again. Report the exact interpreter, revision and path each check ran.
+- A failed bounded run that costs money or touches a live system uses up its approval: keep its first failure and
+  its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its
+  first failure kept. Report the exact interpreter, revision and path each check ran.
+- `GH_REPO` wins over the folder you are in: for any other repo, pass `--repo OWNER/NAME` to `gh` and `board ready`.
+- A result that ends `[full output: rtk recall <id>]` was shortened: run that command before you say a file was read
+  or a linter's error is unknown.
 - When `team send` prints `queued`, say "queued" in your reply, never "sent" or "delivered".
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
@@ -74,10 +79,13 @@ Each item here cost a seat a turn or more in an earlier run.
   comment when it has one, and keep working; the user reverses it there if they want. Only an action
   that needs their yes waits on them (`board block ID "<question>" --human`, plus `--keep` when you can
   work around it meanwhile).
-- `GraphQL: API rate limit already exceeded` is the whole team's shared quota. `gh api rate_limit` can still show
-  thousands left; ask `gh api graphql -f query='{rateLimit{remaining resetAt}}'`. Update a PR's body with
+- When GitHub refuses a call for its rate limit, stop: every seat shares one account, so never call in a loop.
+  `GraphQL: API rate limit already exceeded` is the hourly quota. `gh api rate_limit` can still show thousands
+  left; ask `gh api graphql -f query='{rateLimit{remaining resetAt}}'`. Update a PR's body with
   `gh api -X PATCH repos/OWNER/NAME/pulls/<n> -F body=@<file>`. Wait for the reset to open or merge a PR: the
-  guard reads only `gh pr create` and `gh pr merge`.
+  guard reads only `gh pr create` and `gh pr merge`. A `secondary rate limit` is too many calls at once: wait
+  2 minutes (`board bg <id> -- 'sleep 120'`, and end your turn), then try once.
+- Put at most four thread replies in one call, then read back which threads have a reply.
 - A model API error on your own screen (`API error`, 5xx) is not yours to fix. Say so to the orchestrator with
   `team send` if you can.
 

@@ -250,7 +250,11 @@ def test_every_seat_starts_in_one_session_with_the_roster_command_and_the_regist
     last = typed[block[SEATS[-1]]]
     assert last == "export TEAM_TRANSPORT=rex; pi --approve " + FILLED[-1]["command"].removeprefix("pi ")
     lead = typed[block["orchestrator"]]
-    assert lead.startswith("export TEAM_TRANSPORT=rex; claude --plugin-dir " + PLUGIN_ON_HOST + " --dangerously")
+    assert lead.startswith(
+        "export TEAM_TRANSPORT=rex; "
+        '[ -n "$BASH_VERSION$ZSH_VERSION" ] && eval \'unalias claude 2>/dev/null; function claude { case "$*" in '
+        f'*--plugin-dir*) command claude "$@";; *) command claude --plugin-dir {PLUGIN_ON_HOST} "$@";; esac; }}\'; '
+        f"claude --plugin-dir {PLUGIN_ON_HOST} --dangerously")
     assert typed[block["agent4"]].startswith("export TEAM_TRANSPORT=rex; codex ")  # not claude: no plugin dir
     assert registry["run"] == "11-20-26"  # what an earlier writer put there is kept
     assert (registry["transport"], registry["session"]) == ("rex", st["sessions"]["server"]["session_id"])
@@ -480,7 +484,7 @@ def process(fg_pid, fg_name, ancestors, child=1, argv0=None):
     ({"child": {"pid": 1}}, True),                                        # nothing in the foreground
 ])
 def test_a_program_has_exited_when_the_shell_is_back_in_the_foreground(info, gone):
-    assert load().program_exited(info) is gone
+    assert load().rexcli.program_exited(info) is gone
 
 
 def test_only_a_claude_command_gets_the_plugin_dir_after_its_program():
@@ -502,7 +506,11 @@ def test_the_launch_line_exports_the_transport_and_the_seat_and_run():
     assert f"; {orchestra.HOOKS}/codex codex --dangerously-bypass-hook-trust " in in_run
     claude = m.launch_line({"tab": "agent1", "command": "claude --x"}, Path("/r/run 1"), "/p", ["/w"])
     assert claude == (
-        "export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN='/r/run 1'; claude --plugin-dir /p --x --name 'run 1-agent1'")
+        "export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN='/r/run 1'; "
+        '[ -n "$BASH_VERSION$ZSH_VERSION" ] && eval \'unalias claude 2>/dev/null; function claude { case "$*" in '
+        '*--plugin-dir*) command claude "$@";; *) command claude --plugin-dir /p "$@";; esac; }\'; '
+        "claude --plugin-dir /p --x --name 'run 1-agent1'")
+    assert "function" not in codex + in_run
 
 
 # ---------------------------------------------- a run: reconnect, new seats, and the board window

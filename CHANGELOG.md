@@ -26,6 +26,18 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - The stop hook no longer tells a seat to stop a server while its own `board bg` job on that ticket runs, and a null check suite in GitHub's reply no longer ends the PR queue.
 
+- Messages reach an idle Claude seat that lost the plugin's hooks: `team send` and the minder type them, with how to restart the seat. A bare `claude --resume` in a seat's own pane (bash or zsh) now loads the plugin, so its messages, guard and secret hiding come back.
+
+- With `push_check` empty, seats no longer run the pre-push hook's checks by hand before the push that runs them: they run only the checks of the files they changed.
+
+- `board finding` records a finding on a ticket stopped for a redesign. A second class that reached two findings keeps the ticket stopped until its own ruling.
+
+- `board take` on your own ticket in review prints the ticket, in place of refusing it as another ticket.
+
+- A seat hears about open review threads once per count, not at every turn end.
+
+- A cloud lane gives one disk warning per shortage: it warns below 3 GiB free and again only after 4 GiB was free. Needs a new build: `./build && ./lane upload`.
+
 - Roster E for cloud lanes: `rosters/e.json` puts ten Claude seats under roster A's orchestrator, started with `LANE_ROSTER=e ./lane up <name>`: three Opus 5.6 at xhigh effort, two at high, three Sonnet 5.6 at xhigh, and Haiku 5.5 at xhigh and at max. A lane roster with seats of its own can now bring the `rungs` that place them, which `lane-start` puts over `lane.json`'s. Needs a new build: `./build && ./lane upload`.
 
 - Every roster runs Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`) in place of 5.5, at the same efforts; Haiku stays on 5.5.

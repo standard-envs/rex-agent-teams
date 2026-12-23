@@ -24,7 +24,7 @@ import team as ht  # noqa: E402
 
 # Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for blocks in
 # `missing`); `block call ... program_status` serves status/<block> as the seat's own record (no
-# file: no records); send-key enter on a block in `starts` makes its screen busy and its status
+# file: no records) and `process` its foreground, the shell for blocks in `exited`; send-key enter on a block in `starts` makes its screen busy and its status
 # working; ls and session inspect serve ls.json and inspect.json.
 FAKE_REX = r"""#!{python}
 import json, os, sys
@@ -56,6 +56,10 @@ elif cmd == "block" and argv[1] == "call" and "program_status" in argv:
     recs = [{"state": p.read_text().strip(), "app": "claude-code"}] if p.exists() else []
     recs.append({"id": "sub1", "state": "working", "app": "claude-code"})  # a subagent's record
     print(json.dumps({"records": recs if p.exists() else []}))
+elif cmd == "block" and argv[1] == "call" and "process" in argv:
+    fg = {"pid": 10, "name": "zsh"} if block() in listed("exited") else {"pid": 50, "name": "claude"}
+    parents = [{"pid": 1, "name": "login"}] if fg["pid"] == 10 else [{"pid": 10, "name": "zsh"}]
+    print(json.dumps({"child": {"pid": 1}, "foreground": fg, "ancestors": parents}))
 elif cmd == "send":
     pass
 elif cmd == "send-key":
@@ -156,11 +160,61 @@ def test_send_to_an_idle_claude_goes_to_its_inbox_and_nothing_is_typed(env, caps
     assert typed(env) == []
 
 
-def test_send_to_an_idle_claude_with_no_inbox_waiter_says_why_and_exits_3(env, capsys):
+KEY_IN_TEXT = "sk-ant-" + "b2" * 20
+
+
+def test_send_to_an_idle_claude_without_the_hooks_types_it_and_how_to_restart(env, capsys):
     status(env, B["opus1"], "idle")
-    assert team(env, "send", "opus1", "take T3") == 3
-    out = capsys.readouterr().out
-    assert "still queued" in out and "no inbox waiter" in out and "TEAM_TRANSPORT=rex" in out
+    (env.state / "starts").write_text(B["opus1"])
+    assert team(env, "send", "opus1", f"take T3 {KEY_IN_TEXT}") == 0
+    assert "(typed, started)" in capsys.readouterr().out
+    line, enter = [c[-1] for c in typed(env)]
+    assert line.startswith("[from orchestrator] take T3 [secret hidden] ") and enter == "enter"
+    assert line.endswith("up-arrow to this pane's launch line and add `--resume <session id>`.")
+    assert [m["state"] for m in inbox.listing(env.run, "opus1")] == ["delivered"]  # its hooks, once back, do not repeat it
+
+
+@pytest.mark.parametrize("why", ["waiter", "draft", "busy", "blocked", "exited", "remote"])
+def test_an_idle_claude_is_typed_to_only_when_it_runs_without_the_hooks(env, monkeypatch, capsys, why):
+    status(env, B["opus1"], why if why == "blocked" else "working" if why == "busy" else "idle")
+    if why == "waiter":
+        monkeypatch.setattr(inbox, "waiter_pid", lambda run, tab: 4242)
+    if why == "draft":
+        (env.state / "screens" / f"{B['opus1']}.txt").write_text("output\n> half a thought\n")
+    if why == "exited":  # its pane is a shell: the line would run as a command
+        (env.state / "exited").write_text(B["opus1"])
+    if why == "remote":
+        (env.run / "agents.json").write_text(json.dumps({**ROSTER, "rex_server": "devbox"}))
+        inbox.mark_read(env.run, "opus1")  # its host's hooks have made the lock
+    assert team(env, "send", "opus1", "take T3") == (0 if why in ("busy", "blocked") else 3)
+    assert not [c for c in calls(env) if "send" in c or "send-key" in c]
+    assert [m["state"] for m in inbox.listing(env.run, "opus1")] == ["queued"]
+    if why == "exited":
+        assert "without this plugin's hooks, or has exited" in capsys.readouterr().out
+
+
+def test_a_claude_rex_would_not_type_to_is_an_error_its_sender_repeats(env, monkeypatch):
+    status(env, B["opus1"], "idle")
+    refused = type("R", (), {"returncode": 1, "stdout": "", "stderr": "gone"})
+    monkeypatch.setattr(ht.Rex, "type_line", lambda *a: refused)
+    assert team(env, "send", "opus1", "take T3") == 1
+    assert [m for m in inbox.listing(env.run, "opus1") if m["state"] == "queued"] == []  # not queued beside the repeat
+
+
+def test_the_minder_types_all_a_claude_without_the_hooks_has_queued_in_one(env, monkeypatch):
+    for var in ("TEAM_VERIFY_WAIT", "TEAM_PAUSE"):
+        monkeypatch.setenv(var, "0")
+    status(env, B["opus1"], "idle")
+    (env.state / "starts").write_text(B["opus1"])
+    for sender in ("agent8", "agent9"):
+        inbox.post(env.run, "opus1", sender, f"[from {sender}] plan ready")
+    minder.wake(env.run)
+    minder.wake(env.run)
+    line, enter = [c[-1] for c in typed(env)]
+    file, = (env.run / "msgs").glob("*.md")
+    assert str(file) in line and enter == "enter"
+    assert file.read_text() == "[from agent8] plan ready\n\n[from agent9] plan ready\n"
+    assert {m["state"] for m in inbox.listing(env.run, "opus1")} == {"delivered"}
 
 
 def test_send_to_a_busy_claude_queues_for_its_next_step(env, capsys):

@@ -65,7 +65,8 @@ surface. inbox lists a seat's agent messages and their states.
 rex: Rex has no agent messages, so a claude seat's message is a file in RUN_DIR/inbox/<tab>/
 (inbox.py), handed over by the plugin's hooks: an async Stop/SessionStart hook wakes an idle seat,
 a PreToolUse/UserPromptSubmit hook gives a busy one its messages at its next step. send waits
-$TEAM_VERIFY_WAIT and reads the state as with cmux; queued is fine at a busy seat. Busy, idle and
+$TEAM_VERIFY_WAIT and reads the state as with cmux; queued is fine at a busy seat, and an idle one that
+runs without the hooks (no inbox waiter) gets the line typed, with how to restart it. Busy, idle and
 blocked for a claude seat come from the program status Claude reports to Rex, other seats from
 their screen (`rex capture`). A busy codex, agy, grok, cursor-agent or pi seat gets an inbox file too,
 its secrets hidden, which its team_after.py hook hands over with its next tool result and its
@@ -273,6 +274,11 @@ UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 UNLOGGED = 4  # send's exit code for a message that went and could not be logged
 WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a blocked seat
 QUEUED = " (queued, not delivered: it reads it after its current step)"  # a line typed into a busy pane
+# What an idle Claude with no inbox waiter is told after the message typed to it.
+UNHOOKED = (
+    "This Claude seems to run without the team plugin, so no message, guard or secret hiding reaches it: tell your"
+    " person to `/exit`, press up-arrow to this pane's launch line and add `--resume <session id>`."
+)
 # CLIs whose hooks/team_after.py and team_stop.py hand a seat its Rex inbox (inbox.take)
 TAKES = ("codex", "agy", "grok", "cursor-agent", "pi")
 
@@ -746,7 +752,8 @@ class Rex:
     from `program_status`, not from the screen. Rex has no agent messages, so a Claude seat gets
     its messages through the run's inbox (inbox.py), which the plugin's own hooks deliver: an idle
     Claude wakes for one, a busy one takes it at its next step. A busy seat on another CLI (TAKES)
-    gets one too, taken by its own hooks; an idle or blocked one gets the line typed."""
+    gets one too, taken by its own hooks; an idle or blocked one gets the line typed, and so does an
+    idle Claude that runs without the hooks (unhooked)."""
 
     def __init__(self, server: str | None = None):
         self.base = shlex.split(os.environ.get("TEAM_REX") or "rex")
@@ -818,6 +825,18 @@ class Rex:
         seat's lock shows nothing about this one's)."""
         return agent.harness in TAKES and (not self.relay or (run / "inbox" / f"{inbox.safe_name(agent.tab)}.lock").exists())
 
+    def unhooked(self, agent: Agent, run: Path) -> bool:
+        """Whether a Claude seat runs without this plugin's hooks: no inbox waiter lives, and its pane is
+        not back at the shell, where a typed line would run as a command. Never over a remote Rex server,
+        whose pids say nothing here."""
+        if agent.harness != "claude" or self.relay or inbox.waiter_pid(run, agent.tab) is not None:
+            return False
+        r = self.run("block", "call", "-s", agent.target, "-b", agent.target, "process")
+        try:
+            return r.returncode == 0 and not rexcli.program_exited(json.loads(r.stdout))
+        except (ValueError, AttributeError):
+            return False
+
     def deliver(
         self,
         agent: Agent,
@@ -828,7 +847,8 @@ class Rex:
         run: Path | None = None,
     ) -> tuple[str, bool]:
         """A Claude seat, or a busy one whose hooks take the inbox, gets an inbox message; anything
-        else gets the line typed. Returns the note for the output line, and whether it shows a problem."""
+        else, an idle Claude without the hooks too, gets the line typed. Returns the note for the output
+        line, and whether it shows a problem."""
         wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
         claude, typed = agent.harness == "claude", ""
         if run is not None and (claude or (state == "busy" and self.takes(agent, run))):
@@ -841,13 +861,19 @@ class Rex:
             if got == "failed":
                 why = msg.get("failure_reason") or "no reason given"
                 raise Refused(f"{agent.tab}: message {short} failed: {why}")
-            if claude:
+            if claude and (state != "idle" or not self.unhooked(agent, run)):
                 return self.unseen(agent, run, state, got, short, wait)
-            # its turn ended before a hook took it, and only a typed line wakes it; not into a draft,
-            # where the minder types it once the draft is gone
-            if pane_state(self, agent) != "idle" or draft(self, agent) or not inbox.withdraw(run, agent.tab, mid):
+            # its turn ended before a hook took it, or it has no hooks, and only a typed line wakes it; not
+            # into a draft, where the minder types it once the draft is gone
+            typable = pane_state(self, agent) == "idle" and not draft(self, agent)
+            if claude and not typable:
+                return self.unseen(agent, run, state, got, short, wait)
+            if not typable or not inbox.withdraw(run, agent.tab, mid):
                 return f" (message {short}, {got}: it takes it at its next tool call)", False
-            state, typed = "idle", mid
+            if claude:
+                line = secrets_hidden.hide(f"{line} {UNHOOKED}")
+            # a Claude's failed send is not queued again: its sender is told, and the minder keeps what it joined
+            state, typed = "idle", "" if claude else mid
         try:
             empty_input(self, agent)
             r = self.type_line(agent.target, line, sleep)
@@ -873,8 +899,7 @@ class Rex:
         if state in ("busy", "blocked"):
             return f" (message {short}, {got}: it takes it at its next step)", False
         why = (
-            "no inbox waiter is running: its Claude was not started by orchestra.py with"
-            " this plugin (TEAM_TRANSPORT=rex)"
+            "no inbox waiter is running: its Claude is running without this plugin's hooks, or has exited"
             if not inbox.waiter_pid(run, agent.tab)
             else "a permission or question prompt may be open"
         )

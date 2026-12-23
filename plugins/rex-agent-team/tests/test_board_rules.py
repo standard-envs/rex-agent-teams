@@ -186,7 +186,9 @@ def test_the_second_finding_of_one_class_stops_the_ticket_until_a_redesign_rulin
         "stop: T1 has 2 findings of 'SQL text matched by regex'"
         in capsys.readouterr().out
     )
-    assert b(run, "finding", "T1", "missing index", "--seat", "agent2") == 1  # stopped
+    assert b(run, "finding", "T1", "missing index", "--seat", "agent2") == 0  # the stop is for patches, not the record
+    assert "stop: T1 has 2 findings of 'SQL text matched by regex'" in capsys.readouterr().out
+    assert tickets(run)["T1"]["findings"].count("missing index") == 2
     b(run, "drop", "T1", "stopped", "--seat", "agent2")
     capsys.readouterr()
     assert b(run, "take", "T1", "--seat", "agent2") == 1
@@ -209,9 +211,43 @@ def test_the_second_finding_of_one_class_stops_the_ticket_until_a_redesign_rulin
         )
         == 0
     )
+    assert "stop: T1 has 2 findings of 'missing index'" in capsys.readouterr().out  # recorded during the stop
+    assert b(run, "take", "T1", "--seat", "agent2") == 1
+    assert b(run, "ruling", "T1", "redesign", "one index per filter", "--seat", "orchestrator") == 0
     t = tickets(run)["T1"]
     assert (t["stop"], t["findings"]) == (None, [])
     assert b(run, "take", "T1", "--seat", "agent2") == 0
+
+
+def test_a_ruling_starts_the_count_of_a_class_below_the_limit_again(run):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    for more in (("race",), ("race",), ("leak", "--new", "another cause")):
+        assert b(run, "finding", "T1", *more, "--seat", "agent2") == 0
+    assert b(run, "ruling", "T1", "redesign", "one lock", "--seat", "orchestrator") == 0
+    assert b(run, "finding", "T1", "leak", "--seat", "agent2") == 0
+    assert tickets(run)["T1"]["stop"] is None
+
+
+@pytest.mark.parametrize("seated", [lambda *a: ("--seat", "agent2", *a), lambda *a: (*a, "--seat", "agent2"),
+                                    lambda verb, *a: (verb, "--seat", "agent2", *a)])
+def test_take_of_your_own_ticket_in_review_prints_it_and_holds_nobody(run, monkeypatch, capsys, seated):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    capsys.readouterr()
+    assert b(run, *seated("take", "T1")) == 0
+    assert "T1: guard" in capsys.readouterr().out
+    assert "agent2" not in board.holds_now(run, board.read_events(run)[0])
+    assert tickets(run)["T1"]["state"] == "review"
+    for _ in range(2):
+        b(run, "finding", "T1", "race", "--seat", "agent2")
+    assert b(run, *seated("take", "T1")) == 1  # stopped
+    monkeypatch.setattr(board, "ticket_of_pr", lambda *a: tickets(run)["T1"])
+    capsys.readouterr()
+    assert b(run, "ready", "7", "--repo", "o/n") == 1
+    assert "no more patches until" in capsys.readouterr().err
 
 
 def test_reassigning_a_dropped_ticket_keeps_the_dropped_attempts_f(run):
@@ -1285,7 +1321,7 @@ def test_take_names_the_pre_push_hook_when_push_check_is_empty(run, tmp_path, ca
     capsys.readouterr()
     assert b(run, *seated("take", "T1")) == 0
     out = capsys.readouterr().out
-    assert "before you push, run every check" in out and str(hook) in out
+    assert f"the push itself runs {hook}: before it, run only the tests, linter and type checks of the files" in out
 
 
 @pytest.mark.parametrize("seated", SEATED)
