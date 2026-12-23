@@ -5,11 +5,14 @@ A lane is one VM in Docker's cloud (8 CPUs and 16 GB, unless you say otherwise) 
 ```
 ./lane up <lane> [owner/repo]     # start one, in about a minute; prints the address to open in Rex
                                   # name it after its board: it goes on with the board of the last lane of that name
+LANE_HOST=build-box LANE_ROSTER=e LANE_RTK=true ./lane up <lane>
+                                  # the same on a Linux machine of yours, every seat on Claude, with rtk
 ./lane board <lane>               # open its board in your browser
 ./lane ls                         # what is running; lanes.csv keeps each lane's ssh address and board link
 ./lane rm <lane>                  # ask all seats to wind down (y) or stop now (now), then save, check and delete
 ```
 
+- **[Every command](docs/commands.md)**, ready to copy: starting a lane each way, the rosters, looking at one, ending it, and what to run after a change
 - [Setting up a Mac](docs/setup.md): every first-time step, in order, each with a check that it worked
 - [Starting a lane](docs/starting.md): opening a lane in Rex, who can read your keys, changing the image
 - [Lanes on a machine of your own](docs/own-machine.md): running them on a Linux machine in place of Docker's cloud

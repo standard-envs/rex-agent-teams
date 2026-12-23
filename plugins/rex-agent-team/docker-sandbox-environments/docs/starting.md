@@ -1,6 +1,6 @@
 # Starting a lane
 
-First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [Setting up a Mac for lanes](setup.md).
+First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [Setting up a Mac for lanes](setup.md). [Every command](commands.md) is the short list to copy from.
 
 ## Start one
 
@@ -8,9 +8,10 @@ First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [
 ./lane up billing                    # the repo in LANE_REPO
 ./lane up billing owner/other-repo   # or another one
 LANE_HOST=build-box ./lane up billing   # on a machine of yours, not Docker's cloud (own-machine.md)
+LANE_ROSTER=e LANE_RTK=true ./lane up billing   # settings for one lane go in front, as many as you like
 ```
 
-Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. Seats, their sessions and `lane-done` start fresh. A name is letters, digits, `.`, `_` and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
+Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. Seats, their sessions and `lane-done` start fresh. A name is letters, digits, `_` and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
 
 Then, in the Rex app:
 
@@ -143,5 +144,10 @@ After changing anything in `local/` but `secrets` (`local/plugins` too), or the 
 ## Not tried yet
 
 - A lane on API keys alone. The real runs so far used CLI logins, handed over by a `local/secrets`.
-- A team doing real work through your own CLI API proxy. In one lane, all 11 seats opened through one, and one seat of each CLI answered a prompt.
-- Several lanes working at once. They share one GitHub account's hourly API allowance.
+- On [a machine of your own](own-machine.md): a lane running for a whole day, two at once, and saving one after the machine restarted.
+- Rex on a phone, opened straight on a lane. Rex 1.0.1 can pair a phone with a lane's own Rex, and these are its calls, but no phone has finished pairing yet. In a shell of the lane:
+  1. `rex api call server.pairing.open name=<lane>` prints a `link`, for one device and a few minutes. Anyone who has it can ask to pair, so send it only to yourself.
+  2. On the phone, in Rex: **+**, **Add Host**, and paste the link. It shows a six-digit code.
+  3. `rex api call server.status` shows the phone that asked, under `pairing.request`. If its `code` is the one on the phone, `rex api call server.pairing.confirm device_id=<its device_id>` lets it in.
+
+Several lanes at once have worked. They share one GitHub account's hourly API allowance.

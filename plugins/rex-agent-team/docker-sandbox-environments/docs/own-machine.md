@@ -50,6 +50,8 @@ ssh build-box sbx secret ls            # github, and one for each key
 LANE_HOST=build-box ./lane up billing
 ```
 
+It takes the same settings as a lane in the cloud, such as `LANE_HOST=build-box LANE_ROSTER=e LANE_RTK=true ./lane up billing` ([every command](commands.md)). The machine keeps an image of its own, so do step 4 again after a change to the plugin.
+
 Put `LANE_HOST=build-box` in `.env` to make that the default; `LANE_HOST= ./lane up billing` then starts one in the cloud. Every other command (`show`, `board`, `sign-in`, `sync`, `rtk`, `rm`) finds the lane by its row in `lanes.csv`, and `./lane ls` lists the cloud and each machine. Use a name for one lane at a time, wherever it runs: the name is the board's.
 
 Docker on your own machine stops a lane 30 seconds after the last connection to it ends. `./lane up` and `./lane sync` keep one open on the machine itself (`sbx exec <lane> sleep infinity`), so the team works on while your Mac sleeps. After the machine restarts, `./lane rm <lane>` starts the lane again to save it; its seats do not come back.

@@ -3,6 +3,7 @@
 #   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build)
 #   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
 #                                    its board: a lane goes on with the board, grades and notes of the last of its name
+#   LANE_HOST=<machine> LANE_ROSTER=e LANE_RTK=true ./lane up <lane>    settings for one lane go in front of it
 #   ./lane show <lane>               print the address to paste into the Rex app (up does this too)
 #   ./lane sign-in <lane> <name>     hand a running lane one browser sign-in: auth-admin, auth-owner, auth-user or any
 #                                    other auth-<name> saved in local/
@@ -14,11 +15,12 @@
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
 # Once, before the first lane: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
 # A lane stops LANE_TTL after it is made (default 23h50m, the longest Docker allows), busy or not. With an hour left,
-# a started team is told to wrap up. Otherwise the Mac notifies you. Every LANE_ setting is in .env.example.
+# a started team is told to wrap up. Otherwise the Mac notifies you. Every LANE_ setting is in .env.example,
+# and every command with examples in docs/commands.md.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,17s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,19s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() {  # a machine's own sbx gives a repository and a tag, where the cloud gives a name
     dock template ls --json | jq -r --arg i "$image" '.[] | .name // "\(.repository):\(.tag)" |
         select(test("^(" + $i + "(-[0-9]{8}-[0-9]{6})?|docker.io/library/" + $i + ":[0-9]{8}-[0-9]{6})$"))' | sort
