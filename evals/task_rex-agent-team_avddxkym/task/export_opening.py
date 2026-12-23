@@ -1,8 +1,6 @@
 """Pack the local rehearsal with its verified starting files. No images or operator install."""
 
 import argparse
-import hashlib
-import json
 import os
 from pathlib import Path
 import runpy
@@ -13,20 +11,11 @@ TASK = Path(__file__).resolve().parent
 
 def pack(task, target):
     """Write an exclusive, private archive. Restore with tar -xf in a fresh directory."""
-    if target.resolve().is_relative_to(task.resolve()):
+    task = task.resolve()
+    if target.resolve().is_relative_to(task):
         raise ValueError("Write the archive outside task/")
     env = task / "environment"
-    seeds = runpy.run_path(str(TASK / "rehearse.py"))["validate"](env)
-    runpy.run_path(str(TASK / "build.py"))["verify_dependencies"](env / "services")
-    action = env / "operator_inputs/ocr-action.yml"
-    lock = json.loads((env / "services/api-lock.json").read_bytes())
-    if (
-        action.parent.is_symlink()
-        or action.is_symlink()
-        or not action.is_file()
-        or hashlib.sha256(action.read_bytes()).hexdigest() != lock["ocr_action"]
-    ):
-        raise ValueError("Missing or changed OCR action metadata")
+    seeds = runpy.run_path(str(task / "bootstrap.py"))["prepare"]()
     files = [
         task / name
         for name in (
@@ -35,7 +24,13 @@ def pack(task, target):
             "build.py",
             "bootstrap.py",
             "environment/sources.json",
-            "environment/operator_inputs/ocr-action.yml",
+            "environment/replay.json",
+            "run_team.py",
+            "requirements.lock",
+            "start.sh",
+            ".env.example",
+            "README.md",
+            "wheels.json",
             "application.py",
             "ci.py",
             "review.py",
@@ -59,6 +54,7 @@ def pack(task, target):
         )
     ]
     for folder in (
+        task / "vendor",
         task / "runner",
         env / "plugin",
         env / "review",

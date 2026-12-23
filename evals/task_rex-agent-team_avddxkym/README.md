@@ -1,28 +1,10 @@
 # Running the User and Organization Model eval
 
-Start from this directory in a trusted checkout. You need Docker with Linux amd64 support, Git, Python 3 and uv. The launcher builds the [separate grader](SETUP.md#build-the-grader) locally from the Harbor fork. See [setup and private inputs](SETUP.md) for Git access.
-
-```sh
-cp -n .env.example .env
-chmod 600 .env
-# Fill in the three Git URLs and model settings.
-./start.sh --setup
-./start.sh --check
-./start.sh --preflight
-```
-
-Running `./start.sh` with no arguments starts a live trial and automatically accepts Harbor’s environment confirmation for this task. Review the task and your `.env` first. Custom Harbor arguments keep the normal prompts.
-
-Setup fetches the pinned starting data and builds the Rex lane and shared services. Preflight starts a fresh Harbor trial, configures the native clients, checks the opening, exercises the independent Git update and exports observations. It skips launching the agent CLIs, model generation and grading. Use `./start.sh` to start a paid trial with a fresh copy of the opening.
-
-Edit `.env` beside `start.sh`. Use one literal value per line. No shell commands
-or variable expansion are evaluated. Keep this file and raw job logs private.
-
-Git handles login. Ask the task owner for the capture, Team Harness and Harbor repository locations. Set `REX_CAPTURE_GIT_URL`, `TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to credential-free HTTPS clone URLs.
+[Use the standalone task](task/README.md) for setup, preflight and live runs. The outer launcher forwards all arguments. Unless overridden with `REX_RUN_DIR`, the run directory is this folder. Keep the local `.env` and raw trial logs private.
 
 ## Swap a model for one local configuration
 
-To run the Codex seat and Open Code Review on DeepSeek Flash, add this line to the task’s private `.env`.
+To run the Codex seat and Open Code Review on DeepSeek Flash, add this line to the run directory’s private `.env`.
 
 ```dotenv
 TEAM_MODEL_REPLACEMENTS='{"gpt-6.3-astra":"deepseek-flash"}'
@@ -123,21 +105,8 @@ you authorize the verifier to use. Use literal values. Shell references in
 ./start.sh --dry-run
 ```
 
-The launcher uses the host's Python 3 standard library. In a clone, setup reads
-the Python release from the header of `requirements.lock` for Harbor alone.
-Only configure a Harbor fork whose maintainers you trust to run code on your host.
-Setup, preflight and launches install dependencies with your local user permissions.
-Git credentials may be available to the installer. The virtual environment isolates
-Python packages but does not sandbox installation or execution. Use an isolated
-machine and read-only repository access if needed.
+The launcher uses uv to synchronize the bundled wheels and locked dependencies under the run directory. See [wheels.json](task/wheels.json) for source revisions and hashes.
 
-Each launch resolves the default branch of `HARBOR_GIT_URL` once and prints the commit.
-Both Harbor and its RewardKit package use that revision. Harbor supplies that copy of
-RewardKit to the separate Linux grader. Each graded run selects its own revision and recipe tag, recorded in `native/grader-image.txt`. Use the Docker ID in `native/grader-image-id.txt` for an exact local replay of the grader base. The recorded application checkout stays fixed.
-The launcher runs
-`uv pip sync` in a dedicated `.eval-venv/`. Each launch syncs
-this environment, so keep other packages elsewhere. To change Python versions,
-move the old directory aside before setup. Git ignores the installation and `.env`.
 Setup creates a missing `.env` and preserves existing settings.
 
 The check lists seat overrides and calls `GET /v1/models` on a configured shared
@@ -153,7 +122,7 @@ pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 
 ## Enter the actual trial
 
-Local `./start.sh` runs, including preflight, retain the hub, shared lane and application services. The launcher ends model access and stops host log readers at shutdown. Harbor stops the separate Docker grader if it started. These containers can hold private board data, model configuration and credentials. Keep them local. They consume Docker resources until cleaned up.
+During a live run, inspect the hub, shared lane and application services with the commands below. On teardown, the launcher stops the containers and keeps their files for inspection.
 
 During a paid launch, Harbor controls the setup deadline. Each change in which clients are still starting appears as `native_clients_pending` in the sandbox ledger. A `native_cli_routes` entry means the whole lineup passed a single readiness check. A model request can still fail afterward.
 
@@ -165,12 +134,6 @@ lane=$(jq -r 'select(.event=="created" and .member=="lane") | .sandbox' "$trial/
 docker exec -it -u agent -w /workspace "$lane" bash
 # From the host, inspect the services sharing that lane's network
 docker exec -it "${lane}-forge" sh
-```
-
-Retained processes still consume memory. After inspection, stop just that completed trial from the host to free RAM and keep its files. This ends the live sessions.
-
-```sh
-jq -er 'select(.event=="retained") | [.services, .lane, (.lane+"_net"), .hub, (.hub+"_net")] | .[]' "$trial/sandbox-ledger.jsonl" | xargs docker stop
 ```
 
 After shutdown the ledger's `retained` entry lists the instance IDs. Use `docker ps -a` to locate the stopped verifier for that trial. Inspect the retained world before editing it. Changes to a container affect that instance only. Save fixes in the task source for future launches. The grader uses the archive collected at the end of the trial.
@@ -214,6 +177,5 @@ If a prerequisite PR stays open and the team creates a new, unpublished pricing 
 
 ## Inspect and replay a trial
 
-[Browse the December 21 trial](jobs/team/task_rex-agent-team_avddxkym__AkxDENZ/README.md) for the eleven public seat traces and the weighted grading breakdown. The public copies omit private text and cannot replace the original replay archive.
 
-Open `jobs/<job>/<trial>/agent/<seat>/trajectory.json` after the agent phase. The verifier reads one private `rex_final.tar.gz` archive, including supporting traces and service records. Open `verifier/grading-report.md` for each line item and its evidence. A complete grade also writes `verifier/reward-details.json`. See [offline replay and job export](runtime/README.md#offline-replay-and-job-export). Keep the archive, job ZIP and raw logs private.
+Open `jobs/<job>/<trial>/agent/<seat>/trajectory.json` after the agent phase. The verifier reads one private `rex_final.tar.gz` archive, including supporting traces and service records. Open `verifier/grading-report.md` for each line item and its evidence. A complete grade also writes `verifier/reward-details.json`. See [offline replay](task/README.md). Keep the archive, job ZIP and raw logs private.

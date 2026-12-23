@@ -99,162 +99,49 @@ class SourceLaunch(TestCase):
             self.assertNotIn("ANTHROPIC_AUTH_TOKEN", args)
             self.assertNotIn("example", args)
 
-    def test_harbor_and_rewardkit_follow_the_same_fork_head(self):
-        import os
-        import run_team
-
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
-            url = "https://example.test/harbor"
-            root = Path(folder)
-            lines = (ROOT / "requirements.lock").read_text().splitlines()
-            pin = next(line for line in lines if line.startswith("team-harness @")).split("@")[-1]
-            (root / "requirements.lock").write_text("\n".join(lines))
-            path = root / ".env"
-            path.write_text(f"HARBOR_GIT_URL={url}\nTEAM_HARNESS_GIT_URL=https://example.test/team\n")
-            tip = "a" * 40
-            with (
-                patch.object(run_team, "HERE", root),
-                patch.object(run_team.shutil, "which", return_value="uv"),
-                patch.object(subprocess, "check_output", return_value=tip + "\tHEAD\n") as lookup,
-                patch.object(subprocess, "run") as run,
-            ):
-                with patch.object(run_team, "prepare_verifier") as prepare:
-                    run_team.runtime(pin, path, grading=True)
-                    prepare.assert_called_once_with(url, tip)
-            self.assertEqual(lookup.call_args.args[0], ["git", "ls-remote", "--exit-code", url, "HEAD"])
-            env = run.call_args.kwargs["env"]
-            resolved = [line.replace("${HARBOR_REVISION}", env["HARBOR_REVISION"]) for line in lines]
-            self.assertIn("harbor @ git+${HARBOR_GIT_URL}@" + tip, resolved)
-            self.assertIn("harbor-rewardkit @ git+${HARBOR_GIT_URL}@" + tip + "#subdirectory=packages/rewardkit", resolved)
-
-    def test_private_grader_uses_the_installed_host_revision(self):
-        import importlib.metadata
+    def test_damaged_installer_or_grader_wheel_stops_before_install(self):
         import json
-        import run_team
-        from unittest.mock import Mock
+        from task import run_team
 
-        def installed(revision):
-            return Mock(read_text=lambda name: json.dumps(dict(
-                url="https://example.test/harbor", vcs_info=dict(vcs="git", commit_id=revision)
-            )))
+        for name in ("vendor/host.whl", "tests/vendor/rewardkit.whl"):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(name=name):
+                folder = Path(tmp)
+                (folder / "requirements.lock").write_text("# Python 3.13.12\n")
+                (folder / "wheels.json").write_text(json.dumps({
+                    name: {"sha256": hashlib.sha256(b"original").hexdigest()}
+                }))
+                wheel = folder / name
+                wheel.parent.mkdir(parents=True)
+                wheel.write_bytes(b"changed")
+                with (patch.object(run_team, "HERE", folder),
+                      patch.object(run_team.shutil, "which", return_value="/bin/uv"),
+                      patch.object(subprocess, "run", side_effect=AssertionError("installed changed input")),
+                      self.assertRaisesRegex(SystemExit, "changed wheel")):
+                    run_team.runtime()
 
-        with patch.object(importlib.metadata, "distribution") as metadata, patch.object(
-            run_team, "prepare_verifier", return_value="grader:one"
-        ) as prepare:
-            run_team.runtime("local", ROOT / ".env", grading=False)
-            metadata.assert_not_called()
-            metadata.side_effect = [installed("a"*40), installed("a"*40)]
-            _, image = run_team.runtime("local", ROOT / ".env", grading=True)
-            prepare.assert_called_once_with("https://example.test/harbor", "a"*40)
-            self.assertEqual(image, "grader:one")
-            metadata.side_effect = [installed("a"*40), installed("b"*40)]
-            with self.assertRaisesRegex(SystemExit, "Harbor"):
-                run_team.runtime("local", ROOT / ".env", grading=True)
+    def test_build_resolves_unique_ids_before_reusing_tags(self):
+        from task import run_team
 
-    def test_same_recipe_cannot_retarget_a_launched_verifier(self):
-        import run_team
-
-        tip = "a" * 40
-        ids = iter(["sha256:" + letter * 64 for letter in "bc"])
         tags = {}
-        def docker(cmd, **kwargs):
-            if cmd[1] == "tag":
-                tags[cmd[-1]] = cmd[-2]
-                return subprocess.CompletedProcess(cmd, 0)
-            stamp = tip + " " + run_team.grader_recipe_digest()
-            if ".Id" in cmd[-2]:
-                stamp += " " + next(ids)
-            return subprocess.CompletedProcess(cmd, 0, stdout=stamp)
+        def build(args, **kwargs):
+            if "--prefix" in args:
+                prefix = args[args.index("--prefix") + 1]
+                for role in ("lane", "services"):
+                    tags[prefix + ":" + role] = "sha256:" + hashlib.sha256((prefix + role).encode()).hexdigest()
+            elif args[1] == "tag":
+                tags[args[3]] = tags[args[2]]
+            elif args[1:3] == ["image", "rm"]:
+                del tags[args[-1]]
+            return subprocess.CompletedProcess(args, 0)
 
-        with patch.object(subprocess, "run", side_effect=docker):
-            first, second = [run_team.prepare_verifier("https://example.test/fork", tip) for _ in range(2)]
-        self.assertNotEqual(first, second)
-        self.assertEqual(tags[first], "sha256:" + "b" * 64)
-        self.assertEqual(tags[second], "sha256:" + "c" * 64)
-
-    def test_two_launches_build_against_distinct_verifier_images(self):
-        import run_team
-
-        def cached(cmd, **kwargs):
-            if cmd[:3] == ["docker", "image", "inspect"]:
-                revision = cmd[-1].split(":")[1].split("-")[0]
-                return subprocess.CompletedProcess(cmd, 0, stdout=revision+" "+run_team.grader_recipe_digest()+" sha256:"+"c"*64)
-            return subprocess.CompletedProcess(cmd, 0)
-
-        with patch.object(subprocess, "run", side_effect=cached):
-            first, second = [run_team.prepare_verifier("https://example.test/fork", r*40) for r in "ab"]
-        self.assertNotEqual(first, second)
-        self.assertIn("a"*40, first)
-        self.assertIn("b"*40, second)
-        self.assertIn("FROM ${REX_GRADER_IMAGE}", (ROOT / "task/tests/Dockerfile").read_text())
-        self.assertIn("REX_GRADER_IMAGE:", (ROOT / "task/tests/docker-compose.yaml").read_text())
-
-    def test_verifier_tracks_the_resolved_fork_and_skips_current_wheel(self):
-        import run_team
-
-        tip = "a" * 40
-        url = "https://example.test/fork"
-        stamp = tip + " " + run_team.grader_recipe_digest() + " sha256:" + "c" * 64
-        with (
-            patch.object(run_team, "build_verifier") as build,
-            patch.object(subprocess, "run") as inspect,
-        ):
-            inspect.return_value = subprocess.CompletedProcess([], 0, stdout=stamp + "\n")
-            run_team.prepare_verifier(url, tip)
-            build.assert_not_called()
-            for stale in [subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0, stdout="b" * 40)]:
-                inspect.side_effect = [stale, subprocess.CompletedProcess([], 0, stdout=stamp), subprocess.CompletedProcess([], 0)]
-                run_team.prepare_verifier(url, tip)
-                self.assertEqual(build.call_args.args[:2], (url, tip))
-            inspect.side_effect = [stale, stale]
-            with self.assertRaisesRegex(SystemExit, "verifier"):
-                run_team.prepare_verifier(url, tip)
-
-    def test_grader_recipe_identifies_both_cli_releases_and_supports_rex_scripts(self):
-        import re
-
-        recipe = (ROOT / "task/environment/grader/Dockerfile").read_text()
-        runtime = re.search(r"^FROM python:(\d+)\.(\d+)", recipe, re.M)
-        self.assertGreaterEqual(tuple(map(int, runtime.groups())), (3, 14))
-        for cli in ("@anthropic-ai/claude-code", "@openai/codex"):
-            self.assertRegex(recipe, re.escape(cli) + r"@\d+\.\d+\.\d+\s")
-
-    def test_grader_context_only_has_the_recipe_and_the_built_wheel(self):
-        import run_team
-
-        commands = []
-        def invoke(cmd, **kwargs):
-            commands.append(cmd)
-            if cmd[:2] == ["uv", "build"]:
-                self.assertFalse({"GH_TOKEN", "SSH_AUTH_SOCK", "DOCKER_HOST", "GIT_CONFIG_COUNT"} & kwargs["env"].keys())
-                self.assertEqual(kwargs["cwd"].parts[-2:], ("packages", "rewardkit"))
-                vendor = Path(cmd[-1])
-                vendor.mkdir()
-                (vendor / "harbor_rewardkit-test.whl").touch()
-            if cmd[:2] == ["docker", "build"]:
-                context = Path(cmd[-1])
-                self.assertEqual({str(p.relative_to(context)) for p in context.rglob("*") if p.is_file()},
-                                 {"Dockerfile", "vendor/harbor_rewardkit-test.whl"})
-
-        with patch.object(subprocess, "run", invoke):
-            run_team.build_verifier("https://example.test/harbor", "a" * 40, "grader:local",
-                                    {"GH_TOKEN": "fake", "SSH_AUTH_SOCK": "fake", "DOCKER_HOST": "fake"})
-        self.assertEqual(commands[1][-1], "a" * 40)
-        self.assertEqual(commands[-1][:2], ["docker", "build"])
-
-    def test_missing_operator_archive_is_not_a_requirement(self):
-        import run_team
-
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            patch.object(run_team, "HERE", Path(folder)),
-            patch.object(
-                run_team, "runtime", side_effect=RuntimeError("reached setup")
-            ),
-        ):
-            (Path(folder) / ".env").touch()
-            with self.assertRaisesRegex(RuntimeError, "reached setup"):
-                run_team.main("pin", ["--setup"])
+        with (patch.object(subprocess, "run", side_effect=build),
+              patch.object(subprocess, "check_output", side_effect=lambda args, **kw: tags[args[-1]])):
+            first = run_team.build_source("python")
+            second = run_team.build_source("python")
+        for key, name in (("REX_LANE_IMAGE","lane"), ("REX_SERVICES_IMAGE","services")):
+            self.assertNotEqual(first[key], second[key])
+            self.assertEqual(second[key], tags["rex-avddxkym:" + name])
+        self.assertEqual(len(tags), 2)
 
     def test_pack_identity_checks_git_objects_even_after_repacking(self):
         from task.bootstrap import check_pack
@@ -275,18 +162,8 @@ class SourceLaunch(TestCase):
                 pack.write_bytes(git("pack-objects", "--stdout", data=b"".join(order)))
                 self.assertEqual(check_pack(pack, expected), len(order) == 2)
 
-    def test_tampered_board_is_not_overwritten(self):
-        from task.bootstrap import install
-
-        with tempfile.TemporaryDirectory() as tmp:
-            board = Path(tmp) / "board.json"
-            board.write_text("local edit")
-            with self.assertRaisesRegex(ValueError, "board.json"):
-                install(board, "0" * 64, lambda path: self.fail("should not download"))
-            self.assertEqual(board.read_text(), "local edit")
-
     def test_clean_source_runtime(self):
-        from run_team import service_directory
+        from task.run_team import service_directory
 
         folder = service_directory()
         self.assertTrue(folder.is_relative_to(ROOT / "task"))
@@ -308,7 +185,7 @@ class SourceLaunch(TestCase):
 
     def test_preflight_requires_harbor_handoff_even_on_exit_zero(self):
         import json
-        from run_team import check_preflight
+        from task.run_team import check_preflight
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -339,28 +216,11 @@ class SourceLaunch(TestCase):
                     with self.assertRaises(SystemExit):
                         check_preflight(root)
 
-    def test_private_git_sources_stay_in_operator_settings(self):
-        import json
-        import run_team
-
-        spec = json.loads((ROOT / "task/environment/sources.json").read_text())
-        self.assertNotIn("capture", spec)
-        self.assertNotIn("repository", spec["harbor"])
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            patch.object(run_team, "HERE", Path(tmp)),
-            patch.dict(run_team.os.environ, {}, clear=True),
-        ):
-            (Path(tmp) / ".env").write_text(
-                "REX_CAPTURE_GIT_URL=https://github.com/example/capture\nHARBOR_GIT_URL=https://github.com/example/harbor\nLANE_PROXY_KEY=local\n"
-            )
-            env = run_team.source_env()
-            self.assertEqual(
-                env["REX_CAPTURE_GIT_URL"], "https://github.com/example/capture"
-            )
-            self.assertEqual(env["HARBOR_GIT_URL"], "https://github.com/example/harbor")
-            self.assertNotIn("LANE_PROXY_KEY", env)
-            self.assertNotIn("REX_CAPTURE_GIT_URL", run_team.harbor_env(""))
+    def test_launcher_does_not_forward_host_git_credentials_to_build(self):
+        from task import run_team
+        with patch.dict(run_team.os.environ, {"GH_TOKEN":"github", "SSH_AUTH_SOCK":"agent"}):
+            self.assertNotIn("GH_TOKEN", run_team.base_env())
+            self.assertNotIn("SSH_AUTH_SOCK", run_team.base_env())
 
     def test_only_confirmed_candidates_run_once_and_stay_in_the_trial(self):
         from task.runner.probes import pending
@@ -392,7 +252,7 @@ class SourceLaunch(TestCase):
         self.assertEqual(list(pending([row], "run", seen)), [])
 
     def test_preflight_docker_env_without_credentials(self):
-        import run_team
+        from task import run_team
 
         docker = dict(
             DOCKER_CONTEXT="remote",
@@ -413,7 +273,7 @@ class SourceLaunch(TestCase):
             self.assertNotIn("REWARDKIT_JUDGE", env)
 
     def test_direct_seats_without_review_credentials_stop_before_build(self):
-        import run_team
+        from task import run_team
 
         with (
             patch.object(
@@ -432,7 +292,7 @@ class SourceLaunch(TestCase):
             patch.dict(run_team.os.environ, {}, clear=True),
         ):
             with self.assertRaisesRegex(SystemExit, "Open Code Review"):
-                run_team.main("pin", [])
+                run_team.main([])
 
     def test_completed_probe_reaches_grader_for_matching_revision_only(self):
         import asyncio

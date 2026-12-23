@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).parent
-runner = run_path(str(ROOT / "run_team.py"))
+runner = run_path(str(ROOT / "task/run_team.py"))
 services = run_path(str(ROOT / "runtime/overlay/service/operations.py"))
 
 

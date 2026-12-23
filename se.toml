@@ -3,7 +3,6 @@ schema = 1
 [tasks]
 root = "evals"
 kind = "team-package"
-launcher_files = ["tests/docker-compose.yaml"]
 
 [scan]
 # The scanner sees task/ at the archive root. Only wrapper files use team/launcher/.

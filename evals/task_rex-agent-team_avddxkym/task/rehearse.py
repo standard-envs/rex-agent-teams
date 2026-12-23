@@ -5,6 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 import runpy
 import secrets
@@ -22,6 +25,29 @@ def members(task):
     """The tracker identities and the roster check use the same Harbor task."""
     team = tomllib.loads((task / "task.toml").read_text())["metadata"]["team"]
     return [row["name"] for row in team["members"]]
+
+
+def restore_history(target, expected):
+    """Join Git-sized parts once. Concurrent launches only see a complete pack."""
+    if target.exists() or target.is_symlink():
+        return
+    parts = sorted(target.parent.glob(target.name + ".[0-9][0-9][0-9]"))
+    if not parts:
+        raise ValueError(f"Missing starting input: {target.name}")
+    with tempfile.NamedTemporaryFile(dir=target.parent) as tmp:
+        for part in parts:
+            if part.is_symlink() or not part.is_file():
+                raise ValueError(f"Invalid history part: {part.name}")
+            with part.open("rb") as stream:
+                shutil.copyfileobj(stream, tmp)
+        tmp.seek(0)
+        if hashlib.file_digest(tmp, "sha256").hexdigest() != expected:
+            raise ValueError(f"Incomplete or changed {target.name} parts")
+        try:
+            os.link(tmp.name, target)
+        except FileExistsError:
+            # validate() checks the winning launch's file before using it.
+            pass
 
 
 def validate(root):
@@ -42,6 +68,9 @@ def validate(root):
         raise ValueError(
             f"Unexpected or missing opening inputs: {sorted(required ^ manifest.keys())}"
         )
+    if seed.is_symlink() or not seed.is_dir():
+        raise ValueError("Missing or linked initial_state directory")
+    restore_history(seed / "history.pack", manifest["history.pack"])
     for name, digest in manifest.items():
         path = seed / name
         if (

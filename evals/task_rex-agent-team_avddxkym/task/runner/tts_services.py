@@ -73,7 +73,7 @@ class TeamEnvironment(BaseEnvironment):
             await self.lane.set_network(NetworkPolicy("none"))
 
     async def _retain(self):
-        """End billing and host logging while leaving this exact world inspectable."""
+        """Seal model access and retain the stopped trial for inspection."""
         if self.retained:
             return
         try:
@@ -81,21 +81,16 @@ class TeamEnvironment(BaseEnvironment):
                 await self.seal()
         finally:
             await asyncio.to_thread(world.stop, self, delete=False)
-        enter = (
-            f"docker exec -it -u agent -w /workspace {shlex.quote(self.lane.id)} bash"
-            if self.lane
-            else None
-        )
         self._ledger(
-            enter=enter,
+            enter=None,
             event="retained",
             lane=self.lane.id if self.lane else None,
             hub=self.hub.sandbox.id if self.hub else None,
             services=getattr(self, "sidecar", None),
         )
         self.retained = True
-        if enter:
-            print(f"Enter retained Rex lane: {enter}", flush=True)
+        if self.lane:
+            print(f"Stopped Rex lane. Inspect with docker inspect {self.lane.id}", flush=True)
 
     async def stop(self, delete):
         if not delete or self.keep_world:

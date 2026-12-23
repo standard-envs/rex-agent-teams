@@ -1,0 +1,44 @@
+--- a/src/team_harness/sandbox/docker.py
++++ b/src/team_harness/sandbox/docker.py
+@@ -23,6 +23,8 @@
+ import ipaddress
+ import json
+ import logging
++import os
++import secrets
+ import re
+ import shlex
+ import socket
+@@ -546,8 +548,30 @@
+         ]
+         if internal:
+             args.append("--internal")
+-        await docker(*args, name)
+-        return name
++        pool = os.environ.get("TEAM_HARNESS_DOCKER_CIDR")
++        if not pool:
++            await docker(*args, name)
++            return name
++
++        # Each link has at most a gateway, a hub and a worker. Allocate directly
++        # through Docker so competing trials cannot reserve the same subnet.
++        net = ipaddress.IPv4Network(pool)
++        if net.prefixlen > 28 or not any(
++            net.subnet_of(ipaddress.IPv4Network(private))
++            for private in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
++        ):
++            raise SandboxError("TEAM_HARNESS_DOCKER_CIDR must be an RFC1918 range of /28 or larger")
++        count = net.num_addresses // 16
++        start = secrets.randbelow(count)
++        for offset in range(count):
++            address = net.network_address + 16 * ((start + offset) % count)
++            try:
++                await docker(*args, "--subnet", f"{address}/28", name)
++                return name
++            except SandboxError as exc:
++                if "pool overlaps" not in str(exc).lower():
++                    raise
++        raise SandboxError(f"No free /28 in TEAM_HARNESS_DOCKER_CIDR={pool}")
+ 
+     async def create(self, spec: SandboxSpec, *, hub: Sandbox | None = None) -> DockerSandbox:
+         if spec.role == "hub" and spec.team in self._hubs:

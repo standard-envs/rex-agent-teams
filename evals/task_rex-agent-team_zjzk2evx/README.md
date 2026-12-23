@@ -4,38 +4,17 @@
 
 This Harbor eval checks plugin registration across eleven CLIs, ten individual greetings and replies, the orchestrator's sign-off and supervised shutdown. It runs the Mac roster in Linux containers. The trial used the plugin snapshot from revision `11b73b1`.
 
-## Run it locally
+[Launch the standalone task](task/README.md) using the included runtime and verifier sources.
 
-In this directory, run the following once.
+## Live Roll Call on 2026-12-23
 
-```sh
-cp -n .env.example .env
-chmod 600 .env
-```
+Harbor ran the packaged team at commit `3935545` in 4m 21s. The orchestrator greeted ten workers, read their ten replies and broadcast sign-off. Initialization, communication, quality and shutdown each scored 1.0. The verifier used Claude Haiku for the three quality criteria.
 
-Edit [the example settings](.env.example) in your private `.env` copy. Set
-`TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to the HTTPS clone URLs from the maintainer.
-Git needs access to Team Harness and the matching Harbor fork. Set `LANE_PROXY` and `LANE_PROXY_KEY` or
-point `LANE_PROXY_ENV_FILE` at your existing CLI API settings. The recorded trial used
-`REWARDKIT_JUDGE=claude-code` and `REWARDKIT_MODEL=claude-haiku-5-5`.
+[All 11 seat trajectories](jobs/team-2026-12-23__10-19-51/task__r6Libbr/agent/index.json) · [Hub events](jobs/team-2026-12-23__10-19-51/task__r6Libbr/agent/hub/events.jsonl) · [Judge trajectory](jobs/team-2026-12-23__10-19-51/task__r6Libbr/verifier/trajectory.claude-code.batched-1.ebb3fb903ad342eea2e840ae7d1ac9b1.jsonl) · [Scores and criteria](jobs/team-2026-12-23__10-19-51/task__r6Libbr/verifier/reward-details.json) · [Trial result](jobs/team-2026-12-23__10-19-51/task__r6Libbr/result.json)
 
-```sh
-./start.sh --setup
-./start.sh --check
-./start.sh --dry-run
-```
+This archive contains the recorded trajectories, hub events, collected evidence and scores. Local paths in the job metadata are relative. The raw CLI home directories, databases and launcher logs stay local.
 
-Use Python 3.14 or newer for Rex scripts. Setup uses uv to sync the pinned Python environment from [requirements.lock](requirements.lock)
-into a local `.eval-venv/` for Harbor only. The [setup instructions](SETUP.md) cover Git access, the
-workspace option and how proxy settings reach the team and judge. The proxy check lists available models from the host.
-Harbor checks the job separately and may show unresolved agent auth because the hub
-handles it.
-
-With Docker running, the `ge-verifier:0.4.7` image available and access to the
-[roster's models](task/task.toml), run `./start.sh` for a new live trial. It uses
-model credits and writes to `jobs/`. Git ignores your `.env` and new jobs.
-
-## Per-seat traces
+## Original per-seat traces
 
 Each link opens that seat’s ATIF trajectory under `jobs/team/<trial>/agent/<seat>/trajectory.json`.
 

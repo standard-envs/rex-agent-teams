@@ -1,0 +1,156 @@
+{
+  "ended": "orchestrator finished",
+  "stop_utc": "2026-12-23T15:22:38.656946+00:00",
+  "seats": {
+    "orchestrator": {
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "plugins": {
+        "rex-agent-team": [
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:21:56.085713+00:00",
+      "exit_utc": "2026-12-23T15:22:36.556670+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent1": {
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "plugins": {
+        "rex-agent-team": [
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:03.353376+00:00",
+      "exit_utc": "2026-12-23T15:22:14.601708+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent2": {
+      "cli": "claude",
+      "model": "claude-sonnet-5-5",
+      "plugins": {
+        "rex-agent-team": [
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:03.399995+00:00",
+      "exit_utc": "2026-12-23T15:22:12.031798+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent3": {
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "plugins": {
+        "rex-agent-team": [
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:03.169866+00:00",
+      "exit_utc": "2026-12-23T15:22:10.409117+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent4": {
+      "cli": "codex",
+      "model": "gpt-6.3-astra",
+      "plugins": {
+        "rex-agent-team": [
+          "setup",
+          "wrap",
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:03.311503+00:00",
+      "exit_utc": "2026-12-23T15:22:18.372676+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent5": {
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "plugins": {
+        "rex-agent-team": [
+          "setup",
+          "wrap",
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:05.893408+00:00",
+      "exit_utc": "2026-12-23T15:22:19.262419+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent6": {
+      "cli": "codex",
+      "model": "gpt-6-luna",
+      "plugins": {
+        "rex-agent-team": [
+          "setup",
+          "wrap",
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:06.112728+00:00",
+      "exit_utc": "2026-12-23T15:22:19.353500+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent7": {
+      "cli": "agy",
+      "model": "gemini-4-hydrogen-high",
+      "plugins": {
+        "rex-agent-team": [
+          "setup",
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:07.064669+00:00",
+      "exit_utc": "2026-12-23T15:22:25.899343+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent9": {
+      "cli": "agy",
+      "model": "gemini-4-neon-xhigh",
+      "plugins": {
+        "rex-agent-team": [
+          "setup",
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:07.012813+00:00",
+      "exit_utc": "2026-12-23T15:22:32.922729+00:00",
+      "exit": 0,
+      "stop_checked": true
+    },
+    "agent8": {
+      "cli": "cursor-agent",
+      "model": "grok-4.7-high",
+      "plugins": {
+        "rex-agent-team": [
+          "setup"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:06.642075+00:00",
+      "exit": null,
+      "stop_checked": true
+    },
+    "agent10": {
+      "cli": "pi",
+      "model": "deepseek-flash",
+      "plugins": {
+        "rex-agent-team": [
+          "setup",
+          "args"
+        ]
+      },
+      "launch_utc": "2026-12-23T15:22:06.399274+00:00",
+      "exit": null,
+      "stop_checked": true
+    }
+  }
+}

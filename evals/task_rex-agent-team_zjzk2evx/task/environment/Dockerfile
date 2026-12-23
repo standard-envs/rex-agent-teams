@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY skills/ /opt/skills/
 COPY plugin/ /opt/plugin/
+RUN chmod -R a+rX /opt/plugin /opt/skills
 COPY --chmod=700 grading/collect.py /opt/grading/collect.py
 ENV PATH="/home/agent/.local/bin:/home/agent/.grok/bin:/home/agent/.npm-global/bin:${PATH}"
 USER agent

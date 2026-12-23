@@ -58,7 +58,10 @@ def lane_context(dest):
 
 def verify_dependencies(services):
     """Refuse incomplete application packs before Docker builds either image."""
-    lock = json.loads((services / "api-lock.json").read_text())
+    lockfile = services / "api-lock.json"
+    if services.parent.is_symlink() or services.is_symlink() or lockfile.is_symlink():
+        raise ValueError("Refusing linked service inputs")
+    lock = json.loads(lockfile.read_text())
     for key, name in [
         ("harbor", "harbor.tar.gz"),
         ("requirements", "api.txt"),

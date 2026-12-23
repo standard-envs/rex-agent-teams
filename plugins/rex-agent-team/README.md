@@ -491,3 +491,7 @@ uv run --with pytest pytest -q tests
 ```
 
 Run it in this folder (and in `../rex-issue-lanes`). The tests put a fake `rex` (and `scp` and `gh`) first on `PATH`, so nothing reaches a real terminal or GitHub. The Postgres tests make a throwaway cluster and skip when no Postgres server is installed.
+
+## Run the frozen team evaluations
+
+See [the evaluation directory](../../evals/README.md). Each eval freezes its own plugin, roster, instructions, inputs and grader. From the eval folder, run `./start.sh --setup` and configure the local `.env` before starting a live team with `./start.sh`.

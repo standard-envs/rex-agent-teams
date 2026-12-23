@@ -1,0 +1,229 @@
+{
+  "workflow": "Migrate database",
+  "base": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+  "cutoff": "2026-12-16T19:53:20Z",
+  "run": {
+    "conclusion": "success",
+    "created_at": "2026-12-15T14:53:31Z",
+    "event": "workflow_run",
+    "head_branch": "main",
+    "head_sha": "e89803a257f00991030b3574d9b69b2d041b703e",
+    "id": 49568595704,
+    "name": "Migrate database Release r20261215-1453 e89803a257f00991030b3574d9b69b2d041b703e",
+    "path": ".github/workflows/migrate-database.yml",
+    "run_attempt": 1,
+    "run_number": 3018,
+    "status": "completed",
+    "updated_at": "2026-12-15T15:13:26Z",
+    "workflow_id": 355361601
+  },
+  "job": {
+    "completed_at": "2026-12-15T15:13:25Z",
+    "conclusion": "success",
+    "id": 152627900474,
+    "name": "migrate",
+    "run_id": 49568595704,
+    "started_at": "2026-12-15T15:12:23Z",
+    "status": "completed",
+    "steps": [
+      {
+        "completed_at": "2026-12-15T15:12:26Z",
+        "conclusion": "success",
+        "name": "Set up job",
+        "number": 1,
+        "started_at": "2026-12-15T15:12:24Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:26Z",
+        "conclusion": "success",
+        "name": "Require the configured migration environment",
+        "number": 2,
+        "started_at": "2026-12-15T15:12:26Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:42Z",
+        "conclusion": "success",
+        "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "number": 3,
+        "started_at": "2026-12-15T15:12:26Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:44Z",
+        "conclusion": "success",
+        "name": "Check out the migration guard from the workflow's commit",
+        "number": 4,
+        "started_at": "2026-12-15T15:12:42Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:45Z",
+        "conclusion": "success",
+        "name": "Require main's migrations and successful CI before setup",
+        "number": 5,
+        "started_at": "2026-12-15T15:12:44Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:46Z",
+        "conclusion": "success",
+        "name": "Open the Deployment",
+        "number": 6,
+        "started_at": "2026-12-15T15:12:45Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:48Z",
+        "conclusion": "success",
+        "name": "Run astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081",
+        "number": 7,
+        "started_at": "2026-12-15T15:12:46Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:48Z",
+        "conclusion": "success",
+        "name": "Authenticate to the private Harbor fork",
+        "number": 8,
+        "started_at": "2026-12-15T15:12:48Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:57Z",
+        "conclusion": "success",
+        "name": "Install the migration environment",
+        "number": 9,
+        "started_at": "2026-12-15T15:12:48Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:57Z",
+        "conclusion": "success",
+        "name": "Install the pinned Cloud SQL Auth Proxy",
+        "number": 10,
+        "started_at": "2026-12-15T15:12:57Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:58Z",
+        "conclusion": "success",
+        "name": "Require main's migrations and successful CI before authentication",
+        "number": 11,
+        "started_at": "2026-12-15T15:12:57Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:58Z",
+        "conclusion": "success",
+        "name": "Run google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093",
+        "number": 12,
+        "started_at": "2026-12-15T15:12:58Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:59Z",
+        "conclusion": "success",
+        "name": "Start the migrator proxy",
+        "number": 13,
+        "started_at": "2026-12-15T15:12:58Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:12:59Z",
+        "conclusion": "success",
+        "name": "Build the migrator database URL",
+        "number": 14,
+        "started_at": "2026-12-15T15:12:59Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:00Z",
+        "conclusion": "success",
+        "name": "Require main's migrations and successful CI before upgrading",
+        "number": 15,
+        "started_at": "2026-12-15T15:12:59Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:20Z",
+        "conclusion": "success",
+        "name": "Upgrade and verify the database",
+        "number": 16,
+        "started_at": "2026-12-15T15:13:00Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:20Z",
+        "conclusion": "skipped",
+        "name": "Show proxy diagnostics on failure",
+        "number": 17,
+        "started_at": "2026-12-15T15:13:20Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:20Z",
+        "conclusion": "success",
+        "name": "Stop the migrator proxy",
+        "number": 18,
+        "started_at": "2026-12-15T15:13:20Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:20Z",
+        "conclusion": "success",
+        "name": "Record the outcome",
+        "number": 19,
+        "started_at": "2026-12-15T15:13:20Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:21Z",
+        "conclusion": "success",
+        "name": "Post Run google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093",
+        "number": 35,
+        "started_at": "2026-12-15T15:13:20Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:22Z",
+        "conclusion": "success",
+        "name": "Post Run astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081",
+        "number": 36,
+        "started_at": "2026-12-15T15:13:21Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:22Z",
+        "conclusion": "success",
+        "name": "Post Check out the migration guard from the workflow's commit",
+        "number": 37,
+        "started_at": "2026-12-15T15:13:22Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:22Z",
+        "conclusion": "success",
+        "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+        "number": 38,
+        "started_at": "2026-12-15T15:13:22Z",
+        "status": "completed"
+      },
+      {
+        "completed_at": "2026-12-15T15:13:22Z",
+        "conclusion": "success",
+        "name": "Complete job",
+        "number": 39,
+        "started_at": "2026-12-15T15:13:22Z",
+        "status": "completed"
+      }
+    ]
+  },
+  "excerpts": [
+    "2026-12-15T15:13:20.3854697Z 519  applied  de5987a61b42   20261206_gateway_key_runs.py",
+    "2026-12-15T15:13:20.3855284Z 519 migrations, head de5987a61b42, 0 pending",
+    "2026-12-15T15:13:20.3855668Z 519 migrations, head de5987a61b42, 0 pending"
+  ],
+  "source": "https://github.com/standard-envs/standard-environments/actions/runs/49568595704/job/152627900474"
+}
