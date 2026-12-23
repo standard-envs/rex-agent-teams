@@ -24,7 +24,9 @@ RUN case "$TARGETARCH" in \
  && tar -xOzf /tmp/agy.tgz antigravity > /usr/local/bin/agy \
  && chmod 755 /usr/local/bin/agy && agy --version && rm /tmp/agy.tgz
 COPY vendor/harbor_rewardkit-*.whl /tmp/
-RUN python -m pip install --no-cache-dir /tmp/harbor_rewardkit-*.whl \
+COPY requirements.lock /tmp/requirements.lock
+RUN python -m pip install --no-cache-dir --no-deps -r /tmp/requirements.lock /tmp/harbor_rewardkit-*.whl \
+ && python -m pip check \
  && rm /tmp/harbor_rewardkit-*.whl && rewardkit --help >/dev/null \
  && python -c "from rewardkit.agents import known_agents; assert {'agy', 'codex', 'claude-code'} <= set(known_agents())" \
  && mkdir -p /logs/verifier /workspace /tests

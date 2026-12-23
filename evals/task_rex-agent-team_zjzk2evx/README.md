@@ -6,7 +6,15 @@ This Harbor eval checks plugin registration across eleven CLIs, ten individual g
 
 [Launch the standalone task](task/README.md) using the included runtime and verifier sources.
 
-## Per-seat traces
+## Live Roll Call on 2026-12-23
+
+Harbor ran the packaged team at commit `3935545` in 4m 21s. The orchestrator greeted ten workers, read their ten replies and broadcast sign-off. Initialization, communication, quality and shutdown each scored 1.0. The verifier used Claude Haiku for the three quality criteria.
+
+[All 11 seat trajectories](jobs/team-2026-12-23__10-19-51/task__r6Libbr/agent/index.json) · [Hub events](jobs/team-2026-12-23__10-19-51/task__r6Libbr/agent/hub/events.jsonl) · [Judge trajectory](jobs/team-2026-12-23__10-19-51/task__r6Libbr/verifier/trajectory.claude-code.batched-1.ebb3fb903ad342eea2e840ae7d1ac9b1.jsonl) · [Scores and criteria](jobs/team-2026-12-23__10-19-51/task__r6Libbr/verifier/reward-details.json) · [Trial result](jobs/team-2026-12-23__10-19-51/task__r6Libbr/result.json)
+
+This archive contains the recorded trajectories, hub events, collected evidence and scores. Local paths in the job metadata are relative. The raw CLI home directories, databases and launcher logs stay local.
+
+## Original per-seat traces
 
 Each link opens that seat’s ATIF trajectory under `jobs/team/<trial>/agent/<seat>/trajectory.json`.
 
