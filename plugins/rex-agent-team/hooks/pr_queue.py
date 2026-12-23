@@ -113,15 +113,14 @@ def own(tickets: Any, pr: dict[str, Any]) -> list[dict[str, Any]]:
     return [t for t in tickets if str(t["pr"]) == str(pr["number"]) and its(t)]
 
 
-def elsewhere(run: Path, first: str, seen: list[dict[str, Any]] | None) -> dict[str, list[int]]:
+def elsewhere(run: Path, first: str, seen: list[dict[str, Any]]) -> dict[str, list[int]]:
     """The other repos to ask, each with the PR numbers to ask it for: every repo a remote of a ticket's worktree
     names, as a fork's PR is in the fork or in its upstream and the worktree does not say which. A ticket whose
-    worktree names the `first` repo too is left out when its PR is among the open ones `seen` there, or when that
-    repo was not read (None)."""
+    worktree names the `first` repo too is left out when its PR is among the open ones `seen` there."""
     out: dict[str, list[int]] = {}
     for t in board.fold(ours(run)[0]).values():
         named = board.repos_of(t) if board.unmerged(t) else frozenset()
-        if first.lower() in named and (seen is None or any(own([t], pr) for pr in seen)):
+        if first.lower() in named and any(own([t], pr) for pr in seen):
             continue
         for repo in sorted(named - {first.lower()}):
             out.setdefault(repo, []).append(int(t["pr"]))
@@ -408,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
             while run.is_dir():
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
-                first, seen, others = "", None, {}
+                first, seen, others = "", [], {}
                 with asked_again():
                     if board.live_reading(run)[1]:
                         break

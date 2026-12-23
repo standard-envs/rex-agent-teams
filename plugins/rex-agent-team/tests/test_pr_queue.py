@@ -760,8 +760,8 @@ def test_a_pr_not_open_in_the_first_repo_is_asked_for_in_the_worktrees_other_rep
     fork = clone(tmp_path / "fork", origin="o/first", upstream="up/first")
     _, read, looked, sent, _ = many(monkeypatch, tmp_path, [on("T2", 7, fork)], {"o/first": [pr(8)], "up/first": [pr(7)]})
     assert read == ["o/first", ("up/first", [7])] and looked[-1] == ("up/first", 7) and len(sent) == 1
-    _, read, *_ = many(monkeypatch, tmp_path / "b", [on("T2", 7, fork)], {"up/first": [pr(7)]}, refused=("o/first",))
-    assert read == ["o/first"]  # not read, so not known to be missing there
+    _, read, _, sent, _ = many(monkeypatch, tmp_path / "b", [on("T2", 7, fork)], {"up/first": [pr(7)]}, refused=("o/first",))
+    assert read == ["o/first", ("up/first", [7])] and len(sent) == 1  # GitHub refused the first repo only
 
 
 def test_only_the_asked_for_open_prs_of_another_repo_are_read(monkeypatch):
