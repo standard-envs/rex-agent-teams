@@ -6,3 +6,5 @@ Run `./start.sh` in either eval folder. Your existing `.env` and jobs stay there
 * [User Model](task_rex-agent-team_avddxkym/task/README.md) includes the historical board, attachment, Git history and service inputs. Use its launcher on a Docker host that supports the native lane and services. A hosted executor limited to one team image cannot start this scenario.
 
 Keep credentials and raw job logs private. To derive another scenario, change the inputs, recompute the manifests, and review the prompt, reference outcomes and grader together in a new task. Preserve the original snapshots.
+
+Run `evals/check-judge-image.sh IMAGE` from the repository root to check the installed judge CLIs and their update settings offline after building either verifier.

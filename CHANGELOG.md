@@ -4,9 +4,9 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- A lane's traces reach the Mac whatever else goes wrong with its save. Two files whose names differ only in case no longer fail it, and a missing file that is no trace is named in the run's new `save.log` and holds nothing up. When a trace, the record or unpushed work could not be saved, the lane still stays up, and what did come is kept in `incomplete-<vm id>`.
+- Roll Call and User Model now build from their own `evals/` folders with frozen inputs, bundled runtime wheels and separate grader recipes. Both launchers reject linked runtime directories and both graders disable CLI auto-updates.
 
-- Roll Call and User Model now build from their own `evals/` folders with frozen inputs, bundled runtime wheels and separate grader recipes.
+- A lane's traces reach the Mac whatever else goes wrong with its save. Two files whose names differ only in case no longer fail it, and a missing file that is no trace is named in the run's new `save.log` and holds nothing up. When a trace, the record or unpushed work could not be saved, the lane still stays up, and what did come is kept in `incomplete-<vm id>`.
 
 - The minder no longer counts a seat as idle while its own ticket is in review. A seat with a blocked ticket is still counted, and a ready ticket still lists either as free.
 

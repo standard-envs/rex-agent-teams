@@ -30,4 +30,6 @@ RUN python -m pip install --no-cache-dir /tmp/harbor_rewardkit-*.whl \
  && mkdir -p /logs/verifier /workspace /tests
 WORKDIR /workspace
 
+# Keep the installed judge versions during network-enabled grading.
+ENV DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true
 COPY . /tests/

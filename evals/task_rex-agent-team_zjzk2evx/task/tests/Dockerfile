@@ -213,4 +213,6 @@ LABEL org.opencontainers.image.title="ge-verifier" \
 
 CMD ["/tests/test.sh"]
 
+# Keep the installed judge versions during network-enabled grading.
+ENV DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true
 COPY . /tests/

@@ -134,7 +134,7 @@ def runtime():
     root = STATE / ".eval-venv" / identity
     python = root / "bin/python"
     env = base_env()
-    if root.is_symlink():
+    if root.parent.is_symlink() or root.is_symlink():
         sys.exit("Refusing a linked virtual environment.")
     root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Serialize the first install when concurrent trials share a launcher.
