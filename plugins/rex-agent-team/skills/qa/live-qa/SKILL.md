@@ -17,11 +17,14 @@ there is no code and no PR.
    block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
    that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
    is missing, or a page the ticket needs refuses it, block that part `--human` once and check the rest.
-2. **The list.** Start from each PR's "not verified" list and the ticket's goal.
+2. **The list.** Start from each PR's "not verified" list and the ticket's goal. Before you write a check, search
+   `origin/main` for each page it names: one run's list asked for a page that no longer existed. Before sweeping a
+   production list across sign-ins, try one sign-in and one small page first.
 3. **Check the released app.** Merged, green and mocked are not QA.
 4. **Before you name a cause,** list every source you counted from and any you didn't.
 5. **Write it on the ticket and in the project:** the release, what you did, what happened, what you
-   couldn't check. Record the console verdict and the visible-content verdict separately. A failed console
+   couldn't check. Before a verdict, list every screenshot you took and open each one, or name the unopened ones on
+   the ticket. Record the console verdict and the visible-content verdict separately. A failed console
    criterion keeps the ticket open until it is fixed and rechecked on a released head, even when the page renders.
 6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open; a missing
    prerequisite or a check you could not run blocks it.
@@ -34,7 +37,8 @@ there is no code and no PR.
    the deployed repair and name any conditions you could not verify.
 9. **A wait step is done when its state shows.** A step that waits on something (a job, a projection, a
    rebuild) is marked done only when a result shows that state (a 'still updating' flag read back as
-   false), not when the job it follows succeeded.
+   false), not when the job it follows succeeded. A wait loop inside `lane-browser run-code` has a fixed maximum: a
+   failed request never gets a status, and one loop waiting for every status hung for about 12 minutes.
 10. **Read a table before querying it.** Before the first query of a database table or a service's
     internals, list its columns or read its schema once, and query only names it printed.
 11. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec

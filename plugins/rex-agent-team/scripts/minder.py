@@ -13,8 +13,9 @@ another CLI than Claude whose hooks run only in a turn, and releases a `running`
 server exits. Once the
 orchestrator has received its first message from its person (`board.orchestrator_started`) and its pane
 is not busy, it sends the roster's lead tab one line of counts when the line changes since the run's
-last `counted` row (free seats with a ticket they may take, idle seats with nothing at their rung,
-taken tickets gone quiet, and messages held over ten minutes; 2026-12-09: 2h27m with no assignment),
+last `counted` row (free seats with a ticket they may take, idle seats with nothing at their rung and
+no ticket of their own in review, taken tickets gone quiet, and messages held over ten minutes;
+2026-12-09: 2h27m with no assignment),
 and every NAG seconds reminds it about servers still left running. On turn end / StopFailure or every
 NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
 orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
@@ -326,7 +327,10 @@ def assignable(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool
 
 def idle(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool:
     """Whether free `seat` has nothing on the board at its rung, not even a ticket it may stack on one in
-    review, and no PR comes first: its work is still in the tracker, or waits to be split. It only reads."""
+    review, and no PR comes first: its work is still in the tracker, or waits to be split. A seat whose own
+    ticket is in review waits on that round, so it is not idle. It only reads."""
+    if any(t["state"] == "review" and t["owner"] == seat for t in tickets.values()):
+        return False
     if board.first_free(run, seat, tickets) is not None:
         return False
     for t in tickets.values():

@@ -65,6 +65,8 @@ Each item here cost a seat a turn or more in an earlier run.
   for the clean tree you created. It deletes ignored files too. Send the lead its receipt or the path and
   reason you kept it. Never force removal or delete a handed-over tree. A done ticket with no PR gets
   `board worktree-rm <ID>` too. Run it directly, never through `board bg`, which itself holds the tree.
+- `pkill -f <pattern>` also matches the shell that runs it and kills it (exit 144): bracket the pattern's first
+  character, as in `pkill -f '[v]ite --port 3090'`.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,

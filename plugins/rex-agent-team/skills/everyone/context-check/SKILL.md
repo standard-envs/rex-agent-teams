@@ -15,7 +15,8 @@ separately. A plan without this gets no approval, and planning blind is a deduct
    refs instead (`git branch -a --list '*<ticket id>*'`) and say so in "What I read". Read any branch it
    finds before you plan, and build on it.
 2. **The rulings:** this run's, and the repo rules that apply to the files you'll touch.
-3. **The code:** everything that reads or writes what you're changing.
+3. **The code:** everything that reads or writes what you're changing. Before you say a change alters no stored
+   figure, search every place that stores it.
 4. **What really happens now:** a log line or a read-only count. If you have no access, ask for the
    number.
 5. **What's undecided:** anything the user would see or choose, and every design question. Sort each:

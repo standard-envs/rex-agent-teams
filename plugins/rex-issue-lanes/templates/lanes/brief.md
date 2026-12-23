@@ -67,7 +67,7 @@ Write `git diff --stat origin/main` and three lines on what changed to `{{run_di
 
 ## Ready to merge
 
-Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents); a rebase does not call for another. Then carry the PR through its review rounds yourself, by `{{plugin}}/skills/builder/review-findings/SKILL.md`:
+Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents); a rebase does not call for another, except one `--again "<why>"` when the push hook refuses the old review after a rebase or a squash-merged parent. Then carry the PR through its review rounds yourself, by `{{plugin}}/skills/builder/review-findings/SKILL.md`:
 
 - After a push, end your turn. A message brings the round once GitHub is done with your head. It can come while a bot that never reviewed is still listed, and none comes after it for that head. Then `PR status <n>` and `PR threads <n> --out <file>`.
 - Check every finding against the code before you agree or disagree. Record each valid one's defect class (`board finding <id>` lists those used so far: pick by number, or add one with `--new`), and fix them all in one push. A nit gets a one-line reply and is closed, with no commit.
