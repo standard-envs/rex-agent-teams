@@ -6,6 +6,9 @@
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
 #   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
 #   commits/       start.json and end.json: where the repo stood when the lane started and ended (lane-commits)
+#   not-saved      each checkout whose unpushed work could not be saved, which keeps the lane
+#   same-name/     files whose name a Mac cannot tell from another's
+# The traces come whatever else fails: nothing after the seats have stopped may end this script before its tar.
 # No login files. Keep the retryable pane captures in shared memory and the archive staging area in /tmp.
 set -euo pipefail
 main() {
@@ -85,6 +88,7 @@ for item in panes session; do
 done
 keep=$stage/lane-saved
 save_repo() (  # <checkout> <destination>: one bundle and a pass over all its worktrees
+    set -e
     repo=$1 out=$2
     # A linked checkout may turn up again as an untracked directory inside another tree.
     key=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir | sha256sum)
@@ -105,7 +109,7 @@ save_repo() (  # <checkout> <destination>: one bundle and a pass over all its wo
         [[ $field == "worktree "* ]] || continue
         tree=${field#worktree }
         [[ -d $tree ]] || continue
-        # Work inside a submodule is not saved, so a lane that has any is kept.
+        # Work inside a submodule is not saved, so a lane that has any is kept (not-saved).
         new=$(git -C "$tree" submodule foreach -q --recursive 'git status --porcelain && git rev-list -n 1 --all --not --remotes')
         [[ -z $new ]] || { echo "a submodule of $tree has work that is not on GitHub"; exit 1; }
         new=$(git -C "$tree" status --porcelain)
@@ -127,7 +131,12 @@ save_repo() (  # <checkout> <destination>: one bundle and a pass over all its wo
 )
 for repo in ~/workspace/*/; do
     [[ -d $repo/.git ]] || continue
+    set +e  # not `save_repo || ...`, which would turn off its own set -e
     save_repo "$repo" "$keep/unpushed/$(basename "$repo")"
+    st=$?
+    set -e
+    repo=${repo%/}
+    ((st == 0)) || echo "${repo#"$HOME/"}" >> "$keep/not-saved"
 done
 
 # Where the repo started and ended (lane-commits), for run.json: an end lane-done did not take is read now.
@@ -140,12 +149,14 @@ elif [[ -x ~/.local/bin/lane-commits && -f ~/.lane-commits/start.json ]]; then  
 fi
 
 # A lane that was stopped may come back without its Postgres.
-pg_isready -q -p 5433 || /opt/lane/plugin/server/setup-db 9>&-
-psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" > "$keep/counts" <<'SQL'
+pg_isready -q -p 5433 || /opt/lane/plugin/server/setup-db 9>&- || echo "the lane's Postgres did not start"
+psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" > "$keep/counts" <<'SQL' || rm -f "$keep/counts"
 select 'events', count(*) from events union all select 'ledger', count(*) from ledger
 union all select 'messages', count(*) from messages union all select 'logbook', count(*) from logbook
 union all select 'comments', count(*) from comments;
 SQL
+# A ./lane that was following this lane before an update knows nothing of not-saved, and keeps a lane with no counts.
+[[ ! -e $keep/not-saved ]] || rm -f "$keep/counts"
 
 # Paths under the home folder and the staging directory, which the Mac unpacks into one folder.
 home=() && for d in .claude/projects .codex/sessions .pi/agent/sessions .grok/sessions .grok/agent-host/projects \
@@ -153,13 +164,48 @@ home=() && for d in .claude/projects .codex/sessions .pi/agent/sessions .grok/se
     [[ ! -d $d ]] || home+=("$d")
 done
 : "${home[0]:?nothing to save}"
-find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > "$stage/lane-home"
+# A Mac takes plans/audit.md and plans/AUDIT.md for one name, and keeps only the later (2026-12-22). Every such file after
+# the first goes in lane-saved/same-name/<n>/, under its own path.
+declare -A seen=()
+twins=0
+apart() {  # <folder>: of the names under it that come in, print those that can go as they are; lane-twins has the others
+    local f to
+    while IFS= read -r -d '' f; do
+        if [[ -z ${seen[${f,,}]-} ]]; then
+            seen[${f,,}]=1
+            printf '%s\0' "$f"
+        else
+            to=lane-saved/same-name/$((++twins))/$f
+            mkdir -p "$stage/${to%/*}" && cp "$1/$f" "$stage/$to" || rm -f "$stage/$to"
+            printf '%s\0' "$to" >> "$stage/lane-twins"
+        fi
+    done
+}
+# The Mac deletes the lane once it has what files.sha256 lists, so the list has every file that was found, read or not.
+# One that cannot be read gets zeros, which no copy has: the Mac names it, and judges it as any other that did not come.
+sums() {  # <list>: a line for every file on it
+    local f
+    xargs -0r sha256sum < "$1" > "$stage/sums" ||
+        while IFS= read -r -d '' f; do
+            sha256sum "$f" 2>/dev/null || printf '%064d  %s\n' 0 "$f"
+        done < "$1" > "$stage/sums"
+    cat "$stage/sums"
+}
+unlisted=
+find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > "$stage/all" ||
+    unlisted="a folder that could not be listed"  # find names it, in the save's log
+: > "$stage/lane-twins"
+apart ~ < "$stage/all" > "$stage/lane-home"
 cd "$stage"
-find lane-saved -type f ! -name files.sha256 -print0 > lane-shm
-(cd ~ && xargs -0r sha256sum < "$stage/lane-home") > lane-saved/files.sha256
-xargs -0r sha256sum < lane-shm >> lane-saved/files.sha256
+find lane-saved -type f ! -name files.sha256 ! -path 'lane-saved/same-name/*' -print0 > all
+apart "$stage" < all > lane-shm
+cat lane-twins >> lane-shm
+(cd ~ && sums "$stage/lane-home") > lane-saved/files.sha256
+sums lane-shm >> lane-saved/files.sha256
+[[ -z $unlisted ]] || printf '%064d  %s\n' 0 "$unlisted" >> lane-saved/files.sha256
 printf 'lane-saved/files.sha256\0' >> lane-shm
-# tar's 1 is "a file changed as I read it", which the checksums catch.
-tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || [[ $? == 1 ]]
+# tar's 1 is "a file changed as I read it", which the checksums catch, and its 2 a file it could not read, which has
+# zeros on the list. A tar cut short is caught by the Mac, whose own tar fails.
+tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || (($? <= 2))
 }
 main </dev/null
