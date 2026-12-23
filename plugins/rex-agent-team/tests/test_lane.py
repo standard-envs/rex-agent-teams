@@ -3415,6 +3415,13 @@ def test_upload_teaches_ssh_the_address_of_a_lane_on_your_own_machine_once(tmp_p
     subprocess.run(["/usr/bin/ssh", "-F", tmp_path / ".ssh/rex-lane-hosts", "my.lane.box.lane-host", "true"],
                    env=env | {"SHELL": "/bin/bash"}, capture_output=True, timeout=5)  # fmt: skip
     assert (tmp_path / "went").read_text().splitlines()[-5:] == ["box", "sbx", "ssh", "proxy", "my.lane.sbx"]
+    # An address in a repo's .gitmodules is anyone's: its machine is never an option of ssh, nor a * in it a file's name here.
+    (tmp_path / "x;id.box.lane-host").touch()
+    for address, last in ("a.-Fevil.lane-host", ["--", "-Fevil", "sbx", "ssh", "proxy", "a.sbx"]), (
+        "x*.box.lane-host", ["--", "box", "sbx", "ssh", "proxy", "x*.sbx"]):  # fmt: skip
+        subprocess.run(["/usr/bin/ssh", "-F", tmp_path / ".ssh/rex-lane-hosts", address, "true"],
+                       env=env | {"SHELL": "/bin/bash"}, cwd=tmp_path, capture_output=True, timeout=5)  # fmt: skip
+        assert (tmp_path / "went").read_text().splitlines()[-6:] == last
     # Rex tries a Unix socket, which Docker's ssh refuses, and goes another way once ssh tells it so: at INFO, not at ERROR.
     rule = subprocess.run(["/usr/bin/ssh", "-G", "-F", tmp_path / ".ssh/rex-lane-hosts", "x.box.lane-host"], capture_output=True, text=True)
     assert "loglevel INFO" in rule.stdout.splitlines()
