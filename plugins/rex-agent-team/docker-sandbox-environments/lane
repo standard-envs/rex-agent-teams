@@ -141,16 +141,34 @@ kept() {  # <lane> <vm id>: set dir to the folder of this VM’s checked save
 }
 end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it
     say() { tee -a "$log" <<<"$1" >&2; }  # here, and in the save.log that stays with the traces
-    files() { find "$1" -type f 2>/dev/null | wc -l; }
+    files() { find "$1" -type f ! -path "$1/save.log" 2>/dev/null | wc -l; }
+    lock() {  # the follow loop and ./lane rm can save one lane at once: one of them past here at a time, until it ends
+        local waited=0
+        [[ -z $held ]] || return 0
+        until mkdir "$saved/.saving" 2>/dev/null; do
+            ((++waited != 100)) || echo "lane: waiting for $saved/.saving (remove it if no ./lane is running)" >&2
+            sleep 0.1
+        done
+        held=$saved/.saving
+        trap 'rmdir "$held"' EXIT
+    }
     keep() {
         say "lane: $lane was NOT deleted: $1"
         # What came stays, whatever is wrong with it: on 2026-12-22 a lane's time ran out after 20 failed saves, and
-        # its traces were gone with it. The fullest copy, one per VM; with no run.json it is not a saved run.
+        # its traces were gone with it. One copy per VM: the fullest, and every file that only another try brought.
+        # With no run.json it is not a saved run.
         if [[ -n $part && -d $part ]]; then
+            lock
             find "$part" ! -type f ! -type d -delete
             rm -f -- "$part/run.json"
-            if (($(files "$part") > 0 && $(files "$part") >= $(files "$some"))); then
-                mkdir -p "$saved/$lane" && rm -rf -- "$some" && mv "$part" "$some" && say "lane: what came is in $some"
+            if (($(files "$part") > 0)) && ! kept "$lane" "$vm"; then
+                full=$part less=$some
+                (($(files "$part") >= $(files "$some"))) || full=$some less=$part
+                while IFS= read -r -d '' f; do
+                    [[ -e $full/$f ]] || { mkdir -p "$full/${f%/*}" && mv "$less/$f" "$full/$f"; }
+                done < <(cd "$less" 2>/dev/null && find . -type f -print0)
+                [[ $full == "$some" ]] || { mkdir -p "$saved/$lane" && rm -rf -- "$some" && mv "$part" "$some"; }
+                say "lane: what came is in $some"
             fi
             rm -rf -- "$part"
             [[ ! -d $some ]] || mv "$log" "$some/save.log"
@@ -158,7 +176,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         fi
         exit 1
     }
-    lane=$1 vm=$2 part= log=/dev/null some=$saved/$1/incomplete-$2
+    lane=$1 vm=$2 part= held= log=/dev/null some=$saved/$1/incomplete-$2
     umask 077
     if kept "$lane" "$vm"; then
         cd "$dir" || keep "could not open $dir"
@@ -171,7 +189,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         for ((try = 0; ; try++)); do
             { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$vm@sbx_cloud" bash -s <"$here/sync/pack.sh" |
                 tar -xz; } 2> >(tee -a "$log" >&2) && break
-            st=("${PIPESTATUS[@]}")
+            st=("${PIPESTATUS[@]}")  # of ssh and tar: braces round one pipeline leave its codes as they are
             # Again only when nothing came, so no try mixes its files with another's; pack.sh may run twice.
             ((st[0] == 255 && try < tries)) && [[ -z $(ls -A) ]] || keep "its session logs could not be copied"
             sleep 3
@@ -190,8 +208,11 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         [[ -z $lost ]] || say "$(sed 's/^/did not come whole: /' <<<"$lost")"
         twins=$(find lane-saved/same-name -type f 2>/dev/null)
         [[ -z $twins ]] || say "$(sed 's/^/saved under another name: /' <<<"$twins")"
-        # A trace that did not come is worth another try. Any other file is named above, and holds nothing up.
-        ! grep -qvE '^(\.local/state/|lane-saved/|$)' <<<"$lost" || keep "a trace did not come whole"
+        # A trace or unpushed work that did not come is worth another try, whichever name it came under. The run folder,
+        # the panes and the readings of the repo are named above, and hold nothing up.
+        lost=$(LC_ALL=C sed -E 's|^lane-saved/same-name/[0-9]+/||; /^(\.local\/state\/|lane-saved\/(panes|commits)\/|$)/d' <<<"$lost") ||
+            keep "its copy could not be checked"
+        [[ -z $lost ]] || keep "a trace or unpushed work did not come whole"
         [[ ! -s lane-saved/not-saved ]] || keep "work in $(paste -sd ' ' lane-saved/not-saved) is not on GitHub and could not be saved"
         session=$(cat lane-saved/session 2>/dev/null || true)
         if [[ $session =~ ^[0-9a-f-]{36}$ ]]; then
@@ -218,13 +239,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             '{lane: $lane, session: (if $session == $vm then null else $session end), vm: $vm, saved_at: $at,
               commits: {start: $from, end: $to}}' >run.json ||
             keep "could not write its run.json"
-        # The follow loop and ./lane rm can save one lane at once: mv onto a folder that is there moves into it.
-        lock=$saved/.saving waited=0
-        until mkdir "$lock" 2>/dev/null; do
-            ((++waited != 100)) || echo "lane: waiting for $lock (remove it if no ./lane is running)" >&2
-            sleep 0.1
-        done
-        trap 'rmdir "$lock"' EXIT
+        lock  # mv onto a folder that is there moves into it
         if kept "$lane" "$vm"; then  # by the other, while this one was copying
             cd "$dir" || keep "could not open $dir"
             rm -rf -- "$part" "$log"
@@ -236,7 +251,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             echo "Saved $lane in $dir: $whole of $total files came whole (its save.log says more); its record is in psql $db"
         fi
         rm -rf -- "$some"
-        rmdir "$lock" && trap - EXIT
+        rmdir "$held" && trap - EXIT
     fi
     part= log=$dir/save.log
     [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"

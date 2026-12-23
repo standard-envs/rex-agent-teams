@@ -326,13 +326,14 @@ def test_a_bad_copy_never_deletes_the_lane(tmp_path, tgz, ssh_exit):
 PLAN = ".local/state/rex-agent-team/mac/runs/r/plans/audit.md"
 
 
-def test_a_file_that_is_no_trace_and_did_not_come_is_named_in_the_log_and_holds_nothing_up(tmp_path):
-    deleted, run = end(tmp_path, copy_of(GOOD, listed=GOOD | {PLAN: b"report"}))
+@pytest.mark.parametrize("lost", [PLAN, f"lane-saved/same-name/1/{PLAN}", "lane-saved/panes/agent1-1.html"])
+def test_a_file_that_is_no_trace_and_did_not_come_is_named_in_the_log_and_holds_nothing_up(tmp_path, lost):
+    deleted, run = end(tmp_path, copy_of(GOOD, listed=GOOD | {lost: b"report"}))
     assert deleted == ["--cloud rm x --force"], run.stderr
     (kept,) = (tmp_path / "saved" / "x").iterdir()
     assert (kept / LOG).read_bytes() == b"log"
     log = (kept / "save.log").read_text()
-    assert f"did not come whole: {PLAN}\n" in log and LOG not in log
+    assert f"did not come whole: {lost}\n" in log and LOG not in log
     assert (tmp_path / "events").read_text().startswith("saved ")
 
 
@@ -348,8 +349,16 @@ def test_a_saved_run_has_a_log_of_its_save_with_what_the_lane_said(tmp_path):
     assert f"saved under another name: {twin}\n" in log
 
 
-@pytest.mark.parametrize("listed", [{".claude/projects/p/b.jsonl": b"x"}, {LOG: b"longer"}], ids=["missing", "changed"])
-def test_a_trace_that_did_not_come_keeps_the_lane_and_every_file_that_did(tmp_path, listed):
+@pytest.mark.parametrize(
+    "listed",
+    [
+        pytest.param({".claude/projects/p/b.jsonl": b"x"}, id="missing"),
+        pytest.param({LOG: b"longer"}, id="changed"),
+        pytest.param({"lane-saved/same-name/1/.claude/projects/p/A.jsonl": b"x"}, id="under another name"),
+        pytest.param({"lane-saved/unpushed/r/commits.bundle": b"x"}, id="unpushed work"),
+    ],
+)
+def test_a_trace_or_work_that_did_not_come_keeps_the_lane_and_every_file_that_did(tmp_path, listed):
     deleted, run = end(tmp_path, copy_of(GOOD | {PLAN: b"p"}, listed=GOOD | {PLAN: b"p"} | listed))
     assert not deleted
     (some,) = (tmp_path / "saved" / "x").iterdir()
@@ -385,6 +394,26 @@ def test_the_fullest_copy_outlives_a_worse_try_and_goes_once_a_save_passes(tmp_p
     assert deleted == ["--cloud rm x --force"], run.stderr
     (kept,) = (tmp_path / "saved" / "x").iterdir()
     assert (kept / "save.log").read_text().startswith("first try\n")  # the run's log tells of every try
+
+
+def test_a_trace_that_only_an_earlier_try_brought_is_kept_beside_a_later_tries(tmp_path):
+    some = tmp_path / "saved" / "x" / "incomplete-sbx_1"
+    earlier = some / ".claude/projects/p/earlier.jsonl"
+    earlier.parent.mkdir(parents=True)
+    earlier.write_text("trace")
+    deleted, run = end(tmp_path, copy_of(GOOD, listed=GOOD | {".claude/projects/p/b.jsonl": b"x"}))
+    assert not deleted
+    assert earlier.read_text() == "trace" and (some / LOG).read_bytes() == b"log"
+
+
+def test_what_came_is_kept_only_once_no_other_save_holds_the_lock(tmp_path):
+    (tmp_path / "saved" / ".saving").mkdir(parents=True)
+    deleted, run = end(tmp_path, copy_of(GOOD, listed=GOOD | {".claude/projects/p/b.jsonl": b"x"}),
+                       sleep=f"rmdir {tmp_path}/saved/.saving; ls {tmp_path}/saved >> {tmp_path}/slept")
+    assert not deleted
+    assert (tmp_path / "slept").read_text() == ""  # nothing was put in the lane's folder before the other save ended
+    assert (tmp_path / "saved/x/incomplete-sbx_1" / LOG).read_bytes() == b"log"
+    assert not (tmp_path / "saved" / ".saving").exists()
 
 
 def test_work_the_lane_could_not_pack_keeps_the_lane_and_its_traces_come(tmp_path):
@@ -2888,7 +2917,7 @@ def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path)
 def packed(tmp, **commands):
     """What pack.sh sends from tmp as a lane's home, past the part that stops the team: {name: content}."""
     env = fake(tmp, flock="", pg_isready="", **({"psql": "cat >/dev/null; echo 'events|1'"} | commands)) | {"COPYFILE_DISABLE": "1"}
-    (tmp / LOG).parent.mkdir(parents=True)
+    (tmp / LOG).parent.mkdir(parents=True, exist_ok=True)
     (tmp / LOG).write_text("trace")
     shm = tmp / "shm"
     shm.mkdir()
@@ -2904,14 +2933,30 @@ def packed(tmp, **commands):
 
 
 def test_the_save_sends_the_second_of_two_names_a_mac_cannot_tell_apart_under_a_name_of_its_own(tmp_path):
-    # A Mac cannot hold both, so find names the second one, and there it reads the first one's content.
+    # Two files on Linux, and on a Mac one that both names open, so find is made to name both on either.
     twin = LOG.replace("a.jsonl", "A.jsonl")
-    find = shutil.which("find")
-    sent, _ = packed(tmp_path, find=f"""{find} "$@"; [[ $* != *auth.json* ]] || printf '%s\\0' {twin}""")
+    (tmp_path / twin).parent.mkdir(parents=True)
+    (tmp_path / twin).write_text("trace")
+    sent, _ = packed(tmp_path, find=f"""[[ $* == *auth.json* ]] || exec {shutil.which("find")} "$@"; printf '%s\\0' {LOG} {twin}""")
     assert sent["lane-saved/same-name/1/" + twin] == b"trace" == sent[LOG]
     assert twin not in sent
     listed = [ln.split("  ", 1)[1] for ln in sent["lane-saved/files.sha256"].decode().splitlines()]
     assert sorted(listed) == sorted(set(sent) - {"lane-saved/files.sha256"})
+
+
+def test_a_trace_the_lane_cannot_read_is_on_its_list_with_a_checksum_no_copy_has(tmp_path):
+    lost = ".claude/projects/p/lost.jsonl"  # find names it and nothing can open it, as with a file whose mode is 000
+    sent, _ = packed(tmp_path, find=f"""{shutil.which("find")} "$@"; [[ $* != *auth.json* ]] || printf '%s\\0' {lost}""")
+    assert sent[LOG] == b"trace" and lost not in sent
+    listed = sent["lane-saved/files.sha256"].decode().splitlines()
+    assert f"{'0' * 64}  {lost}" in listed
+    assert f"{hashlib.sha256(b'trace').hexdigest()}  {LOG}" in listed
+
+
+def test_a_folder_the_lane_cannot_list_is_on_its_list_and_every_other_trace_comes(tmp_path):
+    sent, _ = packed(tmp_path, find=f"""{shutil.which("find")} "$@"; [[ $* != *auth.json* ]]""")  # find's exit code then
+    assert sent[LOG] == b"trace"
+    assert f"{'0' * 64}  a folder that could not be listed\n" in sent["lane-saved/files.sha256"].decode()
 
 
 def test_a_repo_the_lane_cannot_save_never_keeps_its_traces_back(tmp_path):

@@ -168,30 +168,44 @@ done
 # the first goes in lane-saved/same-name/<n>/, under its own path.
 declare -A seen=()
 twins=0
-apart() {  # <folder>: of the names under it that come in, print those that can go as they are
+apart() {  # <folder>: of the names under it that come in, print those that can go as they are; lane-twins has the others
     local f to
     while IFS= read -r -d '' f; do
         if [[ -z ${seen[${f,,}]-} ]]; then
             seen[${f,,}]=1
             printf '%s\0' "$f"
         else
-            to=$keep/same-name/$((++twins))/$f
-            mkdir -p "$(dirname "$to")" && cp "$1/$f" "$to" || echo "$f could not be copied under another name" >&2
+            to=lane-saved/same-name/$((++twins))/$f
+            mkdir -p "$stage/${to%/*}" && cp "$1/$f" "$stage/$to" || rm -f "$stage/$to"
+            printf '%s\0' "$to" >> "$stage/lane-twins"
         fi
     done
 }
-find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > "$stage/all"
+# The Mac deletes the lane once it has what files.sha256 lists, so the list has every file that was found, read or not.
+# One that cannot be read gets zeros, which no copy has: the Mac names it, and judges it as any other that did not come.
+sums() {  # <list>: a line for every file on it
+    local f
+    xargs -0r sha256sum < "$1" > "$stage/sums" ||
+        while IFS= read -r -d '' f; do
+            sha256sum "$f" 2>/dev/null || printf '%064d  %s\n' 0 "$f"
+        done < "$1" > "$stage/sums"
+    cat "$stage/sums"
+}
+unlisted=
+find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > "$stage/all" ||
+    unlisted="a folder that could not be listed"  # find names it, in the save's log
+: > "$stage/lane-twins"
 apart ~ < "$stage/all" > "$stage/lane-home"
 cd "$stage"
 find lane-saved -type f ! -name files.sha256 ! -path 'lane-saved/same-name/*' -print0 > all
 apart "$stage" < all > lane-shm
-[[ ! -d lane-saved/same-name ]] || find lane-saved/same-name -type f -print0 >> lane-shm
-# A file that cannot be read is named in the save's log, and left out.
-(cd ~ && xargs -0r sha256sum < "$stage/lane-home") > lane-saved/files.sha256 || echo "a file could not be read"
-xargs -0r sha256sum < lane-shm >> lane-saved/files.sha256 || echo "a file could not be read"
+cat lane-twins >> lane-shm
+(cd ~ && sums "$stage/lane-home") > lane-saved/files.sha256
+sums lane-shm >> lane-saved/files.sha256
+[[ -z $unlisted ]] || printf '%064d  %s\n' 0 "$unlisted" >> lane-saved/files.sha256
 printf 'lane-saved/files.sha256\0' >> lane-shm
-# tar's 1 is "a file changed as I read it", which the checksums catch, and its 2 a file it could not read. A tar cut
-# short is caught by the Mac, whose own tar fails.
+# tar's 1 is "a file changed as I read it", which the checksums catch, and its 2 a file it could not read, which has
+# zeros on the list. A tar cut short is caught by the Mac, whose own tar fails.
 tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || (($? <= 2))
 }
 main </dev/null
