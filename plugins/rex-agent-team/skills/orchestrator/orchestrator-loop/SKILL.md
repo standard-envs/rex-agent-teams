@@ -245,10 +245,9 @@ into this: on a rate limit that output is the error text.
 `gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=<PRRT_...>`
 
 **A finding you rule invalid never gets a push of its own.** When threads like that are all that is open, answer
-each with the evidence, resolve them and merge. If the repo wants a note at the code, add it to the ticket of the
-next PR that touches that file (`board note`), or to the next real fix on this PR. Exception: the repo's rules say
-the note must be in this same PR; then ask the user once whether it may follow, and write the answer under
-"This run's rulings".
+each with the evidence, resolve them and merge. A note the repo wants at the code goes into the next real fix on
+this PR, or on the ticket of the next PR that touches that file (`board note`); push it alone only when the repo's
+rules say it must be in this same PR.
 
 **The defect-class stop.** At the second finding of one class on a ticket (`board finding`), the board
 refuses `take` and `ready`, and the plugin's hook refuses a push, until you record

@@ -73,9 +73,9 @@ QUEUE = (  # one line: gh passes it as a field
 )
 
 
-def slug(cwd: str | None) -> str | None:
+def slug(cwd: str | None, remote: str = "origin") -> str | None:
     """OWNER/NAME of the repo a folder is in (its URL can hold a login), or None."""
-    url = board.git(cwd, "remote", "get-url", "origin") if cwd else None
+    url = board.git(cwd, "remote", "get-url", remote) if cwd else None
     return "/".join(re.split("[:/]", url.removesuffix(".git"))[-2:]) if url else None
 
 
@@ -93,14 +93,15 @@ def repo_of(run: Path, given: str | None) -> str:
 
 
 def repos(run: Path, given: str | None) -> list[str]:
-    """The repos to read, each once: `repo_of`'s, then the origin of each ticket's worktree with an unmerged PR
-    and no remote in that first repo. A fork of the first repo adds none: its upstream names it."""
+    """The repos to read, each once: `repo_of`'s, then that of each ticket's worktree with an unmerged PR and no
+    remote in that first repo: its upstream, where a fork's PR is, else its origin. A fork of the first repo adds none."""
     out = {(first := repo_of(run, given)).lower(): first}
     for t in board.fold(ours(run)[0]).values():
         named = board.repos_of(t) if board.unmerged(t) else frozenset()
-        origin = slug(board.workdir(t)) if named and first.lower() not in named else None
-        if origin and origin.lower() in named:  # `ticket` finds a PR by these names only
-            out.setdefault(origin.lower(), origin)
+        cwd = board.workdir(t) if named and first.lower() not in named else None
+        its = slug(cwd, "upstream") or slug(cwd)
+        if its and its.lower() in named:  # `ticket` finds a PR by these names only
+            out.setdefault(its.lower(), its)
     return list(out.values())
 
 

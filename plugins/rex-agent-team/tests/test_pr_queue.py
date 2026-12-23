@@ -729,6 +729,12 @@ def test_only_an_unmerged_pr_in_another_repo_adds_that_repo_and_once(monkeypatch
     assert read == ["o/first", "o/second"]
 
 
+def test_a_fork_of_another_repo_adds_the_repo_its_pr_is_in(monkeypatch, tmp_path):
+    fork = clone(tmp_path / "fork", origin="me/second", upstream="o/second")
+    _, read, looked, sent, _ = many(monkeypatch, tmp_path, [on("T2", 7, fork)], {"o/second": [pr(7)]})
+    assert read == ["o/first", "o/second"] and looked == [("o/second", 7)] and len(sent) == 1
+
+
 def test_a_refused_read_of_the_first_repo_leaves_the_second_one_read(monkeypatch, tmp_path):
     two = clone(tmp_path / "two", origin="o/second")
     _, read, looked, sent, said = many(monkeypatch, tmp_path, [on("T2", 7, two)], {"o/second": [pr(7)]}, refused=("o/first",))
