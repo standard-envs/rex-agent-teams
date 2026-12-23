@@ -5,7 +5,8 @@ It starts the second AI on what the seat just did (scripts/checker.py), which th
 for. A seat on any CLI but Claude Code is kept going to read the messages queued in its inbox, the
 orchestrator too. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
 a ticket in review still runs, or it has not answered a mistake. A held seat may always stop. A PR's
-needs wait while a `board bg` or `board ran --bg` the seat started for its ticket still runs.
+needs, and a server in the ticket's folder, wait while a `board bg` or `board ran --bg` the seat started
+for its ticket still runs.
 """
 
 from __future__ import annotations
@@ -111,7 +112,7 @@ def unfinished(run: Path, seat: str) -> str | None:
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
         where_ = board.run_dir(t) if t["state"] == "review" else None  # where `board bg` started it
         up = holds.left_running(where_, seat, run) if where_ else []
-        if up:
+        if up and not running(run, {t["id"]}):  # its own `board bg` job may be what uses it
             todo.append(f"still running in {where_}: {', '.join(up)}")
     return "; ".join(todo) or None
 

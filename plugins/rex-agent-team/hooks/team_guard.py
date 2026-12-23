@@ -423,15 +423,18 @@ def ships(text: str) -> bool:
 
 
 def saw(run: Path, seat: str, session: str, skills: list[str]) -> None:
-    """Record the skills `seat` just opened, once a session each."""
-    with board.locked(run):
+    """Record the skills `seat` just opened, once a session each. On Postgres one insert is atomic, so it
+    waits for no board lock: 139 of 1,029 reads were lost waiting for it (2026-12-22). A read recorded
+    twice counts once (holds.unread). A file's long row is written in pieces, so there the lock stays."""
+    st = board.store.store_for(run)
+    with board.locked(run) if st.writes_views else contextlib.nullcontext():
         new = holds.unread(board.read_events(run)[0], seat, session, skills)
         rows = [
             board.event(seat, "read", board.NO_TICKET, skill=s, session=session, text=f"read {s}")
             for s in new
         ]
         if rows:
-            board.store.store_for(run).append_events(rows)
+            st.append_events(rows)
 
 
 def held(run: Path, seat: str, session: str) -> str | None:
@@ -450,7 +453,7 @@ def held(run: Path, seat: str, session: str) -> str | None:
     if stop is None:
         return None
     who = board.human.name() if seat == "orchestrator" else "the orchestrator"
-    return f"{stop.get('text')} (stopped by {stop['by']}; {who} ends it with `board release {seat}`)"
+    return f"{stop.get('text')} (stopped by {stop['by']}; {who} ends it with `board release {seat}`)."
 
 
 def named_repo(words: list[str]) -> str | None:
@@ -621,7 +624,7 @@ def main() -> int:
         except UNREADABLE:
             why = None
         if why:
-            return calls.deny(call, f"you are held: {why}")
+            return calls.deny(call, f"you are held: {why} This call did not run. Repeat it once the hold is gone.")
     if tool != "Bash":
         return 0
     cli = next((c for t, _ in lines if (c := headless(t))), None)

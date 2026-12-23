@@ -59,6 +59,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 1. **What the user asked for.** Every new ask from the user (work, research, a fix) goes on the board in this
    turn with `board add`, or into the Pick-up-here issue as an open item, quoting the user's words. A remark
    the run will not act on is listed there too.
+   When a seat had to run a setup command that `lane-ready` did not, add that exact command to the run's
+   `brief.md` in the same turn, and add a ticket to put it in the repo's own setup.
 2. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
    question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
@@ -91,6 +93,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    condition in the block reason before redirecting the seat. Track the prerequisite while blocked. When
    it clears, `board reopen <ticket> "<why>"` without `--defect` and return the same PR to its owner before
    other work. Keep every push and review check.
+   When a seat you stopped has answered the mistake, check it and `board release` the seat, or give its ticket
+   to another, in that same turn.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
@@ -156,6 +160,7 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - Give spec paths as absolute paths.
 - A release trace, tracker read or other lookup that opens no PR gets `--class trace`.
 - Viewer privacy, permission pools, shared-reader visibility and races are `hard` class, whatever their size.
+- A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
 - If `team assign` refuses, do not send the assignment text.
 - Read `team status` before `team assign`, and run `board add` and `team assign` as separate calls. Give the
@@ -181,6 +186,7 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   and read it with `sed -n` in slices of at most 200 lines. Name the line ranges you read in the approval ('read
   1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
   receipt is read whole the same way, never as one field printed by a one-liner.
+  Refuse a diff that changes prose about code without `context-check`'s line for each sentence.
 
 A Stop 1 approval never says push. Approve Stop 2 only after reading the code diff in the seat's worktree and
 checking every 'invalid' local verdict against every site it names, never from the seat's summary. One ruling per
@@ -210,7 +216,8 @@ the user does it), and then sends the rows it held; a row whose PR has closed or
 member or collaborator) whose head GitHub has finished with (every check done and every review bot
 reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
 you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
-ticket stays on the page, marked "on no ticket: not told". A `stale` row means the PR is otherwise done but its
+ticket stays on the page, marked "on no ticket: not told"; it is read at every tenth read, so its row can be about
+ten minutes old. A `stale` row means the PR is otherwise done but its
 base has since changed files it changes too: send it back to its seat to rebase, run the tests and push before
 you merge. A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up, and nor does one whose summary says its review
@@ -268,6 +275,7 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    `board worktree-rm <ticket>` from the root checkout. Get the removal receipt before reassignment.
    A merged tree whose creator's session is gone, or that came from an earlier run: run `board worktree-rm <ticket>`
    yourself from the root checkout; it refuses anything not clean at the merged head.
+   It also removes the clean tree of a done ticket that had no PR: ask for it when you close the ticket.
    If removal is unsafe, record the path, owner and reason in the handoff. Never force removal.
    QA waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
    the release commit, then its Migrate database and Deploy) with

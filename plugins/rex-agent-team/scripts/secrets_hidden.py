@@ -51,6 +51,15 @@ PAIR = re.compile(r"""[^\s;="'\\]*=|[^\s;"'\\]+(?=[;\r\n]|\Z)""")
 NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
 
 
+# What every match of the patterns above contains, for `may_hold`: a new pattern needs its fixed part here.
+FIXED = (
+    "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "AKIA", "ASIA", "AIza", "ya29.", "xoxa-", "xoxb-",
+    "xoxp-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "lin_api_", "hf_", "npm_", "eyJ", "/gateways/sk/", "PRIVATE KEY",
+    "KEY=", "TOKEN=", "SECRET=", "PASSWORD=", "PASSWD=", "\\u", "\\/",  # the last two: JSON can spell any of these with them
+)  # fmt: skip
+FIXED_ANY_CASE = ("cookie", "secret_access_key", "secretaccesskey")
+
+
 def own() -> list[str]:
     """The values of this machine's secret environment variables, longest first. A short one could be
     part of an ordinary word."""
@@ -130,6 +139,15 @@ def cookies_hidden(text: str) -> str:
         out += [text[at:start], HIDDEN]
         at = end
     return "".join(out) + text[at:]
+
+
+def may_hold(text: str, mine: list[str]) -> bool:
+    """Whether `hide` could change anything in `text`, a JSON line or plain text: a quick look for the parts
+    a secret cannot do without. `mine` is this machine's own secret values, as `text` would spell them."""
+    if any(part in text for part in (*FIXED, *mine)) or ("://" in text and "@" in text):
+        return True
+    low = text.casefold()
+    return any(part in low for part in FIXED_ANY_CASE)
 
 
 def hide(value: Any, mine: list[str] | None = None) -> Any:

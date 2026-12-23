@@ -370,7 +370,8 @@ def parse_ts(ts: str) -> datetime | None:
 def read_events(run: Path) -> tuple[list[dict[str, Any]], int]:
     """Every event in the run's store (tickets.jsonl, or the team's Postgres events), and how many
     records could not be read."""
-    events, bad = [], 0
+    events, bad, mine = [], 0, secrets_hidden.own()
+    stored = [*mine, *(json.dumps(s, ensure_ascii=False)[1:-1] for s in mine)]  # as a JSON line spells them
     for ln in store.store_for(run).event_lines():
         if not ln.strip():
             continue
@@ -385,10 +386,11 @@ def read_events(run: Path) -> tuple[list[dict[str, Any]], int]:
             and e["op"] in OP_TEXT
             and e.get("id")
         ):
-            events.append(e)
+            # events written before a kind of secret was hidden show it hidden
+            events.append(secrets_hidden.hide(e, mine) if secrets_hidden.may_hold(ln, stored) else e)
         else:
             bad += 1
-    return secrets_hidden.hide(events), bad  # events written before a kind of secret was hidden show it hidden
+    return events, bad
 
 
 @contextlib.contextmanager
@@ -1085,7 +1087,8 @@ def change(
 ) -> list[dict[str, Any]]:
     """Under the lock: fold the log, let `build` validate and return new events, build the views
     from the result, and only then append the events and write the views. A view that fails to
-    build stops the change before anything is written."""
+    build stops the change before anything is written. A store with no views of its own (Postgres)
+    builds none: the board server draws the page from the store."""
     if not run.is_dir():
         raise BoardError(f"run folder {run} is missing; start the run first")
     st = store.store_for(run)
@@ -1094,11 +1097,11 @@ def change(
             raise Refused("the team has ended (`board left --end` ran): the board takes no more changes")
         events, _ = read_events(run)
         new = build(fold(events))
-        md, page = views(run, events + new)
+        drawn = views(run, events + new) if st.writes_views else None
         st.append_events(new)
-        if st.writes_views:  # else the board server draws the page from the store
+        if drawn:
             try:
-                write_views(run, md, page)
+                write_views(run, *drawn)
             except OSError as e:  # the events are recorded; only the views are stale
                 print(
                     f"warning: recorded, but the board views were not written ({e}); "
@@ -1973,8 +1976,16 @@ def remind_cleanup(t: dict[str, Any]) -> None:
               f"from the root checkout and confirm removal of {t['worktree']}. Otherwise report who owns it.")
 
 
+def on_default(root: Path, commit: str) -> bool:
+    """Whether `commit` is on the remote's default branch as last fetched (origin/main in a clone that names none)."""
+    base = "origin/HEAD" if git(root, "rev-parse", "--verify", "--quiet", "origin/HEAD") else "origin/main"
+    return git(root, "merge-base", "--is-ancestor", commit, base) is not None
+
+
 def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
-    """The owner's explicit release of the worktree, including its ignored output. Keep the branch."""
+    """The owner's explicit release of the worktree, including its ignored output. Keep the branch. The
+    ticket is done, and its PR merged at the tree's commit, or it never had one and the commit is on the
+    remote's default branch, so nothing of the tree's own is lost."""
     seat = seat_of(args, run)
     root = Path.cwd()
     if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
@@ -1996,12 +2007,19 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if bad:
             raise Refused("cannot clean up on an unreadable board")
         t = ticket(tickets, args.id)
+        if not t["worktree"] and any(str(e["id"]) == t["id"] and e.get("worktree_gone") for e in events):
+            return []  # asked for again
         # the orchestrator may remove a merged tree whose creator is gone, or from an earlier run, under every check
         # below: none could while a lane ran out of disk (2026-12-19)
-        chief = seat in chiefs()
-        mine = seat == t["owner"] and ours(t["outcome"], store.store_for(run).run_id)
-        if not (mine or chief) or not cleanup_due(t):
+        chief, o = seat in chiefs(), t["outcome"]
+        mine = seat == t["owner"] and (not o or ours(o, store.store_for(run).run_id))
+        if not (mine or chief) or (o and not cleanup_due(t)):
             raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome")
+        if not o and (t["state"] != "done" or t["pr"] or not t["worktree"]):  # no merge to compare with: see on_default below
+            if not t["worktree"]:
+                raise Refused(f"{args.id} has no worktree on the board: nothing removed")
+            step = f"once PR {t['pr']} merges, the orchestrator runs `board outcome {args.id}`" if t["pr"] else f"`board done {args.id}`"
+            raise Refused(f"{args.id} has no merged outcome or is not done: nothing removed. First: {step}")
         # The first registration since removal owns this checkout. A handoff keeps it,
         # while a new checkout on a reopened ticket can reuse the same path.
         first = None
@@ -2017,11 +2035,13 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         path = Path(t["worktree"])
         trees = linked()
         row = trees.get(path)
-        o = t["outcome"]
-        branch = "refs/heads/" + o["merged_branch"]
+        branch = "refs/heads/" + o["merged_branch"] if o else None
         # A full store can lose the receipt after Git succeeds. A retry verifies both absences
-        # and the branch we kept before clearing the board path, without another deletion.
-        if row is None and not os.path.lexists(path) and git(root, "rev-parse", "--verify", branch) == o["head"]:
+        # and the branch we kept (with no PR, that this run registered the tree, so it was on this machine)
+        # before clearing the board path, without another deletion.
+        if row is None and not os.path.lexists(path) and (
+            git(root, "rev-parse", "--verify", branch) == o["head"] if o else first and ours(first, store.store_for(run).run_id)
+        ):
             return [event(seat, "note", args.id, worktree_gone=True, text=f"verified {path} already removed from disk and git worktree list")]
         if not row or path.resolve() != path or not path.is_dir() or "locked" in row or "prunable" in row:
             raise Refused(f"{path} must be an unlocked linked worktree of {root}")
@@ -2034,11 +2054,13 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             # any seat's server keeps the tree: one from an earlier owner, or an earlier run
             if holds.left_running(str(path), None, run):
                 raise Refused(f"stop the servers in {path} first")
-            if (row.get("HEAD") != o["head"] or row.get("branch") != branch
+            if not o and not on_default(root, row["HEAD"]):
+                raise Refused(f"keep {path}: its commit {row['HEAD'][:10]} is not on the remote's default branch")
+            if (o and (row.get("HEAD") != o["head"] or row.get("branch") != branch or worktree_identity(path) != o["tree_identity"])
                     or git(path, "rev-parse", "--show-toplevel") != str(path)
                     or git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") != ""
-                    or linked().get(path) != row or worktree_identity(path) != o["tree_identity"]):
-                raise Refused(f"keep {path}: expected a clean checkout of PR {t['pr']} at {o['head']}")
+                    or linked().get(path) != row):
+                raise Refused(f"keep {path}: expected a clean checkout" + (f" of PR {t['pr']} at {o['head']}" if o else ""))
             if git(root, "worktree", "remove", "--", str(path)) is None:
                 raise Refused(f"Git refused to remove {path}; inspect it and keep the worktree")
         if os.path.lexists(path) or path in linked():
@@ -2046,10 +2068,10 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         return [event(seat, "note", args.id, worktree_gone=True, text=f"removed {path} from disk and git worktree list")]
 
     try:
-        receipt, = change(run, build)
+        receipts = change(run, build)
     except (BoardError, pg.PgError, OSError) as e:
         raise BoardError(f"{e}; check the board and retry worktree-rm {args.id} if the path is still recorded") from e
-    print(f"{args.id}: {receipt['text']}")
+    print(f"{args.id}: {receipts[0]['text'] if receipts else 'its worktree was already removed'}")
     return 0
 
 
@@ -3134,12 +3156,12 @@ def of_pr(suites: list[dict[str, Any]], number: int) -> list[dict[str, Any]]:
     def matched(s: dict[str, Any]) -> list[Any]:
         return [m.get("number") for m in (s.get("matchingPullRequests") or {}).get("nodes") or []]
 
-    return [s for s in suites if number in matched(s)]
+    return [s for s in suites if s and number in matched(s)]  # GitHub can return a null suite (2026-12-22)
 
 
 def app_suites(suites: list[dict[str, Any]], bot: str) -> list[dict[str, Any]]:
     """The check suites of the app a bot posts as: a bot's login is its app's slug."""
-    return [s for s in suites if (s.get("app") or {}).get("slug") == bot]
+    return [s for s in suites if s and (s.get("app") or {}).get("slug") == bot]
 
 
 def workflow_ids(suites: list[dict[str, Any]], keep: Callable[[str | None], bool]) -> set[Any]:
@@ -5055,7 +5077,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("bg", "run any command detached in the ticket's worktree or scratch; a message says when it ends")
     c.add_argument("id")
     c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
-    c = command("worktree-rm", "owner, or the orchestrator for a tree whose creator is gone: remove a clean merged worktree and its ignored files from the root checkout")
+    c = command("worktree-rm", "owner, or the orchestrator for a tree whose creator is gone: remove a done ticket's clean worktree (merged, or no PR and no commit of its own) and its ignored files, from the root checkout")
     c.add_argument("id")
     c = command("scratch-rm", "delete $HOME/.cache/ID, the ticket's scratch")
     c.add_argument("id")

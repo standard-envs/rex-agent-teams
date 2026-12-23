@@ -583,3 +583,51 @@ def test_a_pr_level_with_its_base_is_clean_without_reading_its_files(monkeypatch
 
 def test_a_compare_github_refuses_leaves_the_pr_clean(monkeypatch):
     assert done(monkeypatch, {})[0] == "clean"
+
+
+def test_a_pr_on_no_ticket_is_looked_at_only_when_others_are(monkeypatch, tmp_path):
+    log, asked = [], []
+    tickets = [{"id": "A", "pr": 7, "worktree": None}]
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.board, "fold", lambda events: {t["id"]: t for t in tickets})
+    monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": "/home"})
+    monkeypatch.setattr(pr_queue.board, "remotes", lambda cwd: frozenset(["o/r"]))
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: asked.append(pr["number"]) or ("clean", "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+
+    def read(others):
+        asked.clear()
+        pr_queue.record(tmp_path, {}, [{"number": n, "headRefOid": "a", "open": []} for n in (7, 8)], others)
+        return list(asked)
+
+    assert read(False) == [7] and [e["pr"] for e in log] == [7]
+    assert read(True) == [7, 8] and [e["pr"] for e in log] == [7, 8]
+    tickets.append({"id": "B", "pr": 8, "worktree": None})  # a seat attached it between two reads
+    assert read(False) == [7, 8]
+
+
+def test_the_queue_reads_other_prs_first_and_every_tenth_time_and_outlives_a_bad_reply(monkeypatch, tmp_path):
+    others, said = [], []
+
+    def record(run, ref, prs, all_prs):
+        others.append(all_prs)
+        if len(others) == 1:
+            None.get("number")  # as a null in GitHub's reply did
+
+    monkeypatch.setenv("TEAM_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "EVERY", 0)
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, len(others) >= 12))
+    monkeypatch.setattr(pr_queue, "queue", lambda: ({}, []))
+    monkeypatch.setattr(pr_queue, "record", record)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert [i for i, full in enumerate(others) if full] == [0, 10]
+    assert len(said) == 1 and "AttributeError" in said[0]
+
+
+def test_a_null_check_suite_does_not_time_the_push():
+    commit = {"committedDate": "2026-01-01T00:00:00Z", "checkSuites": {"nodes": [None, {"createdAt": "2026-01-02T00:00:00Z"}]}}
+    assert pr_queue.pushed_at(commit) == "2026-01-02T00:00:00Z"

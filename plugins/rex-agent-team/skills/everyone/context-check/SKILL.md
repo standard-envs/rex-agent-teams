@@ -39,3 +39,8 @@ per rule: the rule, then the file:line it touches or 'not touched'. Read it from
 through the last hunk of every changed file. Record the command, revision and result as each check
 finishes. Run a failing test alone on main and record that result before blaming the baseline. Run every check
 on the head you will push. Give a verdict for every local-review finding (builder/review-findings, Local review).
+
+For each sentence you added or changed in a doc, guide, ADR, docstring or attestation that says what the code
+does, one line in the diff file: the sentence, then the file:line of every condition the code checks for it,
+read at this head. Cut a sentence you cannot source, or link to the one place that states the rule. A typo, a
+heading or a moved line needs none. For each new test, name the one edit to the code that turned it red.

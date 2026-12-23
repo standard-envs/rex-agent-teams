@@ -25,7 +25,7 @@ Each item here cost a seat a turn or more in an earlier run.
    started listens in the ticket's worktree, so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
-## Nineteen more
+## More
 
 - Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
   folder, which is deleted with the lane: put what was found and what is left first, never a file named in its
@@ -63,7 +63,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
   services and save any needed output outside the tree. From the root checkout run `board worktree-rm <ID>`
   for the clean tree you created. It deletes ignored files too. Send the lead its receipt or the path and
-  reason you kept it. Never force removal or delete a handed-over tree.
+  reason you kept it. Never force removal or delete a handed-over tree. A done ticket with no PR gets
+  `board worktree-rm <ID>` too. Run it directly, never through `board bg`, which itself holds the tree.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,
@@ -71,6 +72,10 @@ Each item here cost a seat a turn or more in an earlier run.
   comment when it has one, and keep working; the user reverses it there if they want. Only an action
   that needs their yes waits on them (`board block ID "<question>" --human`, plus `--keep` when you can
   work around it meanwhile).
+- `GraphQL: API rate limit already exceeded` is the whole team's shared quota. `gh api rate_limit` can still show
+  thousands left; ask `gh api graphql -f query='{rateLimit{remaining resetAt}}'`. Update a PR's body with
+  `gh api -X PATCH repos/OWNER/NAME/pulls/<n> -F body=@<file>`. Wait for the reset to open or merge a PR: the
+  guard reads only `gh pr create` and `gh pr merge`.
 - A model API error on your own screen (`API error`, 5xx) is not yours to fix. Say so to the orchestrator with
   `team send` if you can.
 
@@ -103,6 +108,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Every number, count and method in a PR body, test plan or board note is copied from a result shown in
   this session. When the check differs from what you describe (another margin, a path it did not
   exercise), say what it did.
+- Never write 'no writes' or 'nothing posted' about your own work, and do not count your notes: board notes,
+  handoffs, plan files and messages are writes. Say which outside system you did not touch ('nothing written to
+  the tracker or GitHub').
 - 'Read in full' only after every line was read; otherwise name the ranges.
 - An attestation, a 'RED' or 'pass' line, or a 'read in full' goes in the same command as the read or test
   run it reports, joined with `&&` (`sed -n 1,400p <file> && <the repo's attest command> ...`), or with `;`

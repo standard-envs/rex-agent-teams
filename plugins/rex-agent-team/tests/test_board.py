@@ -3,6 +3,7 @@ lock under concurrent takes; a view that fails writes nothing; epic import; work
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -2650,6 +2651,124 @@ def test_worktree_rm_waits_for_a_child_of_a_finished_foreground_run(run, cleanup
         assert cleanup_tree.is_dir()
     finally:
         os.kill(child, 15)
+
+
+@pytest.fixture
+def no_pr_tree(run, tmp_path, monkeypatch):
+    """agent1's clean tree for T1, a done ticket that never had a PR, at the remote's main."""
+    repo, tree = tmp_path / "repo", tmp_path / "work tree"
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    git(repo, "commit", "--allow-empty", "-qm", "base")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "worktree", "add", "-qb", "research", str(tree))
+    monkeypatch.chdir(repo)
+    assert b(run, "add", "a", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "checkout", "--worktree", str(tree), "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    return tree
+
+
+@pytest.mark.parametrize("argv", [
+    ["--seat", "agent1", "worktree-rm", "T1"],
+    ["worktree-rm", "--seat", "agent1", "T1"],
+    ["worktree-rm", "T1", "--seat", "agent1"],
+    ["worktree-rm", "T1", "--seat", "orchestrator"],
+])
+def test_worktree_rm_takes_the_tree_of_a_done_ticket_with_no_pr(run, no_pr_tree, argv):
+    git(Path.cwd(), "commit", "--allow-empty", "-qm", "later")  # main moved on since
+    git(Path.cwd(), "update-ref", "refs/remotes/origin/main", "HEAD")
+    assert b(run, *argv) == 0
+    assert not no_pr_tree.exists() and tickets(run)["T1"]["worktree"] is None
+    assert git(Path.cwd(), "rev-parse", "research")  # the branch stays
+
+
+def test_a_no_pr_tree_is_judged_by_the_default_branch_the_remote_names(run, no_pr_tree):
+    git(no_pr_tree, "commit", "--allow-empty", "-qm", "on trunk")
+    git(Path.cwd(), "update-ref", "refs/remotes/origin/trunk", "research")
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    git(Path.cwd(), "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+
+
+@pytest.mark.parametrize(("reason", "why"), [
+    ("open", "`board done T1`"), ("pr", "once PR 9 merges, the orchestrator runs `board outcome T1`"),
+    ("ahead", "is not on the remote's default branch"), ("edits", "expected a clean checkout"), ("seat", "only its owner"),
+    ("shared", "T2 still uses"), ("bg", "still in use by a board job"), ("server", "stop the servers"),
+    ("locked", "must be an unlocked linked worktree"), ("inside", "from the root checkout"), ("handed", "keep the inherited worktree"),
+])
+def test_worktree_rm_keeps_a_no_pr_tree_that_may_hold_work(run, no_pr_tree, monkeypatch, capsys, reason, why):
+    tree, seat = no_pr_tree, "agent1"
+    hold = contextlib.nullcontext()
+    if reason in ("open", "handed"):
+        assert b(run, "reopen", "T1", "more", "--seat", "user") == 0
+    if reason == "pr":
+        assert b(run, "note", "T1", "PR up", "--pr", "9", "--seat", "agent1") == 0
+    elif reason == "ahead":
+        git(tree, "commit", "--allow-empty", "-qm", "local")
+    elif reason == "edits":
+        (tree / "new").write_text("save")
+    elif reason == "seat":
+        seat = "agent4"
+    elif reason == "shared":
+        assert b(run, "add", "b", "--worktree", str(tree), "--seat", "user") == 0
+    elif reason == "bg":
+        hold = board.using_directory(tree)  # as a live `board bg` job holds it
+    elif reason == "server":
+        monkeypatch.setattr(board.holds, "left_running", lambda *a: ["41 node"])
+    elif reason == "locked":
+        git(tree, "worktree", "lock", str(tree))
+    elif reason == "inside":
+        monkeypatch.chdir(tree)
+    elif reason == "handed":
+        seat = "agent4"
+        assert b(run, "take", "T1", "--seat", seat) == 0
+        assert b(run, "put", "T1", "--done", "--seat", seat) == 0
+    capsys.readouterr()
+    with hold:
+        assert b(run, "worktree-rm", "T1", "--seat", seat) == 1
+    assert why in capsys.readouterr().err
+    assert tree.exists()
+
+
+def test_worktree_rm_of_a_tree_that_is_gone_says_so_and_of_none_refuses(run, no_pr_tree, capsys):
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    recorded = len(board.read_events(run)[0])
+    capsys.readouterr()
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert "already removed" in capsys.readouterr().out and len(board.read_events(run)[0]) == recorded
+    assert b(run, "add", "b", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+    assert b(run, "put", "T2", "--done", "--seat", "agent1") == 0
+    assert b(run, "worktree-rm", "T2", "--seat", "agent1") == 1
+    assert "T2 has no worktree" in capsys.readouterr().err
+
+
+def test_worktree_rm_of_a_no_pr_tree_can_finish_its_receipt(run, no_pr_tree, monkeypatch):
+    def full(*args):
+        raise board.BoardError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(board.store.FileStore, "append_events", full)
+        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 2
+    assert not no_pr_tree.exists() and tickets(run)["T1"]["worktree"] == str(no_pr_tree)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["worktree"] is None
+
+
+@pytest.mark.parametrize("files", [False, True], ids=["postgres", "files"])
+def test_a_change_draws_the_page_only_for_a_run_kept_in_files(run, monkeypatch, files):
+    drawn, views = [], board.views
+    monkeypatch.setattr(board.store.FileStore, "writes_views", files)
+    monkeypatch.setattr(board, "views", lambda *a: drawn.append(1) or views(*a))
+    assert b(run, "add", "one", "--seat", "user") == 0
+    assert bool(drawn) is files and "T1" in tickets(run)
+
+
+def test_a_check_suite_github_returns_as_null_is_skipped():
+    mine = {"app": {"slug": "bot"}, "matchingPullRequests": {"nodes": [{"number": 7}]}}
+    assert board.of_pr([None, mine], 7) == [mine]
+    assert board.app_suites([None, mine], "bot") == [mine]
 
 
 def test_cookie_values_stay_out_of_checker_rows_and_old_warnings(run, monkeypatch):
