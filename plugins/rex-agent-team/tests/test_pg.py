@@ -106,3 +106,16 @@ def test_comments_table_exists(pg_dsn):
         "order by ordinal_position",
     )
     assert [r["column_name"] for r in got] == ["n", "team", "run_id", "ticket", "ts", "by", "body"]
+
+
+def test_the_throwaway_cluster_takes_every_program_from_the_folder_initdb_links_to(tmp_path, monkeypatch, request):
+    real, links = tmp_path / "18" / "bin", tmp_path / "links"
+    real.mkdir(parents=True)
+    links.mkdir()
+    for name in ("initdb", "psql"):
+        (real / name).write_text("#!/bin/sh\n")
+        (real / name).chmod(0o755)
+    (links / "initdb").symlink_to(real / "initdb")  # as the lane image does, with no link for psql
+    monkeypatch.setenv("PATH", str(links))
+    shared = next(p for p in request.config.pluginmanager.get_plugins() if hasattr(p, "pg_bin"))
+    assert (shared.pg_bin() / "psql").exists()
