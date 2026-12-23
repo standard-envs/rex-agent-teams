@@ -9,6 +9,8 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 PLUGIN = Path(__file__).resolve().parents[1]
 for folder in ("scripts", "hooks"):
     sys.path.insert(0, str(PLUGIN / folder))
@@ -650,8 +652,9 @@ def on(tid: str, pr: int | None, worktree: str | None, state: str = "review", ou
 
 
 def many(monkeypatch, tmp_path, tickets, prs, refused=()):
-    """One pass of main() over `prs` (repo -> its open PRs), and what it asked GitHub: the repos read, the PRs looked at
-    in each, what was sent and what was complained of. The run was started in a clone of o/first."""
+    """One pass of main() over `prs` (repo -> its open PRs), and what it asked GitHub: the repos read, each but the
+    first with the PR numbers asked for, the PRs looked at in each, what was sent and what was complained of. The run
+    was started in a clone of o/first."""
     log, read, looked, sent, said = [], [], [], [], []
     monkeypatch.delenv("TEAM_REPO", raising=False)
     monkeypatch.setenv("GH_REPO", "o/before")
@@ -662,12 +665,12 @@ def many(monkeypatch, tmp_path, tickets, prs, refused=()):
     monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": home})
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
 
-    def queue():
+    def queue(only=None):
         repo = pr_queue.os.environ["GH_REPO"]
-        read.append(repo)
+        read.append(repo if only is None else (repo, only))
         if repo in refused:
             raise pr_queue.board.BoardError(f"{repo} refused")
-        return {}, prs.get(repo, [])
+        return {}, [p for p in prs.get(repo, []) if only is None or p["number"] in only]
 
     def clear(pr, was=None):
         looked.append((pr_queue.os.environ["GH_REPO"], pr["number"]))
@@ -697,14 +700,14 @@ def pr(number: int, *threads: str) -> dict:
 
 def test_a_second_repo_with_a_tickets_pr_is_read_after_the_first(monkeypatch, tmp_path):
     two = clone(tmp_path / "two", origin="o/Second")
-    prs = {"o/first": [pr(7), pr(8)], "o/Second": [pr(7, "PRRT_x"), pr(9)]}
+    prs = {"o/first": [pr(7), pr(8)], "o/second": [pr(7, "PRRT_x"), pr(9)]}
     tickets = [on("T1", 7, str(tmp_path / "home")), on("T2", 7, two)]
     once, read, looked, sent, said = many(monkeypatch, tmp_path, tickets, prs)
-    assert read == ["o/first", "o/Second"] and said == []
-    assert looked == [("o/first", 7), ("o/first", 8), ("o/Second", 7)]  # its PR 9 is on no ticket
+    assert read == ["o/first", ("o/second", [7])] and said == []
+    assert looked == [("o/first", 7), ("o/first", 8), ("o/second", 7)]  # its PR 9 is on no ticket
     assert len(sent) == 2 and "(T1, agent1's)" in sent[0] and "--repo" not in sent[0]  # one number, two repos
     first, *rest = sent[1].split("\n\n")
-    assert "(T2, agent1's)" in first and first.endswith("It is in o/Second: pass `--repo o/Second` to `gh` and `board ready`.")
+    assert "(T2, agent1's)" in first and first.endswith("It is in o/second: pass `--repo o/second` to `gh` and `board ready`.")
     assert rest[0] == "thread PRRT_x\nwhat PRRT_x says"
     once()
     assert len(sent) == 2  # each is told once
@@ -716,7 +719,7 @@ def test_the_message_names_each_open_thread_in_the_first_repo_too(monkeypatch, t
     assert len(sent) == 1 and "\n\nthread PRRT_x\nwhat PRRT_x says\n\nthread PRRT_y\nwhat PRRT_y says\n\n" in sent[0]
 
 
-def test_only_an_unmerged_pr_in_another_repo_adds_that_repo_and_once(monkeypatch, tmp_path):
+def test_only_an_unmerged_pr_not_in_the_first_repo_is_asked_for_elsewhere(monkeypatch, tmp_path):
     fork = clone(tmp_path / "fork", origin="me/first", upstream="O/First")
     two, also = clone(tmp_path / "two", origin="o/second"), clone(tmp_path / "also", origin="O/Second")
     over = [clone(tmp_path / n, origin=f"o/{n}") for n in ("done", "blocked", "merged", "none")]
@@ -725,18 +728,51 @@ def test_only_an_unmerged_pr_in_another_repo_adds_that_repo_and_once(monkeypatch
         on("T5", 11, over[1], "blocked"), on("T6", 12, over[2], outcome={"pr": 12}), on("T7", None, over[3], "taken"),
         on("T8", 13, str(tmp_path / "gone")), on("T9", 14, None),
     ]  # fmt: skip
-    _, read, *_ = many(monkeypatch, tmp_path, tickets, {})
-    assert read == ["o/first", "o/second"]
+    _, read, *_ = many(monkeypatch, tmp_path, tickets, {"o/first": [pr(7)]})
+    assert read == ["o/first", ("o/second", [8, 9])]
 
 
-def test_a_fork_of_another_repo_adds_the_repo_its_pr_is_in(monkeypatch, tmp_path):
+@pytest.mark.parametrize("its", ["me/second", "o/second"])
+def test_the_pr_of_a_fork_is_found_in_the_fork_or_its_upstream(monkeypatch, tmp_path, its):
     fork = clone(tmp_path / "fork", origin="me/second", upstream="o/second")
-    _, read, looked, sent, _ = many(monkeypatch, tmp_path, [on("T2", 7, fork)], {"o/second": [pr(7)]})
-    assert read == ["o/first", "o/second"] and looked == [("o/second", 7)] and len(sent) == 1
+    _, read, looked, sent, _ = many(monkeypatch, tmp_path, [on("T2", 7, fork)], {its: [pr(7)]})
+    assert read == ["o/first", ("me/second", [7]), ("o/second", [7])]
+    assert looked == [(its, 7)] and len(sent) == 1 and f"It is in {its}:" in sent[0]
+
+
+def test_a_pr_not_open_in_the_first_repo_is_asked_for_in_the_worktrees_other_repos(monkeypatch, tmp_path):
+    fork = clone(tmp_path / "fork", origin="o/first", upstream="up/first")
+    _, read, looked, sent, _ = many(monkeypatch, tmp_path, [on("T2", 7, fork)], {"o/first": [pr(8)], "up/first": [pr(7)]})
+    assert read == ["o/first", ("up/first", [7])] and looked[-1] == ("up/first", 7) and len(sent) == 1
+    _, read, *_ = many(monkeypatch, tmp_path / "b", [on("T2", 7, fork)], {"up/first": [pr(7)]}, refused=("o/first",))
+    assert read == ["o/first"]  # not read, so not known to be missing there
+
+
+def test_only_the_asked_for_open_prs_of_another_repo_are_read(monkeypatch):
+    """A big upstream's every open PR took over two minutes to read, each minute."""
+    asked = []
+    trunk = {"name": "main", "target": {"oid": "f" * 40}}
+
+    def gh(variables, cwd, repo, query):
+        asked.append(variables)
+        assert "pullRequests(" not in query
+        if (n := variables["number"]) == 9:
+            raise pr_queue.board.BoardError("gh could not read the PR: gh: Could not resolve to a PullRequest with the number of 9.")
+        node = {"number": n, "state": "OPEN" if n == 7 else "MERGED", "reviewThreads": {"totalCount": 1, "nodes": [{"id": "x", "isResolved": False}]}}
+        return {"data": {"repository": {"defaultBranchRef": trunk, "pullRequest": node}}}
+
+    monkeypatch.setattr(pr_queue.board, "gh_graphql", gh)
+    ref, prs = pr_queue.queue([7, 8, 9])
+    assert ref == trunk and [(p["number"], p["open"]) for p in prs] == [(7, ["x"])]
+    assert asked == [{"number": 7}, {"number": 8}, {"number": 9}]
+    assert pr_queue.queue([8, 9]) == ({}, [])  # a repo with none of the run's PRs: its default branch is not the run's
+    monkeypatch.setattr(pr_queue.board, "gh_graphql", lambda *a: (_ for _ in ()).throw(pr_queue.board.BoardError("HTTP 502")))
+    with pytest.raises(pr_queue.board.BoardError, match="502"):
+        pr_queue.queue([7])
 
 
 def test_a_refused_read_of_the_first_repo_leaves_the_second_one_read(monkeypatch, tmp_path):
     two = clone(tmp_path / "two", origin="o/second")
     _, read, looked, sent, said = many(monkeypatch, tmp_path, [on("T2", 7, two)], {"o/second": [pr(7)]}, refused=("o/first",))
-    assert read == ["o/first", "o/second"] and looked == [("o/second", 7)]
+    assert read == ["o/first", ("o/second", [7])] and looked == [("o/second", 7)]
     assert len(sent) == 1 and said == ["pr_queue: o/first refused"]

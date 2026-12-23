@@ -5,9 +5,9 @@
 
 Every minute, and at once when a board change on a PR or the run's start nudges it (wake.py; where its pipe
 cannot be made it says so and reads each minute only), it reads the repo's open PRs from GitHub in one query.
-The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in. After it, each other
-repo a ticket of the run has an unmerged PR in is read too, for the PRs on the run's tickets only. No model
-runs, and nothing is decided by one:
+The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in. A ticket's unmerged PR
+that is not there is then asked for by number in each other repo a remote of its worktree names. No model runs,
+and nothing is decided by one:
 
   1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
@@ -63,19 +63,25 @@ NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has no
 COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
 COMPARED = ("clean", "stale")  # the states a comparison of the base decided
 STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
-QUEUE = (  # one line: gh passes it as a field
-    "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
-    " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
-    " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
+TRUNK = " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
+PR = (
+    " number state headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
-    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } } } } } }"
+    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } }"
 )
+QUEUE = (  # one line: gh passes it as a field
+    "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {" + TRUNK
+    + " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor } nodes {" + PR + " } } } }"
+)  # fmt: skip
+ONE = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {" + TRUNK
+    + " pullRequest(number: $number) {" + PR + " } } }"
+)  # fmt: skip
 
 
-def slug(cwd: str | None, remote: str = "origin") -> str | None:
+def slug(cwd: str | None) -> str | None:
     """OWNER/NAME of the repo a folder is in (its URL can hold a login), or None."""
-    url = board.git(cwd, "remote", "get-url", remote) if cwd else None
+    url = board.git(cwd, "remote", "get-url", "origin") if cwd else None
     return "/".join(re.split("[:/]", url.removesuffix(".git"))[-2:]) if url else None
 
 
@@ -92,24 +98,43 @@ def repo_of(run: Path, given: str | None) -> str:
     return repo
 
 
-def repos(run: Path, given: str | None) -> list[str]:
-    """The repos to read, each once: `repo_of`'s, then that of each ticket's worktree with an unmerged PR and no
-    remote in that first repo: its upstream, where a fork's PR is, else its origin. A fork of the first repo adds none."""
-    out = {(first := repo_of(run, given)).lower(): first}
+def elsewhere(run: Path, first: str, seen: set[int] | None) -> dict[str, list[int]]:
+    """The other repos to ask, each with the PR numbers to ask it for: every repo a remote of a ticket's worktree
+    names, as a fork's PR is in the fork or in its upstream and the worktree does not say which. A ticket whose
+    worktree names the `first` repo too is left out when its PR is among the open ones `seen` there, or when that
+    repo was not read (None)."""
+    out: dict[str, list[int]] = {}
     for t in board.fold(ours(run)[0]).values():
         named = board.repos_of(t) if board.unmerged(t) else frozenset()
-        cwd = board.workdir(t) if named and first.lower() not in named else None
-        its = slug(cwd, "upstream") or slug(cwd)
-        if its and its.lower() in named:  # `ticket` finds a PR by these names only
-            out.setdefault(its.lower(), its)
-    return list(out.values())
+        if first.lower() in named and (seen is None or int(t["pr"]) in seen):
+            continue
+        for repo in sorted(named - {first.lower()}):
+            out.setdefault(repo, []).append(int(t["pr"]))
+    return out
 
 
-def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The default branch and every open PR of $GH_REPO, each with its open threads' ids."""
+def one(number: int) -> dict[str, Any]:
+    """$GH_REPO with its PR `number`, as `queue` reads them; {} when it has no such open PR."""
+    try:
+        got = (board.gh_graphql({"number": number}, None, None, ONE).get("data") or {}).get("repository") or {}
+    except board.BoardError as e:
+        if "Could not resolve to a PullRequest" in str(e):  # it is in another repo the worktree names
+            return {}
+        raise
+    return got if (got.get("pullRequest") or {}).get("state") == "OPEN" else {}
+
+
+def queue(only: list[int] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The default branch and every open PR of $GH_REPO, each with its open threads' ids. With `only`, its open PRs
+    of these numbers and nothing else: every open PR of a big upstream took 140 s to read (2026-12-23)."""
     prs: list[dict[str, Any]] = []
     after: dict[str, str] = {}
-    while True:
+    got: dict[str, Any] = {}
+    for number in only or []:
+        if its := one(number):
+            got = its
+            prs.append(its["pullRequest"])
+    while only is None:
         got = (board.gh_graphql(after, None, None, QUEUE).get("data") or {}).get("repository") or {}
         page = got.get("pullRequests") or {}
         prs += page.get("nodes") or []
@@ -368,18 +393,24 @@ def main(argv: list[str] | None = None) -> int:
             while run.is_dir():
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
-                watched: list[str] = []
+                first, seen, others = "", None, {}
                 with asked_again():
                     if board.live_reading(run)[1]:
                         break
-                    watched = repos(run, args.repo)  # each read: a routing refresh can move the run
-                for n, repo in enumerate(watched):
+                    first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
+                    ref, prs = queue()
+                    seen = {pr["number"] for pr in prs}
+                    reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
+                    record(run, ref, prs, reads % OTHERS == 1)
+                    ping(run, prs)
+                with asked_again():
+                    others = elsewhere(run, first, seen) if first else {}
+                for repo, numbers in others.items():
                     with asked_again():  # one repo GitHub refuses does not stop the others
                         os.environ["GH_REPO"] = repo
-                        ref, prs = queue()
-                        reads += n == 0  # before the read: one bad PR on no ticket must not make every read a full one
-                        record(run, ref, prs, n == 0 and reads % OTHERS == 1)
-                        ping(run, prs, n > 0)
+                        ref, prs = queue(numbers)
+                        record(run, ref, prs, False)
+                        ping(run, prs, True)
                 if args.once:
                     break
                 if rfd is None:
