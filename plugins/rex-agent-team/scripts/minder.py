@@ -9,8 +9,8 @@ Rex inbox messages, untold mistakes or active `running` holds remain, and the ex
 next taken ticket about to go quiet or held message about to pass LATE. On a wake it tells a seat each
 mistake the second AI (checker.py) called out and could not tell it, sends each message `team send`
 held for a seat whose open prompt is gone, types a Rex inbox message still queued for an idle seat on
-another CLI than Claude whose hooks run only in a turn, and releases a `running` hold as soon as its
-server exits. Once the
+another CLI than Claude, whose hooks run only in a turn, or for an idle Claude that runs without the
+hooks, and releases a `running` hold as soon as its server exits. Once the
 orchestrator has received its first message from its person (`board.orchestrator_started`) and its pane
 is not busy, it sends the roster's lead tab one line of counts when the line changes since the run's
 last `counted` row (free seats with a ticket they may take, idle seats with nothing at their rung and
@@ -289,25 +289,32 @@ def deliver(run: Path) -> None:
 
 def wake(run: Path) -> None:
     """Type each Rex inbox message still queued for an idle seat whose hooks take the inbox (team.TAKES):
-    those run only in a turn, so nothing else wakes it. A seat with a draft waits; a failed send is queued again."""
+    those run only in a turn, so nothing else wakes it. A Claude without the hooks (Rex.unhooked) gets all of
+    its messages in one, as nothing hands it the rest mid-turn. A seat with a draft waits; a failed send is
+    queued again."""
     roster = team.run_roster(run)
     term = team.terminal(roster)
     if not isinstance(term, team.Rex):
         return
     script = Path(__file__).resolve().parent / "team.py"
-    for agent in (a for a in roster.agents if a.harness in team.TAKES):
+    for agent in roster.agents:
         queued = [m for _, m in inbox.messages(run, agent.tab) if m.get("state") == "queued"]
-        if not queued or team.pane_state(term, agent) != "idle" or team.draft(term, agent):
+        if not queued or not (agent.harness in team.TAKES or term.unhooked(agent, run)):
             continue
-        for m in queued:
-            if not inbox.withdraw(run, agent.tab, str(m["id"])):
+        if team.pane_state(term, agent) != "idle" or team.draft(term, agent):
+            continue
+        for batch in [queued] if agent.harness == "claude" else [[m] for m in queued]:
+            batch = [m for m in batch if inbox.withdraw(run, agent.tab, str(m["id"]))]
+            if not batch:
                 continue  # its hooks took it first
-            sender, body = str(m.get("from") or "orchestrator"), str(m.get("body") or "")
-            body = body.removeprefix(f"[from {sender}] ")  # send signs it again
+            sender = "minder" if agent.harness == "claude" else str(batch[0].get("from") or "orchestrator")
+            # send signs it again
+            body = "\n\n".join(str(m.get("body") or "").removeprefix(f"[from {sender}] ") for m in batch)
             argv = [sys.executable, str(script), "--run", str(run), "send", agent.tab, "-", "--from", sender, "--held"]
             r = subprocess.run(argv, input=body, capture_output=True, text=True, check=False)
             if r.returncode not in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
-                inbox.requeue(run, agent.tab, str(m["id"]), nudge=False)  # retry on EVERY, not a self-wake spin
+                for m in batch:
+                    inbox.requeue(run, agent.tab, str(m["id"]), nudge=False)  # retry on EVERY, not a self-wake spin
                 if r.returncode != 1:  # 1: a prompt opened meanwhile; asked again at the next read
                     complain(f"{agent.tab}: {(r.stderr or r.stdout).strip()}")
 
@@ -448,10 +455,9 @@ def _has_queued_takes(run: Path) -> bool:
     if not isinstance(term, team.Rex):
         return False
     return any(
-        m.get("state") == "queued"
+        any(m.get("state") == "queued" for _, m in inbox.messages(run, a.tab))
+        and (a.harness in team.TAKES or term.unhooked(a, run))
         for a in roster.agents
-        if a.harness in team.TAKES
-        for _, m in inbox.messages(run, a.tab)
     )
 
 

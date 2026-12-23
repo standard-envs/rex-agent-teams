@@ -15,9 +15,10 @@ opened in the repo. The seat's launch line is typed into that shell, so the CLI 
   export TEAM_TRANSPORT=rex TEAM_SEAT=<seat> TEAM_RUN=<run folder>; <command>
 
 TEAM_TRANSPORT=rex arms agent-team's inbox hooks, and a `claude` command gets `--plugin-dir
-<agent-team folder>` right after the program, so those hooks load in every Claude seat. Every other
-CLI gets the team's hooks from orchestra.py, as the Mac team's do. A seat
-whose window is already open is left alone and nothing is typed into it; running this again
+<agent-team folder>` right after the program, so those hooks load in every Claude seat, and
+orchestra.claude_function comes before it, so a bare `claude --resume` typed there later loads them
+too. Every other CLI gets the team's hooks from orchestra.py, as the Mac team's do. A seat whose
+window is already open is left alone and nothing is typed into it; running this again
 reopens only the windows that are missing. A window that holds no terminal (nothing runs in it) is
 closed first, so the seat's label names one window. --fresh kills the lanes session, which ends
 those seats, and starts the lineup in a new run folder (the old one is kept); it refuses when this

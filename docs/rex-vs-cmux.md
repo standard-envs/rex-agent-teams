@@ -50,7 +50,7 @@ cmux carries agent messages itself: `cmux agent message`, delivered by the hooks
   - at session start, they tell the seat what it is, where its brief is, and that the orchestrator's messages are its assignments;
   - an async Stop hook waits for a message and wakes an idle seat (exit 2, shown as Stop hook feedback);
   - a PreToolUse/UserPromptSubmit hook hands a busy seat its messages at its next step.
-- Every launch line is `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run>; claude --plugin-dir <plugin> ...`.
+- Every launch line is `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run>; claude --plugin-dir <plugin> ...`, with a `claude` shell function (bash and zsh) before the command so a bare resume keeps the plugin.
 
 Differences you will notice:
 

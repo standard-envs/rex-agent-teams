@@ -58,28 +58,11 @@ import rexcli
 import store
 import teamrun
 
-SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "login"}
 LAUNCH_KEYS = ("cli", "model", "reasoning", "model_window", "command")
 
 
 def launch_of(seat):
     return {key: seat[key] for key in LAUNCH_KEYS}
-
-
-def program_exited(info):
-    """Whether the program of a block (the JSON of `rex block call process`) has exited: the
-    foreground process is the block's own shell, back at its prompt. A tool a seat's CLI runs has
-    the CLI among its ancestors, so it never counts."""
-    fg = info.get("foreground")
-    if not isinstance(fg, dict):
-        return True
-    child = info.get("child") or {}
-    if child.get("pid") and fg.get("pid") == child.get("pid"):
-        return True
-    name = Path(str(fg.get("argv0") or fg.get("name") or "")).name.lstrip("-")
-    parents = fg.get("ancestors") or info.get("ancestors") or []
-    first = parents[0].get("pid") if parents and isinstance(parents[0], dict) else None
-    return name in SHELLS and (not parents or first == child.get("pid"))
 
 
 def with_plugin(command, plugin_dir):
@@ -92,18 +75,20 @@ def with_plugin(command, plugin_dir):
 
 def launch_line(seat, team_run, plugin_dir, trust):
     """What is typed into a seat's shell: the exports its hooks and tools read, then its CLI. A
-    Claude seat loads the plugin from this machine's checkout; any other gets the flags that skip
+    Claude seat loads the plugin from this machine's checkout, as does any `claude` typed in its shell
+    later (orchestra.claude_function); any other gets the flags that skip
     its trust prompt (orchestra.trusted) and, in a run, the team's hooks (orchestra.seat_command),
     as on the Mac."""
-    exports = ["TEAM_TRANSPORT=rex"]
+    exports, again = ["TEAM_TRANSPORT=rex"], ""
     if orchestra.program(seat) == "claude":
+        again = orchestra.claude_function(["--plugin-dir", plugin_dir])
         command = with_plugin(seat["command"], plugin_dir)
     else:
         command = orchestra.trusted(seat, trust)
     if team_run:  # board.py and team.py read the seat and the run from these
         exports += [f"TEAM_SEAT={shlex.quote(seat['tab'])}", f"TEAM_RUN={shlex.quote(str(team_run))}"]
         command = orchestra.seat_command(command, team_run.name, seat["tab"])
-    return f"export {' '.join(exports)}; {command}"
+    return f"export {' '.join(exports)}; {again}{command}"
 
 
 class Team:
@@ -149,7 +134,7 @@ class Team:
         if block not in self.ended:
             try:
                 info = json.loads(rexcli.run("block", "call", "-s", block, "-b", block, "process"))
-                self.ended[block] = program_exited(info)
+                self.ended[block] = rexcli.program_exited(info)
             except (rexcli.RexError, ValueError, AttributeError):
                 self.ended[block] = False
         return self.ended[block]

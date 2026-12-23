@@ -11,6 +11,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -34,6 +35,9 @@ import teamrun  # noqa: E402
 
 SEATS = ["orchestrator", *(f"agent{i}" for i in range(1, 11))]
 PLUGIN_ARG = f"--plugin-dir {shlex.quote(str(PLUGIN))}"
+CLAUDE_FN = '[ -n "$BASH_VERSION$ZSH_VERSION" ] && eval ' + shlex.quote(
+    'unalias claude 2>/dev/null; function claude { case "$*" in *--plugin-dir*) command claude "$@";; '
+    f'*) command claude {PLUGIN_ARG} "$@";; esac; }}') + "; "
 
 
 HOOKS = PLUGIN / "hooks"
@@ -182,8 +186,9 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     )
     # a Claude seat loads this plugin's inbox hooks; other harnesses are left as written
     assert typed(env, "orchestrator").startswith(
-        f"export TEAM_TRANSPORT=rex TEAM_SEAT=orchestrator TEAM_RUN={run}; claude {PLUGIN_ARG} "
+        f"export TEAM_TRANSPORT=rex TEAM_SEAT=orchestrator TEAM_RUN={run}; {CLAUDE_FN}claude {PLUGIN_ARG} "
     )
+    assert "function claude" not in typed(env, "agent4") + typed(env, "agent7")
     assert "--plugin-dir" not in typed(env, "agent7")
     assert all(by[t]["cwd"] == str(env["work"]) for t in SEATS)
     assert by["board"]["cwd"] == str(run)
@@ -429,6 +434,41 @@ def test_only_a_claude_program_gets_the_plugin_dir(command, runs, tmp_path):
     )
 
 
+@pytest.mark.parametrize("alias", [False, True])
+@pytest.mark.parametrize("shell", ["bash", "zsh"])
+@pytest.mark.parametrize("args", [["--resume", "abc"], ["--model", "a b", "--resume", "abc"], ["--resume", "abc", "--model", "a b"]])
+def test_a_claude_typed_later_in_a_seats_shell_loads_the_plugin(tmp_path, shell, args, alias):
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell}")
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" >>\"$OUT\"; echo . >>\"$OUT\"\n")
+    fake.chmod(0o755)
+    line = orchestra.launch_line({"tab": "agent1", "command": "claude"}, tmp_path / "run", [])
+    # the seat's Claude exits, then a person types their own, or starts the line again; their alias that names
+    # another path must not keep the plugin out
+    quiet = ["--norc", "-i"] if shell == "bash" else ["-f", "-i"]
+    script = "\n".join(["alias claude=other" if alias else ":", line, shlex.join(["claude", *args]), line, ""])
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "OUT": str(tmp_path / "out")}
+    if alias:
+        (tmp_path / "other").symlink_to(fake)
+    subprocess.run([shell, *quiet], input=script, env=env, capture_output=True, text=True, timeout=20, start_new_session=True)
+    started, resumed, again = (tmp_path / "out").read_text().split("\n.\n")[:3]
+    assert started.splitlines().count("--plugin-dir") == again.splitlines().count("--plugin-dir") == 1
+    assert resumed.splitlines() == ["--plugin-dir", str(PLUGIN), *args]
+
+
+@pytest.mark.parametrize("shell", ["dash", "fish"])
+def test_a_shell_that_cannot_read_the_function_still_starts_its_seat(tmp_path, shell):
+    if not shutil.which(shell):
+        pytest.skip(f"no {shell}")
+    (tmp_path / "claude").write_text("#!/bin/sh\necho \"$TEAM_SEAT $*\" >\"$OUT\"\n")
+    (tmp_path / "claude").chmod(0o755)
+    line = orchestra.launch_line({"tab": "agent1", "command": "claude"}, tmp_path / "run", [])
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "OUT": str(tmp_path / "out"), "HOME": str(tmp_path)}
+    subprocess.run([shell], input=line + "\n", env=env, capture_output=True, text=True, timeout=20, start_new_session=True)
+    assert (tmp_path / "out").read_text().startswith(f"agent1 --plugin-dir {PLUGIN}")
+
+
 def test_the_launch_line_quotes_the_tab_and_run(tmp_path):
     seat = {"tab": "agent1", "command": "codex"}
     line = orchestra.launch_line(seat, tmp_path / "a run", [str(tmp_path)])
@@ -595,7 +635,7 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_machine(ssh_env, 
     by = tabs(env)
     assert list(by) == ["orchestrator", "lane1", "board"]
     assert typed(env, "lane1") == (
-        f"export TEAM_TRANSPORT=rex TEAM_SEAT=lane1 TEAM_RUN={run}; claude {PLUGIN_ARG} --model claude-sonnet-5-6"
+        f"export TEAM_TRANSPORT=rex TEAM_SEAT=lane1 TEAM_RUN={run}; {CLAUDE_FN}claude {PLUGIN_ARG} --model claude-sonnet-5-6"
         f" --name {run.name}-lane1"
     )
     assert by["lane1"]["cwd"] == str(env["work"]) and by["orchestrator"]["cwd"] == str(env["work"])

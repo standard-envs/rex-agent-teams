@@ -38,7 +38,8 @@ up:
   - starts each new tab in --dir (default: the current directory) by typing
     `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run dir>; <command>` into its shell. The
     CLI runs in the tab's shell, not exec'd, so a CLI that exits leaves its tab and shell:
-    up-arrow and Enter start it again;
+    up-arrow and Enter start it again. A Claude seat's line also defines a `claude` function before
+    the command, so a bare `claude --resume <id>` typed there later loads the plugin too;
   - the board tab runs `board.py show` every 15 s (Rex has no browser block), and up asks the Rex
     app to open the board's page in this Mac's browser (`rex open`; the app refuses while its
     Remote Control is off, and up says so). Either way it prints the page's address;
@@ -617,13 +618,26 @@ def seat_command(command: str, run: str, tab: str) -> str:
     return guarded(named(command, run, tab))
 
 
+def claude_function(flags: list[str]) -> str:
+    """A shell function for a Claude seat's line, so that any `claude` typed in its shell gets `flags`: the
+    resume line Claude prints as it exits names no plugin, and a seat ran 21 hours without its hooks (2026-12-22).
+    A line that has them, as the seat's own does, is left as it is. A person's alias of that name would come
+    first, so it goes. In bash and zsh only, and in `eval`: Fish and dash cannot read it, and would drop the whole line."""
+    body = (
+        'unalias claude 2>/dev/null; function claude { case "$*" in *--plugin-dir*) command claude "$@";; '
+        f'*) command claude {shlex.join(flags)} "$@";; esac; }}'
+    )
+    return f'[ -n "$BASH_VERSION$ZSH_VERSION" ] && eval {shlex.quote(body)}; '
+
+
 def launch_line(seat: dict[str, Any], run: Path, trust: list[str]) -> str:
     """The line typed into a seat's shell: TEAM_TRANSPORT=rex arms the plugin's hooks, TEAM_SEAT and
     TEAM_RUN tell them, team.py and board.py who and where the seat is."""
     command = seat_command(trusted(seat, trust), run.name, seat["tab"])
+    again = claude_function(trust_flags("claude", trust)) if program(seat) == "claude" else ""
     return (
         f"export TEAM_TRANSPORT=rex TEAM_SEAT={shlex.quote(seat['tab'])}"
-        f" TEAM_RUN={shlex.quote(str(run))}; {command}"
+        f" TEAM_RUN={shlex.quote(str(run))}; {again}{command}"
     )
 
 

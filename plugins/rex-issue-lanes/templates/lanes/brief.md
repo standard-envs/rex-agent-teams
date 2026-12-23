@@ -52,7 +52,7 @@ Work in the ticket's worktree when it names one. Otherwise make `.worktrees/<iss
 - Production and shared cloud are read-only. A repair of production rows or infra is written up for the user, never run.
 - Start no subagents, teams or workflows unless the repo's rules name them.
 - Rebase onto `origin/main`; never merge `main` into your branch. Push a new branch the first time with `git push -u origin HEAD` (a worktree made from `origin/main` tracks main, so a bare `git push` exits 128), after that with plain `git push`; `--force-with-lease` only on a branch you created and have pushed before, or one the orchestrator handed you with its worktree; never on any other, such as one the user started.
-- Before you push, run every check the pre-push hook runs: the `push_check` command in `{{run_dir}}/team.toml`, which `board take` prints, or, when it is empty, the checks in the hook `board take` names.
+- Before you push, run the `push_check` command in `{{run_dir}}/team.toml`, which `board take` prints. When it is empty the push itself runs the pre-push hook: before it, run only the tests, linter and type checks of the files you changed. Run the hook's checks by hand only when the hook cannot run in this checkout, and say so.
 
 ## This Mac's limits
 

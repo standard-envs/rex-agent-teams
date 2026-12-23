@@ -27,6 +27,7 @@
 | `lane-done` says "not ending the lane" | The board still has a taken ticket or a started ticket with no handoff (an open PR needs only its ticket's handoff) | Tell the orchestrator to settle what it lists. To end the lane anyway, `./lane rm <lane>` |
 | The team ran `lane-done` and the lane is still up | The Mac is not copying it, or a check failed | Read `sync/<lane>.log`. If a check failed, `./lane rm <lane>` tries again. Otherwise, `./lane sync <lane>` |
 | Low disk warning or `No space left on device` | Under 3 GiB free or a write failed | Defer heavy work and measure with `df -Pk /`. Have owners confirm and remove only clean, merged worktrees (`board worktree-rm <ID>`) and finished ticket scratch (`board scratch-rm <ID>`). Preserve open, handed-over or dirty work and required output. Measure again and verify the failed write before reporting recovery. |
+| A Claude seat goes quiet, or says it runs without the team plugin | Its Claude was restarted without `--plugin-dir`, so it has no messages, guard or secret hiding | `/exit` in its pane, up-arrow to the launch line, and add `--resume <session id>` |
 | A seat answers in its own pane and the orchestrator hears nothing | The seat has not read the brief, which gives the reply command | Tell it to read the run's `brief.md` |
 
 To look inside a lane without Rex: `sbx --cloud exec -it <lane> bash`.

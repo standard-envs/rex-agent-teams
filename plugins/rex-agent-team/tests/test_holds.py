@@ -844,6 +844,8 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
     said = heard(team_stop.main, {"session_id": "s1"})["reason"]
     assert "PR 7 has 2 open review threads. Answer them when the orchestrator sends the round" in said
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}  # said once for that count
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "3 open review threads")
     assert heard(team_stop.main, {"conversationId": "s1"})["decision"] == "continue"
     assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}) == {}
     b(run, "hold", "agent2", "wait", *ORCH)
@@ -1830,6 +1832,50 @@ def test_a_seat_is_not_sent_to_threads_the_orchestrator_said_to_leave(run, monke
     assert team_stop.unfinished(run, "agent1") == "PR 8 (T2) has 2 open review threads, a conflict with its base"
 
 
+def test_open_threads_are_said_once_per_count_and_anything_else_every_time(run, monkeypatch):
+    started(run, pr=7)
+
+    def says(needs):
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: needs)
+        return team_stop.unfinished(run, "agent2")
+
+    one, two = "1 open review thread", "2 open review threads"
+    assert [says(one), says(one), says(two), says(two)] == [f"PR 7 (T1) has {one}", None, f"PR 7 (T1) has {two}", None]
+    both = f"{two}, a conflict with its base"
+    assert says(both) == says(both) == f"PR 7 (T1) has {both}"
+    assert says("failing checks") == says("failing checks") == "PR 7 (T1) has failing checks"
+    assert says(two) == f"PR 7 (T1) has {two}"  # the threads had closed: these are new
+    assert says(None) is None and says(two) == f"PR 7 (T1) has {two}"
+
+
+def test_two_repos_prs_of_one_number_are_each_said(run, monkeypatch):
+    started(run, pr=7)
+    started(run, n=2, pr=7)  # another repo's
+
+    def says(*ids):
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread" if t["id"] in ids else None)
+        return team_stop.unfinished(run, "agent2")
+
+    assert [says("T1"), says("T1", "T2"), says("T1", "T2")] == [
+        "PR 7 (T1) has 1 open review thread", "PR 7 (T2) has 1 open review thread", None]
+
+
+def test_a_thread_reminder_the_hook_had_no_time_to_give_is_given_next_time(run, monkeypatch):
+    started(run, pr=7)
+    started(run, n=2, pr=8)
+
+    def slow(t, cwd):
+        if str(t["pr"]) == "8":
+            raise team_stop.Late
+        return "1 open review thread"
+
+    monkeypatch.setattr(board, "pr_needs", slow)
+    with pytest.raises(team_stop.Late):
+        team_stop.unfinished(run, "agent2")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread" if str(t["pr"]) == "7" else None)
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 1 open review thread"
+
+
 def test_a_seat_is_not_told_to_fix_a_pr_the_orchestrator_blocked(run, monkeypatch):
     started(run, pr=7)
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread, a conflict with its base")
@@ -2565,3 +2611,48 @@ def test_a_long_line_of_quoted_cookies_is_hidden_in_one_pass():
     began = time.monotonic()
     out = secrets_hidden.hide(line)
     assert time.monotonic() - began < 1 and "a=b" not in out and out.endswith("x" * 200000)
+
+
+@pytest.fixture
+def claude_seat(run, monkeypatch):
+    """agent2, an idle Claude with three messages queued; what the minder sends it, and send's exit code."""
+    agents = {"orchestrator": {"role": "orchestrator", "block": "b0", "command": "claude"}, "agent2": {"block": "b2", "command": "claude"}}
+    roster = {"run": "r", "transport": "rex", "session": "s", "agents": {k: {"tab_title": k, **v} for k, v in agents.items()}}
+    (run / "agents.json").write_text(json.dumps(roster))
+    seat = {"sent": [], "code": 0, "waiter": None, "fg": {"pid": 50, "name": "claude"}}
+    for n in (1, 2, 3):
+        inbox.post(run, "agent2", "agent1", f"[from agent1] report {n}")
+    monkeypatch.setattr(minder.team, "pane_state", lambda term, a: "idle")
+    monkeypatch.setattr(minder.team, "draft", lambda term, a: False)
+    monkeypatch.setattr(inbox, "waiter_pid", lambda run_, tab: seat["waiter"])
+    shown = lambda: json.dumps({"child": {"pid": 1}, "foreground": seat["fg"], "ancestors": [{"pid": 10}]})  # noqa: E731
+    monkeypatch.setattr(team.Rex, "run", lambda self, *a: subprocess.CompletedProcess(a, 0, shown(), ""))
+
+    def send(argv, input, **kw):
+        seat["sent"].append((argv[argv.index("send") + 1:], input))
+        return subprocess.CompletedProcess(argv, seat["code"], "", "refused")
+
+    monkeypatch.setattr(minder.subprocess, "run", send)
+    return seat
+
+
+def states(run):
+    return [m["state"] for m in inbox.listing(run, "agent2")]
+
+
+@pytest.mark.parametrize("code, left", [(0, "delivered"), (team.UNSEEN, "delivered"), (1, "queued"), (2, "queued")])
+def test_the_minder_sends_a_claude_without_the_hooks_its_messages_in_one(run, claude_seat, code, left):
+    claude_seat["code"] = code
+    assert minder.next_wait(run, [], {}, True, 600.0) == float(minder.EVERY)
+    minder.wake(run)
+    body = "\n\n".join(f"[from agent1] report {n}" for n in (1, 2, 3))
+    assert claude_seat["sent"] == [(["agent2", "-", "--from", "minder", "--held"], body)]
+    assert states(run) == [left] * 3
+
+
+@pytest.mark.parametrize("change", [{"waiter": 4242}, {"fg": None}])
+def test_the_minder_leaves_a_claude_with_the_hooks_or_back_at_its_shell(run, claude_seat, change):
+    claude_seat.update(change)
+    assert minder.next_wait(run, [], {}, True, 600.0) == 600.0
+    minder.wake(run)
+    assert claude_seat["sent"] == [] and states(run) == ["queued"] * 3

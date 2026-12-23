@@ -44,7 +44,7 @@ The argument is the repo every seat starts in (default: the current directory). 
 - **Every time:** the seats are written to the database, a watcher keeps the roster in step with the open tabs (its log is `<run>/locks/watch.log`), and the board server is started for this run, or restarted if it served another, before the board page opens.
 - **The board page:** the launcher asks the Rex app to open it in your browser when it makes the `board` tab. The app does that only while its Remote Control setting is on; otherwise the launcher says so, and you open the address it prints.
 
-Each pane is a fresh shell, and the launcher types `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run folder>; <command>` into it. A `claude` command also gets `--plugin-dir <this plugin>`, so its Claude loads the hooks that hand it the team's messages. The CLI is not `exec`'d, so if it exits the pane keeps a shell, and up-arrow then Enter starts it again.
+Each pane is a fresh shell, and the launcher types `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run folder>; <command>` into it. A `claude` command also gets `--plugin-dir <this plugin>`, so its Claude loads the hooks that hand it the team's messages. In bash and zsh, its line first defines a shell function that adds that flag to any `claude` typed without it, in place of an alias of that name, so a bare `claude --resume` in that pane keeps the plugin. The CLI is not `exec`'d, so if it exits the pane keeps a shell, and up-arrow then Enter starts it again.
 
 `AGENT_TEAM_MAC_LINEUP` points the launcher at another lineup file.
 
@@ -79,7 +79,7 @@ Seats see a ticket's last 10 comments when they take it, and `board.py comments 
 
 The board server and the watcher do not come back by themselves. Run `launch/mac` again with the same repo: seats that are open are left alone, and both start.
 
-The Rex server keeps the session and its shells while the app is closed, so quitting the app ends nothing. If a pane is back at a plain shell, rerun its start line with up-arrow and Enter. If you closed a pane and opened it again by hand under the same label, it has a new block, so messages to it reach no one until you refresh the roster:
+The Rex server keeps the session and its shells while the app is closed, so quitting the app ends nothing. If a pane is back at a plain shell, rerun its start line with up-arrow and Enter; to go on with a Claude's conversation, add `--resume <session id>` to that line. If you closed a pane and opened it again by hand under the same label, it has a new block, so messages to it reach no one until you refresh the roster:
 
 ```
 python3 scripts/orchestra.py roster --run <run folder>

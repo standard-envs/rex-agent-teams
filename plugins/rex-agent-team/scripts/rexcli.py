@@ -19,11 +19,13 @@ import os
 import shlex
 import subprocess
 import time
+from pathlib import Path
 from typing import Any
 
 
 ORCHESTRATOR = "orchestrator"
 UNNAMED = "shell"  # the label Rex gives a pane nobody named
+SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "login"}
 
 
 class RexError(Exception):
@@ -142,6 +144,22 @@ def live_blocks(server: str | None = None) -> dict[str, tuple[str, str]]:
             for b in terminal_blocks(w):
                 out[str(b["block_id"])] = (str(s.get("label") or ""), str(w.get("label") or ""))
     return out
+
+
+def program_exited(info: dict[str, Any]) -> bool:
+    """Whether the program of a block (the JSON of `rex block call process`) has exited: the
+    foreground process is the block's own shell, back at its prompt. A tool a seat's CLI runs has
+    the CLI among its ancestors, so it never counts."""
+    fg = info.get("foreground")
+    if not isinstance(fg, dict):
+        return True
+    child = info.get("child") or {}
+    if child.get("pid") and fg.get("pid") == child.get("pid"):
+        return True
+    name = Path(str(fg.get("argv0") or fg.get("name") or "")).name.lstrip("-")
+    parents = fg.get("ancestors") or info.get("ancestors") or []
+    first = parents[0].get("pid") if parents and isinstance(parents[0], dict) else None
+    return name in SHELLS and (not parents or first == child.get("pid"))
 
 
 # ------------------------------------------------------------------------------------- changing

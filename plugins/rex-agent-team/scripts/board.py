@@ -104,7 +104,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   finding records a valid review finding with the defect class the model named for it: a number
           from the list that `finding ID` prints, or a new class with --new WHY. At the
           second finding of one class since the last redesign ruling the ticket is stopped:
-          take, reassign, finding and ready refuse it until `ruling ID redesign TEXT` (a chief).
+          take, reassign and ready refuse it until `ruling ID redesign TEXT` (a chief). Findings
+          are still recorded, and another class that reached two needs a ruling of its own.
   reassign moves a ticket to another seat (a chief), one in review with its PR; the seat that held
           it or put it in review scores an F, except when a holder hands off before work and a
           chief's note --class raises the rung above it before transfer to a qualified seat. An open
@@ -517,7 +518,9 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             if t["stop"] is None and t["findings"].count(t["findings"][-1]) >= FINDINGS_STOP:
                 t["stop"] = t["findings"][-1]
         elif op == "ruling" and e.get("kind") == "redesign":
-            t.update(findings=[], stop=None)
+            # it ends the stop of the class it answers: another at the limit was recorded during the stop
+            left = [c for c in t["findings"] if c != t["stop"] and t["findings"].count(c) >= FINDINGS_STOP]
+            t.update(findings=left, stop=left[0] if left else None)
         elif op == "put":
             t.update(state="done" if e.get("done") else "review", seat=None)
         elif op == "drop":
@@ -774,7 +777,7 @@ def above(run: Path, seat: str, t: dict[str, Any]) -> str | None:
 
 def stopped(t: dict[str, Any]) -> str:
     return (
-        f"{t['id']} has {FINDINGS_STOP} findings of {t['stop']!r}: no more patches until "
+        f"{t['id']} has {t['findings'].count(t['stop'])} findings of {t['stop']!r}: no more patches until "
         f"the orchestrator records `board.py ruling {t['id']} redesign \"<what changes>\"`"
     )
 
@@ -1524,6 +1527,10 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
     want = now_.get(args.id) if args.id else first_free(run, seat, now_)
     if want and want["state"] == "taken" and want["seat"] == seat:  # it has it already: what take prints
         return print_taken(run, seat, want["id"])
+    if args.id and want and want["state"] == "review" and want["owner"] == seat and not merged_pr(want):
+        if want["stop"]:
+            raise Refused(stopped(want))
+        return print_taken(run, seat, want["id"])  # its own PR is no other ticket: it carries on with it
     before_take(run, seat, want)
     tree: list[str] = []  # the gone worktree a carried ticket's branch makes again
 
@@ -1598,8 +1605,8 @@ def print_taken(run: Path, seat: str, tid: str) -> int:
     if isinstance(check, str) and check.strip():
         print(f"  before you push, run: {check.strip()} (team.toml push_check)")
     elif hook := pre_push_hook(t.get("worktree")):
-        print(f"  before you push, run every check {hook} runs: tests, lint, type and contract checks"
-              " (team.toml push_check is empty)")  # fmt: skip
+        print(f"  the push itself runs {hook}: before it, run only the tests, linter and type checks of the"
+              " files you changed (team.toml push_check is empty)")  # fmt: skip
     if t["handoff"]:
         print(f"  last handoff: {handoff_line(t)}")
     history = [
@@ -2721,8 +2728,8 @@ def defect_classes(run: Path, tid: str) -> list[str]:
 
 def cmd_finding(run: Path, args: argparse.Namespace) -> int:
     """A valid review finding on a ticket, with the defect class the model named for it. The
-    FINDINGS_STOP-th of one class stops the patching until a redesign ruling. The model picks a class
-    from the list by number, or says why a new one differs, so one cause keeps one name."""
+    FINDINGS_STOP-th of one class stops the patching until a redesign ruling, not the record. The model picks a
+    class from the list by number, or says why a new one differs, so one cause keeps one name."""
     t = ticket(tickets_now(run), args.id)
     known = defect_classes(run, args.id)
     if args.defect is None:
@@ -2734,8 +2741,6 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
         print(f'board finding {t["id"]} <number>, or "<class>" --new "<why it is different>"')
         return 0
     seat = seat_of(args, run)
-    if t["stop"]:
-        raise Refused(stopped(t))
     defect = one_line(args.defect, "defect class", 120)
     why = one_line(args.new, "why") if args.new else None
     if defect.isdigit():
@@ -2751,8 +2756,6 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
-        if t["stop"]:
-            raise Refused(stopped(t))
         who = t["seat"] or t["owner"]  # whose work it is; None on a ticket nobody has held
         model = t["models"].get(who)
         return [
@@ -3011,7 +3014,8 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
         return [event(seat, "ruling", t["id"], text=f"{args.kind}: {text}", kind=args.kind)]
 
     change(run, build)
-    print(f"{args.id}: {args.kind} ruling recorded; the findings count starts again")
+    t = tickets_now(run)[args.id]
+    print(f"{args.id}: {args.kind} ruling recorded; " + (f"stop: {stopped(t)}" if t["stop"] else "the findings count starts again"))
     return 0
 
 

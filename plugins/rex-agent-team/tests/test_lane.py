@@ -1525,7 +1525,7 @@ exit {accepted}
     team.chmod(0o755)
     (tmp_path / "n").write_text("0")
     df = """[[ $LC_ALL == C && $* == '-Pk /' ]] || exit 1
-free=(1 bad 3145727 0 1 bad 4000000 1 3145728 2)
+free=(1 bad 3145727 0 3145728 bad 1 4000000 1 4194304 2)
 n=$(cat "$HOME/n")
 echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
 echo "root 5000000 1 ${free[n]} 99% /"
@@ -1534,14 +1534,14 @@ echo "root 5000000 1 ${free[n]} 99% /"
 echo "$n" > "$HOME/n"
 if (( n == 1 )); then mkdir "$HOME/runs/r1"; touch "$HOME/runs/r1/lineup.json"; echo "$HOME/runs/r1" > "$LANE_ROOT/dev/shm/lane-usage.run"; fi
 if (( n == 2 )); then echo "oom_kill 5" > "$LANE_ROOT/proc/vmstat"; fi
-(( n < 10 )) || kill "$PPID" """
+(( n < 11 )) || kill "$PPID" """
     runs = tmp_path / "runs"
     runs.mkdir()
     env = fake(tmp_path, df=df, sleep=sleep) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
     subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
     sent = (tmp_path / "sent").read_text().splitlines()
     assert len(sent) == 4 and all(f"--run {runs}/r1 send orchestrator " in m and m.endswith("--from minder --when-idle") for m in sent)
-    assert [m.split()[0] for m in sent if "disk" in m.split("orchestrator ")[1]] == ["2", "3", "9"]
+    assert [m.split()[0] for m in sent if "disk" in m.split("orchestrator ")[1]] == ["2", "3", "10"]
     assert any(m.startswith("2 ") and "VM killed 3" in m for m in sent)
 
 

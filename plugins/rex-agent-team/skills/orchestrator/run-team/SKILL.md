@@ -34,6 +34,7 @@ Rex has no agent messages, so this plugin brings its own: a message is a file in
 | Seat | When it sees a message |
 |---|---|
 | Claude, idle | It wakes up: its inbox wait (an async Stop hook) checks every 0.5 s. |
+| Claude, idle, without the plugin's hooks | `team send` types the line, then how to restart the seat. The minder types what is still queued, all in one message. |
 | Claude, busy | At its next tool call (a PreToolUse hook) or next prompt. |
 | Claude, waiting on a permission, question or plan prompt | Only after that prompt is answered. `team status` shows the seat `blocked`. |
 | Codex, Antigravity (agy), Cursor, Grok, Pi, idle | `team send` types the line. |
@@ -41,14 +42,15 @@ Rex has no agent messages, so this plugin brings its own: a message is a file in
 
 Headless `claude -p` and `codex exec` never receive messages. `--when-idle` and `--force` are still accepted: `--when-idle` only holds a message for a seat with an open prompt, and `--force` types into one (over cmux, only into an agy seat).
 
-Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `orchestra.py` starts every seat with `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run>; claude --plugin-dir <plugin> ...`. A Claude started some other way never receives anything, and the hooks do nothing in any session without those three variables.
+Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `orchestra.py` starts every seat with `export TEAM_TRANSPORT=rex TEAM_SEAT=<tab> TEAM_RUN=<run>; claude --plugin-dir <plugin> ...`. A Claude running without the plugin gets each message typed while it is idle, with a line that says how to restart it. Until then it has no guard and no secret hiding, so have it restarted before it pushes: `/exit` in its pane, up-arrow to the launch line, add `--resume <session id>`. When the line reaches you, tell the user in that turn; until you are restarted no hook checks your merges, so run `board ready <pr>` before each one. The hooks do nothing in any session without those three variables.
 
 **Sending.** `team send <seat> "<line>"` does the right thing per seat and says what happened:
 
 - A Claude seat gets the message in its inbox. After a few seconds `team send` reads the message's state:
   - `delivered` or `read`: fine.
   - `queued` at a busy seat: fine; it takes it at its next step.
-  - `queued` at an idle seat: exits 3 (it was sent; don't send it again). The seat has no inbox waiter (it was not started with `TEAM_TRANSPORT=rex`, or the plugin's hooks did not load), or a prompt is waiting on a human. `team peek` it.
+  - `queued` at an idle seat: exits 3 (it was sent; don't send it again). Its Claude has exited, its prompt holds a draft, or a prompt is waiting on a human. `team peek` it.
+  - `typed, started` at an idle seat: its Claude runs without the plugin's hooks. Have it restarted.
   - `failed`: exits 1 with the reason.
 - A message that went but could not be logged exits 4: it was sent, so don't send it again.
 - A message to a busy orchestrator that is not Claude goes to its inbox, and its hooks hand it over at its next tool call or before its turn ends, so a report reaches it while it works. Only one to a seat with an open prompt waits (`held for orchestrator, blocked`): the minder sends it once the prompt is gone (with no minder running, it is refused).
