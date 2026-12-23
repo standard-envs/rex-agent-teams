@@ -101,6 +101,10 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
 3. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
    is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
+   First read the plugin repo's open PRs (`gh pr list --repo <plugin repo> --json number,title,files`, then
+   `gh pr diff <n> --repo <plugin repo>` for one on the same files) and leave out what one of them already changes:
+   four open PRs once rewrote one command, each its own way (2026-12-22). Name that PR in the handoff,
+   and put what it misses in a comment on it.
    In a cloud lane the plugin's clone is `$LANE_PLUGIN_CHECKOUT`. Add a board ticket for the agreed
    changes; a seat makes them in its own worktree of that clone (`board note <id> "plugin worktree" --worktree <path>`, which `board bg` needs), by the plugin repo's own rules (its
    AGENTS.md: a test per fix, README, CHANGELOG), and opens the PR through Stop 2 and

@@ -38,6 +38,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - A cloud lane gives one disk warning per shortage: it warns below 3 GiB free and again only after 4 GiB was free. Needs a new build: `./build && ./lane upload`.
 
+- At the end of a run, a team reads the plugin repo's open PRs before it opens its own, and leaves out a change one of them already makes.
+
 - Roster E for cloud lanes: `rosters/e.json` puts ten Claude seats under roster A's orchestrator, started with `LANE_ROSTER=e ./lane up <name>`: three Opus 5.6 at xhigh effort, two at high, three Sonnet 5.6 at xhigh, and Haiku 5.5 at xhigh and at max. A lane roster with seats of its own can now bring the `rungs` that place them, which `lane-start` puts over `lane.json`'s. Needs a new build: `./build && ./lane upload`.
 
 - Every roster runs Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`) in place of 5.5, at the same efforts; Haiku stays on 5.5.
