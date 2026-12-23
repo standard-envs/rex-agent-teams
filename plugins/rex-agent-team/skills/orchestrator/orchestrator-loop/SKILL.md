@@ -40,7 +40,9 @@ Before the first assignment:
   under "This run's rulings" in `brief.md`. A yes covers every PR of the run, not only the ones named that turn, and
   no other branch rule; a no is not asked again.
 - Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
-  broadcast: a broadcast wakes idle seats into a full onboarding.
+  broadcast: a broadcast wakes idle seats into a full onboarding. Keep `brief.md` under 28,000 characters (`wc -m`):
+  Claude Code shows a `cat` past about 30,000 as a 2 KB preview. Replace a ruling that was overtaken, and point to
+  the plan file for its evidence.
 
 ## Continuing a run on a new lane
 
@@ -70,7 +72,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
    user's words on the ticket as they came.
-3. **The minder's line.** Arrives on change (after your first message, deferred while you are mid-turn, and not repeated while unchanged): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
+3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
    On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
@@ -214,12 +216,13 @@ Record each round as it ends (the `report-cards` skill). A seat says a PR is rea
 `board ready <pr>`'s output pasted in; refuse one without it.
 
 **The PR queue tells you when GitHub is done.** `hooks/pr_queue.py`, started with the run, reads the repo's
-open PRs (`$TEAM_REPO`, else the run's repo) once a minute, and at once when a seat attaches or moves a PR
+open PRs (`$TEAM_REPO`, else the run's repo), and those on the run's tickets in each other repo one of them has
+an open PR in, once a minute, so start no listener of your own. It also reads at once when a seat attaches or moves a PR
 or you start the run. It sends nothing until the run has heard from you or a seat (your first message from
 the user does it), and then sends the rows it held; a row whose PR has closed or been pushed since is not sent. Each PR of the repo's own people (owner,
 member or collaborator) whose head GitHub has finished with (every check done and every review bot
 reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
-you get one message for each row on one of the run's tickets, with the open threads' text; a PR on no
+you get one message for each row on one of the run's tickets, with each open thread's id and text; a PR on no
 ticket stays on the page, marked "on no ticket: not told"; it is read at every tenth read, so its row can be about
 ten minutes old. A `stale` row means the PR is otherwise done but its
 base has since changed files it changes too: send it back to its seat to rebase, run the tests and push before
@@ -235,6 +238,17 @@ stuck, re-run that check or re-request that available bot's review once. Only a
 PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
+
+**You resolve the threads,** after reading the replies; a seat does only with your yes. The queue's message and
+`board ready` name each open thread's id, so never look the ids up again, and never feed another command's output
+into this: on a rate limit that output is the error text.
+`gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=<PRRT_...>`
+
+**A finding you rule invalid never gets a push of its own.** When threads like that are all that is open, answer
+each with the evidence, resolve them and merge. If the repo wants a note at the code, add it to the ticket of the
+next PR that touches that file (`board note`), or to the next real fix on this PR. Exception: the repo's rules say
+the note must be in this same PR; then ask the user once whether it may follow, and write the answer under
+"This run's rulings".
 
 **The defect-class stop.** At the second finding of one class on a ticket (`board finding`), the board
 refuses `take` and `ready`, and the plugin's hook refuses a push, until you record

@@ -534,7 +534,7 @@ def ready_github(
             "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
-            "reviewThreads": page([{"isResolved": r} for r in threads], "threads"),
+            "reviewThreads": page([{"id": f"PRRT_{i}", "isResolved": r} for i, r in enumerate(threads)], "threads"),
         }
         rolled = {"state": main}
         if main_checks is not None:

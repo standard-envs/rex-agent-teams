@@ -33,12 +33,13 @@ patch opened the edge the next round found. This is the way a round goes instead
 5. **At the second finding of one class, stop.** The class is a symptom of a wrong design. The board
    refuses more patches; send the orchestrator a redesign plan instead, and the redesign lands in
    this PR after its ruling.
-6. **Nits** (style, naming, wording with no wrong behavior): a one-line reply, close the thread, no
-   commit. A class already answered on the PR gets a one-line reply pointing at the first answer. A
+6. **Nits** (style, naming, wording with no wrong behavior): a one-line reply, no commit, and leave the
+   thread for the orchestrator to resolve. A class already answered on the PR gets a one-line reply pointing at the first answer. A
    round of replies alone needs no push.
 7. **Fix every valid finding in one push**, run the tests again after the last edit, then reply on
    each thread with what changed. Where the repo wants a note at a flagged line, it goes with the next
-   real fix, never in a push of its own.
+   real fix, never in a push of its own. Leave the thread open after your reply; the orchestrator resolves
+   it. Resolve one yourself only when its message, or the run's `brief.md`, says so.
 8. **A finding that cites a repo rule:** check the whole diff against that rule file once.
 9. **Ready** only with `board ready <pr>`'s output pasted in.
 

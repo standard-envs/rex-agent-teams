@@ -362,7 +362,7 @@ def test_pr_queue_records_clear_but_does_not_ping_before_started(monkeypatch, tm
     log.append({**pr_queue.board.event("orchestrator", "started", pr_queue.board.NO_TICKET, text="first message"), "run_id": "new"})
     pr_queue.record(tmp_path, red, [at("a")])
     pr_queue.ping(tmp_path, [at("a")])
-    assert len(sent) == 2 and sent[0].startswith("main is failing its checks") and sent[1].startswith("Clear on GitHub at a")
+    assert len(sent) == 2 and sent[0].startswith("main is failing its checks at ffffffff in o/r.") and sent[1].startswith("Clear on GitHub at a")
     assert [e["pr"] for e in log if e["op"] == "clear"] == [7]  # still the one row, now told
 
 
@@ -631,3 +631,106 @@ def test_the_queue_reads_other_prs_first_and_every_tenth_time_and_outlives_a_bad
 def test_a_null_check_suite_does_not_time_the_push():
     commit = {"committedDate": "2026-01-01T00:00:00Z", "checkSuites": {"nodes": [None, {"createdAt": "2026-01-02T00:00:00Z"}]}}
     assert pr_queue.pushed_at(commit) == "2026-01-02T00:00:00Z"
+
+
+# ------------------------------------------------------------------- PRs of the run's tickets in other repos
+
+
+def clone(folder: Path, **remotes: str) -> str:
+    """A worktree with these remotes (remote=OWNER/NAME)."""
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    for remote, repo in remotes.items():
+        subprocess.run(["git", "-C", str(folder), "remote", "add", remote, f"git@github.com:{repo}.git"], check=True)
+    return str(folder)
+
+
+def on(tid: str, pr: int | None, worktree: str | None, state: str = "review", outcome: dict | None = None) -> dict:
+    """A ticket as board.fold gives it, with the fields the queue reads."""
+    return {"id": tid, "pr": pr, "worktree": worktree, "state": state, "outcome": outcome, "seat": None, "owner": "agent1"}
+
+
+def many(monkeypatch, tmp_path, tickets, prs, refused=()):
+    """One pass of main() over `prs` (repo -> its open PRs), and what it asked GitHub: the repos read, the PRs looked at
+    in each, what was sent and what was complained of. The run was started in a clone of o/first."""
+    log, read, looked, sent, said = [], [], [], [], []
+    monkeypatch.delenv("TEAM_REPO", raising=False)
+    monkeypatch.setenv("GH_REPO", "o/before")
+    home = clone(tmp_path / "home", origin="o/first")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.board, "fold", lambda events: {t["id"]: t for t in tickets})
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, False))
+    monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": home})
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+
+    def queue():
+        repo = pr_queue.os.environ["GH_REPO"]
+        read.append(repo)
+        if repo in refused:
+            raise pr_queue.board.BoardError(f"{repo} refused")
+        return {}, prs.get(repo, [])
+
+    def clear(pr, was=None):
+        looked.append((pr_queue.os.environ["GH_REPO"], pr["number"]))
+        return "threads" if pr["open"] else "clean", "left"
+
+    monkeypatch.setattr(pr_queue, "queue", queue)
+    monkeypatch.setattr(pr_queue, "clear", clear)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue.minder, "words", lambda key, cwd: f"what {key} says")
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    started(log)
+
+    def once():
+        run = tmp_path / "run"
+        run.mkdir(exist_ok=True)
+        assert pr_queue.main(["--run", str(run), "--once"]) == 0
+
+    once()
+    return once, read, looked, sent, said
+
+
+def pr(number: int, *threads: str) -> dict:
+    return {"number": number, "headRefOid": "a" * 40, "state": "OPEN", "open": list(threads)}
+
+
+def test_a_second_repo_with_a_tickets_pr_is_read_after_the_first(monkeypatch, tmp_path):
+    two = clone(tmp_path / "two", origin="o/Second")
+    prs = {"o/first": [pr(7), pr(8)], "o/Second": [pr(7, "PRRT_x"), pr(9)]}
+    tickets = [on("T1", 7, str(tmp_path / "home")), on("T2", 7, two)]
+    once, read, looked, sent, said = many(monkeypatch, tmp_path, tickets, prs)
+    assert read == ["o/first", "o/Second"] and said == []
+    assert looked == [("o/first", 7), ("o/first", 8), ("o/Second", 7)]  # its PR 9 is on no ticket
+    assert len(sent) == 2 and "(T1, agent1's)" in sent[0] and "--repo" not in sent[0]  # one number, two repos
+    first, *rest = sent[1].split("\n\n")
+    assert "(T2, agent1's)" in first and first.endswith("It is in o/Second: pass `--repo o/Second` to `gh` and `board ready`.")
+    assert rest[0] == "thread PRRT_x\nwhat PRRT_x says"
+    once()
+    assert len(sent) == 2  # each is told once
+
+
+def test_the_message_names_each_open_thread_in_the_first_repo_too(monkeypatch, tmp_path):
+    tickets = [on("T1", 7, str(tmp_path / "home"))]
+    *_, sent, _ = many(monkeypatch, tmp_path, tickets, {"o/first": [pr(7, "PRRT_x", "PRRT_y")]})
+    assert len(sent) == 1 and "\n\nthread PRRT_x\nwhat PRRT_x says\n\nthread PRRT_y\nwhat PRRT_y says\n\n" in sent[0]
+
+
+def test_only_an_unmerged_pr_in_another_repo_adds_that_repo_and_once(monkeypatch, tmp_path):
+    fork = clone(tmp_path / "fork", origin="me/first", upstream="O/First")
+    two, also = clone(tmp_path / "two", origin="o/second"), clone(tmp_path / "also", origin="O/Second")
+    over = [clone(tmp_path / n, origin=f"o/{n}") for n in ("done", "blocked", "merged", "none")]
+    tickets = [
+        on("T1", 7, fork), on("T2", 8, two), on("T3", 9, also, "taken"), on("T4", 10, over[0], "done"),
+        on("T5", 11, over[1], "blocked"), on("T6", 12, over[2], outcome={"pr": 12}), on("T7", None, over[3], "taken"),
+        on("T8", 13, str(tmp_path / "gone")), on("T9", 14, None),
+    ]  # fmt: skip
+    _, read, *_ = many(monkeypatch, tmp_path, tickets, {})
+    assert read == ["o/first", "o/second"]
+
+
+def test_a_refused_read_of_the_first_repo_leaves_the_second_one_read(monkeypatch, tmp_path):
+    two = clone(tmp_path / "two", origin="o/second")
+    _, read, looked, sent, said = many(monkeypatch, tmp_path, [on("T2", 7, two)], {"o/second": [pr(7)]}, refused=("o/first",))
+    assert read == ["o/first", "o/second"] and looked == [("o/second", 7)]
+    assert len(sent) == 1 and said == ["pr_queue: o/first refused"]

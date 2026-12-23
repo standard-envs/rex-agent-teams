@@ -4,6 +4,16 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A Codex seat's command no longer shows as failed when a message arrives with its result. Only a result with a hidden secret is still replaced.
+
+- The PR queue watches every repo one of the run's tickets has an open PR in, not only the run's own, and a message about another repo's PR names it. The alert for a broken default branch names its repo too.
+
+- The PR queue's message and `board ready` name each open review thread by its id.
+
+- The minder sends the orchestrator its counts only when a seat or ticket is newly on the line, not when the line only loses names.
+
+- Skills: a finding ruled invalid gets no push of its own; the orchestrator resolves review threads, with the one command for it; the run's brief stays under 28,000 characters; seats type `git worktree add` paths out in full.
+
 - A lane's name is letters, digits and `-`. `./lane up` says so for a name with an underscore, which Docker refuses in the cloud and on your own machine, and `./watch` takes a name with capitals, as `./lane up` does.
 
 - Every lane command is on one page, ready to copy: [`docs/commands.md`](plugins/rex-agent-team/docker-sandbox-environments/docs/commands.md) of the cloud lanes. It has each roster, rtk, lanes on your own machine and how to combine them, and what to run after a change. `./lane` with no command shows how settings go in front, and `.env.example` now lists `LANE_LIST`.

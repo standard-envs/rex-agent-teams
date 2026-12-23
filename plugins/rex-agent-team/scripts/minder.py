@@ -12,10 +12,10 @@ held for a seat whose open prompt is gone, types a Rex inbox message still queue
 another CLI than Claude, whose hooks run only in a turn, or for an idle Claude that runs without the
 hooks, and releases a `running` hold as soon as its server exits. Once the
 orchestrator has received its first message from its person (`board.orchestrator_started`) and its pane
-is not busy, it sends the roster's lead tab one line of counts when the line changes since the run's
-last `counted` row (free seats with a ticket they may take, idle seats with nothing at their rung and
-no ticket of their own in review, taken tickets gone quiet, and messages held over ten minutes;
-2026-12-09: 2h27m with no assignment),
+is not busy, it sends the roster's lead tab one line of counts when it names a seat or ticket the run's
+last `counted` row did not (`news`: free seats with a ticket they may take, idle seats with nothing at
+their rung and no ticket of their own in review, taken tickets gone quiet, and messages held over ten
+minutes; 2026-12-09: 2h27m with no assignment),
 and every NAG seconds reminds it about servers still left running. On turn end / StopFailure or every
 NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
 orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
@@ -247,7 +247,7 @@ def trunk(
         return
     if red and not board.orchestrator_started(run, all_events if all_events is not None else events):
         return
-    text = f"{ref['name']} {'is failing its checks' if red else 'passes its checks again'} at {ref['target']['oid'][:8]}"
+    text = f"{ref['name']} {'is failing its checks' if red else 'passes its checks again'} at {ref['target']['oid'][:8]} in {repo}"
     if not red or send(run, lead(run), f"{text}. Find which merge broke it, and give the fix to a seat."):
         record(run, "trunk", text, repo=repo, red=red)
 
@@ -391,8 +391,8 @@ def down(run: Path, started: bool = True) -> None:
             record(run, "up", f"{seat}'s model answers again", for_seat=seat)
 
 
-def counts(run: Path) -> str:
-    """The orchestrator's line of counts, or "" when every count is zero."""
+def named(run: Path) -> dict[str, list[str]]:
+    """Who the orchestrator's line of counts names: free seats, idle seats, quiet tickets, seats with a late message."""
     events, seats = board.read_events(run)[0], board.roster(run)
     tickets, at = board.fold(events), datetime.now(UTC)
     holding = {t["seat"] for t in tickets.values() if t["state"] == "taken"}
@@ -406,6 +406,12 @@ def counts(run: Path) -> str:
     late = sorted(
         {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
     )
+    return {"free": free, "idle": empty, "quiet": quiet, "late": late}
+
+
+def written(who: dict[str, list[str]]) -> str:
+    """The line of counts for `named`'s lists, or "" when each is empty."""
+    free, empty, quiet, late = who["free"], who["idle"], who["quiet"], who["late"]
     parts = [
         f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
         f"{len(empty)} idle seat(s) with nothing on the board at their rung: {', '.join(empty)}; add their work "
@@ -417,27 +423,38 @@ def counts(run: Path) -> str:
     return "; ".join(p for p in parts if p)
 
 
+def counts(run: Path) -> str:
+    """The orchestrator's line of counts, or "" when every count is zero."""
+    return written(named(run))
+
+
+def news(who: dict[str, list[str]], was: dict[str, list[str]]) -> bool:
+    """Whether `who` names a seat or ticket `was` did not. A free seat turned idle is not news: it was named."""
+    old = {k: set(was.get(k) or []) for k in who}
+    old["idle"] |= old["free"]
+    return any(set(v) - old[k] for k, v in who.items())
+
+
 def report(run: Path) -> bool:
-    """Send the counts line to the lead only when it changed since this run's last `counted` event.
-    Silent before `orchestrator_started`. Empty counts still record while the lead pane is busy so
-    deduplication re-arms; non-empty notifications wait until the lead is idle. True while a changed
-    line waits to go: the lead's own turn-end nudge comes before its pane reads idle."""
+    """Send the counts line to the lead only when it has `news` since this run's last `counted` event:
+    35 of a lead's 136 turns began with a line, often one that only lost names (2026-12-22). A line with
+    none is recorded, while the lead pane is busy too, so a seat that works and goes idle again is news.
+    Silent before `orchestrator_started`. A line with news waits until the lead is idle. True while one
+    waits to go: the lead's own turn-end nudge comes before its pane reads idle."""
     events = board.read_events(run)[0]
     if not board.orchestrator_started(run, events):
         return False
     mine = store.store_for(run).run_id
-    last = next(
-        (str(e.get("text") or "") for e in reversed(events) if e["op"] == "counted" and board.ours(e, mine)),
-        "",
-    )
-    line = counts(run)
-    if line == last:
+    last = next((e for e in reversed(events) if e["op"] == "counted" and board.ours(e, mine)), {})
+    who = named(run)
+    line = written(who)
+    if line == str(last.get("text") or ""):
         return False
-    if not line:
-        record(run, "counted", "")
+    if not news(who, last.get("named") or {}):  # a row from before it held names has none: all are news
+        record(run, "counted", line, named=who)
         return False
     if not lead_busy(run) and send(run, lead(run), f"Minder counts: {line}."):
-        record(run, "counted", line)
+        record(run, "counted", line, named=who)
         return False
     return True
 

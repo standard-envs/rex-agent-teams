@@ -5,8 +5,9 @@
 
 Every minute, and at once when a board change on a PR or the run's start nudges it (wake.py; where its pipe
 cannot be made it says so and reads each minute only), it reads the repo's open PRs from GitHub in one query.
-The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in. No model runs, and
-nothing is decided by one:
+The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in. After it, each other
+repo a ticket of the run has an unmerged PR in is read too, for the PRs on the run's tickets only. No model
+runs, and nothing is decided by one:
 
   1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
@@ -20,7 +21,7 @@ nothing is decided by one:
      last row's, so a push, threads answered or opened again, or a new thread clears it again. A PR on no
      ticket of the run is looked at in every tenth read only (OTHERS), to spare the account's GitHub quota.
   2. The ping: each PR's newest `clear` row the orchestrator has not been told, of a PR on one of the
-     run's tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
+     run's tickets, goes to it in one message, with each open thread's id and what the reviewers wrote on it, and a
      `pinged` row with the same key is written once the message has gone. One that does not go is
      sent at the next read. A PR on no ticket of the run is on the board page only, and one whose
      ticket waits on the user is told once per head, in an earlier run of a carried board too. A row
@@ -36,6 +37,7 @@ ends when the run's workspace is another run's.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -44,6 +46,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +90,18 @@ def repo_of(run: Path, given: str | None) -> str:
     if not repo:
         raise board.BoardError("no repo to watch: pass --repo or set TEAM_REPO=OWNER/NAME")
     return repo
+
+
+def repos(run: Path, given: str | None) -> list[str]:
+    """The repos to read, each once: `repo_of`'s, then the origin of each ticket's worktree with an unmerged PR
+    and no remote in that first repo. A fork of the first repo adds none: its upstream names it."""
+    out = {(first := repo_of(run, given)).lower(): first}
+    for t in board.fold(ours(run)[0]).values():
+        named = board.repos_of(t) if board.unmerged(t) else frozenset()
+        origin = slug(board.workdir(t)) if named and first.lower() not in named else None
+        if origin and origin.lower() in named:  # `ticket` finds a PR by these names only
+            out.setdefault(origin.lower(), origin)
+    return list(out.values())
 
 
 def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -271,10 +286,11 @@ def ticket(run: Path, tickets: Any, number: int) -> dict[str, Any] | None:
     return board.watched_ticket(tickets, number, os.environ["GH_REPO"], str(board.roster_file(run).get("dir") or ""))
 
 
-def ping(run: Path, prs: list[dict[str, Any]]) -> None:
+def ping(run: Path, prs: list[dict[str, Any]], second: bool = False) -> None:
     """Step 2: tell the orchestrator each PR's newest clear row it has not been told, of a PR on one
     of the run's tickets. Any other PR is on the board page only: it is not the run's work. Its row is read
-    again each minute, so it is told once a ticket names that PR."""
+    again each minute, so it is told once a ticket names that PR. `second`: $GH_REPO is not the run's first
+    repo, so the message names it."""
     every, mine = ours(run)
     if not board.orchestrator_started(run, every):  # its rows wait until the run has started
         return
@@ -303,12 +319,25 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
             on = "waiting on the user" if t["state"] == "waiting" else "blocked"
             whose += f", {on}: {' '.join(why.split())}"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
-        said = [minder.words(i, None) for i in e.get("open") or [] if i in now["open"]]
+        if second:
+            text += f" It is in {os.environ['GH_REPO']}: pass `--repo {os.environ['GH_REPO']}` to `gh` and `board ready`."
+        said = [f"thread {i}\n{minder.words(i, None)}" for i in e.get("open") or [] if i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
             board.change(run, lambda _, done=done: [done])
             heads.add((e["pr"], e["head"]))
+
+
+@contextlib.contextmanager
+def asked_again() -> Iterator[None]:
+    """Say what a read failed on, and carry on: it is asked again at the next read."""
+    try:
+        yield
+    except (board.BoardError, pg.PgError, OSError) as e:
+        minder.complain(f"pr_queue: {e}")
+    except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
+        minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -338,18 +367,18 @@ def main(argv: list[str] | None = None) -> int:
             while run.is_dir():
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
-                try:
+                watched: list[str] = []
+                with asked_again():
                     if board.live_reading(run)[1]:
                         break
-                    os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
-                    ref, prs = queue()
-                    reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
-                    record(run, ref, prs, reads % OTHERS == 1)
-                    ping(run, prs)
-                except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
-                    minder.complain(f"pr_queue: {e}")
-                except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
-                    minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
+                    watched = repos(run, args.repo)  # each read: a routing refresh can move the run
+                for n, repo in enumerate(watched):
+                    with asked_again():  # one repo GitHub refuses does not stop the others
+                        os.environ["GH_REPO"] = repo
+                        ref, prs = queue()
+                        reads += n == 0  # before the read: one bad PR on no ticket must not make every read a full one
+                        record(run, ref, prs, n == 0 and reads % OTHERS == 1)
+                        ping(run, prs, n > 0)
                 if args.once:
                     break
                 if rfd is None:
