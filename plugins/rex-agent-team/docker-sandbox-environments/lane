@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lanes in Docker's cloud, from the Mac. `upload` and `up` spend credits.
+# Lanes in Docker's cloud, from the Mac. `upload` and `up` spend credits. With LANE_HOST they run on a machine of yours.
 #   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build)
 #   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
 #                                    its board: a lane goes on with the board, grades and notes of the last of its name
@@ -19,8 +19,49 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
 usage() { sed -n '2,17s/^# \{0,1\}//p' "$0" >&2; exit 2; }
-images() { sbx --cloud template ls --json | jq -r --arg i "$image" '.[].name | select(test("^" + $i + "(-[0-9]{8}-[0-9]{6})?$"))' | sort; }
-id() { sbx --cloud ls --json | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
+images() {  # a machine's own sbx gives a repository and a tag, where the cloud gives a name
+    dock template ls --json | jq -r --arg i "$image" '.[] | .name // "\(.repository):\(.tag)" |
+        select(test("^(" + $i + "(-[0-9]{8}-[0-9]{6})?|docker.io/library/" + $i + ":[0-9]{8}-[0-9]{6})$"))' | sort
+}
+# The lane in hand runs in Docker's cloud, or on the machine named in `on` (settings). There its id is <uuid>@<machine>, so
+# the id alone says where it is, and it is reached by its name, as a machine's own sbx takes no id: at
+# <lane>.<machine>.lane-host, through the ssh rule that upload writes (reach).
+lanes() { if [[ -z $on ]]; then dock ls --json; else dock ls --json | jq -c --arg on "$on" 'map(.id += "@" + $on)'; fi; }
+at() { if [[ -z $on ]]; then echo "$2@sbx_cloud"; else echo "$1.$on.lane-host"; fi; }  # <lane> <vm id>: its ssh address
+ref() { if [[ -z $on ]]; then echo "$2"; else echo "$1"; fi; }  # <lane> <vm id>: what sbx exec takes
+bills() { [[ -n $on ]] || echo " and billing"; }
+place() {  # <lane>: set `on` from its row in lanes.csv; one with no row is looked for where LANE_HOST says
+    local row
+    row=$(awk -F, -v n="$1" '$1 == n { a = $2 } END { print a }' "$list" 2>/dev/null) || row=
+    case $row in
+        *.lane-host) row=${row%.lane-host} on=${row##*.} ;;
+        *@sbx_cloud) on= ;;
+    esac
+}
+reach() (  # this Mac's ssh, taught the address of a lane on any machine of yours. Rex and ./lane both use it
+    umask 077
+    mkdir -p ~/.ssh
+    cat >~/.ssh/rex-lane-hosts <<'END'
+# Written by ./lane upload: <lane>.<machine>.lane-host is a lane in the Docker of <machine>, reached through your own ssh to it.
+# That ssh checks the machine's key. The lane's own key is new each time and goes no further than the machine, so any is taken.
+# LogLevel INFO: Docker's ssh there carries no Unix socket, and Rex goes another way only once it reads that from ssh.
+Match originalhost "*.lane-host"
+  User _default_user_
+  ProxyCommand bash -c 'n=${0%%.lane-host}; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 "${n##*.}" sbx ssh proxy "${n%%.*}.sbx"' %n
+  IdentityAgent none
+  IdentityFile /dev/null
+  KnownHostsCommand /bin/echo %H %t %K
+  UserKnownHostsFile /dev/null
+  LogLevel INFO
+END
+    grep -qsx 'Include rex-lane-hosts' ~/.ssh/config && exit
+    mine=$(cat ~/.ssh/config 2>/dev/null) || true
+    printf 'Include rex-lane-hosts\n%s\n' "$mine" >~/.ssh/config  # first: under a Host it would hold for that host alone
+)
+hold() {  # <lane>: a machine's own Docker stops a lane 30 seconds after its last connection ends, so one stays open there
+    [[ -z $on ]] || far -n "$on" "pgrep -f '^sbx exec $1 sleep infinity\$' >/dev/null || nohup sbx exec $1 sleep infinity >/dev/null 2>&1 </dev/null &"
+}
+id() { lanes | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
 port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
 sign_ins="auth-admin auth-owner auth-user" auth_name='^auth-[a-z0-9-]+$'  # the pattern keeps a name inside $HOME
 sign_in() {  # <lane> <name>: one browser sign-in for every seat's lane-browser (sandbox.md): a fresh one for this lane from
@@ -29,28 +70,31 @@ sign_in() {  # <lane> <name>: one browser sign-in for every seat's lane-browser 
     state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$2") || state=$(cat "$here/local/$2.json" 2>/dev/null) ||
         { echo "$2: none from local/sign-in or local/; QA that needs it will block" >&2; return 1; }
     printf '%s\n' "$state" |
-        sbx --cloud exec -i "$1" bash -lc 'umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser"' "$2"
+        dock exec -i "$1" bash -lc 'umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser"' "$2"
 }
 board() {  # over Docker's SSH, so only this Mac can open it
-    local at p
-    at=$(id "$1")@sbx_cloud p=$(port "$1")
+    local vm at p
+    vm=$(id "$1")
+    at=$(at "$1" "$vm") p=$(port "$1")
     pgrep -qf -- "-L $p:127.0.0.1:$p $at" ||
         ssh -fN -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L "$p:127.0.0.1:$p" "$at" </dev/null >/dev/null 2>&1 ||
         { echo "lane: no tunnel to the board of $1 (is port $p in use on this Mac?)" >&2; return 1; }
     echo "Board of $1: http://127.0.0.1:$p/"
 }
-unboard() { pkill -f -- "-L [0-9.:]+ $1@sbx_cloud" || true; }  # <vm id>
+unboard() { pkill -f -- "-L [0-9.:]+ $1" || true; }  # <its ssh address>
 # LANE_SSH_HOSTS: hosts this Mac reaches by their name in its ssh config, such as a build machine on the lane's Tailscale
 # network. A lane gets a key of its own on each, marked rex-lane-<vm id>, put there by up and taken off once it is deleted.
 grant() {  # <lane> <vm id>
     local h dir name user port known ok until
     [[ -n ${LANE_SSH_HOSTS-} ]] || return 0
     [[ -n $2 ]] || return 1  # with no id, the key could never be told apart to take it off
-    # The host stops taking it an hour past Docker's 24 hours, should nothing be left to take it off.
-    until=$(jq -nr 'now + 25 * 3600 | strftime("%Y%m%d%H%M%SZ")')
+    # The host stops taking it an hour past Docker's 24 hours, should nothing be left to take it off. A machine of
+    # yours has no such limit, so there the key goes only when the lane does.
+    until=
+    [[ -n $on ]] || until=$(jq -nr 'now + 25 * 3600 | strftime("expiry-time=\"%Y%m%d%H%M%SZ\" ")')
     dir=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C "rex-lane-$2" -f "$dir/key" && : >"$dir/known_hosts" && : >"$dir/hosts" || return
     for h in $LANE_SSH_HOSTS; do
-        if ! { printf 'expiry-time="%s" ' "$until"; cat "$dir/key.pub"; } |
+        if ! { printf %s "$until"; cat "$dir/key.pub"; } |
             ssh -o BatchMode=yes -o ConnectTimeout=20 "$h" 'umask 077; mkdir -p ~/.ssh && f=~/.ssh/authorized_keys && { [ ! -s $f ] || [ -z "$(tail -c 1 $f)" ] || echo >> $f; } && cat >> $f'; then
             echo "lane: could not put $1's key on $h, so the lane cannot reach it" >&2
             continue
@@ -65,7 +109,7 @@ grant() {  # <lane> <vm id>
         echo "$h" >>"$dir/hosts"
     done
     ok=0
-    [[ ! -s $dir/hosts ]] || COPYFILE_DISABLE=1 tar -C "$dir" -c key config known_hosts hosts | sbx --cloud exec -i "$1" bash -lc 'umask 077; mkdir -p ~/.ssh &&
+    [[ ! -s $dir/hosts ]] || COPYFILE_DISABLE=1 tar -C "$dir" -c key config known_hosts hosts | dock exec -i "$1" bash -lc 'umask 077; mkdir -p ~/.ssh &&
         t=$(mktemp -d) && tar -x -C "$t" && mv "$t/key" ~/.ssh/lane-key && cat "$t/config" >> ~/.ssh/config &&
         cat "$t/known_hosts" >> ~/.ssh/known_hosts && mv "$t/hosts" ~/.lane-hosts && rm -rf "$t" &&
         echo "ssh from the lane to: $(tr "\n" " " < ~/.lane-hosts)"' || ok=$?
@@ -91,20 +135,20 @@ note() (  # <lane> <vm id> [gone]: the lane's row written, or with gone, removed
     # two lanes can start or end at once; without a lock (no Python 3.14) the list is still written
     exec 9>>"$list.lock" && lock || echo "lane: writing $list without its lock" >&2
     if [[ -z ${3-} ]]; then  # a lane deleted while this one was being shown keeps no row: deleting it removes the row after the VM is gone
-        vms=$(sbx --cloud ls --json) && now=$(jq -r --arg n "$1" '.[] | select(.name == $n).id' <<<"$vms") ||
+        vms=$(lanes) && now=$(jq -r --arg n "$1" '.[] | select(.name == $n).id' <<<"$vms") ||
             { echo "lane: $list was not updated: Docker did not say which VM $1 is" >&2; exit 1; }
         [[ $now == "$2" ]] || exit 0
     fi
-    rows=
+    rows= at=$(at "$1" "$2")
     if [[ -e $list ]]; then
-        rows=$(awk -F, -v n="$1" -v at="ssh://$2@sbx_cloud" -v gone="${3-}" 'NR > 1 && !($1 == n && (gone == "" || $2 == at))' "$list") ||
+        rows=$(awk -F, -v n="$1" -v at="ssh://$at" -v gone="${3-}" 'NR > 1 && !($1 == n && (gone == "" || $2 == at))' "$list") ||
             { echo "lane: $list could not be read, so it was not updated" >&2; exit 1; }
     fi
     new=$(mktemp "$list.XXXXXX") || exit 1
     {
         echo "lane,rex,ssh,board,updated"
         [[ -z $rows ]] || printf '%s\n' "$rows"
-        [[ -n ${3-} ]] || echo "$1,ssh://$2@sbx_cloud,ssh $2@sbx_cloud,http://127.0.0.1:$(port "$1")/,$(date -u +%FT%TZ)"
+        [[ -n ${3-} ]] || echo "$1,ssh://$at,ssh $at,http://127.0.0.1:$(port "$1")/,$(date -u +%FT%TZ)"
     } >"$new" && mv "$new" "$list"
 )
 # The lane's Postgres record, copied into this Mac's Postgres (database LANE_DB, default lanes) and kept there.
@@ -120,7 +164,7 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
     [[ ${3-} != all ]] || have=0
     for ((try = 0; ; try++)); do
         { printf "\\\\set have '%s'\n" "$have"; cat "$here/sync/lane.sql"; } |
-            ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$2@sbx_cloud" \
+            ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$1" "$2")" \
                 'psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f -' |
             psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql" && return 0
         st=("${PIPESTATUS[@]}")
@@ -187,7 +231,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         cat "$some/save.log" >"$log" 2>/dev/null || true  # what earlier tries said
         say "$(date '+%F %T') saving $lane ($vm)"
         for ((try = 0; ; try++)); do
-            { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$vm@sbx_cloud" bash -s <"$here/sync/pack.sh" |
+            { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$lane" "$vm")" bash -s <"$here/sync/pack.sh" |
                 tar -xz; } 2> >(tee -a "$log" >&2) && break
             st=("${PIPESTATUS[@]}")  # of ssh and tar: braces round one pipeline leave its codes as they are
             # Again only when nothing came, so no try mixes its files with another's; pack.sh may run twice.
@@ -230,7 +274,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         # when no orchestrator ran (every VM id starts alike). run.json names the lane, so nothing reads it from a path.
         read -r stamp at < <(date '+%F-%H%M%S %FT%T%z')  # one reading of the clock, for the name and run.json alike
         id=${session:0:8}
-        [[ $session != "$vm" ]] || { id=$vm; ((${#id} <= 8)) || id=${id: -8}; }
+        [[ $session != "$vm" ]] || { id=${vm%@*}; ((${#id} <= 8)) || id=${id: -8}; }
         dir=$saved/$lane/$stamp-$id
         # Where the repo started and ended (lane-commits); one the lane could not give is null, and never stops the save.
         from=$(jq -c . lane-saved/commits/start.json 2>/dev/null) || from=null
@@ -255,11 +299,11 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     fi
     part= log=$dir/save.log
     [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
-    sbx --cloud rm "$lane" --force || keep "Docker would not delete it"
+    dock rm "$lane" --force || keep "Docker would not delete it"
     revoke "$vm"
     rex hosts remove "$lane" >/dev/null 2>&1 || true
     note "$lane" "$vm" gone || true
-    unboard "$vm"
+    unboard "$(at "$lane" "$vm")"
     echo "Deleted $lane"
     # LANE_CONVERT: a command that turns a folder of session logs into ATIF, as trace-to-skill's convert does.
     if [[ -n ${LANE_CONVERT-} ]]; then
@@ -277,7 +321,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
-poke() { say_to_lead "$2" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
+poke() { say_to_lead "$(ref "$1" "$2")" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
 # follow holds one connection open to each lane, and the lane sends what changed on it (sync/stream.sh): a new ssh
 # connection every 10 seconds, each making Docker write the lane's key again, failed now and then (2026-12-15).
 # Connecting to a stopped lane wakes it and starts billing again, so this asks
@@ -285,7 +329,8 @@ poke() { say_to_lead "$2" "$3"; }  # <lane> <vm id> <text>: to the lane's orches
 # Docker does not answer, it closes the board's and keeps asking. After LANE_IDLE seconds of quiet, poke once until
 # the team acts again. With an hour left, tell it to wrap up once. Before the team starts, both alerts go to the Mac.
 wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
-left() {  # <Docker's list of lanes> <vm id>: seconds until its TTL or Docker's 24 hours, whichever comes first
+left() {  # <Docker's list of lanes> <vm id>: seconds until its TTL or Docker's 24 hours, whichever comes first. A machine of yours has neither
+    [[ -z $on ]] || return 1
     jq -er --arg v "$2" 'def seconds: sub("\\.[0-9]+Z$"; "Z") | fromdate;
         .[] | select(.id == $v) | [(.created_at | seconds + 86400), (.expires_at // empty | seconds)]
         | min - now | floor' <<<"$1"
@@ -294,17 +339,17 @@ wrap() { say_to_lead "$1" "$wrapnote"; }
 say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
     local r=0
     # the newest run folder, found by the lineup.json launch/mac writes in every one (a run on Postgres has no agents.json)
-    sbx --cloud exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
+    dock exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
         run=${run%%$'"'"'\n'"'"'*} && [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
         exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2" || r=$?
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
-wind_down() {  # <vm id>: delivery and an explicit acknowledgement are different things
+wind_down() {  # <its ssh address>: delivery and an explicit acknowledgement are different things
     local request answer rc started
     request=$(openssl rand -hex 16)
     while true; do
         rc=0
-        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1@sbx_cloud" \
+        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1" \
             bash -s -- "$request" <"$here/sync/wind-down.sh" || rc=$?
         case $rc in
             0) return 0 ;;
@@ -327,10 +372,10 @@ wind_down() {  # <vm id>: delivery and an explicit acknowledgement are different
 }
 now() { date +%s; }
 seen() { psql -XqAt -v ON_ERROR_STOP=1 -v vm="$1" -d "$db" <<<"select coalesce(max(seen), 0) from lane where vm = :'vm'"; }  # <vm id>: the next :have
-stream() {  # <vm id> <have>: the lane's changes as they happen (sync/stream.sh), on one connection that stays open
+stream() {  # <its ssh address> <have>: the lane's changes as they happen (sync/stream.sh), on one connection that stays open
     local script
     script=$(printf 'have=%q\nsql=%q\n' "$2" "$(<"$here/sync/lane.sql")"; cat "$here/sync/stream.sh")
-    exec ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1@sbx_cloud" bash -s stream <<<"$script"
+    exec ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1" bash -s stream <<<"$script"
 }
 hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up are follow's own
     exec 3<&-
@@ -353,8 +398,8 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
     SECONDS=0
     while [[ -z $why ]]; do
         if ((!up)); then
-            if ! vms=$(sbx --cloud ls --json) || ! state=$(jq -r --arg v "$2" '.[] | select(.id == $v).status' <<<"$vms"); then
-                ((++lost != 60)) || { unboard "$2"; tell "Docker has not answered for 10 minutes, so $1 is not being copied. It may be running and billing"; }
+            if ! vms=$(lanes) || ! state=$(jq -r --arg v "$2" '.[] | select(.id == $v).status' <<<"$vms"); then
+                ((++lost != 60)) || { unboard "$(at "$1" "$2")"; tell "Docker has not answered for 10 minutes, so $1 is not being copied. It may be running$(bills)"; }
                 sleep 10
                 continue
             fi
@@ -364,7 +409,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             # is in a folder of its own, and only this user can open it: the record goes through it.
             if have=$(seen "$2") && fifo=$(mktemp -d "${TMPDIR:-/tmp}/lane-stream.XXXXXX"); then
                 if mkfifo -m 600 "$fifo/p"; then
-                    stream "$2" "$have" >"$fifo/p" &
+                    stream "$(at "$1" "$2")" "$have" >"$fifo/p" &
                     pid=$!
                     exec 3<"$fifo/p"
                     up=1 block=
@@ -430,14 +475,14 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
         else
             r=1  # this Mac's own copy of the record could not be read
         fi
-        ((r != 1 || ++bad != 60)) || tell "$1 has not been copied for at least 10 minutes, and is running and billing. Still trying: see sync/$1.log"
+        ((r != 1 || ++bad != 60)) || tell "$1 has not been copied for at least 10 minutes, and is running$(bills). Still trying: see sync/$1.log"
         [[ -z $why && ( $started == t || $started == f ) ]] || continue
         # A time that cannot be read now is read again next time.
         if [[ -z $wrapped || ( $wrapped == mac && $started == t ) ]] &&
             secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
             # A healthy stream can outlive the original TTL. Check for an extension before warning.
             # A partial list during a refresh cannot establish that a connected VM was deleted.
-            fresh=$(sbx --cloud ls --json) && state=$(jq -er --arg v "$2" '.[] | select(.id == $v).status' <<<"$fresh") || continue
+            fresh=$(lanes) && state=$(jq -er --arg v "$2" '.[] | select(.id == $v).status' <<<"$fresh") || continue
             [[ -n $state ]] || continue
             [[ $state == running ]] || { why="is $state"; continue; }
             vms=$fresh
@@ -460,7 +505,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             if [[ $started == f ]]; then
                 [[ $warned != mac && ! -e $idle ]] || continue
                 warned=mac
-                tell "$1 has not been started for $((SECONDS / 60)) minutes and is STILL RUNNING and billing"
+                tell "$1 has not been started for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills)"
                 : >"$idle" || echo "$(date) could not write $idle"
                 continue
             fi
@@ -470,16 +515,16 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
                 warned=$last  # remember the send even if the receipt cannot be written
                 # A held or unlogged send can outlive follow without a messages row.
                 echo "$last" >"$receipt" || echo "$(date) could not write $receipt"
-                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator was poked"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Its orchestrator was poked"
             else
                 echo "$(date) could not reach $1's orchestrator"
-                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING and billing. Its orchestrator could NOT be reached"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Its orchestrator could NOT be reached"
                 SECONDS=0
             fi
         fi
     done
     ((!up)) || hang_up
-    unboard "$2"
+    unboard "$(at "$1" "$2")"
     [[ $why != *deleted ]] || rm -f -- "$mark" "$idle" "$receipt"  # a stopped lane may start again, and has been told
     # A lane that stops before a failed save is tried again is still there to save, by hand (2026-12-15).
     [[ $why == *deleted || $retry == 0 ]] || why+=", and its save failed: ./lane rm $1 saves and deletes it"
@@ -490,6 +535,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
 sync() {  # <lane>: start following it, unless something already does
     local vm since
     vm=$(id "$1")
+    hold "$1"
     setup
     since=$(date -u '+%F %T+00')  # follow tells the down rows this first copy brings
     copy "$1" "$vm" || { echo "lane: could not copy $1's record to this Mac" >&2; return 1; }
@@ -499,10 +545,11 @@ sync() {  # <lane>: start following it, unless something already does
     echo "Record of $1: copied to this Mac as it changes (psql $db)"
 }
 # The rex command reads this host list; the Rex app keeps its own, so the address is printed for it.
-show() {  # Rex reaches a lane over Docker's SSH, by the VM's id, which a new lane of the same name changes.
-    local id at
+show() {  # Rex reaches a lane over Docker's SSH: in the cloud by the VM's id, which a new lane of the same name changes.
+    local id at new="A new lane has a new address, so add it once per lane."
     id=$(id "$1")
-    at=ssh://$id@sbx_cloud
+    at=ssh://$(at "$1" "$id")
+    [[ -z $on ]] || new="The next lane of this name on $on has the same address."
     note "$1" "$id" || true
     if ! rex hosts list | awk -v n="$1" -v a="$at" '$1 == n && $2 == a { ok = 1 } END { exit !ok }'; then
         rex hosts remove "$1" >/dev/null 2>&1 || true
@@ -512,20 +559,40 @@ show() {  # Rex reaches a lane over Docker's SSH, by the VM's id, which a new la
 
 To open $1 in the Rex app on this Mac: Shift-Cmd-P, choose Add Remote Host, and paste
   $at
-Then Cmd-K and choose $1. A new lane has a new address, so add it once per lane.
+Then Cmd-K and choose $1. $new
 Its addresses, and its board's, are in $list.
 END
 }
+case "${1-}" in  # where the lane in hand is; up and upload go where LANE_HOST says
+    show | sign-in | board | sync | rtk | rm) place "${2-}" ;;
+    follow) on=; [[ ${3-} != *@* ]] || on=${3##*@} ;;
+esac
 case "${1-}" in
     upload)
-        tar=$(mktemp "${TMPDIR:-/tmp}/lane.XXXXXX")
-        trap 'rm -f -- "$tar"' EXIT
-        docker save "$image:latest" -o "$tar"
         # Docker keeps an image while a lane runs on it, so each upload has its own name and up takes the newest.
         new=$image-$(date -u +%Y%m%d-%H%M%S)
-        sbx --cloud template load "$tar" "$new" --cpus "${LANE_CPUS:-8}" --memory-mib "${LANE_MEMORY:-16384}"
+        if [[ -z $on ]]; then
+            tar=$(mktemp "${TMPDIR:-/tmp}/lane.XXXXXX")
+            trap 'rm -f -- "$tar"' EXIT
+            docker save "$image:latest" -o "$tar"
+            dock template load "$tar" "$new" --cpus "${LANE_CPUS:-8}" --memory-mib "${LANE_MEMORY:-16384}"
+        else
+            arch=$(far -n "$on" uname -m)
+            case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+            from=$image:latest  # or, when the machine's processor is not this Mac's, what LANE_PLATFORM built
+            [[ $(docker image inspect -f '{{.Architecture}}' "$from" 2>/dev/null) == "$arch" ]] || from=$image:linux-$arch
+            made=$(docker image inspect -f '{{.Created}}' "$from" 2>/dev/null) ||
+                { echo "lane: $on needs an image for $arch: LANE_PLATFORM=linux/$arch ./build" >&2; exit 1; }
+            echo "Sending $from, built ${made%%.*} UTC, to $on"
+            new=docker.io/library/$image:${new#"$image-"}  # what sbx there calls it
+            reach
+            dock policy init allow-all >/dev/null 2>&1 || true  # Docker makes no sandbox until one is chosen; one already chosen stays
+            docker tag "$from" "$new"
+            trap 'docker rmi "$new" >/dev/null' EXIT
+            docker save "$new" | dock template load /dev/stdin
+        fi
         for old in $(images); do  # the ones still in use refuse
-            [[ $old == "$new" ]] || sbx --cloud template rm "$old" --force >/dev/null 2>&1 || true
+            [[ $old == "$new" ]] || dock template rm "$old" --force >/dev/null 2>&1 || true
         done ;;
     up)
         [[ $# == 2 || $# == 3 ]] || usage
@@ -563,21 +630,25 @@ case "${1-}" in
         [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
         mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
         lane=$2 ready=
-        trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running and billing; ./lane rm $lane ends it" >&2' EXIT
-        sbx --cloud create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} --ttl "${LANE_TTL:-23h50m}" --on-timeout stop
+        trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running$(bills); ./lane rm $lane ends it" >&2' EXIT
+        # The cloud fixes a lane's size when the image is uploaded, and ends it by a time limit. A machine of yours does neither.
+        limits=(--ttl "${LANE_TTL:-23h50m}" --on-timeout stop)
+        [[ -z $on ]] || limits=(--pull never --cpus "${LANE_CPUS:-8}" -m "${LANE_MEMORY:-16384}m" shell)
+        dock create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} "${limits[@]}"
+        hold "$2"
         # The size is fixed when the template is uploaded: one uploaded smaller once gave every lane half a machine (2026-12-13).
-        size=$(sbx --cloud exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
+        size=$(dock exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
         ((${cpus:-0} >= ${LANE_CPUS:-8} && ${mib:-0} * 100 >= ${LANE_MEMORY:-16384} * 95)) ||
             echo "lane: $2 got ${cpus:-?} CPUs and ${mib:-?} MiB, not the ${LANE_CPUS:-8}/${LANE_MEMORY:-16384} asked for; the size comes from the uploaded template: ./lane upload makes the next lanes full size" >&2
         # Rex's server first, so a lane can be opened at once: one that a connection starts quits when it has no sessions.
-        sbx --cloud exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
+        dock exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
         show "$2"
         # By itself, so that nothing lane-start runs can read the Tailscale key.
-        [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | sbx --cloud exec -i "$2" bash -lc 'exec lane-join "$0" "$1" "$2"' "$2" "$host" "$port"
+        [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | dock exec -i "$2" bash -lc 'exec lane-join "$0" "$1" "$2"' "$2" "$host" "$port"
         # The board's history, from the last lane of this name as this Mac saved it; lane-start loads it before any seat starts.
         setup
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
-            sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
+            dock exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
         # Your browser sign-ins; $HOME/.lane-sign-ins lists those that went in, for the orchestrator to ask for the rest.
         went=
         for f in "$here"/local/auth-*.json; do  # and every other auth-<name> saved there, after the three
@@ -587,13 +658,14 @@ case "${1-}" in
         for f in $sign_ins; do
             if sign_in "$2" "$f"; then went+=$f$'\n'; fi
         done
-        printf '%s' "$went" | sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-sign-ins'
+        printf '%s' "$went" | dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-sign-ins'
         # The keys Docker's proxy holds for every lane: $HOME/.lane-keys names each one's variable and hosts, never its value.
-        { sbx --cloud secret ls --json | jq -r 'flatten | .[] | select(.scope == "global" and .env) | "\(.env) \(.hosts | join(" "))"' |
-            sbx --cloud exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
+        # A machine's own sbx keeps them in custom_secrets, each with targets.
+        { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env) | "\(.env) \(.hosts // .targets | join(" "))"' |
+            dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
-        printf '%s\n' "$keys" | sbx --cloud exec -i "$2" bash -lc \
+        printf '%s\n' "$keys" | dock exec -i "$2" bash -lc \
             'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"
         show "$2"
         sync "$2"  # before the board, whose failing must not stop the copying
@@ -604,19 +676,24 @@ case "${1-}" in
         [[ $# == 3 && $3 =~ $auth_name ]] || usage
         id "$2" >/dev/null
         sign_in "$2" "$3" || exit 1
-        sbx --cloud exec "$2" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$3"
+        dock exec "$2" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$3"
         say_to_lead "$2" "$3.json is in, for lane-browser" || echo "lane: could not tell $2's orchestrator that $3 is in" >&2 ;;
     board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
     sync) [[ $# == 2 ]] || usage; sync "$2" ;;
-    rtk) [[ $# == 2 ]] || usage; id "$2" >/dev/null; sbx --cloud exec "$2" bash -lc lane-rtk ;;
+    rtk) [[ $# == 2 ]] || usage; id "$2" >/dev/null; dock exec "$2" bash -lc lane-rtk ;;
     follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
-    ls) sbx --cloud ls; [[ ! -s $list ]] || { echo; column -ts, "$list"; } ;;
+    ls)
+        sbx --cloud ls
+        for on in $({ awk -F, 'sub(/\.lane-host$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; echo "$on"; } | sort -u); do
+            echo; echo "On $on:"; dock ls || true
+        done
+        [[ ! -s $list ]] || { echo; column -ts, "$list"; } ;;
     rm)
         [[ $# == 2 ]] || usage
         vm=$(id "$2")
         read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
         case $yes in
-            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$vm" ;;
+            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;
             now) ;;
             *) exit 1 ;;
         esac
@@ -625,11 +702,11 @@ case "${1-}" in
             read -rp "Delete $2 anyway, and lose whatever was not saved? (y/N) " yes
             [[ $yes == [yY]* ]] || exit 1
             [[ $(id "$2") == "$vm" ]] || { echo "lane: $2 is gone, or is another lane now" >&2; exit 1; }
-            sbx --cloud rm "$2" --force
+            dock rm "$2" --force
             revoke "$vm"
             rex hosts remove "$2" 2>/dev/null || true
             note "$2" "$vm" gone || true
-            unboard "$vm"
+            unboard "$(at "$2" "$vm")"
         fi ;;
     *) usage ;;
 esac

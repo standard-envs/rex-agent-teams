@@ -6,3 +6,17 @@ for v in ${!LANE_@}; do given+="$v=$(printf %q "${!v}");"; done
 eval "$given"
 image=${LANE_IMAGE:-lane}
 [[ $image =~ ^[a-z][a-z0-9-]*$ ]] || { echo "LANE_IMAGE is lowercase letters, digits and dashes, not: $image" >&2; exit 2; }
+# LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config.
+on=${LANE_HOST-}
+[[ -z $on || $on =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
+    { echo "LANE_HOST is a machine's name in ~/.ssh/config, in letters, digits, '_' and '-', not: $on" >&2; exit 2; }
+far() { ssh -T -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$@"; }
+dock() {  # Docker's sbx, where the lane in hand runs. Over ssh it is given this one's input only if it reads it
+    [[ -n $on ]] || { sbx --cloud "$@"; return; }
+    case "$1 ${2-}" in
+        "exec -i" | "secret set"* | "template load") far "$on" "sbx$(printf ' %q' "$@")" ;;
+        # Docker's own 20 GB is too small: a team's clones and worktrees took 25 (2026-12-23). The file grows only as it fills.
+        "create "*) far -n "$on" "DOCKER_SANDBOXES_ROOT_SIZE=60g sbx$(printf ' %q' "$@")" ;;
+        *) far -n "$on" "sbx$(printf ' %q' "$@")" ;;
+    esac
+}

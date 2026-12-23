@@ -34,4 +34,4 @@ docker build ${LANE_PLATFORM:+--platform "$LANE_PLATFORM"} --pull --progress=pla
 if [[ "${1-}" == check ]]; then
     docker build ${LANE_PLATFORM:+--platform "$LANE_PLATFORM"} --progress=plain -f "$stage/lane.dockerfile" --target check --no-cache-filter check --output type=cacheonly "$stage"
 fi
-[[ -z ${LANE_PLATFORM-} ]] || echo "build: this is $image:$tag. ./lane upload sends only $image:latest, which this build did not change."
+[[ -z ${LANE_PLATFORM-} ]] || echo "build: this is $image:$tag. ./lane upload sends only $image:latest to Docker's cloud, which this build did not change; a LANE_HOST with that processor gets this one."

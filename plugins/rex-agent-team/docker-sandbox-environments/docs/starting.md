@@ -7,6 +7,7 @@ First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [
 ```
 ./lane up billing                    # the repo in LANE_REPO
 ./lane up billing owner/other-repo   # or another one
+LANE_HOST=build-box ./lane up billing   # on a machine of yours, not Docker's cloud (own-machine.md)
 ```
 
 Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. Seats, their sessions and `lane-done` start fresh. A name is letters, digits, `.`, `_` and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
@@ -78,7 +79,7 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 ## How long it lasts
 
-Docker stops a lane `LANE_TTL` after it was made (default 23 hours 50 minutes, the longest it allows), busy or not, and ends it 24 hours after its creation whatever happens. Your Mac being connected does not put either off. `LANE_TTL=2h ./lane up ...` sets a shorter limit, `sbx --cloud ttl <lane>` shows when it stops, and `sbx --cloud ttl +1h <lane>` gives a running lane more time.
+A lane on [a machine of your own](own-machine.md) has no time limit. In the cloud, Docker stops a lane `LANE_TTL` after it was made (default 23 hours 50 minutes, the longest it allows), busy or not, and ends it 24 hours after its creation whatever happens. Your Mac being connected does not put either off. `LANE_TTL=2h ./lane up ...` sets a shorter limit, `sbx --cloud ttl <lane>` shows when it stops, and `sbx --cloud ttl +1h <lane>` gives a running lane more time.
 
 With an hour left before Docker’s reported expiry or the 24-hour limit, whichever comes first, the Mac checks that the lane is still running and the deadline still applies. It asks the orchestrator once to finish or park open tickets, push, write the handoff and run `lane-done`. If you start the team during that last hour, it gets the warning when it starts. A marker in `sync/` records who received the warning so a restart does not repeat it.
 

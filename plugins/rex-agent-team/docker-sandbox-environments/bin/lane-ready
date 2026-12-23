@@ -9,8 +9,9 @@ set -uo pipefail
 # logins in this environment: GH_TOKEN, GITHUB_TOKEN, the model keys (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY,
 # GEMINI_API_KEY, DEEPSEEK_API_KEY), CLAUDE_CODE_OAUTH_TOKEN, LANE_CODEX_TOKEN, LANE_AGY_TOKEN, CURSOR_AUTH_TOKEN, LANE_PROXY_KEY and
 # LANE_TAILSCALE_KEY. Dropping every variable named like one keeps all of them, and any added later, from that code.
+# GIT_CONFIG_KEY_<n> names a git setting Docker passes in, and git refuses to run without the ones GIT_CONFIG_COUNT counts.
 for v in $(compgen -e); do
-    case $v in *TOKEN* | *_KEY* | *SECRET* | *PASSWORD* | *CREDENTIAL*) unset "$v" ;; esac
+    case $v in GIT_CONFIG_KEY_*) ;; *TOKEN* | *_KEY* | *SECRET* | *PASSWORD* | *CREDENTIAL*) unset "$v" ;; esac
 done
 check=
 [[ ${2-} != --check ]] || check=1

@@ -455,7 +455,8 @@ def test_the_board_is_closed_while_docker_does_not_answer(tmp_path):
     assert log.read_text().split() == ["closed", "answered", "closed"]
 
 
-def test_watch_looks_up_the_orchestrators_pane_each_time(tmp_path):
+@pytest.mark.parametrize("vm", ["sbx_1", "a9fec819-1a73-46bc-9cca-be54e58f296f@box"], ids=["cloud", "your own machine"])
+def test_watch_looks_up_the_orchestrators_pane_each_time(tmp_path, vm):
     lane_in(tmp_path)
     (tmp_path / ".env").write_text("LANE_DB=mine\n")
     log, calls = tmp_path / "log", tmp_path / "calls"
@@ -464,7 +465,7 @@ def test_watch_looks_up_the_orchestrators_pane_each_time(tmp_path):
         psql=f"echo \"$*\" >> {tmp_path}/asked; echo >> {calls}; echo block:$(($(wc -l < {calls})))",
         rex=f'echo "$5" >> {log}',
         clear=f"(($(wc -l < {log}) < 2)) || kill $PPID",
-        tput="echo 80", pgrep="",
+        tput="echo 80", pgrep=f'grep -qE "$2" <<<"/r/lane follow x {vm} 2026-01-05"',
     )  # fmt: skip
     subprocess.run([tmp_path / "watch", "x"], check=False, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
     first, second = log.read_text().split()[:2]
@@ -1012,7 +1013,6 @@ def test_a_lane_calls_your_proxy_by_its_name_on_the_lane_itself(tmp_path):
         tailscale=f"[[ $1 != status ]] || echo '{peers}'",
         **{"lane-tailscaled": "", "lane-relay": f'echo "$*" > {relay}'},
     )
-    env["PATH"] = env["PATH"].replace(":", f":{HERE / 'bin'}:", 1)
     run = subprocess.run([HERE / "bin/lane-join", "x", "box.example.ts.net", "8317"], input="tskey", env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert (root / "hosts").read_text() == "127.0.0.1 box.example.ts.net\n"
@@ -1036,7 +1036,6 @@ def test_tailscale_starts_where_the_sandbox_refuses_to_shield_it_from_the_memory
         tailscale="",
         **{"lane-tailscaled": f": > {started}"},
     )
-    env["PATH"] = env["PATH"].replace(":", f":{HERE / 'bin'}:", 1)
     run = subprocess.run([HERE / "bin/lane-join", "x", "100.64.0.1", "8317"], input="tskey", env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     for _ in range(50):
@@ -2290,6 +2289,23 @@ def test_the_repos_setup_gets_none_of_the_lanes_logins(tmp_path):
     assert "NODE_EXTRA_CA_CERTS=/etc/ca.pem" in seen  # only the logins go
 
 
+def test_a_repo_is_prepared_where_docker_hands_git_a_setting_in_the_environment(tmp_path):
+    repo, env = repo_for_the_hook(tmp_path)
+    run = lane_ready(repo, env | {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": f"{tmp_path}/none"})
+    assert run.returncode == 0, run.stderr
+
+
+def test_a_seats_shell_goes_out_through_dockers_proxy_where_there_is_one(tmp_path):
+    """On a machine of your own Docker adds a key only to a request sent through its proxy, which its cloud does not name."""
+    start = (HERE / "bin/lane-start").read_text()
+    step = "for v in HTTP_PROXY" + start.split("for v in HTTP_PROXY")[1].split("\ndone > ~/.lane-env\n")[0] + "\ndone > ~/.lane-env\n"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
+    shell = ["bash", "-c", '. ~/.lane-env; echo "${HTTPS_PROXY-none} ${http_proxy-none} ${NO_PROXY-none}"']
+    for names, out in (({"HTTPS_PROXY": "http://p:1", "http_proxy": "http://p:1", "NO_PROXY": "a,b"}, "http://p:1 http://p:1 a,b"), ({}, "none none none")):
+        subprocess.run(["bash", "-c", step], env=env | names, check=True)
+        assert subprocess.run(shell, env=env, capture_output=True, text=True, check=True).stdout.strip() == out
+
+
 def test_a_lane_prepares_its_repo():
     assert '"$ready" ||' in (HERE / "bin" / "lane-repo").read_text()  # the absolute path, resolved before lane-repo changes folder
 
@@ -3271,3 +3287,153 @@ def test_a_lock_that_cannot_be_taken_still_lets_the_list_be_written(tmp_path):
     run = subprocess.run([tmp_path / "lane", "show", "x"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=5)
     assert run.returncode == 0 and "without its lock" in run.stderr
     assert (tmp_path / "lanes.csv").read_text().splitlines()[1].startswith("x,ssh://sbx_1@sbx_cloud,")
+
+
+# A machine of yours (LANE_HOST=box), played by this folder: what ./lane sends it over ssh runs here, with no input when
+# ssh is told -n, and its own sbx answers as sbx 0.57 does: bare uuids, templates by repository and tag, keys in custom_secrets.
+UUID = "a9fec819-1a73-46bc-9cca-be54e58f296f"
+OWN_SBX = f"""printf '> %s\\n' "$*" >> $HOME/log; case "$*" in
+    "ls --json") echo '[{{"name": "x", "id": "{UUID}", "status": "running", "created_at": "2026-01-01T00:00:00.5Z"}}]' ;;
+    "template ls --json") echo '[{{"repository": "docker.io/library/lane", "tag": "20260101-000000", "name": null}},
+        {{"repository": "docker.io/library/lane", "tag": "20260102-000000", "name": null}},
+        {{"repository": "docker.io/library/lane", "tag": "latest", "name": null}},
+        {{"repository": "docker.io/library/sandbox-kit-assembled", "tag": "913aa93c241ecaf6", "name": null}}]' ;;
+    "secret ls --json") echo '{{"secrets": [{{"name": "github", "scope": "global"}}], "env_only_count": 0,
+        "custom_secrets": [{{"env": "SOME_KEY", "scope": "global", "targets": ["a.example.com", "b.example.com"]}}]}}' ;;
+    "create "*) echo "disk $DOCKER_SANDBOXES_ROOT_SIZE" >> $HOME/log ;;
+    *nproc*) printf '8\\n16063\\n' ;;
+    "exec -i"* | "secret set"* | "template load"*) cat >> $HOME/log ;;
+esac"""
+TO_BOX = """if [[ " $* " == *" box "* ]]; then
+    [[ " $* " != *" -n "* ]] || exec </dev/null
+    while [[ $1 != box ]]; do shift; done
+    exec bash -c "${*:2}"
+fi
+"""
+ON_BOX = "lane,rex,ssh,board,updated\nx,ssh://x.box.lane-host,ssh x.box.lane-host,http://127.0.0.1:1/,t\n"
+
+
+def test_up_on_your_own_machine_makes_the_lane_there_and_keeps_it_up(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".env").write_text("LANE_REPO=o/r\nLANE_SSH_HOSTS=build\nLANE_HOST=box\n")
+    (tmp_path / "secrets").write_text("#!/bin/bash\n")
+    (tmp_path / "secrets").chmod(0o755)
+    (tmp_path / ".ssh").mkdir()
+    env = fake(tmp_path, sbx=OWN_SBX, ssh=TO_BOX + HOST, psql="cat >/dev/null", createdb="", rex="",
+               pgrep='[[ $* != *"sbx exec"* ]]', nohup='echo "$*" >> $HOME/held')  # fmt: skip
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    did = (tmp_path / "log").read_text(errors="replace")  # the bundle with its key is a .tar
+    assert ("> create --name x -t docker.io/library/lane:20260102-000000 --static-mcp linear --pull never --cpus 8 -m 16384m shell\ndisk 60g\n"
+            in did)  # fmt: skip
+    assert "--cloud" not in did
+    assert "SOME_KEY a.example.com b.example.com\n" in did
+    assert (tmp_path / "held").read_text().splitlines()[0] == "sbx exec x sleep infinity"  # else it stops within a minute
+    assert "x,ssh://x.box.lane-host,ssh x.box.lane-host," in (tmp_path / "lanes.csv").read_text()
+    # No limit ends a lane there, so neither does its key: the line starts with the key itself.
+    assert re.fullmatch(rf"ssh-ed25519 \S+ rex-lane-{UUID}@box\n", (tmp_path / ".ssh/authorized_keys").read_text())
+
+
+def test_a_lane_on_your_own_machine_is_saved_and_deleted_there(tmp_path):
+    (tmp_path / "lanes.csv").write_text(ON_BOX)  # the row says where it is: LANE_HOST is not set
+    ssh = TO_BOX + f'echo "$*" >> {tmp_path}/reached; [[ $* != *"bash -s" ]] || cat {tmp_path}/tgz; cat >/dev/null'
+    lane_in(tmp_path)
+    (tmp_path / "tgz").write_bytes(copy_of(GOOD))
+    env = fake(tmp_path, sbx=OWN_SBX, ssh=ssh, psql='q=$(cat); [[ $q != *"count(*)"* ]] || echo 5', createdb="", rex="",
+               pkill=f'echo "$*" >> {tmp_path}/closed', date=DATE)  # fmt: skip
+    run = subprocess.run([tmp_path / "lane", "rm", "x"], input="now\n", env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    kept = tmp_path / "saved" / "x" / f"{STAMP}-e58f296f"
+    assert (kept / LOG).read_bytes() == b"log"
+    assert json.loads((kept / "run.json").read_text())["vm"] == f"{UUID}@box"
+    did = (tmp_path / "log").read_text()
+    assert "> rm x --force\n" in did and "--cloud" not in did
+    assert all(" x.box.lane-host " in line for line in (tmp_path / "reached").read_text().splitlines())
+    assert (tmp_path / "closed").read_text().endswith(" x.box.lane-host\n")
+    assert (tmp_path / "lanes.csv").read_text().splitlines()[1:] == []
+
+
+def test_a_cloud_lane_is_still_found_there_once_lane_host_is_set(tmp_path):
+    (tmp_path / "lanes.csv").write_text("lane,rex,ssh,board,updated\n" + ROW.format("x", "sbx_1"))
+    deleted, run = end(tmp_path, copy_of(GOOD), lane_env={"LANE_HOST": "box"})
+    assert deleted == ["--cloud rm x --force"], run.stderr
+
+
+def test_a_quiet_lane_on_your_own_machine_is_poked_by_name_and_never_told_docker_ends_it(tmp_path):
+    lane_in(tmp_path)
+    calls = tmp_path / "calls"
+    sbx = f'[[ $* != "ls --json" ]] || {{ echo >> {calls}; (( $(wc -l < {calls}) <= 2 )) || {{ echo "[]"; exit; }}; }}\n' + OWN_SBX
+    env = fake(tmp_path, sbx=sbx, ssh=TO_BOX + 'cat >/dev/null; printf "end\\t1\\t{}\\n"',
+               psql='q=$(cat); [[ $* != *"-F |"* ]] || echo "t|1|f|run"', osascript=f'echo "$2" >> {tmp_path}/told',
+               pkill="", sleep="", createdb="") | {"LANE_IDLE": "-1"}  # fmt: skip
+    run = subprocess.run([tmp_path / "lane", "follow", "x", f"{UUID}@box"], env=env, capture_output=True, text=True, timeout=20)
+    assert run.returncode == 0, run.stderr
+    did, told = (tmp_path / "log").read_text(), (tmp_path / "told").read_text()
+    assert "> exec x bash -lc " in did and "Nothing new has reached the board" in did
+    assert "Wrap up now" not in did  # made months ago by its created_at: in the cloud its time would be long up
+    assert "is STILL RUNNING. Its orchestrator was poked" in told and "billing" not in told
+    assert "x is deleted" in told
+
+
+@pytest.mark.parametrize(("built", "sent"), [("latest linux-amd64", "linux-amd64"), ("latest", None)], ids=["built", "not built"])
+def test_upload_to_your_own_machine_sends_the_image_for_its_processor(tmp_path, built, sent):
+    lane_in(tmp_path)
+    docker = f"""echo "$*" >> $HOME/docker; case "$*" in
+        *inspect*) tag=${{*: -1}}; [[ " {built} " == *" ${{tag##*:}} "* ]] || exit 1
+            [[ $* != *Architecture* ]] || {{ [[ $* == *amd64 ]] && echo amd64 || echo arm64; }}
+            [[ $* != *Created* ]] || echo 2026-01-05T09:06:53.446Z ;;
+        save*) echo "the image" ;;
+    esac"""
+    env = fake(tmp_path, docker=docker, sbx=OWN_SBX, ssh=TO_BOX, uname="echo x86_64") | {"LANE_HOST": "box"}
+    run = subprocess.run([tmp_path / "lane", "upload"], env=env, capture_output=True, text=True)
+    did = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
+    if not sent:
+        assert run.returncode == 1 and "LANE_PLATFORM=linux/amd64 ./build" in run.stderr
+        assert "template load" not in did
+        return
+    assert run.returncode == 0, run.stderr
+    assert "Sending lane:linux-amd64, built 2026-01-05T09:06:53 UTC, to box" in run.stdout
+    (new,) = re.findall(r"^tag lane:linux-amd64 (docker\.io/library/lane:[0-9]{8}-[0-9]{6})$", (tmp_path / "docker").read_text(), re.M)
+    assert "> policy init allow-all\n" in did and "> template load /dev/stdin\nthe image\n" in did
+    assert {f"docker.io/library/lane:2026010{n}-000000" for n in (1, 2)} == set(re.findall(r"^> template rm (\S+) --force$", did, re.M))
+    assert f"rmi {new}" in (tmp_path / "docker").read_text()  # its extra name on this Mac
+
+
+def test_upload_teaches_ssh_the_address_of_a_lane_on_your_own_machine_once(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    mine = "Host box\n  HostName box.example.com\n"
+    (tmp_path / ".ssh/config").write_text(mine)
+    docker = '[[ $* != *Architecture* ]] || echo amd64; [[ $* != *Created* ]] || echo t'
+    env = fake(tmp_path, docker=docker, sbx=OWN_SBX, ssh=TO_BOX + f'printf "%s\\n" "$@" > {tmp_path}/went', uname="echo x86_64")
+    for _ in range(2):
+        subprocess.run([tmp_path / "lane", "upload"], env=env | {"LANE_HOST": "box"}, check=True, capture_output=True)
+    assert (tmp_path / ".ssh/config").read_text() == "Include rex-lane-hosts\n" + mine
+    # The real ssh reads the rule and asks for the lane by name, on the machine: a lane's name may hold dots.
+    (tmp_path / "bin/ssh").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {tmp_path}/went\n')
+    subprocess.run(["/usr/bin/ssh", "-F", tmp_path / ".ssh/rex-lane-hosts", "my.lane.box.lane-host", "true"],
+                   env=env | {"SHELL": "/bin/bash"}, capture_output=True, timeout=5)  # fmt: skip
+    assert (tmp_path / "went").read_text().splitlines()[-5:] == ["box", "sbx", "ssh", "proxy", "my.lane.sbx"]
+    # Rex tries a Unix socket, which Docker's ssh refuses, and goes another way once ssh tells it so: at INFO, not at ERROR.
+    rule = subprocess.run(["/usr/bin/ssh", "-G", "-F", tmp_path / ".ssh/rex-lane-hosts", "x.box.lane-host"], capture_output=True, text=True)
+    assert "loglevel INFO" in rule.stdout.splitlines()
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["ours", "your own local/secrets"])
+def test_secrets_go_to_the_machine_in_lane_host(tmp_path, own):
+    lane_in(tmp_path)
+    shutil.copy(HERE / "secrets", tmp_path)
+    (tmp_path / ".env").write_text("LANE_HOST=box\nDEEPSEEK_API_KEY=deep\n")
+    if own:
+        (tmp_path / "local").mkdir()
+        (tmp_path / "local/secrets").write_text('#!/bin/bash\necho "own $*"\n')
+        (tmp_path / "local/secrets").chmod(0o755)
+    env = fake(tmp_path, sbx=OWN_SBX, ssh=TO_BOX, gh="echo token")
+    run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    if own:
+        assert run.stdout == "own --host box\n"
+        return
+    did = (tmp_path / "log").read_text()
+    assert did == "> secret set github\ntoken> secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin\ndeep"
+    assert "token" not in run.stdout and "GitHub: sent to Docker on box" in run.stdout

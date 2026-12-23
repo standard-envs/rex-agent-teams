@@ -22,6 +22,8 @@
 | A Claude seat's tools say `docker (INVALID_CONFIG): 'url' is not a valid URL` | Claude's `.claude.json` holds a docker URL that is not one, as `lane-mcp --help` wrote before this fix | `lane-mcp --check` names it; run `lane-mcp "$MCP_GATEWAY_URL"` in the lane |
 | A check needs a database or cloud login the lane does not have | The lane runs in Docker's cloud with none of your logins, and is not your Mac | Give the lane a read-only credential through your own `local/secrets` ([Starting](starting.md)) and start a new lane, or run the exact command the orchestrator sends on the host it names |
 | The orchestrator cannot read Linear | The lane was made before Linear was connected, or with another `LANE_MCP` | Connect it on Docker's MCP page and start a new lane |
+| `unknown --static-mcp server(s): linear`, as `./lane up` runs with `LANE_HOST` | Linear is not connected on that machine | Step 3 of [its setup](own-machine.md#set-the-machine-up-once) |
+| `lane: no image yet` with `LANE_HOST` set | That machine has no image of its own | `LANE_HOST=<machine> ./lane upload` |
 | `no tunnel to the board` | Another program has that port, or the lane is stopped | `./lane ls`, then `./lane board <lane>` |
 | `could not copy ...` from `./lane` | Postgres is not running on the Mac, or the lane is stopping | `pg_isready`, then `./lane sync <lane>` |
 | `lane-done` says "not ending the lane" | The board still has a taken ticket or a started ticket with no handoff (an open PR needs only its ticket's handoff) | Tell the orchestrator to settle what it lists. To end the lane anyway, `./lane rm <lane>` |
@@ -30,4 +32,4 @@
 | A Claude seat goes quiet, or says it runs without the team plugin | Its Claude was restarted without `--plugin-dir`, so it has no messages, guard or secret hiding | `/exit` in its pane, up-arrow to the launch line, and add `--resume <session id>` |
 | A seat answers in its own pane and the orchestrator hears nothing | The seat has not read the brief, which gives the reply command | Tell it to read the run's `brief.md` |
 
-To look inside a lane without Rex: `sbx --cloud exec -it <lane> bash`.
+To look inside a lane without Rex: `sbx --cloud exec -it <lane> bash`, or `ssh <lane>.<machine>.lane-host` for one on a machine of yours.

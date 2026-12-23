@@ -165,7 +165,7 @@ Name a lane after its board: the name is the team's. A lane starts with the boar
 
 `local/plugins/<name>/` ships a plugin your repo's rules call to every seat (see [`docker-sandbox-environments/docs/starting.md`](docker-sandbox-environments/docs/starting.md#making-it-yours)).
 
-`LANE_PLATFORM` builds the lane image for another processor, under a tag of its own that `./lane upload` does not send: see [other processors](docker-sandbox-environments/README.md#other-processors).
+`LANE_PLATFORM` builds the lane image for another processor, under a tag of its own that `./lane upload` sends only to a machine of yours with that processor (`LANE_HOST`, [lanes on your own machine](docker-sandbox-environments/docs/own-machine.md)): see [other processors](docker-sandbox-environments/README.md#other-processors).
 
 Your Mac [warns you about quiet lanes](docker-sandbox-environments/docs/starting.md#how-long-it-lasts) after `LANE_IDLE` seconds (default 1200). A started team gets one nudge per quiet spell and a wrap-up warning with an hour left. Before the team starts, the warnings go to you alone. The Mac keeps a receipt in `sync/` for each lane’s latest nudge.
 

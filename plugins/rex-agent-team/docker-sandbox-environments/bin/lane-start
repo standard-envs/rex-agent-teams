@@ -31,8 +31,10 @@ if [[ -n ${CURSOR_AUTH_TOKEN-} ]]; then
          expires_at: $e, oidc_issuer: "https://cursor.com"}}' > ~/.grok/auth.json)
 fi
 # Rex gives its terminals none of this environment, so every shell reads it from a file: the image's
-# settings, the logins and the certificates Docker's proxy needs trusted.
-for v in IS_SANDBOX DISABLE_AUTOUPDATER ENABLE_CLAUDEAI_MCP_SERVERS GROK_DISABLE_AUTOUPDATER GROK_WORKFLOWS \
+# settings, the logins, the certificates Docker's proxy needs trusted and, on a machine of your own, the way to that proxy:
+# there it adds a key only to a request sent through it.
+for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
+    IS_SANDBOX DISABLE_AUTOUPDATER ENABLE_CLAUDEAI_MCP_SERVERS GROK_DISABLE_AUTOUPDATER GROK_WORKFLOWS \
     GROK_SUBAGENTS PI_SKIP_VERSION_CHECK AGY_CLI_FORCE_FILE_TOKEN_STORAGE AGY_CLI_AUTO_COMPACT_OVERRIDE \
     COREPACK_ENABLE_DOWNLOAD_PROMPT \
     MISE_LOCKED MISE_LOCKFILE LANE_CODEX_TOKEN LANE_AGY_TOKEN CURSOR_AUTH_TOKEN DEEPSEEK_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY \
