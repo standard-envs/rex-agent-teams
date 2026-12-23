@@ -49,7 +49,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.
 - To wait for a page on a cloud lane, use one `lane-browser` call that waits on the element (Playwright's
   `waitFor`), never `sleep`. To wait for an outside job (a paid run, a CI run), use `board bg <id> -- <a command that exits
-  when the job ends>`. Never poll a task's status (`manage_task status`). Say a timer is set only after the
+  when the job ends>`; give a `gh` watch `-i 60`: its default asks GitHub every 3 to 10 seconds, on the quota every
+  seat shares. Never poll a task's status (`manage_task status`). Say a timer is set only after the
   call that set it.
 - A failed bounded run that costs money or touches a live system uses up its approval: keep its first failure and
   its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its

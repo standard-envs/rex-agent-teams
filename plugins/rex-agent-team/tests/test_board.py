@@ -2775,6 +2775,47 @@ def test_a_no_pr_tree_is_judged_by_the_default_branch_the_remote_names(run, no_p
     assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
 
 
+@pytest.mark.parametrize("argv", [
+    ["--seat", "agent1", "worktree-rm", "T1"],
+    ["worktree-rm", "--seat", "agent1", "T1"],
+    ["worktree-rm", "T1", "--seat", "agent1"],
+])
+def test_worktree_rm_finds_the_checkout_of_a_repository_inside_another(run, cleanup_tree, tmp_path, monkeypatch, argv):
+    git(tmp_path, "init", "-q", "-b", "main", str(tmp_path))  # the outer repository, with `repo` checked out inside it
+    git(tmp_path, "commit", "--allow-empty", "-qm", "outer")
+    inner = Path.cwd()
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    monkeypatch.chdir(tmp_path)
+    assert b(run, *argv) == 0
+    assert not cleanup_tree.exists() and tickets(run)["T1"]["worktree"] is None
+    assert str(cleanup_tree) not in git(inner, "worktree", "list", "--porcelain")
+    assert git(inner, "rev-parse", "feature")  # the branch stays
+
+
+def test_worktree_rm_with_the_git_folder_kept_elsewhere(run, cleanup_tree, tmp_path):
+    git(Path.cwd(), "init", "-q", "--separate-git-dir", str(tmp_path / "store"))
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert not cleanup_tree.exists() and tickets(run)["T1"]["worktree"] is None
+
+
+def test_worktree_rm_of_a_tree_that_is_gone_needs_its_own_repository(run, cleanup_tree, tmp_path, monkeypatch):
+    inner, other = Path.cwd(), tmp_path / "other"
+    git(tmp_path, "init", "-q", "-b", "main", str(other))
+    git(other, "commit", "--allow-empty", "-qm", "other")
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    git(inner, "worktree", "remove", str(cleanup_tree))
+    recorded = len(board.read_events(run)[0])
+    monkeypatch.chdir(other)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    assert len(board.read_events(run)[0]) == recorded and tickets(run)["T1"]["worktree"] == str(cleanup_tree)
+    monkeypatch.chdir(inner)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+
+
 @pytest.mark.parametrize(("reason", "why"), [
     ("open", "`board done T1`"), ("pr", "once PR 9 merges, the orchestrator runs `board outcome T1`"),
     ("ahead", "is not on the remote's default branch"), ("edits", "expected a clean checkout"), ("seat", "only its owner"),

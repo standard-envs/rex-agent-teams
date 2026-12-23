@@ -1377,7 +1377,7 @@ def rule(
         text = broke or f"fixed: {holds.RULES[name]}"
         e = event(seat, "hold" if broke else "release", NO_TICKET, rule=name, for_seat=seat, text=text, about=about)
         change(run, lambda _: [e])
-        if broke:
+        if broke and name != "skills":  # the seat clears that one itself, by reading the file
             tell_orchestrator(run, seat, f"{seat} is held: {broke}")
     if broke:
         raise Refused(broke)
@@ -1992,9 +1992,11 @@ def on_default(root: Path, commit: str) -> bool:
 def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
     """The owner's explicit release of the worktree, including its ignored output. Keep the branch. The
     ticket is done, and its PR merged at the tree's commit, or it never had one and the commit is on the
-    remote's default branch, so nothing of the tree's own is lost."""
+    remote's default branch, so nothing of the tree's own is lost. The main checkout is read from the tree,
+    so it runs from any folder outside it, also for a repository inside another; with the tree already
+    gone, the current folder has to be that checkout."""
     seat = seat_of(args, run)
-    root = Path.cwd()
+    root = here = Path.cwd()
     if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
         raise Refused("clear inherited Git directory and index overrides before cleanup")
 
@@ -2010,6 +2012,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         return {Path(row["worktree"]): row for row in rows[1:]}
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        nonlocal root
         events, bad = read_events(run)
         if bad:
             raise Refused("cannot clean up on an unreadable board")
@@ -2040,6 +2043,10 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if not chief and (not first or first.get("by") != seat or not ours(first, store.store_for(run).run_id)):
             raise Refused(f"{args.id}: keep the inherited worktree; you did not register it in this run")
         path = Path(t["worktree"])
+        if here.is_relative_to(path):
+            raise Refused(f"run worktree-rm from the root checkout, not from inside {path}")
+        if listing := path.is_dir() and git(path, "worktree", "list", "--porcelain", "-z"):
+            root = Path(listing.split("\0", 1)[0].removeprefix("worktree "))
         trees = linked()
         row = trees.get(path)
         branch = "refs/heads/" + o["merged_branch"] if o else None

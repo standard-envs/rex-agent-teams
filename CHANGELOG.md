@@ -4,6 +4,18 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A hold for unread skills no longer messages the orchestrator: the seat clears it by reading them. It still shows on the board, and every other hold is still sent.
+
+- `board worktree-rm` finds the main checkout from the ticket's tree, so it works from any folder outside that tree, also for a repository checked out inside another.
+
+- A `--log` or `team log` label may start with a digit and hold dots and commas (`0.4 merged`), in place of stopping the send. Secrets in a label, and in a `team log` sentence, are hidden.
+
+- Skills: a `gh` watch gets `-i 60`, which spares the GitHub quota the team shares; the orchestrator reads a run's conclusion before calling it failed, and looks at the default branch and the open PRs before it adds a fix ticket.
+
+- A new lane prints how many commits its team plugin is behind the plugin's repo, and seats get the commit as `LANE_PLUGIN_COMMIT`. It needs an image from a new `./build`.
+
+- A lane's seats are told to read a signed-in API from the signed-in page, never with the saved session in a script.
+
 - A Codex seat's command no longer shows as failed when a message arrives with its result. Only a result with a hidden secret is still replaced.
 
 - The PR queue watches every repo one of the run's tickets has an open PR in, not only the run's own, and a message about another repo's PR names it. The alert for a broken default branch names its repo too.

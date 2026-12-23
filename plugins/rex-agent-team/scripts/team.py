@@ -265,7 +265,7 @@ HARNESS_BY_PREFIX = {
     "grok": "grok",
     "cursor": "cursor-agent",
 }
-LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")
+LOG_EVENT = re.compile(r"^[A-Za-z0-9][\w .,-]{0,40}$")
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
@@ -1154,6 +1154,7 @@ def cmd_send(
     )
     check_line(sender, "sender")
     if args.log is not None:
+        args.log = secrets_hidden.hide(args.log)  # before it is held or logged
         check_log(Path(args.run), sender, args.log, " ".join(message.split()), args.pr)
     to_file = "\n" in message or len(message) > MAX_LINE
     if not to_file:
@@ -1442,7 +1443,7 @@ def check_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> 
         if "\n" in value or not value.strip():
             raise TeamError(f"{what} must be one non-empty line")
         check_line(value, what)
-    if not LOG_EVENT.match(event.strip()):
+    if not LOG_EVENT.match(event.strip().replace(secrets_hidden.HIDDEN, "hidden")):
         raise TeamError(f"event {event!r} must be a short word or phrase")
     path = run / "logbook.md"
     if not store.store_for(run).pg and not path.is_file():
@@ -1469,7 +1470,7 @@ def write_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> 
 
 
 def cmd_log(run: Path, args: argparse.Namespace) -> int:
-    row = (args.seat, args.event, args.detail, args.pr)
+    row = (args.seat, secrets_hidden.hide(args.event), secrets_hidden.hide(args.detail), args.pr)
     check_log(run, *row)
     print(write_log(run, *row))
     return 0

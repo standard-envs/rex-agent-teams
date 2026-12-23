@@ -145,7 +145,6 @@ board? Call a test a flake only after measured repeat runs on main.
 - `board show` prints the board, `board show <id>` one ticket.
 - Board text past 300 characters, 600 for a handoff or an answer, is cut on its row and kept whole in the run
   folder, which goes with the lane: put the finding first, never a file named in its place.
-- A 'seat is held' notice needs no reply.
 - Your own checks on a ticket keep their files in that ticket's `$HOME/.cache/<ID>` (exact case), never a folder
   of your own naming. `board scratch-rm` and the guard accept only ticket ids.
 - Run a check in a seat's worktree in a subshell, `(cd <worktree> && …)`, or with `git -C`, so your shell is not
@@ -168,6 +167,8 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - Viewer privacy, permission pools, shared-reader visibility and races are `hard` class, whatever their size.
 - A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
+- Before you add a ticket that fixes something broken, run `git fetch`, then read `git log -5 origin/<default> -- <file>`
+  and the open PRs that touch that file. If one fixes it, wait for that PR instead.
 - If `team assign` refuses, do not send the assignment text.
 - Read `team status` before `team assign`, and run `board add` and `team assign` as separate calls. Give the
   minder's free seats work first, never a busy one.
@@ -298,10 +299,13 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    If removal is unsafe, record the path, owner and reason in the handoff. Never force removal.
    QA waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
    the release commit, then its Migrate database and Deploy) with
-   `board bg <the release's QA ticket> -- gh run watch <run id> --exit-status`, after
+   `board bg <the release's QA ticket> -- gh run watch <run id> -i 60 --exit-status`, after
    `board note <qa ticket> "release from <sha>" --worktree <root checkout>` gives the ticket a folder
    (the tag goes in a second note once the release is cut). It messages
-   you the exit code when the run ends: end your turn. Never set a timer or `schedule` call on a CI run. Add
+   you the exit code when the run ends: end your turn. Without `-i` it asks GitHub every 3 seconds and can spend
+   the quota every seat shares. A watch that ends with exit 1 says only that the watch ended: read the run's
+   `conclusion` with `gh run view <run id> --json status,conclusion` before you call it failed, replaced or still
+   running. Never set a timer or `schedule` call on a CI run. Add
    the QA ticket when you pick the batch's commit, not after the build. A release with nothing for QA to check
    (docs, rules or tests only) gets one too, for the watch: close it with that reason once Deploy succeeds.
 
@@ -314,7 +318,7 @@ about 5 to 10 at a time, by your judgment.
 3. Cut it from a `main` commit whose image build succeeded:
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`.
 4. Follow that release to its outcome: its Migrate database and Deploy runs, each with
-   `board bg <qa ticket> -- gh run watch <run id> --exit-status`. Cut no other release until
+   `board bg <qa ticket> -- gh run watch <run id> -i 60 --exit-status`. Cut no other release until
    it has succeeded or failed. A failed release stops the line.
 5. QA runs per release, not per merge: one `qa` ticket for the release (the `live-qa` skill).
 
