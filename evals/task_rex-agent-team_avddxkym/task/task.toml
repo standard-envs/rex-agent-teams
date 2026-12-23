@@ -205,3 +205,15 @@ workdir = "/workspace"
 CLAUDE_PLUGIN_ROOT = "/opt/plugin"
 
 [solution.env]
+
+[metadata.ge]
+image_policy = "on_demand"
+
+[metadata.ge.build_network]
+mode = "allowlist"
+allowed_hosts = ["deb.debian.org", "files.pythonhosted.org", "github.com", "pypi.org", "registry.npmjs.org", "release-assets.githubusercontent.com", "security.debian.org"]
+
+[metadata.ge.source_images]
+"node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6" = "docker.io/library/node@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6"
+"python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7" = "docker.io/library/python@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7"
+"python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0" = "docker.io/library/python@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0"

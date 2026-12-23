@@ -2,7 +2,7 @@
 
 This source build checks the environment before a Harbor team run. The default starts no model or judge. Only an explicit review model enables paid calls. Use Docker Desktop or Docker Engine with BuildKit, Python 3.14 and a trusted copy of this directory. Building downloads software. Trial containers share a network namespace with loopback only.
 
-Run inside `task/` after `../start.sh --setup`. For a standalone source tree, export `REX_CAPTURE_GIT_URL` and `HARBOR_GIT_URL` first.
+Run inside the standalone task. All historical inputs are bundled.
 
 ```sh
 python3.14 -I bootstrap.py

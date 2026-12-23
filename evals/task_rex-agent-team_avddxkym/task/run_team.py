@@ -2,6 +2,7 @@
 from datetime import datetime
 import hashlib
 import secrets
+import fcntl
 import http.client
 import ipaddress
 import json
@@ -32,8 +33,9 @@ JUDGE_ROUTES = {
 }
 
 HERE = Path(__file__).resolve().parent
+STATE = Path(os.environ.get("REX_RUN_DIR", HERE.parent)).expanduser().resolve()
 FIELDS = {
-    "REX_CAPTURE_GIT_URL", "TEAM_MODEL_REPLACEMENTS", "TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
+    "TEAM_MODEL_REPLACEMENTS", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
     "TEAM_MODEL_UPSTREAM_KEY", "TEAM_MODEL_UPSTREAM_AUTH", "REWARDKIT_JUDGE",
     "REWARDKIT_MODEL", "CODEX_MODEL_EFFORT", "CLAUDE_CODE_MODEL_EFFORT", "AGY_MODEL_EFFORT",
     "REWARDKIT_JUDGE_EFFORT", "REWARDKIT_REASONING_EFFORT",
@@ -86,12 +88,6 @@ def base_env():
     return {k: os.environ[k] for k in names if k in os.environ}
 
 
-def installer_env():
-    names = {"SSH_AUTH_SOCK", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT", "GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"}
-    return {**base_env(), **{k: v for k, v in os.environ.items()
-                             if k in names or k.startswith("GIT_CONFIG_")}}
-
-
 DOCKER_FIELDS = {"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"}
 
 
@@ -121,102 +117,34 @@ def harbor_env(judge):
     return env
 
 
-def workspace_sources(workspace):
-    """Reuse private source URLs from the configured interpreter, never an ambient Harbor."""
-    root = Path(workspace).expanduser().resolve()
-    config = root / "config.json"
-    saved = json.loads(config.read_text()) if config.is_file() else {}
-    python = Path(saved.get("eval_harbor_python") or root / "eval-env/bin/python")
-    if not python.is_file():
-        return {}
-    installed = subprocess.check_output(
-        ["uv", "pip", "freeze", "--python", str(python), "--no-config"], text=True, env=installer_env(),
-    )
-    sources = {}
-    for name, key in (("team-harness", "TEAM_HARNESS_GIT_URL"), ("harbor", "HARBOR_GIT_URL")):
-        match = re.search(rf"^{name} @ git\+(https://[^@\s]+)@[a-f0-9]{{40}}$", installed, re.M)
-        if match:
-            sources[key] = match[1]
-    return sources
-
-
-def installed_fork():
-    """Private launchers must grade with the fork already loaded by this interpreter."""
-    from importlib.metadata import PackageNotFoundError, distribution
-
-    def source(name):
-        origin = json.loads(distribution(name).read_text("direct_url.json") or "{}")
-        vcs = origin["vcs_info"]
-        url, revision = origin["url"], vcs["commit_id"]
-        if (vcs["vcs"] != "git" or not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url)
-                or not re.fullmatch(r"[a-f0-9]{40}", revision)):
-            raise ValueError("Invalid fork origin")
-        return url, revision
-
-    try:
-        fork = source("harbor")
-        if source("harbor-rewardkit") == fork:
-            return fork
-    except (PackageNotFoundError, KeyError, TypeError, ValueError):
-        pass
-    sys.exit("Cannot verify matching Harbor and RewardKit Git origins. Use ./start.sh --setup.")
-
-
-def runtime(pin, path, *, grading=False):
-    # Private launchers use the exact interpreter selected during generation.
-    if pin == "local":
-        return sys.executable, prepare_verifier(*installed_fork()) if grading else None
+def runtime():
+    """Install the task's reviewed wheels and locked public dependencies outside the task."""
     if not shutil.which("uv"):
-        sys.exit("Install uv, then run ./start.sh --setup again.")
+        sys.exit("Install uv first.")
     lock = HERE / "requirements.lock"
-    # Pin only Harbor's virtual environment. Leave the caller's Python selection alone.
-    lines = lock.read_text().splitlines()
-    version = lines[0].removeprefix("# Python ")
+    version = lock.read_text().splitlines()[0].removeprefix("# Python ")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         sys.exit("Expected a Python release in the requirements.lock header.")
-    if f"team-harness @ git+${{TEAM_HARNESS_GIT_URL}}@{pin}" not in lines:
-        sys.exit("The launcher and requirements.lock specify different Team Harness versions.")
-    values = settings(path) if path.is_file() else {}
-    keys = ("TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL")
-    sources = {k: os.environ.get(k) or values.get(k) for k in keys}
-    workspace = os.environ.get("TRACE_TO_SKILL_WORKSPACE")
-    if workspace and not all(sources.values()):
-        saved = workspace_sources(workspace)
-        sources = {k: v or saved.get(k) for k, v in sources.items()}
-    for name, url in sources.items():
-        if not url or not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url):
-            sys.exit(f"Set {name} to the credential-free HTTPS clone URL in .env. See README.md.")
-
-    # uv syncs only the launcher's own environment. Model credentials stay out of setup.
-    root = HERE / ".eval-venv"
+    wheels = (HERE / "wheels.json").read_bytes()
+    for name, record in json.loads(wheels).items():
+        path = HERE / name
+        if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != record['sha256']:
+            sys.exit(f"Missing or changed wheel: {name}")
+    identity = hashlib.sha256(wheels + lock.read_bytes()).hexdigest()
+    root = STATE / ".eval-venv" / identity
+    python = root / "bin/python"
+    env = base_env()
     if root.is_symlink():
-        sys.exit("Expected .eval-venv to be a local directory.")
-    bindir = root / "bin"
-    python = bindir / "python"
-    os.environ.pop("PYTHONPATH", None)
-    os.environ.pop("PYTHONHOME", None)
-    env = installer_env()
-    env.update(sources)
-    # The operator trusts this fork to execute on the host, including during sync.
-    # Follow its patched default branch by design. Resolve once for host/verifier parity.
-    head = subprocess.check_output(
-        ["git", "ls-remote", "--exit-code", sources["HARBOR_GIT_URL"], "HEAD"],
-        text=True, env=env,
-    ).split()
-    if len(head) != 2 or head[1] != "HEAD" or not re.fullmatch(r"[0-9a-f]{40}", head[0]):
-        sys.exit("Could not resolve Harbor's default branch.")
-    env["HARBOR_REVISION"] = head[0]
-    print("Harbor and RewardKit", head[0], flush=True)
-    if not python.is_file():
-        subprocess.run(["uv", "venv", "--python", version, str(root), "--no-config"],
-                       check=True, env=env)
-    elif subprocess.check_output([python, "-I", "-c", "import platform; print(platform.python_version())"],
-                                 text=True, env=env).strip() != version:
-        sys.exit(f"Recreate .eval-venv with Python {version}. See README.md.")
-    subprocess.run(["uv", "pip", "sync", "--python", str(python), "--strict", "--no-config", str(lock)],
-                   check=True, env=env)
-    image = prepare_verifier(sources["HARBOR_GIT_URL"], head[0]) if grading else None
-    return str(python), image
+        sys.exit("Refusing a linked virtual environment.")
+    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Serialize the first install when concurrent trials share a launcher.
+    with (root.parent / (identity + ".lock")).open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        if not python.is_file():
+            subprocess.run(["uv","venv","--python",version,str(root),"--no-config"],check=True,env=env)
+        subprocess.run(["uv","pip","sync","--python",str(python),"--strict","--no-config",str(lock)],
+                       check=True,cwd=HERE,env=env)
+    return str(python)
 
 
 def proxy_pair(values):
@@ -228,7 +156,7 @@ def proxy_pair(values):
     path = os.environ.get("LANE_PROXY_ENV_FILE") or values.get("LANE_PROXY_ENV_FILE")
     if path:
         try:
-            lane = settings(HERE / Path(path).expanduser())
+            lane = settings(STATE / Path(path).expanduser())
         except (OSError, ValueError):
             sys.exit("Cannot read LANE_PROXY_ENV_FILE. Check its path and permissions.")
         return lane.get("LANE_PROXY", "").rstrip("/"), lane.get("LANE_PROXY_KEY", "")
@@ -310,7 +238,7 @@ def seat_routes(values, shared):
         import tomllib
     except ImportError:
         sys.exit("Use Python 3.11+ to configure individual team logins.")
-    with (HERE / "task/task.toml").open("rb") as handle:
+    with (HERE / "task.toml").open("rb") as handle:
         members = tomllib.load(handle)["metadata"]["team"]["members"]
     routes = {}
     matched = set()
@@ -384,89 +312,17 @@ def check_proxy(endpoint, key):
 
 def service_directory():
     """Host-side Team Harness adapter shipped with this task."""
-    return HERE / "task" / "runner"
-
-
-def source_env():
-    """Pass private Git locations only to the source fetcher."""
-    path = HERE / ".env"
-    values = settings(path) if path.is_file() else {}
-    env = installer_env()
-    for name in ("HARBOR_GIT_URL", "REX_CAPTURE_GIT_URL"):
-        url = os.environ.get(name) or values.get(name)
-        if url:
-            env[name] = url
-    if "HARBOR_GIT_URL" not in env and os.environ.get("TRACE_TO_SKILL_WORKSPACE"):
-        env["HARBOR_GIT_URL"] = workspace_sources(os.environ["TRACE_TO_SKILL_WORKSPACE"])["HARBOR_GIT_URL"]
-    return env
-
-
-def grader_recipe_digest():
-    """Invalidate the local image after edits to the task's grader Dockerfile."""
-    return hashlib.sha256((HERE / "task/environment/grader/Dockerfile").read_bytes()).hexdigest()
-
-
-def build_verifier(url, revision, image, env):
-    """Build the fork wheel on the host. Send only the wheel and grader recipe to Docker."""
-    recipe = HERE / "task/environment/grader/Dockerfile"
-    print(f"Building {image} with Harbor {revision}", flush=True)
-    with tempfile.TemporaryDirectory(prefix="rex-grader-") as tmp:
-        source, context = Path(tmp) / "fork", Path(tmp) / "context"
-        context.mkdir()
-        shutil.copyfile(recipe, context / "Dockerfile")
-        subprocess.run(["git", "init", "-q", str(source)], check=True, env=env)
-        subprocess.run(["git", "fetch", "-q", "--depth=1", url, revision],
-                       cwd=source, check=True, env=env)
-        subprocess.run(["git", "checkout", "-q", revision, "--", "packages/rewardkit"],
-                       cwd=source, check=True, env=env)
-        subprocess.run(["uv", "build", "--wheel", "--out-dir", str(context / "vendor")],
-                       cwd=source / "packages/rewardkit", check=True, env=base_env())
-        subprocess.run(["docker", "build", "-t", image, "--label", f"rex.harbor={revision}",
-                        "--label", f"rex.recipe={grader_recipe_digest()}", str(context)], check=True, env=env)
-
-
-def prepare_verifier(url, revision):
-    """Reuse a local base only when its installed wheel came from the selected Harbor tip."""
-    # The same revision may be built with different judge CLI recipes.
-    image = f"rex-user-model-grader:{revision}-{grader_recipe_digest()}"
-    env = {**installer_env(), **{k: os.environ[k] for k in DOCKER_FIELDS if k in os.environ}}
-
-    def current():
-        # One inspect binds the verified labels and the ID even if another
-        # cold start replaces the recipe tag while this launch is in progress.
-        result = subprocess.run(
-            ["docker", "image", "inspect", "--format",
-             '{{index .Config.Labels "rex.harbor"}} {{index .Config.Labels "rex.recipe"}} {{.Id}}', image],
-            env=env, capture_output=True, text=True,
-        )
-        if result.returncode == 0:
-            labels, _, image_id = result.stdout.strip().rpartition(" ")
-            if labels == f"{revision} {grader_recipe_digest()}" and re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
-                return image_id
-        return None
-
-    image_id = current()
-    if not image_id:
-        build_verifier(url, revision, image, env)
-        image_id = current()
-        if not image_id:
-            sys.exit(f"The verifier {image} does not contain Harbor RewardKit {revision}.")
-
-    # Dockerfile FROM needs a local name. Only the same ID ever receives this tag.
-    selected = f"rex-user-model-grader:{revision}-id-{image_id.split(':')[1]}"
-    subprocess.run(["docker", "tag", image_id, selected], check=True, env=env)
-    print("REX_GRADER_IMAGE=" + selected, flush=True)
-    return selected
+    return HERE / "runner"
 
 
 def build_source(python):
     """Resolve inputs and build immutable image IDs before Harbor starts its clock."""
-    env=installer_env()
+    env=base_env()
     env.update({k:v for k,v in os.environ.items() if k in DOCKER_FIELDS})
-    subprocess.run([python,"-I",str(HERE/"task/bootstrap.py")],check=True,env=source_env())
+    subprocess.run([python,"-I",str(HERE/"bootstrap.py")],check=True,env=env)
     prefix="rex-source-"+secrets.token_hex(8)
     try:
-        subprocess.run([python,"-I",str(HERE/"task/build.py"),"--prefix",prefix],check=True,env=env)
+        subprocess.run([python,"-I",str(HERE/"build.py"),"--prefix",prefix],check=True,env=env)
         return {"REX_"+kind.upper()+"_IMAGE":subprocess.check_output(
               ["docker","image","inspect","--format","{{.Id}}",prefix+":"+kind],text=True,env=env
               ).strip() for kind in ("services","lane")}
@@ -487,7 +343,7 @@ def check_preflight(job):
         archive = reports[0].parent / "artifacts/tmp/rex_final.tar.gz"
         if (result.get("exception_info") is None and metadata.get("preflight") is True
                 and archive.is_file() and archive.stat().st_size):
-            restore = runpy.run_path(str(HERE / "task/tests/restore.py"))["restore"]
+            restore = runpy.run_path(str(HERE / "tests/restore.py"))["restore"]
             try:
                 with tempfile.TemporaryDirectory(dir=job) as tmp:
                     root = Path(tmp)
@@ -501,30 +357,31 @@ def check_preflight(job):
     sys.exit(f"Preflight failed. Inspect {job}/job.log and the trial exception.")
 
 
-def main(pin, args):
+def main(args):
     if "-h" in args or "--help" in args:
         print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
-  --setup    Prepare the verifier, fetch the pinned opening and build the lane and services.
+  --setup    Verify the packaged opening and build the lane and services.
   --preflight  Start a retained Harbor lane and services without models or grading.
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
-Local runs keep the lane, hub, services and stopped grader for inspection.
+Local runs stop and retain the lane, hub, services and grader for inspection.
 With no arguments, run a live trial and accept the configured environment without prompting. See README.md for configuration.""")
         return
-    path = HERE / ".env"
+    STATE.mkdir(parents=True,mode=0o700,exist_ok=True)
+    path = STATE / ".env"
+    if args != ["--check"]:
+        runpy.run_path(str(HERE / "stage_plugin.py"))["stage"](HERE)
     preflight=args==["--preflight"]
     if preflight:
         args=["--disable-verification","-y"]
     if "--env-file" in args or any(a.startswith("--env-file=") for a in args):
-        sys.exit("Use .env beside start.sh to configure both the hub and the judge.")
+        sys.exit("Use .env in the run directory to configure both the hub and the judge.")
     if args == ["--setup"] and not path.exists():
         with path.open("xb") as out:
             out.write((HERE / ".env.example").read_bytes())
         print("Created .env. Fill in your own settings before a live trial.", flush=True)
     if args == ["--setup"]:
-        python, image = runtime(pin, path, grading=True)
-        # Standalone replay has a default alias. Harbor always receives the scoped tag.
-        subprocess.run(["docker", "tag", image, "rex-user-model-grader:local"], check=True)
+        python = runtime()
         build_source(python)
         cmd = [python, "-sP", "-c", "import team_harness.harbor, importlib.metadata as m; "
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
@@ -547,16 +404,14 @@ With no arguments, run a live trial and accept the configured environment withou
         return check_proxy(endpoint, key)
     if not (url and key) and "--dry-run" not in args and not preflight:
         sys.exit("Open Code Review needs LANE_PROXY and LANE_PROXY_KEY even with direct seat routes. See README.md.")
-    if not judge and any((HERE / "task/tests").rglob("judge.toml")) and "--dry-run" not in args and not preflight:
+    if not judge and any((HERE / "tests").rglob("judge.toml")) and "--dry-run" not in args and not preflight:
         sys.exit("Set REWARDKIT_JUDGE in .env for this task's judge.")
     print("Team proxy", "configured" if url and key else "missing",
           "| Judge", judge or "unset", "| Use --check to test the proxy key.", flush=True)
     # The private builder links jobs to the selected round. Give converters the real
     # root so a trusted parent link does not look like a linked session inside it.
-    jobs = (HERE / "jobs").resolve()
-    python, grader_image = runtime(pin, path, grading=preflight or (
-        "--dry-run" not in args and "--disable-verification" not in args
-    ))
+    jobs = (STATE / "jobs").resolve()
+    python = runtime()
     directory=service_directory()
     module="tts_services"
     harbor = [python, "-sP", "-c",
@@ -570,7 +425,7 @@ With no arguments, run a live trial and accept the configured environment withou
     # Separate launches from the same checkout can start in the same second.
     if not any(a == "--job-name" or a.startswith("--job-name=") for a in args):
         args = ["--job-name", datetime.now().strftime("%Y-%m-%d__%H-%M-%S-") + secrets.token_hex(6), *args]
-    cmd = [*harbor, "run", "-p", str(HERE / "task"), "-o", str(jobs),
+    cmd = [*harbor, "run", "-p", str(HERE), "-o", str(jobs),
            "-e", module + ":TeamEnvironment", "-a", module + ":TeamAgent"]
     env = harbor_env(judge) if not preflight else harbor_env("")
     env.update(images)
@@ -579,8 +434,6 @@ With no arguments, run a live trial and accept the configured environment withou
         judge=""
         routes={}
         url=key=""
-    if grader_image:
-        env["REX_GRADER_IMAGE"] = grader_image
     if replacements:
         env["TEAM_MODEL_REPLACEMENTS"] = json.dumps(replacements)
     if routes:
@@ -614,4 +467,4 @@ With no arguments, run a live trial and accept the configured environment withou
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:])
+    main(sys.argv[1:])

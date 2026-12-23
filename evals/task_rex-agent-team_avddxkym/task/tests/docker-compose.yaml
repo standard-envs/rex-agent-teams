@@ -1,6 +1,0 @@
-# Harbor supplies the build context. The launcher selects the wheel for this run.
-services:
-  main:
-    build:
-      args:
-        REX_GRADER_IMAGE: ${REX_GRADER_IMAGE:?Run the task launcher to select the verifier}

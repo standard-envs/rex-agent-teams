@@ -249,14 +249,25 @@ def start(env, dest):
 
 
 def stop(env, *, delete=True):
-    """Always reap host readers. Only remove the forge on a destructive teardown."""
-    for process in env.observers:
-        if process.poll() is None:
-            process.terminate()
-        process.wait()
-        if process.stdout is not None:
-            process.stdout.close()
-    env.observers.clear()
-    if delete and getattr(env, "sidecar", None):
-        docker("rm", "-fv", env.sidecar)
-        env.sidecar = None
+    """Reap log readers and stop retained Docker containers without losing their files."""
+    try:
+        for process in env.observers:
+            if process.poll() is None:
+                process.terminate()
+            process.wait()
+            if process.stdout is not None:
+                process.stdout.close()
+        env.observers.clear()
+    finally:
+        sidecar = getattr(env, "sidecar", None)
+        if not delete:
+            # The pinned Docker backend exposes the network owner of each sandbox.
+            containers = [sidecar] if sidecar else []
+            for sandbox in (env.lane, env.hub.sandbox if env.hub else None):
+                if sandbox:
+                    containers.extend((sandbox.id, sandbox.owner))
+            if containers:
+                docker("stop", *containers)
+        elif sidecar:
+            docker("rm", "-fv", sidecar)
+            env.sidecar = None

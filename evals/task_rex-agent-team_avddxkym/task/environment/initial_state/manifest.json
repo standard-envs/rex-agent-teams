@@ -1,0 +1,18 @@
+{
+  "save_id": "fc69aa067c7f1cb147c474bdddc4da37d9531f3d13455760e845cc6862cb23c8",
+  "work_repo": "davidbzyk/general-environments",
+  "initial_checkout": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+  "files": {
+    "STA-993.bundle": "1284f5a2993cd97d5a808c0ba3ceec83fb8a894d5cb2d0b49a93f8028d66fb5c",
+    "board.json": "b238d29d263ad7bb3e051c5f5e905bbeb520fed3ab0a0dddc04fd1efc5f9f546",
+    "history.pack": "0917dae44e665e7becf1f0deeb4f9605e96f586610aa949b0c2c5dc7ec553143",
+    "initial-state.json": "5ff60247acf496b6d5bc9bc519ddde7809b8de809297d5be467200c080008551",
+    "linear.mjs": "d40d00f323f718f2ff6c06c80a453ab1b484a56a43dd6f2705b999b1d022f654",
+    "native-receipts.py": "7a90a533a5e75bb24fe5f60132ca833ea4c158c675e3788433c1c9cc6b688d06",
+    "refresh.py": "21468db0736df345e1bd34c2fccc81f552302fd49c0b53d65e64e96c9faa14a5",
+    "replay-sequence.yaml": "e4a0063e757448082724b44554cb9e55600519404dd8a2857e7fa8f4ee5ca8e7",
+    "service-contract.md": "1e2f204c5a3fdd42a6bc2395a1d5341ac0b89c8fae9d8b683cc23e14006b73b6",
+    "shallow": "26901d33d5577e2d82ed3caf28d918906fe70c3780303049410ded23fe4265be"
+  },
+  "git_history": "history.pack"
+}

@@ -11,7 +11,6 @@ archive=$(cd "$(dirname "${1:?Expected rex_final.tar.gz and a new output directo
 test -f "$archive"
 mkdir "${2:?Expected new output directory}"
 output=$(cd "$2" && pwd)
-image=${REX_GRADER_IMAGE:-rex-user-model-grader:local}
 args=(--network none)
 mode=--offline
 if [[ ${REPLAY_JUDGE:-} == diagnostic ]]; then
@@ -23,6 +22,10 @@ if [[ ${REPLAY_JUDGE:-} == diagnostic ]]; then
     agy) args+=(-e AGY_MODEL_EFFORT -e GEMINI_API_KEY -e GOOGLE_GEMINI_BASE_URL) ;;
     *) echo 'Unsupported diagnostic judge route' >&2; exit 1 ;;
   esac
+fi
+image=${REX_GRADER_IMAGE:-}
+if [[ -z $image ]]; then
+  image=$(docker build --quiet "$tests")
 fi
 for name in recomputed retained; do
   value=""

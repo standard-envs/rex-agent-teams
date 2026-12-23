@@ -4,36 +4,7 @@
 
 This Harbor eval checks plugin registration across eleven CLIs, ten individual greetings and replies, the orchestrator's sign-off and supervised shutdown. It runs the Mac roster in Linux containers. The trial used the plugin snapshot from revision `11b73b1`.
 
-## Run it locally
-
-In this directory, run the following once.
-
-```sh
-cp -n .env.example .env
-chmod 600 .env
-```
-
-Edit [the example settings](.env.example) in your private `.env` copy. Set
-`TEAM_HARNESS_GIT_URL` and `HARBOR_GIT_URL` to the HTTPS clone URLs from the maintainer.
-Git needs access to Team Harness and the matching Harbor fork. Set `LANE_PROXY` and `LANE_PROXY_KEY` or
-point `LANE_PROXY_ENV_FILE` at your existing CLI API settings. The recorded trial used
-`REWARDKIT_JUDGE=claude-code` and `REWARDKIT_MODEL=claude-haiku-5-5`.
-
-```sh
-./start.sh --setup
-./start.sh --check
-./start.sh --dry-run
-```
-
-Use Python 3.14 or newer for Rex scripts. Setup uses uv to sync the pinned Python environment from [requirements.lock](requirements.lock)
-into a local `.eval-venv/` for Harbor only. The [setup instructions](SETUP.md) cover Git access, the
-workspace option and how proxy settings reach the team and judge. The proxy check lists available models from the host.
-Harbor checks the job separately and may show unresolved agent auth because the hub
-handles it.
-
-With Docker running, the `ge-verifier:0.4.7` image available and access to the
-[roster's models](task/task.toml), run `./start.sh` for a new live trial. It uses
-model credits and writes to `jobs/`. Git ignores your `.env` and new jobs.
+[Launch the standalone task](task/README.md) using the included runtime and verifier sources.
 
 ## Per-seat traces
 

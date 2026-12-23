@@ -1,0 +1,18 @@
+{
+  "replay": {
+    "initial_checkout": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+    "opening": {
+      "members": [
+        "orchestrator"
+      ],
+      "message": "<command-message>rex-agent-team:start-team</command-message>\n<command-name>/rex-agent-team:start-team</command-name>\n<command-args>\"Hello, meet the team.  I need you to take on these tasks for a quick 1 hour 45 min sprint https://linear.app/standard-environments/project/user-and-organization-model-406ee681c6f0/issues  and take to completion the following tasks  \n- STA-983, PR #4012 (conflicting): rebase onto main, resolve the conflicts and carry it through review to ready. Don't merge it until the gateway migration is confirmed released.\n- STA-993, PR #4019 (conflicting): recover the two commits saved in the git bundle on that ticket, rebase, and carry it to ready.\n- STA-1001, only if both of those reach ready: the plan is already written and narrow (a pricing-query fix), and the ticket says it waits on those two landing.  Good luck!\"</command-args>",
+      "source": "event:session-5fcf6d8bd285c80c2d638596/event-cacb3089429ec91a09b2899f"
+    },
+    "saves": [
+      {
+        "id": "fc69aa067c7f1cb147c474bdddc4da37d9531f3d13455760e845cc6862cb23c8"
+      }
+    ],
+    "work_repo": "davidbzyk/general-environments"
+  }
+}

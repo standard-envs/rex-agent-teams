@@ -1,3 +1,4 @@
 task/environment/plugin/** linguist-generated=true
 task/environment/skills/** linguist-generated=true
 task/team/plugins/** linguist-generated=true
+task/vendor/*.patch -whitespace

@@ -1,4 +1,6 @@
 """Run one team eval. Read only the declared settings and never execute an env file."""
+import hashlib
+import fcntl
 import http.client
 import ipaddress
 import json
@@ -25,8 +27,10 @@ JUDGE_ROUTES = {
     }
 }
 HERE = Path(__file__).resolve().parent
+STATE = Path(os.environ.get("REX_RUN_DIR", HERE.parent)).expanduser().resolve()
 FIELDS = {
-    "TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL", "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
+    "TEAM_HARNESS_DOCKER_CIDR",
+    "LANE_PROXY_ENV_FILE", "LANE_PROXY", "LANE_PROXY_KEY", "TEAM_MODEL_UPSTREAM",
     "TEAM_MODEL_UPSTREAM_KEY", "TEAM_MODEL_UPSTREAM_AUTH", "REWARDKIT_JUDGE",
     "REWARDKIT_MODEL", "CLAUDE_CODE_MODEL_EFFORT", "AGY_MODEL_EFFORT",
     "REWARDKIT_JUDGE_EFFORT", "REWARDKIT_REASONING_EFFORT",
@@ -58,69 +62,34 @@ def installer_env():
     return {k: os.environ[k] for k in names if k in os.environ}
 
 
-def workspace_sources(workspace):
-    """Reuse private source URLs from the configured interpreter, never an ambient Harbor."""
-    root = Path(workspace).expanduser().resolve()
-    config = root / "config.json"
-    saved = json.loads(config.read_text()) if config.is_file() else {}
-    python = Path(saved.get("eval_harbor_python") or root / "eval-env/bin/python")
-    if not python.is_file():
-        return {}
-    installed = subprocess.check_output(
-        ["uv", "pip", "freeze", "--python", str(python), "--no-config"], text=True, env=installer_env(),
-    )
-    sources = {}
-    for name, key in (("team-harness", "TEAM_HARNESS_GIT_URL"), ("harbor", "HARBOR_GIT_URL")):
-        match = re.search(rf"^{name} @ git\+(https://[^@\s]+)@[a-f0-9]{{40}}$", installed, re.M)
-        if match:
-            sources[key] = match[1]
-    return sources
-
-
-def runtime(pin, path):
-    # Private launchers use the exact interpreter selected during generation.
-    if pin == "local":
-        return sys.executable, [sys.executable, "-P", "-c", "from harbor.cli.main import app; app()"]
+def runtime():
+    """Install the task's reviewed wheels and locked public dependencies outside the task."""
     if not shutil.which("uv"):
-        sys.exit("Install uv, then run ./start.sh --setup again.")
+        sys.exit("Install uv first.")
     lock = HERE / "requirements.lock"
-    # Pin only Harbor's virtual environment. Leave the caller's Python selection alone.
-    lines = lock.read_text().splitlines()
-    version = lines[0].removeprefix("# Python ")
+    version = lock.read_text().splitlines()[0].removeprefix("# Python ")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         sys.exit("Expected a Python release in the requirements.lock header.")
-    if f"team-harness @ git+${{TEAM_HARNESS_GIT_URL}}@{pin}" not in lines:
-        sys.exit("The launcher and requirements.lock specify different Team Harness versions.")
-    values = settings(path) if path.is_file() else {}
-    keys = ("TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL")
-    sources = {k: os.environ.get(k) or values.get(k) for k in keys}
-    workspace = os.environ.get("TRACE_TO_SKILL_WORKSPACE")
-    if workspace and not all(sources.values()):
-        saved = workspace_sources(workspace)
-        sources = {k: v or saved.get(k) for k, v in sources.items()}
-    for name, url in sources.items():
-        if not url or not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url):
-            sys.exit(f"Set {name} to the credential-free HTTPS clone URL in .env. See SETUP.md.")
-
-    # uv syncs only the launcher's own environment. Model credentials stay out of setup.
-    root = HERE / ".eval-venv"
-    if root.is_symlink():
-        sys.exit("Expected .eval-venv to be a local directory.")
-    bindir = root / "bin"
-    python = bindir / "python"
-    os.environ.pop("PYTHONPATH", None)
-    os.environ.pop("PYTHONHOME", None)
+    wheels = (HERE / "wheels.json").read_bytes()
+    for name, record in json.loads(wheels).items():
+        path = HERE / name
+        if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != record['sha256']:
+            sys.exit(f"Missing or changed wheel: {name}")
+    identity = hashlib.sha256(wheels + lock.read_bytes()).hexdigest()
+    root = STATE / ".eval-venv" / identity
+    python = root / "bin/python"
     env = installer_env()
-    env.update(sources)
-    if not python.is_file():
-        subprocess.run(["uv", "venv", "--python", version, str(root), "--no-config"],
-                       check=True, env=env)
-    elif subprocess.check_output([python, "-I", "-c", "import platform; print(platform.python_version())"],
-                                 text=True, env=env).strip() != version:
-        sys.exit(f"Recreate .eval-venv with Python {version}. See SETUP.md.")
-    subprocess.run(["uv", "pip", "sync", "--python", str(python), "--strict", "--no-config", str(lock)],
-                   check=True, env=env)
-    return str(python), [str(bindir / "harbor")]
+    if root.is_symlink():
+        sys.exit("Refusing a linked virtual environment.")
+    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Serialize the first install when concurrent trials share a launcher.
+    with (root.parent / (identity + ".lock")).open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        if not python.is_file():
+            subprocess.run(["uv","venv","--python",version,str(root),"--no-config"],check=True,env=env)
+        subprocess.run(["uv","pip","sync","--python",str(python),"--strict","--no-config",str(lock)],
+                       check=True,cwd=HERE,env=env)
+    return str(python)
 
 
 def proxy_pair(values):
@@ -132,7 +101,7 @@ def proxy_pair(values):
     path = os.environ.get("LANE_PROXY_ENV_FILE") or values.get("LANE_PROXY_ENV_FILE")
     if path:
         try:
-            lane = settings(HERE / Path(path).expanduser())
+            lane = settings(STATE / Path(path).expanduser())
         except (OSError, ValueError):
             sys.exit("Cannot read LANE_PROXY_ENV_FILE. Check its path and permissions.")
         return lane.get("LANE_PROXY", "").rstrip("/"), lane.get("LANE_PROXY_KEY", "")
@@ -165,23 +134,24 @@ def check_proxy(endpoint, key):
         sys.exit("Could not read the CLI API model list. Check connectivity and the proxy URL.")
 
 
-def main(pin, args):
+def main(args):
     if "-h" in args or "--help" in args:
         print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
   --setup    Prepare the locked runtime and create .env if missing.
   --check    Check CLI API access without starting a trial.
   --dry-run  Validate the Harbor job without starting a trial.
-With no arguments, run a live trial. See SETUP.md for configuration.""")
+With no arguments, run a live trial. See README.md for configuration.""")
         return
-    path = HERE / ".env"
+    STATE.mkdir(parents=True,mode=0o700,exist_ok=True)
+    path = STATE / ".env"
     if "--env-file" in args or any(a.startswith("--env-file=") for a in args):
-        sys.exit("Use .env beside start.sh to configure both the hub and the judge.")
+        sys.exit("Use .env in the run directory to configure both the hub and the judge.")
     if args == ["--setup"] and not path.exists():
         with path.open("xb") as out:
             out.write((HERE / ".env.example").read_bytes())
         print("Created .env. Fill in your own settings before a live trial.", flush=True)
     if args == ["--setup"]:
-        python, _ = runtime(pin, path)
+        python = runtime()
         cmd = [python, "-c", "import team_harness.harbor, importlib.metadata as m; "
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
         os.execvp(cmd[0], cmd)
@@ -209,15 +179,15 @@ With no arguments, run a live trial. See SETUP.md for configuration.""")
         return check_proxy(endpoint, key)
     if not (url and key) and "--dry-run" not in args:
         sys.exit("Missing proxy URL or key. Copy .env.example to .env and configure the team.")
-    if not judge and any((HERE / "task/tests").rglob("judge.toml")) and "--dry-run" not in args:
+    if not judge and any((HERE / "tests").rglob("judge.toml")) and "--dry-run" not in args:
         sys.exit("Set REWARDKIT_JUDGE in .env for this task's judge.")
     print("Team proxy", "configured" if url and key else "missing",
           "| Judge", judge or "unset", "| Use --check to test the proxy key.", flush=True)
     # The private builder links jobs to the selected round. Give converters the real
     # root so a trusted parent link does not look like a linked session inside it.
-    jobs = (HERE / "jobs").resolve()
-    _, harbor = runtime(pin, path)
-    cmd = [*harbor, "run", "-p", str(HERE / "task"), "-o", str(jobs),
+    jobs = (STATE / "jobs").resolve()
+    harbor = [str(Path(runtime()).with_name("harbor"))]
+    cmd = [*harbor, "run", "-p", str(HERE), "-o", str(jobs),
            "-e", "team_harness.harbor:TeamEnvironment", "-a", "team_harness.harbor:TeamAgent"]
     if url and key and judge in ("claude-code", "agy"):
         # Preserve references in job configs. Harbor resolves them inside the verifier.
@@ -229,4 +199,4 @@ With no arguments, run a live trial. See SETUP.md for configuration.""")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:])
+    main(sys.argv[1:])
