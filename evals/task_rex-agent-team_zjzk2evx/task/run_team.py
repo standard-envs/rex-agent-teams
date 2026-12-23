@@ -135,6 +135,9 @@ def check_proxy(endpoint, key):
 
 
 def main(args):
+    # The entry point uses -I, but the Harbor executable starts a new interpreter.
+    os.environ.pop("PYTHONHOME", None)
+    os.environ.pop("PYTHONPATH", None)
     if "-h" in args or "--help" in args:
         print("""Usage: ./start.sh [--setup | --check | --dry-run | Harbor run options]
   --setup    Prepare the locked runtime and create .env if missing.

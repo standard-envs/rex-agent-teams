@@ -19,3 +19,5 @@ The default run directory is the parent of this task. Keep credentials and jobs 
 This roster uses 23 isolated bridges plus the verifier network. If Docker runs out of default subnets, reserve an unused private CIDR that avoids host, VPN and Docker routes. Set `TEAM_HARNESS_DOCKER_CIDR` in the local run directory's `.env`. For example, an unused /23 supplies 32 separate /28 networks. Leave enough space for concurrent trials. The verifier uses Docker's normal allocation. No daemon changes or network pruning are necessary.
 
 The host Team Harness wheel includes `vendor/docker-subnets.patch` on the revision in `wheels.json`. It uses Docker's normal allocation when the setting is absent. To reproduce it, apply the patch at that revision and run `uv build --wheel --no-sources`.
+
+The launcher clears inherited `PYTHONHOME` and `PYTHONPATH` before calling the packaged Harbor runtime. The independent verifier uses `tests/requirements.lock` to constrain its public Python dependencies on both CPU architectures. When updating a judge, check the installed CLI version and refresh its artifact digest together.

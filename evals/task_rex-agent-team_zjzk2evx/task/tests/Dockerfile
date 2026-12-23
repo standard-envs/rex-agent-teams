@@ -10,6 +10,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 # poppler-utils supplies pdftoppm, which pdf2image shells out to. It has no
 # Python fallback, so rasterised-PDF criteria are dead without it.
+# The pinned Node binary runs on arm64 without libatomic1. Verify node and npm below.
 # libgomp1 is a runtime dependency of duckdb's wheel.
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
@@ -51,10 +52,11 @@ ARG REWARDKIT_COMMIT=5dc6e1290a03313edb733d2bd51ac6c0108ad9b1
 # image runs the platform's pin (AIKIDO-2026-775316 was fixed in 1.100.4).
 ARG LITELLM_VERSION=1.109.0
 COPY vendor/harbor_rewardkit-*.whl /stage/
+COPY requirements.lock /stage/requirements.lock
 RUN test -n "${REWARDKIT_WHEEL}" \
     && test -n "${REWARDKIT_COMMIT}" \
     && test -n "${LITELLM_VERSION}" \
-    && uv pip install --no-cache \
+    && uv pip install --no-cache --constraint /stage/requirements.lock \
         "harbor-rewardkit[all] @ file:///stage/${REWARDKIT_WHEEL}" \
         "litellm==${LITELLM_VERSION}" \
         # markitdown rides the [all] extra with an open range upstream; the

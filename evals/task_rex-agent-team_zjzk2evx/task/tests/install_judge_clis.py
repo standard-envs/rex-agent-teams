@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -86,7 +87,8 @@ def install(judge: dict, arch: str, dest: Path) -> None:
     run = subprocess.run(
         [str(dest / judge["binary"]), "--version"], capture_output=True, text=True
     )
-    if run.returncode != 0 or judge["version"] not in run.stdout:
+    version = re.search(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w.+-])", run.stdout)
+    if run.returncode != 0 or not version or version.group(1) != judge["version"]:
         reported = (run.stdout or run.stderr).strip()
         raise InstallRefused(
             f"{name}: baked binary reports {reported!r}, not {judge['version']}"

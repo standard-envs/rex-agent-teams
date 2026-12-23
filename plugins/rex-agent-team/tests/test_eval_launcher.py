@@ -1,6 +1,8 @@
 """The roll call runs independently of an unrelated Harbor on PATH."""
+import hashlib
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -37,6 +39,7 @@ bin=$(dirname "$4")
 cat > "$bin/harbor" <<'EOF'
 #!/bin/sh
 set -eu
+test -z "${PYTHONHOME:-}${PYTHONPATH:-}"
 test "$TEAM_MODEL_UPSTREAM" = https://example.org
 test "$TEAM_MODEL_UPSTREAM_KEY" = private-key
 printf '%s\\n' "$@"
@@ -48,6 +51,7 @@ chmod +x "$bin/harbor"
                             env={"PATH": f"{tmp_path}:{os.environ['PATH']}",
                                  "REX_RUN_DIR": str(folder), "OPENAI_API_KEY": "unused", "ANTHROPIC_API_KEY": "unused",
                                  "GEMINI_API_KEY": "unused",
+                                 "PYTHONPATH": "/other/packages", "PYTHONHOME": "/invalid/interpreter",
                                  "TEAM_MODEL_UPSTREAM": "https://incomplete.invalid"},
                             text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
@@ -98,3 +102,15 @@ def test_packaged_launchers_never_install_through_linked_cache(tmp_path, package
     )
     assert not list(outside.iterdir()), package
     assert result.returncode and "linked virtual environment" in result.stderr
+
+
+def test_judge_install_rejects_a_different_patch_with_the_same_prefix(tmp_path, monkeypatch):
+    task = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx/task"
+    module = runpy.run_path(str(task / "tests/install_judge_clis.py"))
+    payload = b"#!/bin/sh\necho '1.4.20'\n"
+    monkeypatch.setitem(module["install"].__globals__, "fetch", lambda url: payload)
+    artifact = {"digest": "sha256:" + hashlib.sha256(payload).hexdigest()}
+    judge = {"judge": "agy", "binary": "agy", "artifacts": {"AMD64": artifact}}
+    with pytest.raises(module["InstallRefused"], match="1.4.20"):
+        module["install"]({**judge, "version": "1.4.2"}, "AMD64", tmp_path)
+    module["install"]({**judge, "version": "1.4.20"}, "AMD64", tmp_path)
