@@ -2007,6 +2007,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if bad:
             raise Refused("cannot clean up on an unreadable board")
         t = ticket(tickets, args.id)
+        if not t["worktree"] and any(str(e["id"]) == t["id"] and e.get("worktree_gone") for e in events):
+            return []  # asked for again
         # the orchestrator may remove a merged tree whose creator is gone, or from an earlier run, under every check
         # below: none could while a lane ran out of disk (2026-12-19)
         chief, o = seat in chiefs(), t["outcome"]
@@ -2014,8 +2016,10 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if not (mine or chief) or (o and not cleanup_due(t)):
             raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome")
         if not o and (t["state"] != "done" or t["pr"] or not t["worktree"]):  # no merge to compare with: see on_default below
-            missing = "is not done" if t["state"] != "done" else f"has PR {t['pr']} with no merged outcome" if t["pr"] else "has no worktree"
-            raise Refused(f"{args.id} {missing}: nothing removed")
+            if not t["worktree"]:
+                raise Refused(f"{args.id} has no worktree on the board: nothing removed")
+            step = f"once PR {t['pr']} merges, the orchestrator runs `board outcome {args.id}`" if t["pr"] else f"`board done {args.id}`"
+            raise Refused(f"{args.id} has no merged outcome or is not done: nothing removed. First: {step}")
         # The first registration since removal owns this checkout. A handoff keeps it,
         # while a new checkout on a reopened ticket can reuse the same path.
         first = None
@@ -2064,10 +2068,10 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         return [event(seat, "note", args.id, worktree_gone=True, text=f"removed {path} from disk and git worktree list")]
 
     try:
-        receipt, = change(run, build)
+        receipts = change(run, build)
     except (BoardError, pg.PgError, OSError) as e:
         raise BoardError(f"{e}; check the board and retry worktree-rm {args.id} if the path is still recorded") from e
-    print(f"{args.id}: {receipt['text']}")
+    print(f"{args.id}: {receipts[0]['text'] if receipts else 'its worktree was already removed'}")
     return 0
 
 

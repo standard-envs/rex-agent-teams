@@ -12,7 +12,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - The PR queue looks at a PR on none of the run's tickets at every tenth read in place of every one, which spares the GitHub quota the team shares.
 
-- `board worktree-rm` removes the clean worktree of a done ticket that never had a PR, once its commit is on the remote's default branch, in place of ending in a traceback.
+- `board worktree-rm` removes the clean worktree of a done ticket that never had a PR, once its commit is on the remote's default branch, in place of ending in a traceback. Asked for a tree it cannot remove yet, it names the step that is missing, and for one it removed before, it says so.
 
 - The run's brief has pi seats list their tools with `pi mcp list | grep tools:`, which leaves out the gateway address and the key in it.
 

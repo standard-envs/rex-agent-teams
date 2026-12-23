@@ -2692,7 +2692,7 @@ def test_a_no_pr_tree_is_judged_by_the_default_branch_the_remote_names(run, no_p
 
 
 @pytest.mark.parametrize(("reason", "why"), [
-    ("open", "is not done"), ("pr", "has PR 9 with no merged outcome"), ("none", "has no worktree"),
+    ("open", "`board done T1`"), ("pr", "once PR 9 merges, the orchestrator runs `board outcome T1`"),
     ("ahead", "is not on the remote's default branch"), ("edits", "expected a clean checkout"), ("seat", "only its owner"),
     ("shared", "T2 still uses"), ("bg", "still in use by a board job"), ("server", "stop the servers"),
     ("locked", "must be an unlocked linked worktree"), ("inside", "from the root checkout"), ("handed", "keep the inherited worktree"),
@@ -2704,8 +2704,6 @@ def test_worktree_rm_keeps_a_no_pr_tree_that_may_hold_work(run, no_pr_tree, monk
         assert b(run, "reopen", "T1", "more", "--seat", "user") == 0
     if reason == "pr":
         assert b(run, "note", "T1", "PR up", "--pr", "9", "--seat", "agent1") == 0
-    elif reason == "none":
-        assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
     elif reason == "ahead":
         git(tree, "commit", "--allow-empty", "-qm", "local")
     elif reason == "edits":
@@ -2730,7 +2728,20 @@ def test_worktree_rm_keeps_a_no_pr_tree_that_may_hold_work(run, no_pr_tree, monk
     with hold:
         assert b(run, "worktree-rm", "T1", "--seat", seat) == 1
     assert why in capsys.readouterr().err
-    assert tree.exists() is (reason != "none")
+    assert tree.exists()
+
+
+def test_worktree_rm_of_a_tree_that_is_gone_says_so_and_of_none_refuses(run, no_pr_tree, capsys):
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    recorded = len(board.read_events(run)[0])
+    capsys.readouterr()
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert "already removed" in capsys.readouterr().out and len(board.read_events(run)[0]) == recorded
+    assert b(run, "add", "b", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+    assert b(run, "put", "T2", "--done", "--seat", "agent1") == 0
+    assert b(run, "worktree-rm", "T2", "--seat", "agent1") == 1
+    assert "T2 has no worktree" in capsys.readouterr().err
 
 
 def test_worktree_rm_of_a_no_pr_tree_can_finish_its_receipt(run, no_pr_tree, monkeypatch):
