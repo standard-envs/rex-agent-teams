@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -52,7 +53,10 @@ PART = 240_000  # characters of a session in one reading, what Haiku takes; a lo
 WHOLE = 900_000
 
 SPEC = 6000  # characters of the ticket's spec the first reader gets: without it a QA pass was called wrong (2026-12-13)
-HUNG = 900  # seconds after which a reading, which takes about sixty, is stuck: the next check reads it again
+# Without it a reader runs at the effort the user saved for its model: Haiku at xhigh was still thinking about a long
+# session when HUNG ended it, 183 times in one run (2026-12-23). At medium the same parts took 68 to 182 seconds.
+EFFORT = "medium"
+HUNG = 900  # seconds after which a reading, which takes up to three minutes, is stuck: the next check reads it again
 SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where the claims are
 # a file a call names: an absolute path, or one in the run folder's plans, ran or notes
 NAMED_FILE = re.compile(r"(?<![\w./-])(?:/|(?:plans|ran|notes)/)[^\s'\"`()<>,;]+")
@@ -177,8 +181,9 @@ def answer(model: str, text: str, fields: dict[str, Any]) -> list[dict[str, Any]
     one = {"type": "object", "properties": fields, "required": list(fields)}
     schema = {"type": "object", "properties": {"mistakes": {"type": "array", "items": one}}, "required": ["mistakes"]}
     argv = ["claude", "-p", "--model", model, "--safe-mode", "--tools", "", "--no-session-persistence"]
+    argv += ["--effort", EFFORT]
     argv += ["--output-format", "json", "--json-schema", json.dumps(schema)]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("TEAM_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TEAM_") and k != "CLAUDE_CODE_EFFORT_LEVEL"}
     try:
         r = subprocess.run(argv, input=text, capture_output=True, text=True, env=env, check=False, timeout=HUNG)
     except subprocess.TimeoutExpired:
@@ -214,11 +219,19 @@ def line(quote: Any) -> str:
 
 
 def check(run: Path, seat: str, session: str, path: Path) -> None:
-    """Check what is new in a seat's session, one check of a seat at a time."""
+    """Check what is new in a seat's session, one check of a seat at a time and one of a session waiting."""
     time.sleep(SETTLE)
     (run / "locks").mkdir(exist_ok=True)
-    with (run / "locks" / f"check-{seat}.lock").open("a") as lock:
+    # One waits for its turn, and reads all that came by then, so any other of this session has nothing left to do. A
+    # session too long to keep up with once had 997 waiting, in 11 GB of memory (2026-12-23).
+    turn = f"check-{seat}-{hashlib.sha256(str(path).encode()).hexdigest()[:12]}.next"
+    with (run / "locks" / turn).open("a") as waits, (run / "locks" / f"check-{seat}.lock").open("a") as lock:
+        try:
+            fcntl.flock(waits, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
         fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(waits, fcntl.LOCK_UN)  # before it reads: what comes from here on needs a check of its own
         events = board.read_events(run)[0]
         ends = [
             e["to"]

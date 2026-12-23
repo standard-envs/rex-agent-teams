@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The second AI's readings run at medium effort. They used to take the effort saved for their model on that machine, and at `xhigh` a long session's readings never ended inside their 15 minutes. While one check of a session runs, at most one more waits for it: 997 once did, holding 11 GB of memory.
+
 - Roll Call and User Model now build from their own `evals/` folders with frozen inputs, bundled runtime wheels and separate grader recipes. Both launchers reject linked runtime directories and both graders disable CLI auto-updates.
 
 - A lane's traces reach the Mac whatever else goes wrong with its save. Two files whose names differ only in case no longer fail it, and a missing file that is no trace is named in the run's new `save.log` and holds nothing up. When a trace, the record or unpushed work could not be saved, the lane still stays up, and what did come is kept in `incomplete-<vm id>`.
