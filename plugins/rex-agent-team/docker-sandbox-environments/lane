@@ -45,6 +45,7 @@ reach() (  # this Mac's ssh, taught the address of a lane on any machine of your
 # Written by ./lane upload: <lane>.<machine>.lane-host is a lane in the Docker of <machine>, reached through your own ssh to it.
 # That ssh checks the machine's key. The lane's own key is new each time and goes no further than the machine, so any is taken.
 # LogLevel INFO: Docker's ssh there carries no Unix socket, and Rex goes another way only once it reads that from ssh.
+# ssh makes each %% below one %, so the lane is all before the last dot: a machine's own sbx takes a dot in a name.
 Match originalhost "*.lane-host"
   User _default_user_
   ProxyCommand bash -c 'n=${0%%.lane-host}; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 "${n##*.}" sbx ssh proxy "${n%%.*}.sbx"' %n

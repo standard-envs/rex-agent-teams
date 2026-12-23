@@ -3437,3 +3437,43 @@ def test_secrets_go_to_the_machine_in_lane_host(tmp_path, own):
     did = (tmp_path / "log").read_text()
     assert did == "> secret set github\ntoken> secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin\ndeep"
     assert "token" not in run.stdout and "GitHub: sent to Docker on box" in run.stdout
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["ours", "your own local/secrets"])
+def test_secrets_asked_for_the_cloud_go_there_whatever_lane_host_says(tmp_path, own):
+    lane_in(tmp_path)
+    shutil.copy(HERE / "secrets", tmp_path)
+    (tmp_path / ".env").write_text("LANE_HOST=box\n")
+    if own:
+        (tmp_path / "local").mkdir()
+        (tmp_path / "local/secrets").write_text('#!/bin/bash\necho "own $*"\n')
+        (tmp_path / "local/secrets").chmod(0o755)
+    env = fake(tmp_path, sbx=OWN_SBX, ssh="echo reached >> $HOME/log", gh="echo token")
+    run = subprocess.run([tmp_path / "secrets", "--cloud"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    if own:
+        assert run.stdout == "own --cloud\n"
+        return
+    assert (tmp_path / "log").read_text().startswith("> --cloud secret set github\n")
+    assert "GitHub: sent to Docker\n" in run.stdout
+
+
+@pytest.mark.parametrize("host", ["", "box"], ids=["cloud", "your own machine"])
+def test_the_app_keys_recipe_sends_each_key_where_the_lanes_run(tmp_path, host):
+    lane_in(tmp_path)
+    shutil.copy(HERE / "secrets", tmp_path)
+    (tmp_path / ".env").write_text(f"LANE_HOST={host}\n")
+    recipe = (HERE / "docs/starting.md").read_text().split("### App keys")[1].split("```")[1]
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local/secrets").write_text("#!/usr/bin/env bash\nset -euo pipefail" + recipe.replace("<app>", "app"))
+    (tmp_path / "local/secrets").chmod(0o755)
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/.env").write_text("STRIPE_SECRET_KEY=stripe-key\n")
+    env = fake(tmp_path, sbx=OWN_SBX.replace('"secret set"*', '*"secret set"*'), ssh=TO_BOX, gh="echo token")
+    run = subprocess.run([tmp_path / "secrets"], env=env | {"LINEAR_API_KEY": "linear-key"}, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    cloud = "" if host else "--cloud "
+    did = (tmp_path / "log").read_text()
+    assert f"> {cloud}secret set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin\nstripe-key" in did
+    assert f"> {cloud}secret set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin\nlinear-key" in did
+    assert "-key" not in run.stdout
