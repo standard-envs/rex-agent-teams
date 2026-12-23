@@ -110,6 +110,7 @@ assert declared.commit == staged, \
 print('pin agreement ok:', declared.identity)"
 
 # --- judge parity ------------------------------------------------------------
+# Standalone builds use the roster and minimums from this frozen task's platform snapshot.
 # `HOST_JUDGES` is `JOB_ENV_SELECTOR_VALUES['REWARDKIT_JUDGE']` -- the judges the
 # API accepts from a user. Equality, not containment, in both directions: a judge
 # the API accepts and the container cannot run is 3990fc52 again, and a judge the

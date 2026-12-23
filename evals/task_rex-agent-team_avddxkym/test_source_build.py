@@ -260,6 +260,27 @@ class MigratedApplication(unittest.TestCase):
             ):
                 verify_schema("abcd", current, report)
 
+    def test_dependencies_must_be_inside_service_context(self):
+        from task.build import verify_dependencies
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            actual = root / "environment/services"
+            actual.mkdir(parents=True)
+            for name in ("api-lock.json", "api.txt"):
+                shutil.copyfile(ROOT / "task/environment/services" / name, actual / name)
+            stub_dependency(root)
+            verify_dependencies(actual)
+            linked = root / "linked"
+            linked.symlink_to(actual, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "linked"):
+                verify_dependencies(linked)
+            lock = actual / "api-lock.json"
+            lock.rename(root / "outside.json")
+            lock.symlink_to(root / "outside.json")
+            with self.assertRaisesRegex(ValueError, "linked"):
+                verify_dependencies(actual)
+
     def test_unverified_dependencies_rejected(self):
         import json
         from task.build import verify_dependencies

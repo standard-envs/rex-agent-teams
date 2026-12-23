@@ -114,3 +114,28 @@ def test_judge_install_rejects_a_different_patch_with_the_same_prefix(tmp_path, 
     with pytest.raises(module["InstallRefused"], match="1.4.20"):
         module["install"]({**judge, "version": "1.4.2"}, "AMD64", tmp_path)
     module["install"]({**judge, "version": "1.4.20"}, "AMD64", tmp_path)
+
+
+def test_judge_install_rejects_invalid_artifacts_before_writing(tmp_path, monkeypatch, capsys):
+    import io
+    import tarfile
+
+    task = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_zjzk2evx/task"
+    module = runpy.run_path(str(task / "tests/install_judge_clis.py"))
+    monkeypatch.setenv("TARGETARCH", "unsupported")
+    assert module["main"](["install", str(tmp_path)]) == 1
+    assert "unsupported TARGETARCH" in capsys.readouterr().err
+
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz"):
+        pass
+    payload = archive.getvalue()
+    monkeypatch.setitem(module["install"].__globals__, "fetch", lambda url: payload)
+    artifact = {"digest": "sha256:" + "0" * 64, "member": "bin/agy"}
+    judge = {"judge": "agy", "binary": "agy", "artifacts": {"AMD64": artifact}}
+    with pytest.raises(module["InstallRefused"], match="!= pinned"):
+        module["install"](judge, "AMD64", tmp_path)
+    artifact["digest"] = "sha256:" + hashlib.sha256(payload).hexdigest()
+    with pytest.raises(module["InstallRefused"], match="no file bin/agy"):
+        module["install"](judge, "AMD64", tmp_path)
+    assert not list(tmp_path.iterdir())
