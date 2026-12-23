@@ -100,15 +100,17 @@ def repo_of(run: Path, given: str | None) -> str:
 
 def own(tickets: Any, pr: dict[str, Any]) -> list[dict[str, Any]]:
     """The tickets open PR `pr` can be of. Its number says so where a ticket's worktree names one repo. A fork and its
-    upstream can each have an open PR of that number, so where it names more, the repo of the worktree also has
-    the PR's branch, or the worktree's commits the PR's head (pushed under another name)."""
+    upstream can each have an open PR of that number, so where it names more, the worktree is also on the PR's
+    branch, or a branch of its repo has the PR's head commit. A branch of that name is not enough: a stranger's PR
+    is often from their `main`."""
 
     def its(t: dict[str, Any]) -> bool:
         if len(board.repos_of(t)) < 2:
             return True
         cwd = str(board.workdir(t))
-        branch = board.git(cwd, "rev-parse", "--verify", "--quiet", f"refs/heads/{pr['headRefName']}")
-        return bool(branch) or board.git(cwd, "merge-base", "--is-ancestor", pr["headRefOid"], "HEAD") is not None
+        if board.git(cwd, "branch", "--show-current") == pr["headRefName"]:
+            return True
+        return bool(board.git(cwd, "for-each-ref", "--contains", pr["headRefOid"], "refs/heads"))
 
     return [t for t in tickets if str(t["pr"]) == str(pr["number"]) and its(t)]
 
@@ -117,14 +119,14 @@ def elsewhere(run: Path, first: str, seen: list[dict[str, Any]]) -> dict[str, li
     """The other repos to ask, each with the PR numbers to ask it for: every repo a remote of a ticket's worktree
     names, as a fork's PR is in the fork or in its upstream and the worktree does not say which. A ticket whose
     worktree names the `first` repo too is left out when its PR is among the open ones `seen` there."""
-    out: dict[str, list[int]] = {}
+    out: dict[str, set[int]] = {}  # two tickets can share a PR
     for t in board.fold(ours(run)[0]).values():
         named = board.repos_of(t) if board.unmerged(t) else frozenset()
         if first.lower() in named and any(own([t], pr) for pr in seen):
             continue
         for repo in sorted(named - {first.lower()}):
-            out.setdefault(repo, []).append(int(t["pr"]))
-    return out
+            out.setdefault(repo, set()).add(int(t["pr"]))
+    return {repo: sorted(numbers) for repo, numbers in out.items()}
 
 
 def one(number: int) -> dict[str, Any]:

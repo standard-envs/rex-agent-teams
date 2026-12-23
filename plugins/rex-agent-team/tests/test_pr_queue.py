@@ -745,15 +745,24 @@ def test_the_pr_of_a_fork_is_found_in_the_fork_or_its_upstream(monkeypatch, tmp_
 def test_a_pr_of_the_same_number_in_the_other_repo_of_a_fork_is_not_the_tickets(monkeypatch, tmp_path):
     fork = clone(tmp_path / "fork", origin="me/second", upstream="o/second")
     head = subprocess.run(["git", "-C", fork, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-    theirs = pr(7, "PRRT_x", branch="someone-elses")
+    subprocess.run(["git", "-C", fork, "branch", "main"], check=True)
+    theirs = pr(7, "PRRT_x", branch="main")  # a stranger's PR from their main, a branch this clone has too
     for n, mine in enumerate((pr(7), pr(7, branch="pushed-by-another-name", head=head))):
         prs = {"me/second": [mine], "o/second": [theirs]}
         *_, looked, sent, _ = many(monkeypatch, tmp_path / str(n), [on("T2", 7, fork)], prs)
         assert looked == [("me/second", 7)] and len(sent) == 1 and "It is in me/second:" in sent[0]
     first = clone(tmp_path / "first", origin="me/first", upstream="o/first")  # the run's own repo has another's PR 7
+    subprocess.run(["git", "-C", first, "branch", "main"], check=True)
     prs = {"o/first": [theirs], "me/first": [pr(7)]}
     _, read, _, sent, _ = many(monkeypatch, tmp_path / "2", [on("T2", 7, first)], prs)
     assert read == ["o/first", ("me/first", [7])] and len(sent) == 1 and "It is in me/first:" in sent[0]
+
+
+def test_a_pr_two_tickets_share_is_asked_for_once(monkeypatch, tmp_path):
+    second = clone(tmp_path / "second", origin="o/second")
+    tickets = [on("T2", 7, second), on("T3", 7, second)]
+    _, read, looked, sent, _ = many(monkeypatch, tmp_path, tickets, {"o/second": [pr(7)]})
+    assert read == ["o/first", ("o/second", [7])] and looked == [("o/second", 7)] and len(sent) == 1
 
 
 def test_a_pr_not_open_in_the_first_repo_is_asked_for_in_the_worktrees_other_repos(monkeypatch, tmp_path):
