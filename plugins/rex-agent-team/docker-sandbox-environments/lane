@@ -602,8 +602,9 @@ case "${1-}" in
         [[ $# == 2 || $# == 3 ]] || usage
         # The team is the lane's name, as the board's history in Postgres is filed under it: one name, one board.
         # No dot, which Docker's cloud refuses too: a lane's address ends at one, and a process is found by its name.
-        [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
-            { echo "lane: name a lane after its board, in letters, digits, '_' and '-': $2 has others" >&2; exit 2; }
+        # No underscore: Docker takes none, in the cloud or on a machine of yours.
+        [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] ||
+            { echo "lane: name a lane after its board, in letters, digits and '-': $2 has others" >&2; exit 2; }
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
         # Your own CLI API proxy, on a Tailscale network, where the lane joins it. It answers every agent, so no

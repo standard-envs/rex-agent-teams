@@ -24,7 +24,7 @@ To build, upload and start in one line, put `&&` between the commands and the se
 ./build && ./lane upload && LANE_ROSTER=e LANE_RTK=true ./lane up billing
 ```
 
-Name a lane after its board, in letters, digits, `_` and `-`: it goes on with the board of the last lane of that name. When it is up, open it in Rex and [start the team](starting.md#start-one).
+Name a lane after its board, in letters, digits and `-`: it goes on with the board of the last lane of that name. When it is up, open it in Rex and [start the team](starting.md#start-one).
 
 ### Settings for one lane
 
@@ -58,7 +58,7 @@ Each can go in `.env` instead, as the default for every lane. The command line w
 | `./lane show billing` | Prints the address to paste into the Rex app |
 | `./lane board billing` | Opens the board in your browser |
 | `./lane rtk billing` | Shows what rtk has saved each seat so far |
-| `./watch billing` | Mirrors the orchestrator in a Rex terminal on the Mac, for a phone that reaches only the Mac's Rex. Its lane name has to be lowercase letters, digits and `-` |
+| `./watch billing` | Mirrors the orchestrator in a Rex terminal on the Mac, for a phone that reaches only the Mac's Rex. |
 | `tail sync/billing.log` | Shows how the copying of its record, or its save, is going |
 | `sbx --cloud exec -it billing bash` | Opens a shell in a cloud lane |
 | `ssh billing.build-box.lane-host` | Opens a shell in a lane on your machine |

@@ -6,7 +6,7 @@ set -uo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
 lane=${1:?usage: watch <lane>}
-[[ $lane =~ ^[a-z0-9-]+$ ]] || { echo "watch: not a lane name: $lane" >&2; exit 2; }
+[[ $lane =~ ^[A-Za-z0-9-]+$ ]] || { echo "watch: not a lane name: $lane" >&2; exit 2; }
 seat() {  # read every time: a new lane, or a new pane, has a new one
     psql -XqAt -d "${LANE_DB:-lanes}" -c "select row->'body'->>'block' from record join lane using (vm)
         where name = '$lane' and tbl = 'seats' and row->>'tab' = 'orchestrator' order by lane.copied desc limit 1"

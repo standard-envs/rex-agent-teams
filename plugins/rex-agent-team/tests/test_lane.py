@@ -473,6 +473,12 @@ def test_watch_looks_up_the_orchestrators_pane_each_time(tmp_path, vm):
     assert (tmp_path / "asked").read_text().startswith("-XqAt -d mine ")
 
 
+def test_watch_takes_a_lane_name_with_capitals_as_up_does(tmp_path):
+    lane_in(tmp_path)
+    run = subprocess.run([tmp_path / "watch", "Tests"], env=fake(tmp_path, psql=""), capture_output=True, text=True, timeout=10)
+    assert run.stderr == "watch: no orchestrator on record for Tests\n"
+
+
 def test_lane_repo_refuses_a_folder_that_holds_another_repo(tmp_path):
     env = fake(tmp_path)
     (tmp_path / ".gitconfig").write_text("[user]\n\tname = a\n\temail = a@example.com\n")
@@ -1330,7 +1336,7 @@ def test_a_row_is_not_dropped_when_docker_does_not_answer(tmp_path):
     assert "Docker did not say which VM x is" in run.stderr
 
 
-@pytest.mark.parametrize("name", ["my board", "my.board"])
+@pytest.mark.parametrize("name", ["my board", "my.board", "my_board"])
 def test_a_lane_is_named_after_its_board(tmp_path, name):
     lane_in(tmp_path)
     run = subprocess.run([tmp_path / "lane", "up", name], check=False, env=fake(tmp_path, sbx=f"echo \"$*\" >> {tmp_path}/sbx"),

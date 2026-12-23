@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A lane's name is letters, digits and `-`. `./lane up` says so for a name with an underscore, which Docker refuses in the cloud and on your own machine, and `./watch` takes a name with capitals, as `./lane up` does.
+
 - Every lane command is on one page, ready to copy: [`docs/commands.md`](plugins/rex-agent-team/docker-sandbox-environments/docs/commands.md) of the cloud lanes. It has each roster, rtk, lanes on your own machine and how to combine them, and what to run after a change. `./lane` with no command shows how settings go in front, and `.env.example` now lists `LANE_LIST`.
 
 - `LANE_HOST=build-box` runs a lane on a Linux machine of yours in place of Docker's cloud: the same image, team, board and save, with no credits and no time limit. A lane's name has no dot in either place (Docker's cloud never took one). `./secrets` and `./lane upload` go there too (`./secrets --cloud` still means the cloud, and a `local/secrets` of your own is called with `--host <machine>`), and every other `./lane` command finds the lane by its row in `lanes.csv`. Set-up: [lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md).
