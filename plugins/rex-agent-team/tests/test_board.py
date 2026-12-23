@@ -2255,6 +2255,40 @@ def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run
     assert "`echo --run other` ended, exit 0" in json.loads(sent.read_text().splitlines()[-1])[-1]
 
 
+def test_bg_shortens_a_long_command_in_its_message_and_never_cuts_a_key_in_half(run, tmp_path, monkeypatch):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    sent, stub = tmp_path / "sent.jsonl", tmp_path / "team_stub.py"
+    stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+    real = subprocess.Popen
+
+    class Foreground:  # runs the detached line now, with the send stubbed
+        def __init__(self, argv, **kw):
+            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"]).wait()
+
+    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+
+    def said(command):
+        assert b(run, "--seat", "agent1", "bg", "T1", "--", command) == 0
+        return json.loads(sent.read_text().splitlines()[-1])[-1]
+
+    long = "echo " + "x" * 990 + "; pwd"
+    assert len(long) == 1000
+    got = said(long)
+    log = max((run / "ran").glob("T1-bg-*.log"))
+    assert len(got) < board.team.MAX_LINE
+    assert got == f"T1: `{long[:200]}…` ended, exit 0, on unknown — log {log}"
+    assert log.read_text().splitlines() == ["x" * 990, str(wt)]  # all of it ran
+    whole = "echo " + "x" * 195
+    assert f"`{whole}` ended" in said(whole)  # 200: not cut
+    assert f"`{whole}…` ended" in said(whole + "y")
+    key = "sk-ant-api03-" + "A" * 40
+    for before in (150, 170, 190, 197):  # the characters before it: the cut falls inside it, or inside its mask
+        got = said("echo " + "x" * (before - 6) + " " + key)
+        assert "sk-" not in got and "AAA" not in got
+
+
 def test_scratch_rm_removes_the_tickets_cache_in_its_exact_case_only(run, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     b(run, "add", "one", "--id", "ENG-7", "--seat", "user")

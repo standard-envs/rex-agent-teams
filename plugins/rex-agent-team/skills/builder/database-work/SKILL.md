@@ -21,6 +21,10 @@ matched results exactly and reported a missed target honestly.
 4. Plan the tests as `references/testing-without-a-database.md` says: no new test may need a database.
    Cover allowed and denied reads and a visibility change after a result was stored.
    A scratch database for checking your own work is allowed; never ask.
+5. A script that will run inside a live image gets a `--selftest` that makes every import the live path makes and
+   needs no database. Put those imports in one function that both paths call. Run the self-test inside that same live
+   image before asking for the one approved run: a pass in your worktree proves nothing about the deployed build. A
+   script that runs only on your scratch database does not need this.
 
 A migration nobody has run says so in the PR, and goes first on the QA list.
 

@@ -2856,12 +2856,15 @@ def test_up_starts_the_lane_when_dockers_keys_cannot_be_listed(tmp_path):
     assert "lane-start" in did
 
 
-def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]'):
-    """Run ./lane sign-in with auth-admin, auth-owner and auth-member-a saved in local/; what it asked Docker for, and the run."""
+def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]', owner=None):
+    """Run ./lane sign-in with auth-admin, auth-owner (`owner`, when given) and auth-member-a saved in local/; what it
+    asked Docker for, and the run."""
     lane_in(tmp)
     (tmp / "local").mkdir()
     for name in ("auth-admin", "auth-owner", "auth-member-a"):
         (tmp / "local" / f"{name}.json").write_text(f'{{"session": "{name}"}}\n')
+    if owner is not None:
+        (tmp / "local" / "auth-owner.json").write_text(owner)
     log = tmp / "log"
     env = fake(tmp, sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in *"ls --json"*) echo '{lanes}' ;; *"exec -i"*) cat >> {log} ;; esac""")
     run = subprocess.run([tmp / "lane", "sign-in", *args], check=False, env=env, capture_output=True, text=True)
@@ -2878,6 +2881,25 @@ def test_sign_in_hands_a_running_lane_one_sign_in_and_tells_its_orchestrator(tmp
     assert listed.startswith("--cloud exec x bash -lc umask 077;") and listed.rstrip().endswith(f" {name}")
     (told,) = [c for c in did.split("\n> ") if "send orchestrator" in c]
     assert "--from minder --when-idle" in told and told.rstrip().endswith(f"{name}.json is in, for lane-browser")
+
+
+@pytest.mark.parametrize(
+    "saved,empty",
+    [
+        ('{"cookies": [], "origins": []}', True),
+        ('{"cookies": [], "note": "marker-7"}', True),  # no origins at all
+        ('{"cookies": [{"name": "s", "value": "marker-7"}], "origins": []}', False),
+        ('{"cookies": [], "origins": [{"origin": "https://a.example", "localStorage": [{"name": "t", "value": "marker-7"}]}]}', False),
+        ("not json marker-7", False),
+        ('{"session": "marker-7"}', False),
+    ],
+)
+def test_sign_in_says_when_the_one_it_sends_is_empty_and_sends_it_all_the_same(tmp_path, saved, empty):
+    did, run = sign_in(tmp_path, "x", "auth-owner", owner=saved)
+    assert run.returncode == 0, run.stderr
+    assert ("auth-owner: this sign-in is empty" in run.stderr) == empty
+    assert "marker-7" not in run.stderr + run.stdout and f"auth-owner\n{saved}\n" in did
+    assert "send orchestrator" in did
 
 
 @pytest.mark.parametrize(

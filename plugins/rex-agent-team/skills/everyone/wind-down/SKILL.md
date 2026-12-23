@@ -54,9 +54,11 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
 Update `board handoff` at every stop and at PR open, not only at the end. Before saying nothing runs,
 check with `pgrep -fl -- '[<first character>]<rest of the ticket id>|[<first character>]<rest of the worktree path>'`
 (for example `'[B]ASE-1-X|[/]home/me/wt'`). The brackets stop the pattern from matching the shell that runs
-it. A plain pattern always matches that shell. On a lane every seat is the same user, so `pgrep -u` lists
-them all. Run that `pgrep` in a Bash call of its own: any other mention of the ticket id or path in the
-same call (`pg_ctl -D <path>`, `board handoff <id>`) makes it match its own shell.
+it. A plain pattern always matches that shell. On Linux and in a cloud lane use `pgrep -af` with the same pattern:
+`-fl` there prints only a process id and `bash`. Keep `-fl` on a Mac, where `-a` means something else.
+On a lane every seat is the same user, so `pgrep -u` lists them all. Run that `pgrep` in a Bash call of its
+own: any other mention of the ticket id or path in the same call (`pg_ctl -D <path>`,
+`board handoff <id>`) makes it match its own shell.
 
 The handoff holds what you found and what is left, in words. A file in the run folder may hold more
 detail, but it is deleted with the lane, so the handoff never points at it in place of the finding.

@@ -29,6 +29,7 @@ commands still refuse the ticket.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import os
@@ -541,23 +542,29 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
     return None
 
 
-def board_runs(cmd: list[str], run: str, cwd: str | None = None) -> list[tuple[str, str, str]]:
-    """The run, ticket and shell line of a `board ran` or `board bg` command (board, board.py, or a
-    python running board.py), read by board's own parser, so it reads them as board will from `cwd`,
-    the folder the command is typed in. A trailing --run/--seat is read both ways, as board's and as
-    the command's own: the hook cannot see every seat or run board will (a `TEAM_SEAT=` before it)."""
+def board_args(cmd: list[str]) -> argparse.Namespace | None:
+    """What a board, board.py or `python board.py` command says, read by board's own parser; None when it is
+    no board command, or one board refuses."""
     name = Path(cmd[0]).name
     at = 1 if name in ("board", "board.py") else 0
     if name.startswith("python"):
         at = next((i + 1 for i, w in enumerate(cmd[1:], 1) if Path(w).name == "board.py"), 0)
     if not at:
-        return []
+        return None
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            a = board.build_parser().parse_args(cmd[at:])
-    except SystemExit:  # board refuses it too, and runs nothing
-        return []
-    if a.cmd not in ("ran", "bg"):
+            return board.build_parser().parse_args(cmd[at:])
+    except SystemExit:
+        return None
+
+
+def board_runs(cmd: list[str], run: str, cwd: str | None = None) -> list[tuple[str, str, str]]:
+    """The run, ticket and shell line of a `board ran` or `board bg` command (board, board.py, or a
+    python running board.py), read by board's own parser, so it reads them as board will from `cwd`,
+    the folder the command is typed in. A trailing --run/--seat is read both ways, as board's and as
+    the command's own: the hook cannot see every seat or run board will (a `TEAM_SEAT=` before it)."""
+    a = board_args(cmd)
+    if not a or a.cmd not in ("ran", "bg"):
         return []
     out = []
     for in_effect in ((a.run or run, a.seat or os.environ.get("TEAM_SEAT")), (None, None)):  # (None, None) lifts them all
@@ -572,16 +579,27 @@ def board_runs(cmd: list[str], run: str, cwd: str | None = None) -> list[tuple[s
 
 def judged(text: str, cwd: str, run: str) -> list[tuple[str, str]]:
     """`text` with the folder it runs in, then each line a `board ran` or `board bg` in it runs, with
-    the folder board runs that in: its ticket's worktree or scratch (the caller's when the board cannot say)."""
+    the folder board runs that in: its ticket's worktree or scratch, there yet or not (the caller's when the
+    board cannot say)."""
     out = [(text, cwd)]
     for outer, at in out:  # grows as it goes: a `board ran` inside what one runs is read too
-        for w, here in located(outer, at):  # a `cd` before it moves where a relative --run is from
+        typed = list(located(outer, at))
+        for n, (w, here) in enumerate(typed):  # a `cd` before it moves where a relative --run is from
             for in_run, tid, line in board_runs(w, run, here):
                 try:
                     t = board.tickets_now((here / os.path.expanduser(in_run)).resolve()).get(tid)
                 except UNREADABLE:
                     t = None
-                if (got := (line, (board.run_dir(t) if t else None) or at)) not in out:  # board refuses a ticket with none
+                for words, its in typed[:n] if t else ():  # a `board note --worktree` before it moves the ticket first
+                    a = board_args(words)
+                    if a and a.cmd == "note" and a.id == tid and a.worktree:
+                        moved = str(place(a.worktree, its))
+                        unknown = [str(here)] if set("$`") & set(moved) else []  # `--worktree "$PWD"` is where it is typed
+                        out += [got for folder in (moved, *unknown) if (got := (line, folder)) not in out]
+                folder = board.run_dir(t) if t else None
+                if t and not folder and not t["worktree"]:  # `board bg` makes the scratch and runs there
+                    folder = str(board.scratch_dir(tid))
+                if (got := (line, folder or at)) not in out:  # board refuses a ticket with none
                     out.append(got)
     return out
 

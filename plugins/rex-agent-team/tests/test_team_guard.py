@@ -712,12 +712,45 @@ def test_a_scratch_in_the_wrong_case_is_refused_with_the_exact_folder(run, check
     assert got and "The scratch for this ticket is $HOME/.cache/T1 (exact case)" in got["permissionDecisionReason"]
 
 
-def test_what_board_runs_for_a_ticket_with_no_worktree_is_judged_in_its_scratch(run, checkout, tmp_path, monkeypatch):
+@pytest.mark.parametrize("line", ["board --seat agent1 bg T1 --", "board bg --seat agent1 T1 --", "board bg T1 --seat agent1 --"])
+def test_what_board_runs_for_a_ticket_with_no_worktree_is_judged_in_its_scratch(run, checkout, tmp_path, monkeypatch, line):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     board.main(["--run", str(run), "add", "research", "--seat", "orchestrator"])
-    line = "board bg T1 -- rm -rf src"
-    assert guard(bash(line, str(checkout)), run)["permissionDecision"] == "deny"  # board says no folder: judged here
-    (tmp_path / "home" / ".cache" / "T1").mkdir(parents=True)
-    assert guard(bash(line, str(checkout)), run) is None  # it runs in the scratch
-    got = guard(bash("board bg T1 -- rm -rf ../../src", str(checkout)), run)
-    assert got and got["permissionDecision"] == "deny"
+    scratch = tmp_path / "home" / ".cache" / "T1"
+    for there in (False, True):  # board bg makes it, so it is judged there before it exists too
+        assert scratch.exists() == there
+        assert guard(bash(f"{line} rm -rf src", str(checkout)), run) is None
+        got = guard(bash(f"{line} rm -rf ../../src", str(checkout)), run)
+        assert got and got["permissionDecision"] == "deny"
+        for other in ("board take T1", "rg --with-filename x a.py", "board note T9 there --worktree .",  # give T1 no folder
+                      "board note T1 there --worktree .worktrees/wt"):  # or one where the command is fine  # fmt: skip
+            assert guard(bash(f"{other} && {line} rm -rf src", str(checkout)), run) is None, other
+        for first, at in (  # a note before it gives the ticket another folder first, wherever the line is typed
+            ("board note T1 here --worktree .", checkout),
+            ('board note T1 here --worktree "$PWD"', checkout),
+            (f"cd {checkout} && board note T1 here --worktree .", tmp_path),
+            (f"board note T1 there --worktree {checkout}", tmp_path),
+            ('T="$HOME"; board note T1 there --worktree "$T"', checkout / ".worktrees" / "wt"),  # as `cd "$T"` is
+        ):
+            got = guard(bash(f"{first} && {line} rm -rf src", str(at)), run)
+            assert got and got["permissionDecision"] == "deny", (first, there)
+        scratch.mkdir(parents=True, exist_ok=True)
+    board.main(["--run", str(run), "add", "gone", "--worktree", str(tmp_path / "gone"), "--seat", "orchestrator"])
+    gone = "board bg T2 -- rm -rf src"  # its worktree is missing, so board refuses it: judged where it is typed
+    assert guard(bash(gone, str(checkout)), run)["permissionDecision"] == "deny"
+    assert guard(bash(gone, str(checkout / ".worktrees" / "wt")), run) is None
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_a_push_for_a_ticket_with_no_worktree_yet_is_judged_where_it_is_typed_too(run, tmp_path, monkeypatch, order):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "-b", "fix/guard", str(repo)], check=True)
+    b = lambda *a: board.main(["--run", str(run), *a])
+    b("add", "guard", "--branch", "fix/guard", "--seat", "orchestrator")
+    for _ in range(2):
+        b("finding", "T1", "quoting", "--seat", "agent1")
+    for folder, at in ((".", repo), (repo, tmp_path)):  # the note gives it this folder first
+        typed = f"board note T1 here --worktree {folder} && {order.format(t='T1', r=run, c=PUSH)}"
+        got = guard(bash(typed, str(at)), run)
+        assert got and "2 findings of 'quoting'" in got["permissionDecisionReason"], typed

@@ -73,6 +73,9 @@ sign_in() {  # <lane> <name>: one browser sign-in for every seat's lane-browser 
     local state
     state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$2") || state=$(cat "$here/local/$2.json" 2>/dev/null) ||
         { echo "$2: none from local/sign-in or local/; QA that needs it will block" >&2; return 1; }
+    if printf '%s' "$state" | jq -e '.cookies == [] and (.origins // []) == []' >/dev/null 2>&1; then  # its name only, never what is in it
+        echo "$2: this sign-in is empty, so the site will ask for a login. Open the site, sign in, save it again, then send it (README, Browser)" >&2
+    fi
     printf '%s\n' "$state" |
         dock exec -i "$1" bash -lc 'umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser"' "$2"
 }

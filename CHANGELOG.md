@@ -4,6 +4,16 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `board bg` makes the ticket's `$HOME/.cache/<ID>` scratch when it has no worktree and no scratch yet, and says so, in place of refusing. The guard judges the command there from the start, and also in the folder a `board note --worktree` earlier on the line gives the ticket.
+
+- The message that a `board bg` command ended repeats at most 200 characters of the command, so it no longer goes to a file the seat has to open for the exit code.
+
+- The minder's counts line no longer asks the orchestrator what its own quiet ticket waits on.
+
+- `./lane up` and `./lane sign-in` say when the browser sign-in they send is empty, and still send it.
+
+- Skills: the orchestrator opens a page with each listed sign-in and gives every step to renew one, opens the Pick-up-here issue before the first assignment, never polls for a release nobody has started, and ends a cloud lane when only its own ticket is taken; every seat runs a single `board` or `team` command directly and takes a REST rate-limit refusal as true; `pgrep -af` on Linux; a script for a live image proves its imports there first.
+
 - A hold for unread skills no longer messages the orchestrator: the seat clears it by reading them. It still shows on the board, and every other hold is still sent.
 
 - `board worktree-rm` finds the main checkout from the ticket's tree, so it works from any folder outside that tree, also for a repository checked out inside another.
