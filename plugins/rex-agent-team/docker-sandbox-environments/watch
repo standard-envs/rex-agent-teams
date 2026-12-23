@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Show a cloud lane's orchestrator in a terminal on this Mac, for a phone that reaches only the Mac's Rex.
+# Show a lane's orchestrator in a terminal on this Mac, for a phone that reaches only the Mac's Rex.
 #   ./watch <lane>    press any key to write to the orchestrator: Enter sends, an empty line cancels
 # Any connection keeps a lane billing and wakes a stopped one, so this looks only while ./lane's copying runs.
 set -uo pipefail
@@ -12,7 +12,7 @@ seat() {  # read every time: a new lane, or a new pane, has a new one
         where name = '$lane' and tbl = 'seats' and row->>'tab' = 'orchestrator' order by lane.copied desc limit 1"
 }
 [[ -n $(seat) ]] || { echo "watch: no orchestrator on record for $lane" >&2; exit 1; }
-live() { pgrep -qf "lane follow $lane sbx_"; }
+live() { pgrep -qf "lane follow $lane [^ ]"; }
 while :; do
     rows=$(tput lines) cols=$(tput cols) note="any key: write to the orchestrator"
     if ! live; then

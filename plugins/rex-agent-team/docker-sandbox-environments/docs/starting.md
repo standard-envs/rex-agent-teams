@@ -7,6 +7,7 @@ First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [
 ```
 ./lane up billing                    # the repo in LANE_REPO
 ./lane up billing owner/other-repo   # or another one
+LANE_HOST=build-box ./lane up billing   # on a machine of yours, not Docker's cloud (own-machine.md)
 ```
 
 Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. Seats, their sessions and `lane-done` start fresh. A name is letters, digits, `.`, `_` and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
@@ -78,7 +79,7 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 ## How long it lasts
 
-Docker stops a lane `LANE_TTL` after it was made (default 23 hours 50 minutes, the longest it allows), busy or not, and ends it 24 hours after its creation whatever happens. Your Mac being connected does not put either off. `LANE_TTL=2h ./lane up ...` sets a shorter limit, `sbx --cloud ttl <lane>` shows when it stops, and `sbx --cloud ttl +1h <lane>` gives a running lane more time.
+A lane on [a machine of your own](own-machine.md) has no time limit. In the cloud, Docker stops a lane `LANE_TTL` after it was made (default 23 hours 50 minutes, the longest it allows), busy or not, and ends it 24 hours after its creation whatever happens. Your Mac being connected does not put either off. `LANE_TTL=2h ./lane up ...` sets a shorter limit, `sbx --cloud ttl <lane>` shows when it stops, and `sbx --cloud ttl +1h <lane>` gives a running lane more time.
 
 With an hour left before Docker’s reported expiry or the 24-hour limit, whichever comes first, the Mac checks that the lane is still running and the deadline still applies. It asks the orchestrator once to finish or park open tickets, push, write the handoff and run `lane-done`. If you start the team during that last hour, it gets the warning when it starts. A marker in `sync/` records who received the warning so a restart does not repeat it.
 
@@ -105,9 +106,13 @@ Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their
 
 ### App keys
 
-A ticket that calls a service of your app, such as Stripe's test mode, needs that service's key. Give it to Docker, not to the lane, from your own `local/secrets`: a bash script that runs in place of `./secrets`. Give it the `put` function from the top of `./secrets`, and for each key a line like this one, which reads the key from where you keep it:
+A ticket that calls a service of your app, such as Stripe's test mode, needs that service's key. Give it to Docker, not to the lane, from your own `local/secrets`: a bash script that runs in place of `./secrets`. Its first three lines here give it `put` and say where the keys go. Then comes a line for each key, which reads it from where you keep it:
 
 ```
+here=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+. "$here/settings"
+on=${2-}  # the machine, when ./secrets calls this with --host <machine>
+put GitHub "$(gh auth token)" set github
 put STRIPE_SECRET_KEY "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin
 put LINEAR_API_KEY "${LINEAR_API_KEY:?set LINEAR_API_KEY on the Mac}" set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin
 ```
@@ -116,7 +121,7 @@ For a private Linear download, supply a personal API key on the Mac and restrict
 `uploads.linear.app`. The orchestrator can then [stage the file](../../docs/trackers.md) when the
 tracker tools return base64 text or hide the signature. Keep keys out of issue text and chat.
 
-Then run `./secrets --cloud`, and check with `sbx --cloud secret ls`. The next `./lane up` writes each such key's variable and hosts in `$HOME/.lane-keys`. The brief tells the team the value is a stand-in, and the orchestrator names any key the backlog needs that is missing. A running lane gets a new key only when it is made again.
+Then run `./secrets`, and check with `sbx --cloud secret ls` (`sbx secret ls` on the machine in `LANE_HOST`). The next `./lane up` writes each such key's variable and hosts in `$HOME/.lane-keys`. The brief tells the team the value is a stand-in, and the orchestrator names any key the backlog needs that is missing. A running lane gets a new key only when it is made again.
 
 ## Making it yours
 
@@ -129,7 +134,7 @@ Start with [`.env.example`](../.env.example), which lists every setting. For wha
 | `local/home/`, `local/etc/` | Copied over the image's own settings for each CLI |
 | `local/plugins/<name>/` | A plugin your repo's own rules call (a review or slop-check command), as its folder with `.claude-plugin/plugin.json` and `skills/`. Claude seats load it with `--plugin-dir`, and every other CLI reads its skills. Keep logins out, as for `home/` |
 | `local/sign-in` | Run on your Mac by `./lane up` with `auth-admin`, `auth-owner`, `auth-user` and each other `auth-<name>` saved in `local/` (lowercase letters, digits and hyphens after `auth-`; any other name is skipped), once for each lane: prints a fresh browser sign-in (a Playwright storage state) that goes in place of the saved `local/<name>.json`, or exits non-zero to send the saved one |
-| `local/secrets` | Runs in place of `./secrets`, with `--cloud` (send to Docker) or `--lane` (print shell exports for the lane) |
+| `local/secrets` | Runs in place of `./secrets`, with `--cloud` (send to Docker's cloud), `--host <machine>` (send to the Docker there, for `LANE_HOST`) or `--lane` (print shell exports for the lane) |
 
 Make the `bin` files, `sign-in` and `secrets` executable. Keep logins out of `bin`, `home` and `etc`, which go into the image.
 
