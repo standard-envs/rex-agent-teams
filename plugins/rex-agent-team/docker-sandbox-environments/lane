@@ -10,6 +10,7 @@
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
 #   ./lane rtk <lane>                what rtk has saved each seat so far, on a lane started with LANE_RTK
+#   ./lane linear [folder]           copy the Linear board as it stands, for an eval to start from (up does this too)
 #   ./lane rm <lane>                 ask every seat to wind down, then save, check and delete (now skips the wait)
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
@@ -20,7 +21,7 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,19s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,20s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() {  # a machine's own sbx gives a repository and a tag, where the cloud gives a name
     dock template ls --json | jq -r --arg i "$image" '.[] | .name // "\(.repository):\(.tag)" |
         select(test("^(" + $i + "(-[0-9]{8}-[0-9]{6})?|docker.io/library/" + $i + ":[0-9]{8}-[0-9]{6})$"))' | sort
@@ -181,6 +182,7 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
 }
 # How a lane ends: its orchestrator runs lane-done, follow sees that in the record, and this saves the lane and deletes it.
 saved=${LANE_SAVED:-$HOME/.local/share/rex-lanes}
+linear() { LINEAR_API_KEY=$LANE_LINEAR_KEY "$here/../scripts/with-python" "$here/sync/linear.py" "$1"; }  # <folder>
 # A save tried again after its copy was kept only deletes the lane: that save stopped the team, so nothing is
 # left to copy, and a second copy would be a second run of it (2026-12-15).
 kept() {  # <lane> <vm id>: set dir to the folder of this VM’s checked save
@@ -299,6 +301,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             [[ ! -e $dir ]] || keep "$dir is already there"
             mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
             mv "$log" save.log
+            [[ ! -d $saved/$lane/linear-$vm ]] || mv "$saved/$lane/linear-$vm" linear  # the board as this lane's team found it
             echo "Saved $lane in $dir: $whole of $total files came whole (its save.log says more); its record is in psql $db"
         fi
         rm -rf -- "$some"
@@ -645,6 +648,14 @@ case "${1-}" in
         [[ -z $on ]] || limits=(--pull never --cpus "${LANE_CPUS:-8}" -m "${LANE_MEMORY:-16384}m" shell)
         dock create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} "${limits[@]}"
         hold "$2"
+        # The Linear board as the team finds it, for an eval of this run: from here on it changes, and Linear keeps no old
+        # one. It is read beside the rest, kept on this Mac (end puts it in the saved run), and never stops the lane.
+        copying=
+        if [[ -n ${LANE_LINEAR_KEY-} ]]; then
+            linear "$saved/$2/linear-$(id "$2")" & copying=$!
+        elif [[ ,$mcp, == *,linear,* ]]; then
+            echo "lane: no copy of the Linear board for evals, as LANE_LINEAR_KEY is not set (docs/setup.md, step 7)"
+        fi
         # The size is fixed when the template is uploaded: one uploaded smaller once gave every lane half a machine (2026-12-13).
         size=$(dock exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
         ((${cpus:-0} >= ${LANE_CPUS:-8} && ${mib:-0} * 100 >= ${LANE_MEMORY:-16384} * 95)) ||
@@ -691,6 +702,8 @@ case "${1-}" in
         show "$2"
         sync "$2"  # before the board, whose failing must not stop the copying
         board "$2"
+        [[ -z $copying ]] || wait "$copying" ||
+            echo "lane: this run's eval has no Linear board to start from; ./lane linear copies it as it stands now" >&2
         ready=1 ;;
     show) [[ $# == 2 ]] || usage; show "$2" ;;
     sign-in)
@@ -702,6 +715,10 @@ case "${1-}" in
     board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
     sync) [[ $# == 2 ]] || usage; sync "$2" ;;
     rtk) [[ $# == 2 ]] || usage; id "$2" >/dev/null; dock exec "$2" bash -lc lane-rtk ;;
+    linear)
+        [[ $# -le 2 ]] || usage
+        [[ -n ${LANE_LINEAR_KEY-} ]] || { echo "lane: set LANE_LINEAR_KEY in .env, a Linear key that can read (docs/setup.md, step 7)" >&2; exit 2; }
+        linear "${2:-$saved/linear-boards/$(date +%F-%H%M%S)}" ;;
     follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
     ls)
         sbx --cloud ls

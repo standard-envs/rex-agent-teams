@@ -210,6 +210,12 @@ The agents run with their permission prompts off, so assume they use whatever th
    LANE_MCP=linear            # or linear,notion; empty means no tracker tools; unset means linear
    ```
 
+3. Optional, for evals: a copy of the board as each team found it. Make a key in Linear under Settings, Account, Security & Access, with the Read permission only, and put it in `.env`. It stays on the Mac: no lane gets it.
+   ```
+   LANE_LINEAR_KEY=lin_api_...
+   ```
+   `./lane linear` copies the board now and prints what it copied, which also checks the key. From then on every `./lane up` [keeps one with the run](ending.md#the-linear-board).
+
 **Check, on a running lane:**
 
 ```

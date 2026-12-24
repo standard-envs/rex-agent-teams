@@ -58,6 +58,7 @@ Each can go in `.env` instead, as the default for every lane. The command line w
 | `./lane show billing` | Prints the address to paste into the Rex app |
 | `./lane board billing` | Opens the board in your browser |
 | `./lane rtk billing` | Shows what rtk has saved each seat so far |
+| `./lane linear` | [Copies the Linear board](ending.md#the-linear-board) as it stands now, for an eval to start from. `./lane up` does it for each lane by itself |
 | `./watch billing` | Mirrors the orchestrator in a Rex terminal on the Mac, for a phone that reaches only the Mac's Rex. |
 | `tail sync/billing.log` | Shows how the copying of its record, or its save, is going |
 | `sbx --cloud exec -it billing bash` | Opens a shell in a cloud lane |

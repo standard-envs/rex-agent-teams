@@ -22,6 +22,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - Skills: the orchestrator looks in `$HOME/.lane-unpushed` before it blocks or rebuilds work, starts a way around a wait on the user, puts the command or link in every request, names the deployed commit before it says "live", and checks the user's guess about a state; held work is pushed to a `-held` branch at once; no seat fetches with a depth limit in the shared clone; a key a page shows once goes straight to a file.
 
+- `./lane linear` copies the Linear board as it stands, one folder a project, in the JSON that trace-to-skill's `rex-agent-teams` gym loads. With `LANE_LINEAR_KEY` in `.env`, `./lane up` takes a copy for each lane, and the saved run keeps it in `linear/`.
+
 - `board bg` makes the ticket's `$HOME/.cache/<ID>` scratch when it has no worktree and no scratch yet, and says so, in place of refusing. The guard judges the command there from the start, and also in the folder a `board note --worktree` earlier on the line gives the ticket.
 
 - The message that a `board bg` command ended repeats at most 200 characters of the command, so it no longer goes to a file the seat has to open for the exit code.

@@ -76,6 +76,7 @@ After `LANE_IDLE` seconds of quiet (1200 by default), your Mac notifies you. If 
 | Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |
 | Your own CLI API proxy | `LANE_PROXY`, `LANE_PROXY_KEY`, `LANE_TAILSCALE_KEY` ([below](#your-own-cli-api-proxy)) |
 | Tools every seat has, whatever its CLI, once connected at agentic-platform.docker.com/mcp | `LANE_MCP=linear,notion` ([Linear](docs/starting.md#while-it-runs)) |
+| A copy of the Linear board with each run, for evals; `./lane linear` takes one at any time ([what it holds](docs/ending.md#the-linear-board)) | `LANE_LINEAR_KEY`, a Linear API key that can read |
 | Hosts the team may ssh to, such as a build machine on the proxy's network | `LANE_SSH_HOSTS="build-box"`, by their names in your `~/.ssh/config` ([keys](docs/starting.md#keys)) |
 
 GitHub needs no setting: `./secrets` uses your `gh` sign-in. Nor does Linear's sign-in: connect it once on Docker's MCP page and put `LANE_MCP=linear` in `.env` (empty means no tracker tools). The sign-in stays in Docker's MCP gateway, and `lane-start` gives the gateway to every seat's CLI. A CLI that refuses it is named and the lane still starts. A template built before this needs `./build && ./lane upload`.

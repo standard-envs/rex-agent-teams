@@ -934,6 +934,64 @@ def test_up_reads_the_build_from_env_file(tmp_path, args, given, repo, ttl):
     assert "export KEY=stand-in\nexport LANE_SETUP=make\\ it\n" in did
 
 
+# Python in place of the one that reads Linear: it says which key it got and where the copy goes. Any other script is run.
+READS = '[[ $1 != -c ]] || exit 0; [[ $1 == */sync/linear.py ]] || exec python3 "$@"; '
+
+
+def linear(tmp, then):
+    """An environment whose copy of the Linear board ends as `then` says."""
+    (tmp / "py").write_text(f"#!/bin/bash\n{READS}{then}\n")
+    (tmp / "py").chmod(0o755)
+    return {"AGENT_TEAM_PYTHON": str(tmp / "py")}
+
+
+COPIES = 'mkdir -p "$2/billing-0a1b" && echo "$LINEAR_API_KEY" > "$2/billing-0a1b/board.json"'
+
+
+def test_up_keeps_the_linear_board_as_the_team_finds_it_and_the_key_on_the_mac(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\nLANE_LINEAR_KEY=reads\n", given=linear(tmp_path, f"sleep 0.3; {COPIES}"))
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "saved/x/linear-sbx_1/billing-0a1b/board.json").read_text() == "reads\n"  # up waited for it
+    assert "reads" not in did and "LANE_LINEAR_KEY" not in did
+
+
+def test_a_lane_starts_without_a_copy_of_the_linear_board_and_says_so(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\nLANE_LINEAR_KEY=reads\n", given=linear(tmp_path, "exit 1"))
+    assert run.returncode == 0 and "lane-start" in did
+    assert "this run's eval has no Linear board to start from" in run.stderr
+    assert "did not start properly" not in run.stderr
+
+
+@pytest.mark.parametrize("tools, said", [("linear,notion", True), ("notion", False)])
+def test_up_names_the_missing_linear_key_only_to_a_lane_with_linear(tmp_path, tools, said):
+    _, run = up(tmp_path, f"LANE_REPO=o/r\nLANE_MCP={tools}\n")
+    assert run.returncode == 0, run.stderr
+    assert ("LANE_LINEAR_KEY is not set" in run.stdout) is said
+    assert not (tmp_path / "saved").exists()
+
+
+def test_a_saved_run_takes_the_linear_board_its_own_lane_started_from(tmp_path):
+    for vm in ("sbx_1", "sbx_0"):
+        (tmp_path / f"saved/x/linear-{vm}/billing-0a1b").mkdir(parents=True)
+        (tmp_path / f"saved/x/linear-{vm}/billing-0a1b/board.json").write_text(vm)
+    deleted, _ = end(tmp_path, copy_of(GOOD))
+    assert deleted
+    (board,) = (tmp_path / "saved/x").glob("2026*/linear/billing-0a1b/board.json")
+    assert board.read_text() == "sbx_1"
+    assert [d.name for d in (tmp_path / "saved/x").glob("linear-*")] == ["linear-sbx_0"]
+
+
+def test_lane_linear_copies_the_board_now(tmp_path):
+    lane_in(tmp_path)
+    env = fake(tmp_path) | linear(tmp_path, COPIES)
+    run = lambda *args: subprocess.run([tmp_path / "lane", "linear", *args], check=False, env=env, capture_output=True, text=True)  # noqa: E731
+    assert run().returncode == 2  # no key yet
+    (tmp_path / ".env").write_text("LANE_LINEAR_KEY=reads\n")
+    assert run().returncode == 0 and run(str(tmp_path / "before")).returncode == 0
+    assert len(list((tmp_path / "saved/linear-boards").glob("*-*/billing-0a1b/board.json"))) == 1
+    assert (tmp_path / "before/billing-0a1b/board.json").read_text() == "reads\n"
+
+
 def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_path):
     did, run = up(tmp_path, "LANE_REPO=owner/mine\nLANE_IMAGE=img\n")
     assert run.returncode == 0, run.stderr
