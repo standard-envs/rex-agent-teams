@@ -121,7 +121,7 @@ def copy(folder: Path) -> str:
         if not (q := issues.get(a["issue"]["id"])):
             continue
         q["attachmentCount"] += 1
-        row = {"id": a["id"], "title": a["title"], "issueId": q["id"], "url": a["url"]}
+        row = {"id": a["id"], "title": text(a["title"]), "issueId": q["id"], "url": text(a["url"])}
         if a["url"].startswith(UPLOADS):
             try:
                 row["base64Content"] = base64.b64encode(get(a["url"])).decode()

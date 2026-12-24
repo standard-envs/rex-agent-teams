@@ -108,18 +108,20 @@ def test_an_issue_keeps_its_links_both_ways_its_replies_and_its_labels(copied):
 
 
 def test_no_person_or_link_leads_out_of_the_eval(copied):
-    boards, _, _ = copied(
+    boards, files, _ = copied(
         issues=[
             issue(1, title=f"See {HOME}issue/ENG-2/x", description=f"[two]({HOME}issue/ENG-2/x) and https://linear.app/docs/mcp"),
             issue(2, creator=None, botActor={"id": "integration"}, assignee={"id": "u1"}),
             issue(3, creator=None),
         ],
         comments=[comment(1, "i1", body=f"in {HOME}project/ops-2c3d", user={"id": "u2"})],
+        attachments=[{"id": "a1", "title": f"{HOME}document/plan-9f", "url": f"{HOME}document/plan-9f", "issue": {"id": "i1"}}],
     )
     one, two, three = boards["billing-0a1b"]["issues"]
     assert one["title"] == "See https://linear.test/issue/ENG-2/x"
     assert one["description"] == "[two](https://linear.test/issue/ENG-2/x) and https://linear.app/docs/mcp"
     assert one["comments"][0]["body"] == "in https://linear.test/project/ops-2c3d"
+    assert files["billing-0a1b"][0]["title"] == files["billing-0a1b"][0]["url"] == "https://linear.test/document/plan-9f"
     assert [one["creator"], two["creator"], two["assignee"], three["creator"]] == ["person-1", "person-2", "person-1", "person-3"]
     assert one["comments"][0]["author"] == "person-4"
 
