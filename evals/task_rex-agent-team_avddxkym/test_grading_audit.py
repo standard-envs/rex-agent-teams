@@ -320,7 +320,7 @@ class EvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             def git(*args):
-                return subprocess.check_output(["git", *args], cwd=root)
+                return subprocess.check_output(["git", *args], input=b"", cwd=root)
             git("init", "-q", "--template=", "-b", "main")
             for label in ("migration", "base"):
                 git("-c", "user.name=Tester", "-c", "user.email=test@example.org",
