@@ -6,5 +6,9 @@
   "vendor/team_harness-0.1.0-py3-none-any.whl": {
     "commit": "ead3b14d252ae6132a970b010c0980961ab78255",
     "sha256": "863578bcfd127beeed4f942fcb0f2463485cfc22837c07e47c60f88ade18c3a4"
+  },
+  "vendor/harbor_rewardkit-0.2.4-py3-none-any.whl": {
+    "commit": "5dc6e1290a03313edb733d2bd51ac6c0108ad9b1",
+    "sha256": "715cbcc33ce139424fd8904ce27ee5e3545b4a881b72f4fdff9ef9e758fe18b0"
   }
 }
