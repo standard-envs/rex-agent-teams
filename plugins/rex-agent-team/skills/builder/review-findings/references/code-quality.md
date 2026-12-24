@@ -4,17 +4,17 @@ Our own words, drawn from common review and test-review practice.
 
 ## Is the finding valid?
 
-- Name the input, the state and the wrong result. If you cannot, the finding is a question: answer
-  it on the thread.
+- Name the input, the state and the wrong result: that reproduces the finding, and the three questions
+  in step 2 of `SKILL.md` decide whether it is fixed. If you cannot name them, the finding is a
+  question: answer it on the thread.
 - Read the code the finding points at as it is at your head, not as the bot quoted it; bots review
   stale lines.
 - A finding about behavior the spec asked for is a question for the orchestrator, not a fix.
 
 ## Worth versus validity
 
-A valid finding can still be not worth a change in this PR: a style preference, a rename across
-untouched files, a speculative edge the spec rules out. Say so in one line and close it. A valid
-finding about wrong behavior is always fixed here.
+A style preference, a rename across untouched files or a speculative edge the spec rules out is not
+valid under step 2: say so in one line and close it. A valid finding is always fixed here.
 
 ## Fix the cause
 

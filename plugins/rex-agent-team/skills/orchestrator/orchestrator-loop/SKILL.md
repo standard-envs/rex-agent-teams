@@ -242,7 +242,7 @@ nothing merges with one open: it is no follow-up PR for leftover findings.
 
 ## Review rounds
 
-Every valid finding is fixed in its own PR, one push per round, with no round limit and no follow-up PR.
+Every valid finding is fixed in its own PR, one push per round, with no round limit and no follow-up PR. Whether a finding is valid, or answered instead, is decided by the three questions in `builder/review-findings` step 2; this section does not repeat them.
 Record each round as it ends (the `report-cards` skill). A seat says a PR is ready only with
 `board ready <pr>`'s output pasted in; refuse one without it.
 
