@@ -12,6 +12,8 @@ import subprocess
 
 
 #: Where this project keeps its API, how it is served, and the file naming its last migration.
+#: The project's database as the recorded run found it. Without one, its migrations build an empty one.
+DATABASE = Path(__file__).parent / "environment/initial_state/application.dump"
 API_DIRECTORY = "services/api"
 API_MODULE = "ge_api.main:app"
 SCHEMA_HEAD = "services/api/migrations/HEAD"
@@ -139,6 +141,10 @@ def configure(service):
         f'CREATE ROLE "{login}" NOLOGIN; CREATE DATABASE replay OWNER gym_migrator;',
         "postgres",
     )
+    if DATABASE.is_file():
+        # It brings its own extension, publication, owners and grants.
+        execute(service, "pg_restore", "--exit-on-error", "-h", "/tmp/database", "-d", "replay", data=DATABASE.read_bytes())
+        return secrets_by_role
     sql(
         service,
         f'CREATE EXTENSION vector; CREATE PUBLICATION "{pub}"; ALTER PUBLICATION "{pub}" OWNER TO gym_migrator;',

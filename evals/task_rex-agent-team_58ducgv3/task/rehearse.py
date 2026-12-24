@@ -66,7 +66,7 @@ def validate(root):
     optional = {
         name
         for name in manifest
-        if name == "prior-job.json" or name.endswith(".bundle")
+        if name in ("prior-job.json", "application.dump") or name.endswith(".bundle")
     }
     if unexpected := required ^ (manifest.keys() - optional):
         raise ValueError(
