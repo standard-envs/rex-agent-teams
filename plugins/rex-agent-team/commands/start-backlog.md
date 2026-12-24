@@ -78,9 +78,10 @@ branches and status updates go.
 
 1. `team log orchestrator started "<one line: the issue or the brief, and the round>"`. If `team.toml`
    sets `setup_check`, run it once in the repo now; a failure is fixed, or put to the user, before any
-   seat pushes. When the repo has a pre-push hook, set `push_check` to the command that runs every
-   check the hook runs (its tests, and its lint, type and contract checks) without pushing. When
-   picking up a run whose `team.toml` has it empty, set it now.
+   seat pushes. Leave `push_check` empty when the repo has a pre-push hook that runs in this
+   checkout: the push runs it, and a `push_check` with the same checks runs them twice. Set it only to
+   checks the push does not run, or when the hook cannot run here. When you pick up a run whose
+   `push_check` repeats the hook, empty it.
 2. Put the first round's tickets on the board (`board add`), carried-over tickets first. Open "Pick up
    here", one issue in the project being worked on (on GitHub, the handoff issue), or update it; then
    again at every merge, hold and stop, with a state comment on each open ticket whose work stops.

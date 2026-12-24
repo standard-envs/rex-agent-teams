@@ -1872,6 +1872,80 @@ def test_ready_acts_as_the_seat_it_is_given(run, monkeypatch):
     assert "agent1" in holds_now(run)
 
 
+CURRENT_NAME = board.current_name  # conftest puts a stand-in there for every test
+
+
+@pytest.fixture
+def renamed(run, tmp_path, monkeypatch):
+    """T1 is on PR 7, in a worktree whose origin has the repo's old name. GitHub says the new one, and nothing
+    while tmp/gh-fails is there; each question it is asked is a line in tmp/asked."""
+    tree = tmp_path / "wt"
+    tree.mkdir()
+    git(tree, "init", "-q")
+    git(tree, "remote", "add", "origin", "https://github.com/old/app.git")
+    (tmp_path / "bin").mkdir()
+    gh = tmp_path / "bin" / "gh"
+    gh.write_text(f'''#!/bin/bash
+echo "$*" >> {tmp_path}/asked
+[[ ! -e {tmp_path}/gh-fails && $1 == repo && $2 == view ]] || exit 1
+if [[ $3 == old/app ]]; then echo New/App; else echo "$3"; fi
+''')
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin:{os.environ['PATH']}")
+    monkeypatch.delenv("GH_REPO")
+    monkeypatch.setattr(board, "current_name", CURRENT_NAME)
+    CURRENT_NAME.cache_clear()
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "note", "T1", "up", "--worktree", str(tree), "--pr", "7", "--seat", "agent1")
+    github_pr(monkeypatch, [])
+    yield tmp_path
+    CURRENT_NAME.cache_clear()
+
+
+@pytest.mark.parametrize("argv", [
+    ["--run", "R", "--seat", "orchestrator", "ready", "7", "--repo", "new/app"],
+    ["ready", "--repo", "new/app", "7", "--seat", "orchestrator", "--run", "R"],
+    ["ready", "--run", "R", "--seat", "orchestrator", "--repo", "new/app", "7"],
+    ["--seat", "orchestrator", "ready", "7", "--run", "R", "--repo", "New/App"],
+])  # fmt: skip
+def test_ready_finds_a_ticket_by_its_repos_new_name_in_every_option_order(run, renamed, capsys, argv):
+    assert board.main([str(run) if a == "R" else a for a in argv]) == 1
+    assert "T1 has no real run recorded" in capsys.readouterr().err
+
+
+def test_a_stopped_ticket_holds_its_pr_under_the_repos_new_name(run, renamed, capsys):
+    ready = board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="new/app", text="passed")
+    recorded(run, ready)
+    assert board.was_ready(board.read_events(run)[0], "7", "abc", "new/app")
+    b(run, "finding", "T1", "lost row", "--new", "first", "--seat", "agent1")
+    b(run, "finding", "T1", "1", "--seat", "agent1")
+    assert not board.was_ready(board.read_events(run)[0], "7", "abc", "new/app")
+    capsys.readouterr()
+    assert b(run, "ready", "7", "--repo", "new/app") == 1
+    assert "T1 has 2 findings of" in capsys.readouterr().err
+
+
+def test_ready_says_when_no_ticket_has_the_pr_and_names_one_with_that_number_elsewhere(run, renamed, capsys):
+    assert b(run, "ready", "7", "--repo", "other/x") == 0  # really another repo: not T1's PR
+    assert "  ticket: none on this board has PR 7 in other/x; T1 has that number in old/app\n" in capsys.readouterr().out
+    assert b(run, "ready", "8", "--repo", "other/x") == 0
+    assert "  ticket: none on this board has PR 8 in other/x\n" in capsys.readouterr().out
+    CURRENT_NAME.cache_clear()
+    (renamed / "gh-fails").touch()
+    assert b(run, "ready", "7", "--repo", "new/app") == 0
+    assert "none on this board has PR 7 in new/app; T1 has that number in old/app\n" in capsys.readouterr().out
+
+
+def test_github_is_asked_for_a_repos_name_once_and_only_for_a_ticket_with_that_number(run, renamed):
+    b(run, "ready", "8", "--repo", "new/app")
+    b(run, "ready", "7", "--repo", "old/app")  # the name the worktree has
+    assert not (renamed / "asked").exists()
+    for _ in range(2):
+        b(run, "ready", "7", "--repo", "new/app")
+    assert (renamed / "asked").read_text().splitlines() == ["repo view old/app --json nameWithOwner --jq .nameWithOwner"]
+
+
 def test_a_regression_audit_takes_back_an_earlier_pass_while_it_is_open(run, monkeypatch):
     def ready() -> bool:
         return board.was_ready(board.read_events(run)[0], "7", "abc", "o/r")

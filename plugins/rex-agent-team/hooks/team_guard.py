@@ -99,6 +99,8 @@ def headless(text: str) -> str | None:
         if flags is None:
             continue
         args = w[1:]
+        if "--help" in args and "--" not in args:  # prints its help and starts no agent
+            continue
         if name == "codex":
             hit = "exec" in args or args[:1] == ["e"]  # an option may come before `exec`
         else:
@@ -650,7 +652,8 @@ def main() -> int:
         return calls.deny(
             call,
             f"`{cli}` starts a headless agent, which a team run does not use. The one local "
-            "review per ticket is `python3 <plugin>/scripts/review.py <ticket>`.",
+            "review per ticket is `python3 <plugin>/scripts/review.py <ticket>`. To test that CLI as the product "
+            "itself, ask the orchestrator to approve an interactive session in your own tmux.",
         )
     why = None
     try:

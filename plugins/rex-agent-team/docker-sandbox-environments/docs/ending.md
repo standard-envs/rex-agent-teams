@@ -61,6 +61,8 @@ Not saved: files git ignores, `~/.cache`, and anything else on the lane's disk.
 
 ## Getting unpushed work back
 
+The next `./lane up` of the same name puts the newest save's `unpushed/` in that lane as `$HOME/.lane-unpushed`, and its orchestrator takes what it needs. The steps below are for a lane of another name, an older save, or your own clone.
+
 In a clone of the repo, with `U` set to that run's `lane-saved/unpushed/<repo>`:
 
 ```

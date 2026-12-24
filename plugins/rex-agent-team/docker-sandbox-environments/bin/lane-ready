@@ -198,6 +198,17 @@ standalone() {
         [[ ! -f ${parent:+$parent/}pnpm-workspace.yaml ]] || return 1
     done
 }
+npm_locked() {  # <folder/>: its one lockfile is npm's, tracked
+    regular "${1}package-lock.json" && git --literal-pathspecs ls-files --error-unmatch -- "${1}package-lock.json" >/dev/null 2>&1 &&
+        [[ ! -e ${1}pnpm-lock.yaml && ! -e ${1}bun.lock ]]
+}
+npm_ready() {  # npm writes node_modules/.package-lock.json at the end of an install, but none for a lockfile with no packages
+    grep -qE '"(node_modules/|dependencies")' -- "${1}package-lock.json" || return 0
+    [[ -f ${1}node_modules/.package-lock.json && ! ${1}package-lock.json -nt ${1}node_modules/.package-lock.json ]]
+}
+npm_install() {  # npm writes that record before the project's own install scripts run, so one that failed takes it away
+    (cd -- "$1" && npm ci --no-fund --no-audit) >/dev/null 2>&1 </dev/null || { rm -f -- "${1}node_modules/.package-lock.json"; return 1; }
+}
 while IFS= read -r -d '' file; do
     case ${file##*/} in
         setup.sh)
@@ -207,7 +218,13 @@ while IFS= read -r -d '' file; do
         package.json)
             regular "$file" || continue
             setup=${file%package.json}setup.sh
-            [[ ! -e $setup && ! -L $setup ]] && standalone "${file%package.json}" || continue ;;
+            [[ ! -e $setup && ! -L $setup ]] || continue
+            if npm_locked "${file%package.json}"; then
+                npm_ready "${file%package.json}" || { [[ -z $check ]] && npm_install "$here/${file%package.json}" &&
+                    npm_ready "${file%package.json}"; } || bad "${file} is not installed as its package-lock.json says. Run lane-ready"
+                continue
+            fi
+            standalone "${file%package.json}" || continue ;;
         *) continue ;;
     esac
     dir=$here/${setup%setup.sh}

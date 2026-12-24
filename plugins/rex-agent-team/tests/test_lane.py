@@ -518,15 +518,19 @@ def test_lane_repo_points_origin_at_a_renamed_repos_current_name(tmp_path):
     def origin():
         return subprocess.run(["git", "-C", clone, "config", "remote.origin.url"], env=env, capture_output=True, text=True).stdout.strip()  # fmt: skip
 
-    assert lane_repo().returncode == 0
+    first = lane_repo()
+    assert first.returncode == 0 and "did not give" not in first.stderr
     assert origin() == "https://github.com/new-owner/project.git"
     second = lane_repo()  # by the old name again: the same repo, so it pulls
     assert second.returncode == 0, second.stderr
     assert "already holds" not in second.stderr
     shutil.rmtree(clone)
     (tmp_path / "gh-fails").touch()
-    assert lane_repo().returncode == 0
-    assert origin() == "https://github.com/old-owner/project.git"  # no answer from gh: left as given
+    unanswered = lane_repo()
+    assert unanswered.returncode == 0
+    assert origin() == "https://github.com/old-owner/project.git"  # no answer from gh: left as given, and said
+    assert "GitHub did not give this repo's current name, so origin keeps old-owner/project;" in unanswered.stderr
+    assert unanswered.stdout == f"{clone}\n"  # lane-start reads the folder from it
 
 
 def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path):
@@ -884,16 +888,16 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'"):
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'", fails=""):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
-    A lane command holding `sent` has its input kept in tmp/sent instead."""
+    A lane command holding `sent` has its input kept in tmp/sent instead, and one holding `fails` fails."""
     lane_in(tmp)
     (tmp / ".env").write_text(dotenv)
     (tmp / "secrets").write_text("#!/bin/bash\necho export KEY=stand-in\n")
     (tmp / "secrets").chmod(0o755)
     log = tmp / "log"
     templates = '[{"name": "lane-20260101-000000"}, {"name": "img-20260101-000000"}]'
-    keep = f'[[ -n "{sent}" && $* == *"{sent}"* ]] && cat > {tmp}/sent || cat >> {log}'
+    keep = f'[[ -z "{fails}" || $* != *"{fails}"* ]] || exit 1; [[ -n "{sent}" && $* == *"{sent}"* ]] && cat > {tmp}/sent || cat >> {log}'
     env = fake(
         tmp,
         sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
@@ -1351,6 +1355,62 @@ def test_the_boards_history_goes_in_before_the_team_starts(tmp_path):
     (carry,) = [c for c in did.split("\n> ") if ".lane-carry" in c]
     assert carry.startswith("--cloud exec -i x bash -lc umask 077; cat > ~/.lane-carry")
     assert did.index(".lane-carry") < did.index("lane-start")
+
+
+def saves(tmp, **runs):
+    """Saved runs in tmp/saved, each with the unpushed work given: <lane>__<run folder>={file under unpushed/: text}."""
+    for name, files in runs.items():
+        run = tmp / "saved" / name.replace("__", "/")
+        (run / "lane-saved").mkdir(parents=True)
+        for path, text in files.items():
+            (run / "lane-saved/unpushed" / path).parent.mkdir(parents=True, exist_ok=True)
+            (run / "lane-saved/unpushed" / path).write_text(text)
+
+
+def test_the_newest_saves_unpushed_work_goes_in_before_the_team_starts(tmp_path):
+    saves(tmp_path, **{
+        "x__2026-01-05-090653-aaaaaaaa": {"project/commits.bundle": "old"},
+        "x__2026-01-06-080000-bbbbbbbb": {"project/commits.bundle": "new", "project/workspace/wt.patch": "p"},
+        "x__incomplete-sbx_9": {"project/commits.bundle": "cut short"},
+        "y__2026-02-01-000000-cccccccc": {"project/commits.bundle": "another lane's"},
+    })  # fmt: skip
+    did, run = up(tmp_path, "LANE_REPO=o/r\n", sent=".lane-unpushed")
+    assert run.returncode == 0, run.stderr
+    with tarfile.open(tmp_path / "sent") as tar:
+        got = {m.name.removeprefix("./"): tar.extractfile(m).read().decode() for m in tar if m.isfile()}
+    assert got == {"project/commits.bundle": "new", "project/workspace/wt.patch": "p"}
+    (sends,) = [c for c in did.split("\n> ") if ".lane-unpushed" in c]
+    assert did.index(".lane-unpushed") < did.index("lane-start")
+    # What the lane runs on that input, run here: the same files, readable by its own user alone.
+    home = tmp_path / "home"
+    home.mkdir()
+    command = sends.partition("bash -lc ")[2].strip()
+    with (tmp_path / "sent").open("rb") as tar:
+        subprocess.run(["bash", "-c", command], stdin=tar, check=True, env={"PATH": os.environ["PATH"], "HOME": str(home)})
+    bundle = home / ".lane-unpushed/project/commits.bundle"
+    assert bundle.read_text() == "new" and bundle.stat().st_mode & 0o077 == 0
+    assert "Unpushed work of 2026-01-06-080000-bbbbbbbb is in the lane's $HOME/.lane-unpushed\n" in run.stdout
+
+
+@pytest.mark.parametrize("runs", [
+    {},
+    {"x__incomplete-sbx_9": {"project/commits.bundle": "b"}, "y__2026-02-01-000000-cccccccc": {"project/commits.bundle": "b"}},
+    {"x__2026-01-05-090653-aaaaaaaa": {"project/commits.bundle": "old"}, "x__2026-01-06-080000-bbbbbbbb": {}},
+], ids=["nothing saved", "no saved run of this lane", "nothing unpushed in the newest"])  # fmt: skip
+def test_with_no_unpushed_work_in_the_newest_save_up_sends_none(tmp_path, runs):
+    saves(tmp_path, **runs)
+    did, run = up(tmp_path, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    assert "lane-start" in did and ".lane-unpushed" not in did
+    assert "npushed work" not in run.stdout + run.stderr
+
+
+def test_a_lane_starts_when_its_unpushed_work_cannot_be_sent(tmp_path):
+    saves(tmp_path, **{"x__2026-01-05-090653-aaaaaaaa": {"project/commits.bundle": "b"}})
+    did, run = up(tmp_path, "LANE_REPO=o/r\n", fails=".lane-unpushed")
+    assert run.returncode == 0 and "lane-start" in did
+    assert "lane: the unpushed work of 2026-01-05-090653-aaaaaaaa did not reach x" in run.stderr
+    assert "Unpushed work of" not in run.stdout
 
 
 @pytest.mark.parametrize("saved", [True, False], ids=["saved in local", "none saved"])
@@ -3313,6 +3373,66 @@ def test_locked_package_respects_scripts_bun_and_tracked_files(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (repo / "script/script-ran").exists() and (repo / "mixed/ready").exists()
     assert (tmp_path / "calls").read_text().count("install") == 1
+
+
+NPM_LOCK = '{"lockfileVersion": 3, "packages": {"": {}, "node_modules/zod": {"version": "4.0.0"}}}'
+
+
+def npm_checkout(tmp, npm="mkdir -p node_modules && touch node_modules/.package-lock.json", **files):
+    repo, env = repo_for_the_hook(tmp, packages=files, npm=f'echo "$PWD $* auth=${{GH_TOKEN-}}" >> "$HOME/calls"; {npm}')
+    subprocess.run(["git", "-C", repo, "config", "core.hooksPath", ".githooks"], check=True, env=env)
+    return repo, env | {"GH_TOKEN": "opaque"}
+
+
+@pytest.mark.parametrize("folder", ["", "a tool/"])
+def test_an_npm_folder_is_installed_once_and_again_when_its_lockfile_is_newer(tmp_path, folder):
+    repo, env = npm_checkout(tmp_path, **{folder + "package.json": "{}", folder + "package-lock.json": NPM_LOCK})
+    for _ in range(2):
+        result = lane_ready(repo, env)
+        assert result.returncode == 0, result.stderr
+    calls = tmp_path / "calls"
+    assert calls.read_text() == f"{(repo / folder).resolve()} ci --no-fund --no-audit auth=\n"
+    os.utime(repo / folder / "node_modules/.package-lock.json", (1, 1))
+    assert lane_ready(repo, env).returncode == 0 and calls.read_text().count(" ci ") == 2
+
+
+@pytest.mark.parametrize("args", [("--check",), ("--check", "tool"), ("tool", "--check")])
+def test_a_check_names_an_npm_folder_that_is_not_installed_and_installs_nothing(tmp_path, args):
+    repo, env = npm_checkout(tmp_path, **{"tool/package.json": "{}", "tool/package-lock.json": NPM_LOCK})
+    result = lane_ready(repo, env, *args)
+    assert result.returncode == 1 and "tool/package.json is not installed as its package-lock.json says" in result.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize("npm", ["exit 1", "mkdir node_modules; touch node_modules/.package-lock.json; exit 1", "exit 0"])
+def test_a_failed_npm_install_is_one_problem_that_names_the_folder(tmp_path, npm):
+    repo, env = npm_checkout(tmp_path, npm, **{"tool/package.json": "{}", "tool/package-lock.json": NPM_LOCK})
+    for again in ((), (), ("--check",)):  # npm writes its record before the project's own install scripts run
+        result = lane_ready(repo, env, *again)
+        assert result.returncode == 1
+        assert result.stderr.count("tool/package.json is not installed") == 1 and "1 thing(s) not ready" in result.stderr
+
+
+def test_an_npm_folder_with_another_lockfile_a_setup_script_or_no_tracked_lockfile_is_left_alone(tmp_path):
+    lock = {"package.json": "{}", "package-lock.json": NPM_LOCK}
+    repo, env = npm_checkout(tmp_path, **{f"{d}/{n}": text for d in ("bun", "script", "link") for n, text in lock.items()},
+                             **{"bun/bun.lock": "", "script/setup.sh": "exit 1", "untracked/package.json": "{}",
+                                "empty/package.json": "{}",  # npm writes no record of an install with no packages
+                                "empty/package-lock.json": '{"lockfileVersion": 3, "packages": {"": {}}}'})  # fmt: skip
+    (repo / "untracked/package-lock.json").write_text(NPM_LOCK)
+    (repo / "link/package-lock.json").unlink()
+    (repo / "link/package-lock.json").symlink_to(repo / "bun/package-lock.json")
+    result = lane_ready(repo, env)
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+def test_an_npm_folder_that_also_has_a_pnpm_lockfile_is_pnpms(tmp_path):
+    repo, env = locked_checkout(tmp_path, "tool/", **{"tool/package-lock.json": NPM_LOCK})
+    (tmp_path / "bin/npm").write_text('#!/bin/bash\ntouch "$HOME/npm-called"\n')
+    (tmp_path / "bin/npm").chmod(0o755)
+    assert lane_ready(repo, env).returncode == 0
+    assert (repo / "tool/ready").exists() and not (tmp_path / "npm-called").exists()
 
 
 def test_interrupted_list_owner_leaves_a_reusable_lock(tmp_path):

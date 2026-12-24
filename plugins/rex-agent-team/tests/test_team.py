@@ -1307,6 +1307,19 @@ def test_a_busy_agy_seat_over_cmux_is_typed_to_with_cmuxs_own_force(monkeypatch)
     assert ["send-key", "--force", "--surface", "surface:4", "enter"] in calls
 
 
+@pytest.mark.parametrize("starts, note", [(2, " (typed, started)"), (9, " (typed, but it still looks idle: peek to check it started)")])
+def test_a_line_left_in_a_cmux_seats_box_gets_one_more_enter_never_forced(monkeypatch, starts, note):
+    calls = []
+    cmux = ht.Cmux()
+    ok = type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})
+    kept, busy = PI_BOX.format("[from orchestrator] hi"), "── ⠧ Working ───\n" + PI_BOX.format("")
+    monkeypatch.setattr(cmux, "run", lambda *a: calls.append(list(a)) or ok)
+    monkeypatch.setattr(cmux, "capture", lambda target, n: busy if sum(c[0] == "send-key" for c in calls) >= starts else kept)
+    pi = ht.Agent({"tab_title": "pi1", "surface": "surface:4", "command": "pi"}, transport="cmux")
+    assert cmux.deliver(pi, "[from orchestrator] hi", "idle", "orchestrator", lambda s: None) == (note, starts == 9)
+    assert [c for c in calls if c[0] == "send-key"] == [["send-key", "--surface", "surface:4", "enter"]] * 2
+
+
 def test_a_blocked_claude_pane_over_tmux_is_never_typed_into_unless_forced(env, capsys, monkeypatch):
     monkeypatch.setattr(ht, "pane_state", lambda *a: "blocked")  # tmux cannot tell; a line would answer it
     assert team(env, "send", "agent2", "hello") == 1

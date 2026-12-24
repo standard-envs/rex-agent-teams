@@ -183,6 +183,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import functools
 import html
 import json
 import os
@@ -789,7 +790,7 @@ def roster_file(run: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def ask(argv: list[str]) -> str | None:
+def ask(argv: list[str], timeout: int = 10) -> str | None:
     """A read-only command's output, or None when it cannot be run or fails."""
     try:
         r = subprocess.run(
@@ -797,7 +798,7 @@ def ask(argv: list[str]) -> str | None:
             capture_output=True,
             check=False,
             text=True,
-            timeout=10,
+            timeout=timeout,
             env={**os.environ, "CMUX_QUIET": "1"},
         )
     except (OSError, subprocess.SubprocessError):
@@ -2462,11 +2463,23 @@ def remotes(cwd: str | None) -> frozenset[str]:
     return frozenset(r.lower() for r in found)
 
 
+@functools.lru_cache(maxsize=None)
+def current_name(repo: str) -> str:
+    """The name GitHub has now for `repo` (owner/name), which it follows through a rename; the one given
+    when it does not answer."""
+    said = ask(["gh", "repo", "view", repo, "--json", "nameWithOwner", "--jq", ".nameWithOwner"], timeout=20)
+    return (said or "").strip().lower() or repo
+
+
 def in_repo(t: dict[str, Any], repo: str | None) -> bool:
     """Whether the ticket's PR may be in `repo` (OWNER/NAME): PR numbers repeat across repos. One
-    whose repos are unknown may be in any."""
+    whose repos are unknown may be in any. A remote can still have the name a repo had before a rename,
+    so GitHub is asked for its current one when no remote has the name given."""
     mine = repos_of(t)
-    return not repo or not mine or "/".join(repo.lower().split("/")[-2:]) in mine  # past a host
+    if not repo or not mine:
+        return True
+    want = "/".join(repo.lower().split("/")[-2:])  # past a host
+    return want in mine or any(current_name(r) == want for r in mine)
 
 
 def gh_graphql(
@@ -3521,7 +3534,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     any of them says it is not ready, or the PR's ticket is held by the defect-class stop or by an
     unfinished regression audit."""
     repo = repo_of(args)
-    t = ticket_of_pr(tickets_now(run), args.pr, repo or os.environ.get("GH_REPO"))
+    asked, tickets = repo or os.environ.get("GH_REPO"), tickets_now(run)
+    t = ticket_of_pr(tickets, args.pr, asked)
     if t and t["stop"]:
         raise Refused(stopped(t))
     if t and t["held_by"]:
@@ -3578,6 +3592,10 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         print(f"  ticket {t['id']}: {plural(len(t['findings']), 'finding')} since the last redesign")
         if t["ran"]:
             print(f"  real run: {t['ran']['text']} ({t['ran']['by']}, {local(t['ran']['ts'])})")
+    else:  # said out loud: with no ticket, none of the ticket's own checks ran
+        same = [o for o in tickets.values() if str(o["pr"]) == str(args.pr)]
+        others = [f"{o['id']} has that number in {', '.join(sorted(repos_of(o)))}" for o in same]
+        print(secrets_hidden.hide("; ".join([f"  ticket: none on this board has PR {args.pr} in {asked}", *others])))
     nots = []
     if p["state"] != "OPEN":
         nots.append(f"the PR is {p['state'].lower()}")

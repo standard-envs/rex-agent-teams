@@ -658,6 +658,18 @@ case "${1-}" in
         setup
         psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
             dock exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
+        # What the last lane of this name never pushed (sync/pack.sh), from its newest save: the orchestrator fetches from it.
+        # Kept out of the clone, as the lane wrote it: a file under .git could run there.
+        last=
+        for f in "$saved/$2"/[0-9]*/; do last=${f%/}; done
+        if [[ -d $last/lane-saved/unpushed ]]; then
+            if COPYFILE_DISABLE=1 tar -C "$last/lane-saved/unpushed" -c . |
+                dock exec -i "$2" bash -lc 'umask 077; mkdir -p $HOME/.lane-unpushed && tar -x -C $HOME/.lane-unpushed'; then
+                echo "Unpushed work of ${last##*/} is in the lane's \$HOME/.lane-unpushed"
+            else
+                echo "lane: the unpushed work of ${last##*/} did not reach $2; the save still has it" >&2
+            fi
+        fi
         # Your browser sign-ins; $HOME/.lane-sign-ins lists those that went in, for the orchestrator to ask for the rest.
         went=
         for f in "$here"/local/auth-*.json; do  # and every other auth-<name> saved there, after the three

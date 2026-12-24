@@ -2,7 +2,7 @@
 
 You are in a cloud VM that is deleted when the run ends, and its whole disk goes with it: the run folder, every worktree, `~/.cache`. Only what you push to GitHub or write in the tracker (Linear or GitHub issues) is there for the next team.
 
-- Push unfinished work to its branch as you go.
+- Unfinished work goes to GitHub as a branch of its own, `<branch>-held`, when your ticket is held, blocked or handed off (the wind-down skill has the command). A PR's own branch still waits for Stop 2.
 - A handoff says what a script, plan or log found, not where the file is: nobody can open it later. Keep no worktree for later.
 - **The disk is 30 GB, and one worktree with its packages takes about 2 GB.** After merge, the creator stops its servers, removes the clean worktree from the root checkout (`board worktree-rm <ID>`) and confirms removal to the lead. Use `board scratch-rm <ID>` for finished scratch. Preserve unmerged, handed-over or dirty work and required run output. Tell the lead who owns any remaining cleanup.
 - Run `lane-ready` in a new worktree right after `git worktree add`, before its first test.

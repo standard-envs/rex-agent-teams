@@ -30,6 +30,9 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
    `board bg <id> -- git push origin HEAD:refs/heads/<branch>-held`. Wait for the result and verify
    the remote SHA against local HEAD. Record the branch and SHA in the handoff. If blocked or the push
    fails, leave the worktree intact and report the local commits and edits for the lane save.
+   Try the push first, whatever the save will hold. The next lane of this name gets the save in
+   `$HOME/.lane-unpushed`, but nobody else does. Name the branch and the full commit id in the handoff, so it can
+   be found there.
    Never upload a bundle or patch to the tracker.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
