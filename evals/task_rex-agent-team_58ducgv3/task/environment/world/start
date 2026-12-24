@@ -1,4 +1,0 @@
-#!/bin/sh
-# Harbor replaces the container's command and keeps its entrypoint, so the world starts here.
-python /opt/world/world.py >/var/log/world.log 2>&1 &
-exec "$@"
