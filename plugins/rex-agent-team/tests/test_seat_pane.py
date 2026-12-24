@@ -254,10 +254,12 @@ def test_a_long_prompt_that_the_harness_keeps_off_the_command_line_is_found(prog
     (tmp_path / "long").write_text("LONG")
     (tmp_path / "turn").write_text('{"event": "user", "message": {"role": "user", "content": "LONG"}}\n')
     for headless in (f"grok --prompt-file {tmp_path}/long --session-id 1",
-                     "agy --output-format stream-json --input-format stream-json"):  # fmt: skip
+                     f"grok --prompt-file={tmp_path}/long --session-id 1",
+                     "agy --output-format stream-json --input-format stream-json",
+                     "agy --output-format=stream-json --input-format=stream-json"):  # fmt: skip
         with (tmp_path / "turn").open() as piped:
             got = program.interactive(headless.split(), piped.fileno())
-        assert got[-1] == "LONG" and not {"--prompt-file", "--input-format"} & set(got)
+        assert got[-1] == "LONG" and not any(word.startswith(("--prompt-file", "--input-format")) for word in got)
     assert program.interactive(["grok", "--prompt-file", "long"], 0, cwd=str(tmp_path))[-1] == "LONG"
 
 
@@ -295,6 +297,15 @@ def test_a_settings_file_is_looked_for_in_the_launchs_own_folder(program, tmp_pa
     command = ["claude", "--settings", "given.json"]
     program.first_start(command, {"HOME": str(tmp_path), "PWD": str(tmp_path), "ANTHROPIC_API_KEY": KEY})
     assert json.loads(Path(command[2]).read_text())["model"] == "m"
+
+
+def test_a_prompt_that_names_another_cli_changes_nothing(program, tmp_path):
+    for prompt in ("claude", "fix /usr/bin/claude", "agy"):
+        command = ["codex", "--model", "m", prompt]
+        env = {"HOME": str(tmp_path), "PWD": str(tmp_path), "ANTHROPIC_API_KEY": KEY}
+        program.first_start(command, env)
+        assert command == ["codex", "--model", "m", prompt] and env["ANTHROPIC_API_KEY"] == KEY
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="seat-pane runs in the lane, which is Linux")

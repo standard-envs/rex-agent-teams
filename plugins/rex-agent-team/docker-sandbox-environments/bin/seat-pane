@@ -70,6 +70,8 @@ def folder() -> Path:
 
 def lock(seat: str):
     """The seat's lock, held by its pane for as long as that runs; None when another has it."""
+    # The name needs no check here: Team Harness takes none with a slash (NAME_RE), and whoever sets
+    # TEAM_SEAT for this program is already this user, who can change these files without it.
     held = (folder() / f"{seat}.lock").open("w")
     try:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -197,14 +199,18 @@ def environment(mine: dict[str, str], launch: dict[str, str]) -> dict[str, str]:
     return {**mine, **launch, **kept, "PATH": ":".join(dict.fromkeys(at for at in path if at))}
 
 
+def cli(command: list[str]) -> int | None:
+    """Where the command names a CLI with a row. The first place, as a prompt can end in such a name."""
+    return next((n for n, word in enumerate(command) if Path(word).name in CLIS), None)
+
+
 def interactive(command: list[str], stdin: int, *, waits: bool = False, cwd: str = "") -> list[str] | None:
     """The command as a person would start that CLI in `cwd`: with the prompt, or without it for a seat
     that waits for its first message. None for a CLI with no row."""
-    at = next((n for n, word in enumerate(command) if Path(word).name in CLIS), None)
-    if at is None:
+    if (at := cli(command)) is None:
         return None
     row = CLIS[Path(command[at]).name]
-    kept, prompt, words = command[: at + 1], None, iter(command[at + 1 :])
+    kept, said, words = command[: at + 1], {}, iter(command[at + 1 :])  # said: what was left out, by option
     for word in words:
         name, given, value = word.partition("=")
         if word not in row["drop"] and not (given and name in row["drop"]):
@@ -212,16 +218,16 @@ def interactive(command: list[str], stdin: int, *, waits: bool = False, cwd: str
             continue
         if not given and row["drop"][word]:
             value = next(words, "")
-        if name == row.get("prompt"):
-            prompt = value
-        elif name == "--prompt-file":
-            prompt = Path(cwd, value).read_text()
+        said[name] = value
     if waits:  # what the harness pipes in may never end
         return [*kept, *row["add"]]
+    prompt = said.get(row.get("prompt"))
+    if "--prompt-file" in said:
+        prompt = Path(cwd, said["--prompt-file"]).read_text()
     if prompt is None:
         with open(stdin, encoding="utf-8", errors="replace", closefd=False) as piped:
             prompt = piped.read()
-        if "--input-format" in command:  # Antigravity's stream-json: one turn a line
+        if said.get("--input-format") == "stream-json":  # Antigravity's: one turn a line
             prompt = json.loads(prompt)["message"]["content"]
     if Path(command[at]).name == "claude":
         prompt = typed(kept, prompt)
@@ -254,25 +260,25 @@ def first_start(command: list[str], env: dict[str, str]) -> None:
     """Answer what a CLI asks a person on its first start, in the seat's own settings; changes the
     command and its environment where a setting cannot."""
     home, cwd = Path(env["HOME"]), os.path.realpath(env["PWD"])
-    names = {Path(word).name for word in command}
-    if "claude" in names:
+    at = cli(command)
+    name = "" if at is None else Path(command[at]).name
+    if name == "claude":
         # Claude would ask whether to use this key, and show its end on the screen. A helper's it takes.
         if key := env.pop("ANTHROPIC_API_KEY", ""):
             env["SEAT_PANE_KEY"] = key
             given = pull(command, "--settings") or "{}"  # a file or the settings themselves
             given = json.loads(given if given.lstrip().startswith("{") else Path(cwd, given).read_text())
-            at = next(n for n, word in enumerate(command) if Path(word).name == "claude") + 1
             both = home / ".seat-pane-settings.json"  # a file, as the given one can hold a key too
             both.unlink(missing_ok=True)
             both.touch(0o600)
             both.write_text(json.dumps({**given, "apiKeyHelper": "printenv SEAT_PANE_KEY"}))
-            command[at:at] = ["--settings", str(both)]
+            command[at + 1 : at + 1] = ["--settings", str(both)]
         file = Path(env.get("CLAUDE_CONFIG_DIR") or home) / ".claude.json"
         with settings(file) as data:
             data.update(hasCompletedOnboarding=True, bypassPermissionsModeAccepted=True)
-            for at in {cwd, env["PWD"]}:
-                data.setdefault("projects", {}).setdefault(at, {})["hasTrustDialogAccepted"] = True
-    if "agy" in names:
+            for place in {cwd, env["PWD"]}:
+                data.setdefault("projects", {}).setdefault(place, {})["hasTrustDialogAccepted"] = True
+    if name == "agy":
         gateway = bool(env.get("AGY_LLM_GATEWAY_URL"))
         with settings(home / ".gemini/antigravity-cli/settings.json") as data:
             if gateway:  # it opens on the gateway by the variable, and in a terminal refuses this setting
