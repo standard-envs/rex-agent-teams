@@ -989,8 +989,9 @@ def test_lane_linear_copies_the_board_now(tmp_path):
     assert run().returncode == 2  # no key yet
     (tmp_path / ".env").write_text("LANE_LINEAR_KEY=reads\n")
     assert run().returncode == 0 and run(str(tmp_path / "before")).returncode == 0
-    assert len(list((tmp_path / "saved/linear-boards").glob("*-*/billing-0a1b/board.json"))) == 1
-    assert (tmp_path / "before/billing-0a1b/board.json").read_text() == "reads\n"
+    for folder in ("saved/linear-boards", "before"):  # each copy in a folder of its own, never over an older one
+        (board,) = (tmp_path / folder).glob("20*-*/billing-0a1b/board.json")
+        assert board.read_text() == "reads\n"
 
 
 def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_path):

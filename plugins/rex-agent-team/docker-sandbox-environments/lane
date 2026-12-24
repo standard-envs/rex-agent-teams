@@ -182,7 +182,7 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
 }
 # How a lane ends: its orchestrator runs lane-done, follow sees that in the record, and this saves the lane and deletes it.
 saved=${LANE_SAVED:-$HOME/.local/share/rex-lanes}
-linear() { LINEAR_API_KEY=$LANE_LINEAR_KEY "$here/../scripts/with-python" "$here/sync/linear.py" "$1"; }  # <folder>
+linear() { LINEAR_API_KEY=$LANE_LINEAR_KEY "$here/../scripts/with-python" "$here/sync/linear.py" "$1"; }  # <new folder>
 # A save tried again after its copy was kept only deletes the lane: that save stopped the team, so nothing is
 # left to copy, and a second copy would be a second run of it (2026-12-15).
 kept() {  # <lane> <vm id>: set dir to the folder of this VM’s checked save
@@ -719,7 +719,7 @@ case "${1-}" in
     linear)
         [[ $# -le 2 ]] || usage
         [[ -n ${LANE_LINEAR_KEY-} ]] || { echo "lane: set LANE_LINEAR_KEY in .env, a Linear key that can read (docs/setup.md, step 7)" >&2; exit 2; }
-        linear "${2:-$saved/linear-boards/$(date +%F-%H%M%S)}" ;;
+        linear "${2:-$saved/linear-boards}/$(date +%F-%H%M%S)" ;;
     follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
     ls)
         sbx --cloud ls

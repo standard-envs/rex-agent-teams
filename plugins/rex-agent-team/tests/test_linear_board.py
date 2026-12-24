@@ -55,7 +55,8 @@ def copied(monkeypatch, tmp_path):
             asked = json.loads(body)
             field = re.search(r"\{\s*(\w+)\(", asked["query"])[1]
             at = int(asked["variables"]["after"] or 0)
-            held = rows.get(field, [])
+            of = re.search(r'filter: .*eq: "(\w+)"', asked["query"])  # the projects of one team
+            held = [row for row in rows.get(field, []) if not of or of[1] in row["of"]]
             page = {"nodes": json.loads(json.dumps(held[at : at + 2])), "pageInfo": {"hasNextPage": at + 2 < len(held), "endCursor": str(at + 2)}}
             return json.dumps({"data": {field: page}}).encode()
 
@@ -76,18 +77,20 @@ def test_each_project_gets_its_own_board_with_every_page_of_its_issues(copied):
 
 
 def test_a_project_with_no_issues_yet_gets_an_empty_board(copied):
-    of = {"teams": {"nodes": [{"id": "t1"}]}}
-    boards, files, said = copied(projects=[BILLING | of, OPS | of], issues=[issue(1)])
+    boards, files, said = copied(projects=[BILLING | {"of": ["t1"]}, OPS | {"of": ["t1"]}], issues=[issue(1)])
     assert [q["key"] for q in boards["billing-0a1b"]["issues"]] == ["ENG-1"]
     assert boards["ops-2c3d"]["issues"] == files["ops-2c3d"] == []
     assert boards["ops-2c3d"]["team"]["states"][0]["name"] == "Todo"
     assert "2 projects, 1 issues" in said
 
 
-def test_a_project_of_two_teams_gets_a_board_for_each(copied):
+@pytest.mark.parametrize("second, held", [("t2", ["ENG-2"]), ("t1", [])], ids=["both have issues", "one has none yet"])
+def test_a_project_of_two_teams_gets_a_board_for_each(copied, second, held):
     teams = [{"id": "t1", "key": "ENG", "name": "Engineering"}, {"id": "t2", "key": "OPS", "name": "Operations"}]
-    boards, _, _ = copied(teams=teams, issues=[issue(1), issue(2, team={"id": "t2"})])
-    assert {name: b["issues"][0]["key"] for name, b in boards.items()} == {"billing-0a1b-ENG": "ENG-1", "billing-0a1b-OPS": "ENG-2"}
+    boards, _, _ = copied(teams=teams, projects=[BILLING | {"of": ["t1", "t2"]}], issues=[issue(1), issue(2, team={"id": second})])
+    assert sorted(boards) == ["billing-0a1b-ENG", "billing-0a1b-OPS"]
+    assert [q["key"] for q in boards["billing-0a1b-OPS"]["issues"]] == held
+    assert boards["billing-0a1b-OPS"]["team"]["key"] == "OPS"
 
 
 def test_an_issue_keeps_its_links_both_ways_its_replies_and_its_labels(copied):
@@ -168,3 +171,18 @@ def test_an_error_from_linear_writes_no_board(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="Query too complex"):
         linear.copy(tmp_path / "now")
     assert not (tmp_path / "now").exists()
+
+
+def test_a_copy_that_stops_halfway_leaves_nothing(monkeypatch, copied, tmp_path):
+    write, wrote = Path.write_text, []
+
+    def full(self, text):
+        wrote.append(self.name)
+        if len(wrote) == 3:
+            raise OSError("No space left on device")
+        return write(self, text)
+
+    monkeypatch.setattr(Path, "write_text", full)
+    with pytest.raises(OSError, match="No space left"):
+        copied(issues=[issue(1), issue(2, OPS)])
+    assert len(wrote) == 3 and not list(tmp_path.iterdir())

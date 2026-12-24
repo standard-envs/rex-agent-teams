@@ -1,6 +1,7 @@
-"""Copy a Linear workspace as it stands, for evals to start from: linear.py <folder>
+"""Copy a Linear workspace as it stands, for evals to start from: linear.py <new folder>
 
-Each project gets a folder in it, named as in the project's link, with
+The folder appears once the copy is whole. Each project gets a folder in it, named as in the project's link (with the
+team's key after it, one for each team, when teams share the project), with
   board.json        the project, its team's statuses, and its issues with their links to each other and their comments
   attachments.json  what is attached to those issues, with the file itself when it was uploaded to Linear
 which are the two files trace-to-skill's rex-agent-teams gym loads into its Linear stand-in. People are person-1,
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -46,11 +48,11 @@ def get(url: str, body: bytes | None = None) -> bytes:
             time.sleep(wait)
 
 
-def every(field: str, nodes: str) -> list[dict]:
-    """Every row of one of Linear's lists, 250 a page, the most it gives."""
+def every(field: str, nodes: str, only: str = "") -> list[dict]:
+    """Every row of one of Linear's lists, or of those a filter lets through, 250 a page, the most it gives."""
     rows, after = [], None
     while True:
-        query = f"""query($after: String) {{ {field}(first: 250, after: $after) {{
+        query = f"""query($after: String) {{ {field}(first: 250, after: $after{only}) {{
             nodes {{ {nodes} }} pageInfo {{ hasNextPage endCursor }} }} }}"""
         answer = json.loads(get(API, json.dumps({"query": query, "variables": {"after": after}}).encode()))
         if answer.get("errors"):
@@ -87,6 +89,9 @@ def copy(folder: Path) -> str:
     found = sorted(every("issues", ISSUE), key=lambda q: q["createdAt"])
     homes |= {q["project"]["url"].split("project/")[0] for q in found if q["project"]}
     issues, boards = {}, {}
+    for team in teams:  # a project is a board for each of its teams, with or without issues yet
+        for p in every("projects", "id name url", f', filter: {{accessibleTeams: {{some: {{id: {{eq: "{team}"}}}}}}}}'):
+            boards[p["id"], team] = (p, [])
     for q in found:
         if not q["project"]:
             continue
@@ -100,9 +105,6 @@ def copy(folder: Path) -> str:
             "links": [], "attachmentCount": 0, "comments": [],
         }  # fmt: skip
         boards.setdefault((q["project"]["id"], q["team"]["id"]), (q["project"], []))[1].append(issues[q["id"]])
-    begun = {project for project, _ in boards}
-    for p in every("projects", "id name url teams(first: 1) { nodes { id } }"):  # one with no issues yet is a start too
-        boards |= {(p["id"], t["id"]): (p, []) for t in p["teams"]["nodes"] if p["id"] not in begun and t["id"] in teams}
     for c in sorted(every("comments", COMMENT), key=lambda c: c["createdAt"]):
         if q := issues.get((c["issue"] or {}).get("id")):
             q["comments"].append({
@@ -127,15 +129,20 @@ def copy(folder: Path) -> str:
                 row["error"], lost = str(error), lost + 1
         files.setdefault(q["id"], []).append(row)
     end = now()
-    for (project, team), (about, rows) in boards.items():
-        name = about["url"].split("/project/")[1].split("/")[0]
-        if sum(p == project for p, _ in boards) > 1:  # a project that several teams share has a board for each
-            name += "-" + teams[team]["key"]
-        (folder / name).mkdir(parents=True, exist_ok=True)
-        board = {"project": {"id": project, "name": about["name"]}, "team": teams[team], "captured": [start, end], "issues": rows}
-        attached = [f for q in rows for f in files.get(q["id"], [])]
-        for file, held in (("board.json", board), ("attachments.json", attached)):
-            (folder / name / file).write_text(json.dumps(held, indent=1, ensure_ascii=False) + "\n")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".linear-", dir=folder.parent) as part:
+        whole = Path(part, "whole")
+        whole.mkdir()
+        for (project, team), (about, rows) in boards.items():
+            name = about["url"].split("/project/")[1].split("/")[0]
+            if sum(p == project for p, _ in boards) > 1:
+                name += "-" + teams[team]["key"]
+            (whole / name).mkdir()
+            board = {"project": {"id": project, "name": about["name"]}, "team": teams[team], "captured": [start, end], "issues": rows}
+            attached = [f for q in rows for f in files.get(q["id"], [])]
+            for file, held in (("board.json", board), ("attachments.json", attached)):
+                (whole / name / file).write_text(json.dumps(held, indent=1, ensure_ascii=False) + "\n")
+        whole.rename(folder)
     comments = sum(len(q["comments"]) for q in issues.values())
     said = f"{len({project for project, _ in boards})} projects, {len(issues)} issues and {comments} comments, in {folder}"
     if loose := len(found) - len(issues):
@@ -153,4 +160,4 @@ if __name__ == "__main__":
         print(f"Linear board copied: {copy(Path(sys.argv[1]))}")
     except (OSError, http.client.HTTPException, ValueError) as error:
         why = re.sub(r"\s+", " ", error.read().decode(errors="replace"))[:300] if isinstance(error, urllib.error.HTTPError) else ""
-        sys.exit(f"lane: the Linear board could not be read: {error} {why}".rstrip())
+        sys.exit(f"lane: the Linear board could not be copied: {error} {why}".rstrip())
