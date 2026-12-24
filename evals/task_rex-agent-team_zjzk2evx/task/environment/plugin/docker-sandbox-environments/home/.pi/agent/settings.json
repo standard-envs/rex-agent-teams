@@ -1,5 +1,0 @@
-{
-  "defaultProjectTrust": "always",
-  "quietStartup": true,
-  "compaction": {"modelOverrides": {"deepseek/deepseek-flash": {"reserveTokens": 600000}}}
-}
