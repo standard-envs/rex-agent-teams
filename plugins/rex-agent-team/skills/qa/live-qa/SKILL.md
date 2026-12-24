@@ -32,8 +32,10 @@ there is no code and no PR.
    own config-home variable; check where it wrote before the first call. Before the one allowed paid
    call, apply every header or flag the tool's help says the check needs. To take a key the page shows once,
    write it straight to a file in the ticket's scratch with `lane-browser eval` and its `--filename` option
-   (`lane-browser eval --help` shows the form), after one trial run on harmless text. Never print the file, and
-   never put a key in a label, a name or a URL. If a key shows on the screen, revoke it at once and say so.
+   (`lane-browser eval --help` shows the form), after one trial run on harmless text. Make one key for the ticket
+   and use it to the end: a site can limit how many a user may make in an hour, for every seat signed in as that
+   user. When it refuses one for that limit, tell the orchestrator and do the checks that need no key. Never print
+   the file, and never put a key in a label, a name or a URL. If a key shows on the screen, revoke it at once and say so.
 8. **Report safely.** Compare safe pass/fail fields with the spec. Catch authenticated request failures
    inside the probe before logging. Emit only the sanitized step, status and error category. Never print
    headers or exception dumps. A diagnostic change alone proves no fix. Repeat the reproduction against

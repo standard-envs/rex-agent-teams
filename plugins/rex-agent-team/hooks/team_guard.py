@@ -169,12 +169,12 @@ def place(word: str, at: Path) -> Path:
     """The path a command's `word` names in the directory `at`, or the folder whose whole content it does."""
     for home in ("${HOME}", "$HOME"):
         word = word.replace(home, str(Path.home()))
-    path = at / os.path.expanduser(word)
-    if ".." in path.parts:  # out of where a link leads, not of where it is
+    path, known = at / os.path.expanduser(word), "$" not in word  # what `$X/..` is, only the shell knows
+    if known and ".." in Path(word).parts:  # out of where a link leads, not of where it is
         path = path.resolve()
     if path.name in ("*", ".*"):
-        path = path.parent.resolve()
-    return path.resolve() if word.endswith("/") else path
+        path = path.parent.resolve() if known else path.parent
+    return path.resolve() if known and word.endswith("/") else path
 
 
 def push_dirs(text: str, cwd: str) -> list[str]:
@@ -185,7 +185,7 @@ def push_dirs(text: str, cwd: str) -> list[str]:
         for d in dirs:
             at = place(d, at)
         if rest[:1] == ["push"]:
-            out.append(str(at))
+            out.append(str(at.resolve()))  # past a `$X/..`, so a push there is still judged
     return out
 
 
@@ -254,9 +254,12 @@ def in_worktree(path: Path) -> bool:
 
 def spot(word: str, at: Path) -> Path:
     """The folder a search of `word` in `at` takes in: with a glob (`*`, `?`, `[`, `{`) in it, the
-    folder above its first globbed part, all of which the shell may fill it in with."""
+    folder above its first globbed part, all of which the shell may fill it in with. From a variable
+    on, it is not known."""
     path = place(word, at)
     for i, part in enumerate(path.parts):
+        if "$" in part:
+            return path
         if any(c in part for c in "*?[{"):
             return Path(*path.parts[:i]).resolve()
     return path
@@ -266,7 +269,7 @@ def searched(w: list[str], at: Path) -> list[Path]:
     """The folders a command searches all of."""
     name, args = Path(w[0]).name, w[1:]
     if name == "find":
-        return [] if "-maxdepth" in args else [spot(a, at) for a in starts(args)]
+        return [] if "-maxdepth" in args else [spot(a, at) for a in starts(args) if a]  # "": a `$(...)`
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
     if name == "fd":
@@ -319,7 +322,9 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
 
 def too_wide(path: Path, copies: bool) -> bool:
     """Whether a search of all of `path` takes in far more than a repo; with `copies`, one that reads the
-    worktrees in a checkout too."""
+    worktrees in a checkout too. One whose name holds a variable is not known, so it is not called that."""
+    if "$" in str(path):
+        return False
     home, path = Path.home().resolve(), path.resolve()
     if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
         return True
@@ -377,12 +382,13 @@ def never(text: str, cwd: str, run: str | None = None) -> str | None:
                 return f"deleting {path} is refused in a team run. {DELETABLE}{scratch_hint(path, run)} Leave it"
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
-                return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"
+                hint = "" if too_wide(path, False) else ", or use `rg` or `git grep`, which skip the worktrees"
+                return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name{hint}"
         if name == "git" and (words := git(w)[0])[:1] == ["push"]:
             repo = at
             for d in git(w)[1]:
                 repo = place(d, repo)
-            if overwrites_main(words[1:], repo):
+            if overwrites_main(words[1:], repo.resolve()):
                 return "a forced push to the main branch is refused in a team run"
         onto = [a.removeprefix("of=") for a in args if name in (">", "tee") or a.startswith("of=")]
         if name == "cp":  # where it writes: the last word, or its target folder
@@ -513,7 +519,7 @@ def not_ready(run: Path, text: str, cwd: str) -> str | None:
     """Why a merge in `text`, run in `cwd`, is refused; None when there is none, or it passed."""
     for pr, head, repo, at in merges(text, cwd):
         if repo == "":  # named nowhere on the line: the folder's
-            repo = repo_at(at) if pr.isdigit() else None
+            repo = repo_at(at.resolve()) if pr.isdigit() else None
         if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head, repo):
             n = pr if pr.isdigit() else "<n>"
             if pr.isdigit() and not repo:

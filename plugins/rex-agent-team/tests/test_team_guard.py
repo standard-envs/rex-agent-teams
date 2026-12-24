@@ -73,6 +73,7 @@ def test_a_forced_push_that_names_no_branch_goes_by_the_one_checked_out(run, tmp
     for push in ("push --force", "push -f origin", "push -f origin HEAD", "push origin +HEAD"):
         assert guard(bash(f"git {push}", str(main)), run)
         assert guard(bash(f"git -C {main} {push}", str(fix)), run)
+        assert guard(bash(f"cd $X/.. && git {push}", str(main)), run)  # not known: judged as where it is typed
         assert guard(bash(f"git {push}", str(fix)), run) is None
     git = ["git", "-C", str(fix)]
     subprocess.run([*git, "remote", "add", "origin", str(main)], check=True)
@@ -147,6 +148,27 @@ def test_nor_by_another_way_in(run, checkout, command):
 ])  # fmt: skip
 def test_a_search_of_a_worktree_is_not(run, checkout, command):
     assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
+
+
+@pytest.mark.parametrize("command", [
+    'find "$(some command)" -name x', "grep -rn x $RUN/../other*/plans/*", "find $RUN/.. -name x", "grep -rn x $RUN/../",
+    "cd $RUN/.. && grep -rn x .",
+])  # fmt: skip
+def test_a_search_of_a_folder_only_the_shell_knows_is_not_called_one_of_the_checkout(run, checkout, command):
+    assert guard(bash(command, str(checkout)), run) is None
+
+
+@pytest.mark.parametrize("command", ["find $HOME/.. -name x", "grep -rn x ${HOME}/*", "find . $RUN/.. -name x", "find / $(cmd) -name x"])
+def test_a_known_folder_beside_a_variable_is_still_judged(run, checkout, command):
+    got = guard(bash(command, str(checkout)), run)
+    assert got and "searching all of" in got["permissionDecisionReason"]
+
+
+def test_a_refused_search_names_rg_only_where_the_worktrees_are_what_is_wrong(run, checkout):
+    hint = "or use `rg` or `git grep`, which skip the worktrees"
+    for command, hinted in (("grep -rn x .", True), ("find . -name x", True), ("find / -name x", False), ("rg x /", False)):
+        got = guard(bash(command, str(checkout)), run)
+        assert got and (hint in got["permissionDecisionReason"]) == hinted, command
 
 
 def test_nor_may_the_search_tools(run, checkout):
@@ -277,6 +299,9 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
         got["permissionDecision"] == "deny"
         and "2 findings of 'quoting'" in got["permissionDecisionReason"]
     )
+    for unknown in ("cd $X/.. && git push", "git -C $X/.. push"):  # judged as where it is typed
+        got = guard(bash(unknown, str(repo)), run)
+        assert got and "2 findings of 'quoting'" in got["permissionDecisionReason"], unknown
     elsewhere = tmp_path / "main-checkout"
     subprocess.run(["git", "init", "-q", "-b", "main", str(elsewhere)], check=True)
     for moved in (f"cd {repo} && git push", f"git -C {repo} push", "cd ../repo; git push",
@@ -706,8 +731,9 @@ def test_nothing_else_under_home_is_scratch(run, checkout, command):
 
 
 def test_a_delete_through_a_variable_asks_for_the_literal_path(run, checkout):
-    got = guard(bash('rm -rf "$D"', str(checkout / ".worktrees" / "wt")), run)
-    assert got and "literal path" in got["permissionDecisionReason"]
+    for command in ('rm -rf "$D"', "rm -rf $X/../name", "rm -rf $X/../*", "rm -rf $X/../", 'find "$(cmd)" -delete'):
+        got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
+        assert got and "only a variable names" in got["permissionDecisionReason"], command
 
 
 def test_ready_and_merge_on_one_line_are_refused_as_two_commands(run, checkout):

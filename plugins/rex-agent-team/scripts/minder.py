@@ -16,8 +16,9 @@ is not busy, it sends the roster's lead tab one line of counts when it names a s
 last `counted` row did not (`news`: free seats with a ticket they may take, idle seats with nothing at
 their rung and no ticket of their own in review, taken tickets gone quiet except the orchestrator's own,
 and messages held over ten minutes; 2026-12-09: 2h27m with no assignment),
-and every NAG seconds reminds it about servers still left running. On turn end / StopFailure or every
-NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
+and every NAG seconds reminds it about servers still left running. A seat counts as busy from `team assign`
+on, and a line that names only idle seats or quiet tickets waits until NAG after the last one sent.
+On turn end / StopFailure or every NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
 orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
 started (2026-12-15: a worker seat dead 45 minutes, the orchestrator 62).
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`unfinished`,
@@ -51,7 +52,9 @@ import team
 import wake as wake_fifo
 
 EVERY = 60  # seconds between reads
-NAG = 600  # seconds between messages about a server left running, and between counts
+# seconds between messages about a server left running, and between counts that name only idle or quiet: 88 of the
+# orchestrator's 263 turns began with a line, and 57 of those led to no action (2026-12-24)
+NAG = 600
 LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
@@ -394,7 +397,8 @@ def down(run: Path, started: bool = True) -> None:
 def named(run: Path) -> dict[str, list[str]]:
     """Who the orchestrator's line of counts names: free seats, idle seats, quiet tickets, seats with a late message."""
     events, seats = board.read_events(run)[0], board.roster(run)
-    tickets, at = board.fold(events), datetime.now(UTC)
+    at = datetime.now(UTC)
+    tickets = board.with_assigned(board.fold(events), at)  # a seat just assigned one is busy with it
     holding = {t["seat"] for t in tickets.values() if t["state"] == "taken"}
     spare = [s for s, r in seats.items() if r.get("role") != "orchestrator" and s not in holding]
     free = [s for s in spare if assignable(run, s, tickets)]
@@ -440,6 +444,7 @@ def report(run: Path) -> bool:
     """Send the counts line to the lead only when it has `news` since this run's last `counted` event:
     35 of a lead's 136 turns began with a line, often one that only lost names (2026-12-22). A line with
     none is recorded, while the lead pane is busy too, so a seat that works and goes idle again is news.
+    One with news that names no free seat and no late message waits until NAG after the last line sent.
     Silent before `orchestrator_started`. A line with news waits until the lead is idle. True while one
     waits to go: the lead's own turn-end nudge comes before its pane reads idle."""
     events = board.read_events(run)[0]
@@ -454,8 +459,11 @@ def report(run: Path) -> bool:
     if not news(who, last.get("named") or {}):  # a row from before it held names has none: all are news
         record(run, "counted", line, named=who)
         return False
+    sent = next((e for e in reversed(events) if e["op"] == "counted" and e.get("sent") and board.ours(e, mine)), None)
+    if sent and not who["free"] and not who["late"] and since(sent["ts"]) < NAG:
+        return True
     if not lead_busy(run) and send(run, lead(run), f"Minder counts: {line}."):
-        record(run, "counted", line, named=who)
+        record(run, "counted", line, named=who, sent=True)
         return False
     return True
 

@@ -1227,7 +1227,7 @@
     {
       "step": 3,
       "marker": "team assign <seat> <ticket>",
-      "what": "Check eligibility, clear the seat and deliver a brief with skills and a take instruction. A reassigned ticket is already held.",
+      "what": "Check eligibility, record the assignment on the board, clear the seat and deliver a brief with skills and a take instruction. A reassigned ticket is already held.",
       "source": [
         "plugins/rex-agent-team/scripts/team.py:1238-1287"
       ]

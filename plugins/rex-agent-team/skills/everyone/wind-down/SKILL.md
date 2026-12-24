@@ -79,7 +79,9 @@ checks open after merge until verified.
 issue; on Linear, an issue titled 'Pick up here: <run>' in the run's project, made at the start with the
 tracker's tools). Open it at the start, and update it at every merge, hold and stop: what is open, who has it,
 what's next, what isn't verified, what went wrong, what needs the user, and every ask the user made during
-the run with its state (its ticket, done, or not started and why). `board handoff` with no ticket
+the run with its state (its ticket, done, or not started and why). Read the issue's text from the tracker in the
+call before you patch it, and copy the lines you replace from that result: the tracker rewrites issue links, so a
+patch written from memory is refused whole. `board handoff` with no ticket
 prints the text and names the open tickets with no line. When a ticket's work stops, its state also goes
 on its tracker issue as a comment. Before posting or correcting a cause, compare the final control,
 actual inputs, affected rows and measured outcome. Mark any unsupported explanation unverified.

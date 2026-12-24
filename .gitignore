@@ -5,6 +5,7 @@ __pycache__/
 .venv/
 .DS_Store
 .claude/worktrees/
+.worktrees/
 # Keys and logins anywhere in the repo, and browser-test logs that hold page snapshots.
 .env
 *.env

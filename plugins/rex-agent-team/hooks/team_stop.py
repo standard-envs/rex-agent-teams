@@ -104,7 +104,7 @@ def unfinished(run: Path, seat: str) -> str | None:
             last.unlink(missing_ok=True)
         mine = [e for e in events if str(e["id"]) == t["id"]]
         # the orchestrator's last word on it, by place: two of its events can be equal to the second
-        at = next((i for i in range(len(mine) - 1, -1, -1) if mine[i].get("by") == "orchestrator"), None)
+        at = next((i for i in range(len(mine) - 1, -1, -1) if mine[i].get("by") == "orchestrator" and mine[i]["op"] != "assign"), None)
         lead = mine[at]["op"] if at is not None else None
         # held, until the orchestrator's next word, or the ticket moving on (as board's hold ends)
         moved = at is not None and any(e["op"] in ("put", "drop", "reopen", "reassign") for e in mine[at + 1:])

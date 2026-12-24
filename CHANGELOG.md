@@ -12,6 +12,16 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - `evals/task_rex-agent-team_58ducgv3` starts the whole team on a Rex lane, on the recorded realtime-tracing request, and ends when the orchestrator has a pong from all ten workers. Its board, Git history and app database are in the folder. Run `./start.sh` there.
 
+- `team assign` records the assignment on the board before it clears the seat, and for up to five minutes, until the seat takes the ticket, the board's checks count the seat as busy with it. A second assign in that gap is no longer refused because "nobody is on" the first one's PR, the minder no longer offers the ticket again, and no other seat's `board take` gets it. An assignment is not recorded when another seat takes the ticket first. The message also says to read the brief with a file-read tool.
+
+- The minder waits ten minutes between counts lines that name only idle seats or quiet tickets. A line with a free seat or a late message still goes at once.
+
+- A seat's session start names the ticket it was just assigned, not its older one in review. After a compaction it opens with what was lost and what to read before the next step.
+
+- The guard no longer calls a search of a folder that only a variable or a `$(...)` names a search of the current checkout. When a search is refused because of the worktrees in a checkout, it names `rg` and `git grep`.
+
+- Skills: the orchestrator clears one push at a time when the hook runs the whole suite, and names the account on each `qa` ticket; a seat retries a push that stopped only on tests its diff does not touch, runs a linter only where one is configured, keeps one key per `qa` ticket, and reads the pick-up issue before it patches it. The 28,000-character limit on the brief is gone.
+
 - `./lane up` puts the work that the last lane of the name never pushed, from its newest save on the Mac, in the new lane as `$HOME/.lane-unpushed`, and names the save.
 
 - `board ready` and the merge guard find a PR's ticket after its repo was renamed on GitHub, so the ticket's own checks (a real run, the defect-class stop, an audit hold) apply again. When no ticket has the PR, `board ready` says `ticket: none on this board has PR <n> in <repo>` and names one with that number in another repo.
