@@ -895,20 +895,31 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n
     (tmp / ".env").write_text(dotenv)
     (tmp / "secrets").write_text("#!/bin/bash\necho export KEY=stand-in\n")
     (tmp / "secrets").chmod(0o755)
-    # The command, not bash's own printf, which writes an entry in two parts: up runs some sbx calls at once, and one
-    # could log inside another.
     log = tmp / "log"
     templates = '[{"name": "lane-20260101-000000"}, {"name": "img-20260101-000000"}]'
-    keep = f'[[ -z "{fails}" || $* != *"{fails}"* ]] || exit 1; [[ -n "{sent}" && $* == *"{sent}"* ]] && cat > {tmp}/sent || cat >> {log}'
+    keep = f'[[ -z "{fails}" || $* != *"{fails}"* ]] || exit 1; [[ -n "{sent}" && $* == *"{sent}"* ]] && cat > {tmp}/sent || cat >> $rec'
     env = fake(
         tmp,
-        sbx=f"""/usr/bin/printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
+        # lane pipes one call into another: each writes its own file, and one cat adds it to the log whole as it exits.
+        sbx=f"""rec={tmp}/rec.$$; trap 'cat $rec >> {log}' EXIT; printf '\\n> %s\\n' "$*" > $rec; case "$*" in
             *"template ls"*) echo '{templates}' ;; *"secret ls"*) {keys} ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
         psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
     return (log.read_text() if log.exists() else ""), run
+
+
+def test_each_docker_call_reaches_the_log_whole_while_another_runs(tmp_path):
+    up(tmp_path, "LANE_REPO=o/r\n")  # for its stand-in
+    sbx, log = tmp_path / "bin" / "sbx", tmp_path / "log"
+    log.write_text("")
+    with subprocess.Popen([sbx, "exec", "-i", "x"], stdin=subprocess.PIPE) as first:
+        first.stdin.write(b"x" * 100_000)  # more than a pipe holds: this returns only once the call is reading
+        first.stdin.flush()
+        subprocess.run([sbx, "secret", "ls"], check=True, capture_output=True)
+        first.stdin.write(b"rest\n")
+    assert sorted(log.read_text().split("\n> ")[1:]) == ["exec -i x\n" + "x" * 100_000 + "rest\n", "secret ls\n"]
 
 
 def test_up_warns_of_a_lane_smaller_than_it_asked_for_and_starts_it(tmp_path):
