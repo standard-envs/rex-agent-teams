@@ -1,9 +1,0 @@
-{
-  "harbor": "ade558e652cae9e1ac8b421c99cc63be8a333cc444ddf57f4e836ba429d8e6ca",
-  "requirements": "d6a1cd6040a89ec6035eb574f24352864bcd4b6dfa40a4775843d94a124472fc",
-  "lock": "bec1849a9f76b1f383b8a912619be2accdcf8d2c611f696ec12196528590f5d3",
-  "harbor_revision": "5dc6e1290a03313edb733d2bd51ac6c0108ad9b1",
-  "ocr_action": "304daec43d878cd4a0d7bf93c72e734f68828ada09e66c83d2bcab1f8f4325ba",
-  "ocr_revision": "bc7b189da8dd3455a2780302840c22cdd474332b",
-  "ocr": "16645e4d12423fb39b2e839ff97a2d9b4ceeef4f778ba2360cbfa01d071f391c"
-}
