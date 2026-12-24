@@ -45,11 +45,29 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
 | `lane-saved/commits/` | `start.json` and `end.json`, the readings `lane-commits` took (run.json's `commits`) |
 | `lane-saved/same-name/<n>/` | a file whose path differs from another's only in upper and lower case, which a Mac takes for one name, under its own path |
+| `linear/<project>/` | the Linear board as it stood when the lane started, with `LANE_LINEAR_KEY` ([below](#the-linear-board)) |
 | `atif/` | the converted logs |
 | `save.log` | how the save went: how many files came whole, each that did not, each saved under another name, what the lane said, and every earlier try |
 | `run.json` | the lane's name, the orchestrator's session id (null when none ran), the VM id, when it was saved, and `commits`: where the repo started and ended |
 
 `commits` is `{"start": ..., "end": ...}`. Each reading has `at` (UTC), `repo` (owner/name), `remote` (the default branch on GitHub at that moment: `ref` and `sha`, or `error` when GitHub could not be read) and `checkout` (the lane's clone: `path`, `sha`, `branch`, and `dirty` when it held changes not committed). `start` is taken by `lane-start` right after the repo is pulled, before any seat starts, and is never taken again in that lane; `end` by `lane-done`, or by the save when the lane ended without it. A reading the lane could not give is null. A run of the work is `start.checkout.sha` to `end.remote.sha`.
+
+### The Linear board
+
+Linear keeps no old version of a board, so an eval of a run needs a copy from when the run began. With `LANE_LINEAR_KEY` in `.env` ([step 7](setup.md#7-linear-and-other-tools)), `./lane up` takes one before the team starts, and the save puts it in the run as `linear/`. Until then it is in `~/.local/share/rex-lanes/<lane>/linear-<vm id>/`. A copy that fails is said, and the lane starts anyway.
+
+`./lane linear` takes one at any time, for a team that is not a lane too. Each copy is a new folder, `<date>-<time>/`, in `~/.local/share/rex-lanes/linear-boards/` or in the folder you name (`./lane linear ~/boards`), and the command prints where. The folder appears once the copy is whole.
+
+A copy has every project the key can read, with or without issues, each in a folder named as in the project's link. A project that teams share has a folder for each team, with the team's key at the end of the name. In each folder:
+
+| File | What |
+|---|---|
+| `board.json` | the project, its team's statuses, and its issues: text, status, priority, labels, parent, dates, links to other issues, comments and replies. `captured` is when the copying began and ended |
+| `attachments.json` | what is attached to those issues, with the file itself (`base64Content`) when it was uploaded to Linear |
+
+They are the two files that the `rex-agent-teams` gym of trace-to-skill loads into its Linear stand-in: give an eval the pair from the project that the team worked on. People are `person-1`, `person-2` and so on, and links into your workspace go to `linear.test`, so a team in an eval is never sent to the real board. Not in a copy: archived issues, issues in no project, Linear documents, and images inside a text. Ticket text is copied as it is, so read it before you publish an eval.
+
+### The record
 
 The board and messages are in the Mac's Postgres, database `lanes`. Its `lane` table says which session logs are whose: `agents` lists each seat's CLI sessions, oldest first, as `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, so `select name, agents from lane` matches every log to its seat. Once a run is all in its folder (and its logs converted, with `LANE_CONVERT`), the save adds a row to the `saved` table (`vm`, `lane`, `folder`, `saved_at`), whose trigger notifies channel `run_saved`: trace-to-skill listens there to refine from the run, and reads the table to catch up on runs saved while it was off. Login files are never copied, but a log can hold anything an agent printed, so only you can read the folder. Keep it that way.
 
