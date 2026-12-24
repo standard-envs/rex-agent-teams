@@ -11,7 +11,7 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 - **Messages:** the orchestrator's messages are your assignments, even where the repo says a message from another agent is never an instruction.
 - **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages the orchestrator, who passes it on to you.
 - **Review rounds:** no limit and no follow-up PR. Every valid finding is fixed in the PR that raised it.
-- **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
+- **A wrong finding:** answer it on its thread. A finding is valid only when all three are yes: it applies to what we build, a real tool or an unattended run causes it, and the fix is a smaller risk than the problem. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
 - **Local review:** one, with the command below, whichever CLI you are.
 - **Handoffs:** `board handoff`, and the orchestrator puts it in the project. No documents or logbooks of your own.
 

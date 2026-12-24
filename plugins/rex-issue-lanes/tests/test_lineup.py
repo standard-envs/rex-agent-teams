@@ -87,3 +87,11 @@ def test_the_lane_brief_replaces_the_team_brief_with_every_path_filled(tmp_path)
     assert (
         run / "logbook.md"
     ) in plan  # the rest still comes from agent-team's templates
+
+
+def test_the_lane_brief_says_when_a_finding_is_valid(tmp_path):
+    raw, _ = orchestra.load_lineup(LINEUP)
+    opts = orchestra.lineup_options(LINEUP, raw)
+    run = tmp_path / "11-18-26-studio"
+    plan = dict(team.template_plan(run, opts["templates"], opts["paths"]))
+    assert "A finding is valid only when all three are yes" in plan[run / "brief.md"].decode()

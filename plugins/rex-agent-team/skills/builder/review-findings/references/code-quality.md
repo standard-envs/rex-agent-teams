@@ -4,8 +4,9 @@ Our own words, drawn from common review and test-review practice.
 
 ## Is the finding valid?
 
-- Name the input, the state and the wrong result. If you cannot, the finding is a question: answer
-  it on the thread.
+- Name the input, the state and the wrong result: that reproduces the finding, and the three questions
+  in step 2 of `SKILL.md` decide whether it is fixed. If you cannot name them, the finding is a
+  question: answer it on the thread.
 - Read the code the finding points at as it is at your head, not as the bot quoted it; bots review
   stale lines.
 - A finding about behavior the spec asked for is a question for the orchestrator, not a fix.

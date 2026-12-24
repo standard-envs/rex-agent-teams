@@ -316,8 +316,8 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
 @pytest.mark.parametrize("skill, phrases", [
     ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit", "detached checkout", "/dev/null", "process id you saved"]),
     ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition"]),
-    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word"]),
-    ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict"]),
+    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions"]),
+    ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back"]),
 ])
 def test_seats_get_the_review_and_handoff_checks(skill, phrases):
