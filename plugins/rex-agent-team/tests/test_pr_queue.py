@@ -236,7 +236,7 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
 TOLD = "Check each against the code before it is acted on."
 
 
-@pytest.mark.parametrize("state", ["clean", "threads", "failed"])
+@pytest.mark.parametrize("state", ["clean", "stale", "threads", "failed"])
 def test_a_point_only_in_a_reviews_text_goes_with_the_ping_once(monkeypatch, tmp_path, reviews, state):
     log, sent, open_ids = [], [], ["t1"] if state == "threads" else []
     monkeypatch.setenv("GH_REPO", "o/r")

@@ -366,7 +366,8 @@ def ping(run: Path, prs: list[dict[str, Any]], second: bool = False) -> None:
         if second:
             text += f" It is in {os.environ['GH_REPO']}: pass `--repo {os.environ['GH_REPO']}` to `gh` and `board ready`."
         said = [f"thread {i}\n{minder.words(i, None)}" for i in e.get("open") or [] if i in now["open"]]
-        if e["state"] in ("threads", "clean"):  # what a bot put only in its review's text has no thread to name
+        # What a bot put only in its review's text has no thread to name. These states come once every review is done.
+        if e["state"] in ("threads", *COMPARED):
             points = board.review_points(board.whole_pr(e["pr"], None, None)[1], e["head"])
             said += [f"no thread, in {p['bot']}'s review\n{p['text']}\n{p['url']}" for p in points]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
