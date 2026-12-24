@@ -1,8 +1,10 @@
-"""The User Model eval's launcher sets up only in its own folder."""
+"""The eval launchers set up only in their own folder and build for the chip they run on."""
 import os
 from pathlib import Path
 import subprocess
 import sys
+
+import pytest
 
 
 def test_user_model_launcher_never_installs_through_a_linked_cache(tmp_path):
@@ -20,3 +22,13 @@ def test_user_model_launcher_never_installs_through_a_linked_cache(tmp_path):
     )
     assert not list(outside.iterdir())
     assert result.returncode and "linked virtual environment" in result.stderr
+
+
+@pytest.mark.parametrize("chip", ["linux/arm64", "linux/amd64"])
+def test_eval_images_are_built_for_the_chip_docker_runs_on(tmp_path, chip):
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!/bin/sh\n[ "$1" = version ] && echo {chip}\n[ "$1" = build ] && echo "$3" >>"{tmp_path}/built"\nexit 0\n')
+    docker.chmod(0o755)
+    script = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_58ducgv3/task/build.py"
+    subprocess.run([sys.executable, "-I", script], env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}, check=True)
+    assert (tmp_path / "built").read_text().split() == [chip, chip]
