@@ -1925,6 +1925,15 @@ def test_an_eval_installs_each_cli_at_the_version_a_lane_does():
     assert not re.search(r"\d+\.\d+\.\d+", agy), "agy: its installer takes no version"
 
 
+def test_an_eval_keeps_a_seat_from_starting_agents_as_the_roster_does():
+    """A harness that starts Claude or Codex itself leaves the roster's command out, and its limits with it."""
+    loads = tomllib.loads((HERE.parent / "se.toml").read_text())["team"]["load"]
+    seats = json.loads((HERE.parent / "lineups/mac-roster.json").read_text())["seats"]
+    for cli, limit in (("claude", "--disallowedTools Agent,Workflow"), ("codex", "-c agents.enabled=false")):
+        assert all(limit in seat["command"] for seat in seats if seat["cli"] == cli)
+        assert limit in " ".join(loads[cli]["args"]), f"se.toml starts {cli} without {limit}"
+
+
 def test_the_lane_image_puts_the_postgres_server_binaries_on_path():
     """Two seats searched /usr/lib/postgresql for initdb and pg_ctl before a scratch Postgres (2026-12-16)."""
     lines = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()

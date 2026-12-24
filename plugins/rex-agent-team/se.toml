@@ -26,9 +26,10 @@ arrives = "typed"
 # install here and Harbor's installer gives it the newest, as a lane's does.
 
 [team.load.claude]
-# Claude Code loads the plugin itself (orchestra.py trust_flags).
+# Claude Code loads the plugin itself (orchestra.py trust_flags). A harness that starts Claude or
+# Codex its own way leaves the roster's command out, so what that forbids is repeated here.
 install = 'curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.354 && rm /tmp/i'
-args = ["--plugin-dir", "{plugin}"]
+args = ["--plugin-dir", "{plugin}", "--disallowedTools", "Agent,Workflow"]
 
 [team.load.codex]
 # Codex reads skills from ~/.agents/skills (lane.dockerfile), and hooks/codex adds the team's hooks
@@ -36,7 +37,7 @@ args = ["--plugin-dir", "{plugin}"]
 setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
 install = 'curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.179.0 && rm /tmp/i'
 wrap = ["{plugin}/hooks/codex"]
-args = ["--dangerously-bypass-hook-trust", "-c", 'projects={"{workdir}"={trust_level="trusted"}}']
+args = ["--dangerously-bypass-hook-trust", "-c", 'projects={"{workdir}"={trust_level="trusted"}}', "-c", "agents.enabled=false"]
 
 [team.load.agy]
 # Antigravity installs the plugin as its own, each command a skill, without the hooks it converts

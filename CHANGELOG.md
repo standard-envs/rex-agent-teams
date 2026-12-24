@@ -8,6 +8,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - Removed the first roll call, `evals/task_rex-agent-team_zjzk2evx`. It ran the seats without Rex or the recorded services. `evals/task_rex-agent-team_58ducgv3` checks that all ten workers answer, on a Rex lane.
 
+- `docker-sandbox-environments/bin/seat-pane` runs each agent of a team eval in the Rex pane of its seat, opened by the plugin's own launcher, so that a message wakes it as in a lane. The README's "Agents in Rex panes" has the lines a task needs.
+
+- `se.toml` keeps a Claude or Codex seat of a team eval from starting agents of its own, as the roster's commands do.
+
 - `evals/task_rex-agent-team_58ducgv3` starts the whole team on a Rex lane, on the recorded realtime-tracing request, and ends when the orchestrator has a pong from all ten workers. Its board, Git history and app database are in the folder. Run `./start.sh` there.
 
 - `./lane up` puts the work that the last lane of the name never pushed, from its newest save on the Mac, in the new lane as `$HOME/.lane-unpushed`, and names the save.

@@ -449,6 +449,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 | `schema/` | the Postgres tables |
 | `templates/team-run/`, `templates/epic/`, `templates/alert-triage/` | what a new run, an epic and the Alert Triage run start from |
 | `commands/`, `skills/` | the slash commands, and the skills by who reads them; `skills/roles.toml` and `scripts/roles.py` say which |
+| `docker-sandbox-environments/bin/seat-pane` | runs each agent of a team eval in its seat's Rex pane (see [Agents in Rex panes](#agents-in-rex-panes)) |
 | `se.toml` | how the team runs, for trace-to-skill: its seats, messaging, how each CLI loads the plugin, and how a run is saved (see Team evals) |
 
 ## Team evals (se.toml)
@@ -471,6 +472,23 @@ The [startup roll call](../../evals/task_rex-agent-team_58ducgv3/README.md) star
 - `[team.bus]`: every seat replies with `team send orchestrator "<line>"`, and an idle seat is typed to.
 - `[team.load.<cli>]`: `setup` from `docker-sandbox-environments/lane.dockerfile`, `wrap` and `args` from `scripts/orchestra.py` (`trust_flags`, `guarded`). `install` downloads a CLI when its image is built: the lineup's `cursor-agent` is Grok's unified build started by its Cursor name, so the name alone would install Cursor's own CLI. Each `install` names the version `lane.dockerfile` installs (Claude `2.1.354`, Codex `0.179.0`, Grok `2.0.25`, Pi `1.10.0`), so an eval runs the CLIs a lane does, and `tests/test_lane.py` fails when the two differ; to upgrade a CLI, raise its version in both. Antigravity's installer takes no version, so a lane and an eval both install its newest (Harbor's installer, with no `install` line). Pi's `args` load the team's hooks (`-e hooks/pi.ts`), as `guarded` does. A seat's `setup` has no internet. For Grok and Pi it runs `docker-sandbox-environments/bin/seat-proxy`, which points them at the team's model proxy as `lane-proxy` does on a lane. A Grok seat reads the skills from `~/.agents/skills` and installs the plugin for its commands (`/start-team` and the rest), with the installed copy's Claude hooks removed: the launcher writes Grok its own hook file.
 - `[runs]`: the lane script's teardown saves each run as `<lane>/<date>-<time>-<id>/` under `LANE_SAVED`, moved into place whole with `run.json` in it, so `run.json` marks a run done.
+
+### Agents in Rex panes
+
+In an eval where Team Harness (its `PlainTeam`) starts the agents, `seat-pane` puts each agent's CLI in the Rex pane that `launch/mac` opened for its seat. The agents then work as in a lane: they are open in a terminal, and a message wakes them. Harbor still signs each CLI in and picks its model. In the task:
+
+1. **Image.** Put the plugin in it, and one link per CLI:
+
+   ```
+   RUN mkdir /opt/panes && for c in claude codex agy pi cursor-agent grok; do \
+         ln -s /opt/plugin/docker-sandbox-environments/bin/seat-pane /opt/panes/$c; done
+   ```
+
+2. **Start.** Before the health check passes, start Postgres, Rex and `launch/mac` as the user the agents run as. The roster's commands start with `/opt/panes/<cli>` in place of `<cli>`. The launcher looks for each CLI on `PATH`: where the image has none, put `/opt/panes` on it for that one command. Keep `TEAM_RUNS_ROOT`, `AGENT_TEAM_STATE` and the database outside the user's home, since every agent gets a copy of that home.
+3. **Health check.** End it with `seat-pane --ready orchestrator agent1 ...`, which exits 0 once a pane waits for each seat. Once a seat's CLI runs, it says no pane waits for that seat.
+4. **`task.toml`.** `terminal = ["/opt/plugin/docker-sandbox-environments/bin/seat-pane"]` in `[metadata.team]`. Each member has the name of its seat.
+
+A member with `start = "on_message"` opens without its prompt and takes no turn until a message wakes it. A plugin command recorded in Claude's prompt (`<command-message>...`) is typed as the command, and the text around it goes to Claude's system prompt. The sign-in crosses to the pane on a socket that only this user can open, never on a command line or the screen. A seat with no waiting pane, a busy one or one that closes ends with an error that names the seat.
 
 ## Troubleshooting
 
