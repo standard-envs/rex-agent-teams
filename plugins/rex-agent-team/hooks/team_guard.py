@@ -152,7 +152,9 @@ def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
     """located's commands, each with the repo GH_REPO names for it (owner/name): set on the command,
     or earlier in its shell as a subshell's `cd` is. "" when the line sets none, None when what it sets
     cannot be known: a variable, a substitution, `unset`, or `env` with options. A variable is filled in
-    where its value is known: `text` sets it in one place, that surely runs, to plain text with no space."""
+    where its value is known: `text` sets it in one place, that surely runs, to plain text with no space.
+    What a file it sources sets is not looked at: `source .venv/bin/activate` stands between many a
+    scratch folder's name and its cleanup."""
     here: dict[Scope, Path] = {(): Path(cwd)}
     told: dict[Scope, str | None] = {(): ""}
     known: dict[Scope, dict[str, str]] = {(): {}}

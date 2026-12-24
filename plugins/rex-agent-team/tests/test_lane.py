@@ -3863,7 +3863,7 @@ def test_disk_warning_names_the_largest_folders(tmp_path, du, says):
     team.write_text('#!/bin/bash\necho "$5" >> "$HOME/sent"\n')
     team.chmod(0o755)
     (root / "dev/shm/lane-usage.run").write_text(f"{tmp_path}/r1\n")
-    for folder in (".cache/T1", "workspace/repo/.worktrees/wt"):
+    for folder in (".cache/T1", "workspace/repo/.worktrees/wt", "workspace/repo/.claude/worktrees/wt"):
         (tmp_path / folder).mkdir(parents=True)
     env = fake(tmp_path, df="echo header; echo 'root 5000000 1 12 99% /'", timeout=f'echo "$*" >> {tmp_path}/asked; shift; exec "$@"',
                du=du, sleep=f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept') | {"LANE_ROOT": str(root)}  # fmt: skip
@@ -3871,7 +3871,8 @@ def test_disk_warning_names_the_largest_folders(tmp_path, du, says):
     (sent,) = (tmp_path / "sent").read_text().splitlines()
     assert sent.endswith(f"ask owners to clean up merged worktrees and finished scratch.{says}")
     assert (tmp_path / "asked").read_text().split() == [
-        "60", "du", "-xsk", f"{tmp_path}/.cache/T1", f"{tmp_path}/workspace/repo/.worktrees/wt", f"{root}/tmp/*"]  # fmt: skip
+        "60", "du", "-xsk", f"{tmp_path}/.cache/T1", f"{tmp_path}/workspace/repo/.worktrees/wt",
+        f"{tmp_path}/workspace/repo/.claude/worktrees/wt", f"{root}/tmp/*"]  # fmt: skip
 
 
 # LANE_RTK: bin/rtk stands in front of the image's rtk; a fake one here says what it was asked and for which record.
