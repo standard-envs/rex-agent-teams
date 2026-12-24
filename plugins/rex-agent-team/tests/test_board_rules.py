@@ -602,6 +602,7 @@ def scan(required: bool, conclusion: str | None = "FAILURE", status: str = "COMP
         ([scan(True, "STALE")], 1, "main is failure"),  # GitHub gave up on it: it never passed
         ([{"state": "ERROR", "isRequired": True}], 1, "main is failure"),  # a commit status
         ([scan(False)], 0, "main: none"),  # nothing required: nothing waited on
+        ([None, scan(True, "SUCCESS")], 1, "main is failure"),  # a null check: not all read, so main is read whole
     ],
 )
 def test_ready_reads_only_the_checks_main_requires(run, monkeypatch, capsys, checks, code, says):
@@ -940,6 +941,24 @@ def test_ready_never_takes_a_cut_off_run_list_as_a_decline(run, monkeypatch, cap
     assert b(run, "ready", "7") == 1
     err = capsys.readouterr().err
     assert "review-bot has not reviewed the head" in err and "did not review" not in err
+
+
+@pytest.mark.parametrize("runs", [(None,), (check_run(), None, None)])
+def test_ready_never_takes_a_check_run_github_lists_as_null_for_a_finished_one(run, monkeypatch, capsys, runs):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1, runs=runs)])  # the bot reviewed the head
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert err.count("GitHub has not finished listing the checks") == 1 and "is ready" not in out
+
+
+def test_ready_takes_no_decline_from_a_run_list_with_a_null_run(run, monkeypatch, capsys):
+    reviews = EARLIER + [{"author": SECOND, "commit": {"oid": "abc123"}}]
+    head = [suite(None, "NEUTRAL", runs=RATE_LIMITED + (None,))]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews, suites=head, past={"old": [suite(None)]})  # fmt: skip
+    for without in ((), ("--without", "review-bot")):  # waiving the bot does not read the list
+        assert b(run, "ready", "7", *without) == 1
+        out, err = capsys.readouterr()
+        assert "GitHub has not finished listing the checks" in err and "did not review" not in out
 
 
 def test_ready_still_counts_a_bot_with_a_run_that_passed_as_a_clean_pass(run, monkeypatch, capsys):

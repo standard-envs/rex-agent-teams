@@ -219,18 +219,18 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
 
 
 def reviewer(
-    monkeypatch, status: str, pushed_ago: int = 1800, rollup: str = "SUCCESS", merge: str = "CLEAN", committed_ago: int | None = None,
+    monkeypatch, status: str | None, pushed_ago: int = 1800, rollup: str = "SUCCESS", merge: str = "CLEAN", committed_ago: int | None = None,
     name: str = "review", statused: bool = False,
 ) -> tuple[str, str] | None:
     """clear() of a PR pushed `pushed_ago` seconds ago (its first check suite; committed `committed_ago` seconds
-    ago, the same when None) whose github-actions run `name` is at `status`, read as `board ready` reads it."""
+    ago, the same when None) whose github-actions run `name` is at `status`, read as `board ready` reads it; a None `status` is a run GitHub lists as null."""
     head = "h1"
     run = {"name": name, "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None}
     full = {
         "number": 7, "headRefOid": head, "reviews": {"nodes": [
             {"author": {"__typename": "Bot", "login": "github-actions"}, "commit": {"oid": head}}]},
         "comments": {"nodes": []},
-        "checkSuites": {"nodes": [{"app": {"slug": "github-actions"}, "checkRuns": {"nodes": [run]},
+        "checkSuites": {"nodes": [{"app": {"slug": "github-actions"}, "checkRuns": {"nodes": [run if status else None]},
                                    "matchingPullRequests": {"nodes": [{"number": 7}]}}]},
     }  # fmt: skip
     monkeypatch.setattr(pr_queue.board, "whole_pr", lambda number, cwd, repo: ({}, full, None))
@@ -248,6 +248,11 @@ def test_a_review_still_running_long_after_the_push_is_reviewing_not_clean(monke
     state, text = reviewer(monkeypatch, "IN_PROGRESS")
     assert state == "reviewing" and "github-actions still reviewing" in text
     assert "board ready" not in text.replace("board ready waits", "")
+
+
+def test_a_check_run_github_lists_as_null_is_waited_for_and_names_no_bot(monkeypatch):
+    state, text = reviewer(monkeypatch, None)
+    assert state == "reviewing" and text.startswith("GitHub has not finished listing the checks 30m after the push")
 
 
 def test_a_review_still_running_an_hour_after_the_push_is_stalled(monkeypatch):

@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `board ready` no longer crashes when GitHub lists a check run as null: it says `GitHub has not finished listing the checks` and does not pass, the PR queue waits the same way, and a null check on the default branch makes it read that branch's checks whole.
+
 - Removed the first roll call, `evals/task_rex-agent-team_zjzk2evx`. It ran the seats without Rex or the recorded services. `evals/task_rex-agent-team_58ducgv3` checks that all ten workers answer, on a Rex lane.
 
 - `evals/task_rex-agent-team_58ducgv3` starts the whole team on a Rex lane, on the recorded realtime-tracing request, and ends when the orchestrator has a pong from all ten workers. Its board, Git history and app database are in the folder. Run `./start.sh` there.

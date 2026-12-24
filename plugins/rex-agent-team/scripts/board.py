@@ -3311,13 +3311,13 @@ def clean_pass(
 
 def runs_of(suites: list[dict[str, Any]]) -> tuple[list[tuple[str, dict[str, Any]]], set[str]]:
     """Every check run of `suites` with its app's slug, and the apps whose run list is incomplete
-    (more runs in one suite than one read returns)."""
+    (more runs in one suite than one read returns). A run GitHub lists as null is {}: not read."""
     runs: list[tuple[str, dict[str, Any]]] = []
     cut: set[str] = set()
     for s in suites:
         app = (s.get("app") or {}).get("slug") or "unknown"
         found = s.get("checkRuns") or {}
-        runs += [(app, r) for r in found.get("nodes") or []]
+        runs += [(app, r or {}) for r in found.get("nodes") or []]  # GitHub can return a null run (2026-12-24)
         if (found.get("pageInfo") or {}).get("hasNextPage"):
             cut.add(app)
     return runs, cut
@@ -3336,6 +3336,7 @@ def newest_line(pr: dict[str, Any], bot: str) -> str:
 
 
 NO_REVIEWER = "no review bot has reported on it"
+UNLISTED = "GitHub has not finished listing the checks"
 
 
 def unreviewed(
@@ -3353,13 +3354,14 @@ def unreviewed(
     another bot reviewed the head. A run list cut off by the read's
     page size cannot show that every run ended, so it is never taken as a decline. A check run still
     queued or going at the head is a reason whoever owns it, a reviewer that has posted or not.
-    No reviewer at all is a reason too: an empty thread list is not a finished review."""
+    No reviewer at all is a reason too: an empty thread list is not a finished review. A run GitHub
+    lists as null has no state: it is a reason (UNLISTED), and its bot is not taken to have declined."""
     head = pr["headRefOid"]
     number = pr["number"]
     suites = of_pr((pr.get("checkSuites") or {}).get("nodes") or [], number)  # the head's own
     runs, cut = runs_of(suites)
     going = [
-        (app, f"{app} {r['name']} is {str(r.get('status')).lower()}")
+        (app, f"{app} {r['name']} is {str(r.get('status')).lower()}" if r else UNLISTED)
         for app, r in runs
         if r.get("status") != "COMPLETED"
     ]
@@ -3439,7 +3441,7 @@ def required(commit: dict[str, Any] | None) -> str:
     """The combined state of the checks a branch requires, of a commit whose rollup was read with each
     check's isRequired: `rollup` when they were not all read."""
     got = ((commit or {}).get("statusCheckRollup") or {}).get("contexts")
-    if not got or got["pageInfo"]["hasNextPage"]:
+    if not got or got["pageInfo"]["hasNextPage"] or None in got["nodes"]:  # a null check was not read
         return rollup(commit)
     states = [
         n.get("conclusion") or ("PENDING" if "status" in n else n.get("state"))

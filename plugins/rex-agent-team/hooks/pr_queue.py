@@ -177,8 +177,10 @@ def pushed_at(commit: dict[str, Any]) -> str:
 
 def reviewers(going: list[str]) -> str:
     """Who `going`, `unfinished`'s reasons, waits on."""
-    bots = sorted({w.split(" ")[0] for w in going if w != board.NO_REVIEWER})
-    return f"{', '.join(bots)} still reviewing" if bots else "no review bot has reported"
+    bots = sorted({w.split(" ")[0] for w in going if w not in (board.NO_REVIEWER, board.UNLISTED)})
+    if bots:
+        return f"{', '.join(bots)} still reviewing"
+    return board.UNLISTED if board.UNLISTED in going else "no review bot has reported"
 
 
 def stalled(pr: dict[str, Any], going: list[str], pushed: float) -> tuple[str, str]:
