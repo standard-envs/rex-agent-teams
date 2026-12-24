@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `evals/task_rex-agent-team_58ducgv3` runs on the current Team Harness, which loads the plugin. The skills come only from the plugin, and the image has the Python 3.14 that its commands and hooks need.
+
 - `evals/task_rex-agent-team_58ducgv3` starts the whole team on the recorded realtime-tracing request and ends when the orchestrator has a pong from all ten workers. Its `environment` folder holds everything the image is built from: the board, Git history, app database, services, plugin and skills. Run `./start.sh` there.
 
 - `./lane up` puts the work that the last lane of the name never pushed, from its newest save on the Mac, in the new lane as `$HOME/.lane-unpushed`, and names the save.
