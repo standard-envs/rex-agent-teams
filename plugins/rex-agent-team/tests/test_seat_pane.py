@@ -98,6 +98,8 @@ def seat():
 
 @pytest.fixture
 def pane(tmp_path, seat):
+    if sys.platform != "linux":
+        pytest.skip("seat-pane runs in the lane, which is Linux")
     made = Pane(tmp_path, seat).shows("waiting for the harness")
     yield made
     made.process.kill()
@@ -256,6 +258,7 @@ def test_a_long_prompt_that_the_harness_keeps_off_the_command_line_is_found(prog
         with (tmp_path / "turn").open() as piped:
             got = program.interactive(headless.split(), piped.fileno())
         assert got[-1] == "LONG" and not {"--prompt-file", "--input-format"} & set(got)
+    assert program.interactive(["grok", "--prompt-file", "long"], 0, cwd=str(tmp_path))[-1] == "LONG"
 
 
 def test_a_recorded_plugin_command_is_typed_and_the_text_around_it_is_kept(program, tmp_path):
@@ -285,6 +288,31 @@ def test_claude_asks_nothing_on_its_first_start_and_shows_no_key(program, tmp_pa
     assert file.parent == home and file.stat().st_mode & 0o777 == 0o600
     assert json.loads(file.read_text()) == {"env": {"OTHER_KEY": "given-key"}, "apiKeyHelper": "printenv SEAT_PANE_KEY"}
     assert env["SEAT_PANE_KEY"] == KEY and "ANTHROPIC_API_KEY" not in env
+
+
+def test_a_settings_file_is_looked_for_in_the_launchs_own_folder(program, tmp_path):
+    (tmp_path / "given.json").write_text('{"model": "m"}')
+    command = ["claude", "--settings", "given.json"]
+    program.first_start(command, {"HOME": str(tmp_path), "PWD": str(tmp_path), "ANTHROPIC_API_KEY": KEY})
+    assert json.loads(Path(command[2]).read_text())["model"] == "m"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="seat-pane runs in the lane, which is Linux")
+@pytest.mark.parametrize(("asked", "left"), [("sleep 0.3; echo saved; exit", "saved\n"), ("", "")])
+def test_a_stop_gives_the_clis_tools_time_then_ends_them_too(program, monkeypatch, asked, left):
+    monkeypatch.setattr(program, "STOP_SEC", 0.7)
+    tool = f"trap '{asked}' TERM; echo up; while :; do sleep 0.1; done"
+    child = subprocess.Popen(["sh", "-c", 'sh -c "$0" & wait', tool], stdout=subprocess.PIPE, text=True,
+                             process_group=0)  # fmt: skip
+    assert child.stdout.readline() == "up\n"
+    ended = os.pidfd_open(child.pid)
+    program.end(child, ended)
+    os.close(ended)
+    try:
+        assert child.communicate(timeout=5)[0] == left  # it waits for as long as a tool is left
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
 
 
 @pytest.mark.parametrize("gateway", ["", "http://proxy"])
@@ -325,3 +353,16 @@ esac
     at = "-s block:1 -b block:1"
     assert asked == [f"--here capture {at} --trim"] * 4 + [f"--here send {at}", f"--here send-key {at} enter"]
     assert (tmp_path / "typed").read_text() == "\x1b[200~two\nlines\x1b[201~"
+
+
+def test_no_prompt_is_typed_once_the_cli_has_ended(program, tmp_path, monkeypatch):
+    rex = tmp_path / "rex"
+    rex.write_text(f'#!/bin/sh\necho "$1" >> {tmp_path}/asked\necho prompt\n')
+    rex.chmod(0o755)
+    monkeypatch.setenv("TEAM_REX", str(rex))
+    monkeypatch.setenv("REX_BLOCK", "block:1")
+    monkeypatch.setattr(program.time, "sleep", lambda seconds: None)
+    child = subprocess.Popen(["true"])
+    child.wait()
+    program.type_prompt("rm everything", child)
+    assert (tmp_path / "asked").read_text().split() == ["capture"]

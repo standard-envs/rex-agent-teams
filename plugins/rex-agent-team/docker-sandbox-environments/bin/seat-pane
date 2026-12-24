@@ -197,9 +197,9 @@ def environment(mine: dict[str, str], launch: dict[str, str]) -> dict[str, str]:
     return {**mine, **launch, **kept, "PATH": ":".join(dict.fromkeys(at for at in path if at))}
 
 
-def interactive(command: list[str], stdin: int, *, waits: bool = False) -> list[str] | None:
-    """The command as a person would start that CLI: with the prompt, or without it for a seat that
-    waits for its first message. None for a CLI with no row."""
+def interactive(command: list[str], stdin: int, *, waits: bool = False, cwd: str = "") -> list[str] | None:
+    """The command as a person would start that CLI in `cwd`: with the prompt, or without it for a seat
+    that waits for its first message. None for a CLI with no row."""
     at = next((n for n, word in enumerate(command) if Path(word).name in CLIS), None)
     if at is None:
         return None
@@ -215,7 +215,7 @@ def interactive(command: list[str], stdin: int, *, waits: bool = False) -> list[
         if name == row.get("prompt"):
             prompt = value
         elif name == "--prompt-file":
-            prompt = Path(value).read_text()
+            prompt = Path(cwd, value).read_text()
     if waits:  # what the harness pipes in may never end
         return [*kept, *row["add"]]
     if prompt is None:
@@ -260,7 +260,7 @@ def first_start(command: list[str], env: dict[str, str]) -> None:
         if key := env.pop("ANTHROPIC_API_KEY", ""):
             env["SEAT_PANE_KEY"] = key
             given = pull(command, "--settings") or "{}"  # a file or the settings themselves
-            given = json.loads(given if given.lstrip().startswith("{") else Path(given).read_text())
+            given = json.loads(given if given.lstrip().startswith("{") else Path(cwd, given).read_text())
             at = next(n for n, word in enumerate(command) if Path(word).name == "claude") + 1
             both = home / ".seat-pane-settings.json"  # a file, as the given one can hold a key too
             both.unlink(missing_ok=True)
@@ -301,7 +301,7 @@ def run(line: socket.socket, job: dict, streams: list[int]) -> int:
         env = environment(dict(os.environ), job["env"])
         env["PWD"] = job["cwd"]
         waits = env.get("GROUP_START") == "on_message"
-        command = interactive(job["command"], streams[0], waits=waits)
+        command = interactive(job["command"], streams[0], waits=waits, cwd=job["cwd"])
         own_line = env.get("GROUP_PROMPT") if command is None else None
         first_start(command or [], env)
         screen = command is not None or own_line is not None
@@ -341,12 +341,17 @@ def foreground(group: int) -> None:
 
 
 def end(child: subprocess.Popen, ended: int) -> None:
-    """Ask the CLI and all it started to end, then end them."""
-    for number, seconds in ((signal.SIGTERM, STOP_SEC), (signal.SIGKILL, None)):
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(child.pid, number)
-        if select.select([ended], [], [], seconds)[0]:
-            return
+    """Ask the CLI and all it started to end, then end them. A tool can take longer than its CLI."""
+    until = time.monotonic() + STOP_SEC
+    with contextlib.suppress(ProcessLookupError):  # none of them is left
+        os.killpg(child.pid, signal.SIGTERM)
+        if select.select([ended], [], [], STOP_SEC)[0]:
+            child.wait()  # or it would count as one that is left
+        while time.monotonic() < until:
+            os.killpg(child.pid, 0)
+            time.sleep(0.1)
+        os.killpg(child.pid, signal.SIGKILL)
+    select.select([ended], [], [])
 
 
 def type_prompt(prompt: str, child: subprocess.Popen) -> None:
@@ -364,6 +369,8 @@ def type_prompt(prompt: str, child: subprocess.Popen) -> None:
         if child.poll() is not None or (shown.strip() and shown == before):
             break
         before = shown
+    if child.poll() is not None:  # the pane's shell would get it
+        return
     ask("send", given=f"\x1b[200~{prompt}\x1b[201~" if "\n" in prompt else prompt)
     time.sleep(1)
     ask("send-key", "enter")
