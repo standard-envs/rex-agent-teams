@@ -821,6 +821,29 @@ def test_assign_is_on_the_board_before_the_seat_is_cleared(env, ticket, monkeypa
     assert ticket("--seat", "opus1", "take", "T1") == 0  # the seat's own take works as before
 
 
+def test_assign_stops_when_another_seat_takes_the_ticket_as_it_checks(env, capsys, ticket, monkeypatch):
+    status(env, B["opus1"], "idle")
+    check = board.before_take
+
+    def taken_meanwhile(run, seat, t, *a):
+        check(run, seat, t, *a)
+        if seat == "opus1":
+            assert ticket("--seat", "codex1", "take", "T1") == 0
+
+    monkeypatch.setattr(board, "before_take", taken_meanwhile)
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert "T1 is taken by codex1" in capsys.readouterr().err
+    assert assigns(env) == [] and typed(env) == []
+
+
+def test_assign_gives_another_seat_the_ticket_of_one_too_busy_to_clear(env, ticket):
+    status(env, B["opus1"], "working")
+    status(env, B["codex1"], "idle")
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert team(env, "assign", "codex1", "T1", sleep=lambda _: inbox.claim(env.run, "codex1")) in (0, ht.UNSEEN)
+    assert ticket("--seat", "codex1", "take", "T1") == 0
+
+
 def test_two_assigns_in_a_row_work_when_the_first_carries_a_pr_that_needs_work(env, capsys, ticket, monkeypatch):
     chief = ("--seat", "orchestrator")
     assert ticket("note", "T1", "its PR", "--pr", "7", *chief) == 0 and ticket("add", "new work", *chief) == 0

@@ -389,6 +389,24 @@ def test_an_assignment_shows_its_ticket_as_taken_until_it_moves(run, clock):
     assert board.with_assigned(noted)["T1"]["seat"] == "agent2"  # a note moves nothing
 
 
+def test_a_ticket_just_assigned_is_left_for_its_seat_to_take(run, capsys, clock):
+    for n in (1, 2):
+        b(run, "add", f"work {n}", "--class", "build", *ORCH)
+    assigned(run, "T1", "agent1")
+    assert b(run, "take", "T1", "--seat", "agent2") == 1
+    assert "T1 is taken by agent1" in capsys.readouterr().err
+    assert b(run, "take", "--seat", "agent2") == 0
+    assert tickets(run)["T2"]["seat"] == "agent2"  # the first free one, past T1
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+
+
+def test_a_ticket_its_seat_never_took_is_free_again(run, clock):
+    b(run, "add", "work 1", "--class", "build", *ORCH)
+    assigned(run, "T1", "agent1")
+    clock(board.ASSIGNED_FOR)
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+
+
 def test_github_down_stops_nobody(run, monkeypatch):
     def down(t, cwd):
         raise board.BoardError("no network")

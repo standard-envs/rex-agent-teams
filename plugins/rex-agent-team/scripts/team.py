@@ -1321,8 +1321,11 @@ def cmd_assign(
             t = board.may_take(run, agent.tab, args.id, tickets, args.outside_merged)
         board.before_take(run, agent.tab, t)  # its own PR comes first, reassigned or not
         if not given:  # on the board before the clear, so nothing offers the seat or the ticket meanwhile
-            gave = board.event(sender, "assign", t["id"], to=agent.tab, text=f"to {agent.tab}")
-            board.change(run, lambda _: [gave])
+            def gave(now: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+                board.may_take(run, agent.tab, args.id, now, args.outside_merged)  # another seat may have it by now
+                return [board.event(sender, "assign", t["id"], to=agent.tab, text=f"to {agent.tab}")]
+
+            board.change(run, gave)
     except board.Refused as e:
         raise Refused(str(e))
     except board.BoardError as e:

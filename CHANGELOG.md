@@ -12,7 +12,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - `evals/task_rex-agent-team_58ducgv3` starts the whole team on a Rex lane, on the recorded realtime-tracing request, and ends when the orchestrator has a pong from all ten workers. Its board, Git history and app database are in the folder. Run `./start.sh` there.
 
-- `team assign` records the assignment on the board before it clears the seat, and for up to five minutes, until the seat takes the ticket, the board's checks count the seat as busy with it. A second assign in that gap is no longer refused because "nobody is on" the first one's PR, and the minder no longer offers the ticket again. The message also says to read the brief with a file-read tool.
+- `team assign` records the assignment on the board before it clears the seat, and for up to five minutes, until the seat takes the ticket, the board's checks count the seat as busy with it. A second assign in that gap is no longer refused because "nobody is on" the first one's PR, the minder no longer offers the ticket again, and no other seat's `board take` gets it. An assignment is not recorded when another seat takes the ticket first. The message also says to read the brief with a file-read tool.
 
 - The minder waits ten minutes between counts lines that name only idle seats or quiet tickets. A line with a free seat or a late message still goes at once.
 

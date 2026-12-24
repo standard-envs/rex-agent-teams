@@ -567,14 +567,16 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return tickets
 
 
-def with_assigned(tickets: dict[str, dict[str, Any]], at: datetime | None = None) -> dict[str, dict[str, Any]]:
+def with_assigned(
+    tickets: dict[str, dict[str, Any]], at: datetime | None = None, but: str | None = None
+) -> dict[str, dict[str, Any]]:
     """The tickets with each open one that `team assign` gave a seat less than ASSIGNED_FOR ago shown as
-    taken by that seat, which has yet to run `board take`."""
+    taken by that seat, which has yet to run `board take`. Those of the seat `but` stay open, for it to take."""
     at, out = at or datetime.now(UTC), {}
     for tid, t in tickets.items():
         to = t["assigned"] or {}
         since = parse_ts(to.get("ts"))
-        if t["state"] == "open" and since and (at - since).total_seconds() < ASSIGNED_FOR:
+        if t["state"] == "open" and to.get("to") != but and since and (at - since).total_seconds() < ASSIGNED_FOR:
             t = t | {"state": "taken", "seat": to["to"], "owner": to["to"]}
         out[tid] = t
     return out
@@ -1545,7 +1547,7 @@ def first_free(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> dict
 def cmd_take(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     model = roster(run).get(seat, {}).get("model")
-    now_ = tickets_now(run)
+    now_ = with_assigned(tickets_now(run), but=seat)
     # the ticket take would start, so a PR it carries on with passes the gate in both forms
     want = now_.get(args.id) if args.id else first_free(run, seat, now_)
     if want and want["state"] == "taken" and want["seat"] == seat:  # it has it already: what take prints
@@ -1558,6 +1560,7 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
     tree: list[str] = []  # the gone worktree a carried ticket's branch makes again
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        tickets = with_assigned(tickets, but=seat)
         free_seat(seat, tickets)
         if args.id:
             t = may_take(run, seat, args.id, tickets, args.outside_merged)
