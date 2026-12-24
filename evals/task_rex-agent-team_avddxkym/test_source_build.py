@@ -50,6 +50,11 @@ class SourceBuild(unittest.TestCase):
                 ),
             )
             stub_dependency(task)
+            opening = task / "environment/initial_state"
+            opening.mkdir()
+            (opening / "shallow").touch()
+            (opening / "manifest.json").write_text('{"initial_checkout": "opening"}')
+            (opening / "initial-state.json").write_text('{"open_pulls": [{"sha": "pull"}]}')
             config = task / "environment/plugin/docker-sandbox-environments/etc/codex"
             config.chmod(0o700)
             (config / "config.toml").chmod(0o600)
@@ -64,6 +69,7 @@ class SourceBuild(unittest.TestCase):
             docker = root / "docker"
             docker.write_text("""#!/bin/sh
 set -eu
+[ "$1" != version ] || { echo linux/arm64; exit 0; }
 test "$1" = build
 for arg in "$@"; do context="$arg"; done
 cd "$context"
@@ -74,6 +80,7 @@ if [ -f lane.dockerfile ]; then
     test -f carry-in.sql
     test -f plugin/scripts/team.py
     test ! -e plugin/docker-sandbox-environments
+    test "$(tr '\\n' ' ' <opening/commits)" = "opening pull "
     echo lane
 else
     test -f Dockerfile

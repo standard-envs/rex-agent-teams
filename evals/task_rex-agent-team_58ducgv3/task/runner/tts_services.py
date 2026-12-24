@@ -12,7 +12,8 @@ from team_harness.harbor import (
     TeamAgent as BaseAgent,
     TeamEnvironment as BaseEnvironment,
 )
-from team_harness.sandbox import NetworkPolicy, SandboxSpec
+from team_harness.harbor.environment import to_team_policy
+from team_harness.sandbox import SandboxSpec
 
 HERE = Path(__file__).resolve().parent
 
@@ -39,6 +40,8 @@ class TeamEnvironment(BaseEnvironment):
             await super()._start()
         finally:
             self.team_agent_services = services
+        # The seats get the network task.toml gives them, as any Team Harness agent does.
+        network = to_team_policy(self.network_policy)
         self.lane = await self.team_backend.create(
             SandboxSpec(
                 team=self.team_id,
@@ -48,29 +51,18 @@ class TeamEnvironment(BaseEnvironment):
                 cpus=4,
                 memory_mb=8192,
                 ttl_sec=10800,
-                network=NetworkPolicy("none"),
+                network=network,
             ),
             hub=self.hub.sandbox,
         )
         self.agents["lane"] = self.lane
         self._ledger(
-            event="created", member="lane", sandbox=self.lane.id, network="none"
+            event="created", member="lane", sandbox=self.lane.id, network=network.mode
         )
         dest = Path(self.trial_paths.trial_dir) / "native"
         dest.mkdir(mode=0o700)
 
         await asyncio.to_thread(world.start, self, dest)
-
-    async def _apply_network_policy(self, network_policy):
-        from team_harness.harbor.environment import to_team_policy
-
-        policy = to_team_policy(
-            network_policy, [] if self.team_sealed else self._hub_extra_hosts()
-        )
-        await self.hub.sandbox.set_network(policy)
-        # No phase may turn on public access in the shared workspace.
-        if self.lane:
-            await self.lane.set_network(NetworkPolicy("none"))
 
     async def _retain(self):
         """Seal model access and retain the stopped trial for inspection."""

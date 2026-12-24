@@ -99,7 +99,7 @@ def start(env, dest):
     repo = json.loads((seed / "manifest.json").read_bytes())["work_repo"].split("/")[-1]
     service = lane + "-forge"
     env.world = (lane, service, state, repo)
-    # Team Harness owns the lane network. No published ports or external routing.
+    # Team Harness owns the lane network and publishes no ports.
     docker(
         "exec",
         "-u",
