@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# rtk in a lane, for LANE_RTK (lane-rtk): the image's rtk at /opt/rtk/rtk, with two things added. Each seat keeps its
+# own record of what rtk saved it, and a seat LANE_RTK leaves out has its commands left as it typed them: its hook
+# answers nothing, as a hook with nothing to change does, and `rtk rewrite` says it has no rewrite (Pi).
+seat=${TEAM_SEAT-}
+export RTK_DB_PATH=${RTK_DB_PATH:-$HOME/.local/share/rtk/seats/${seat:-lane}.db} RTK_TELEMETRY_DISABLED=1
+on() {  # LANE_RTK is true or all, or names the seat by its tab (agent3) or its roster name (opus)
+    case ${LANE_RTK-} in '') return 1 ;; true | all) return 0 ;; esac
+    local names=$seat
+    [[ ! -r ${TEAM_RUN-}/lineup.json ]] ||
+        names+=" $(jq -r --arg s "$seat" '.agents[$s].model_window // empty' "$TEAM_RUN/lineup.json" 2>/dev/null)"
+    local n
+    for n in $names; do [[ ",${LANE_RTK//[[:space:]]/}," == *",$n,"* ]] && return 0; done
+    return 1
+}
+case ${1-} in
+    hook) on || { cat >/dev/null; exit 0; } ;;
+    rewrite) on || exit 1 ;;
+esac
+exec "${LANE_ROOT-}/opt/rtk/rtk" "$@"  # LANE_ROOT: the tests' own

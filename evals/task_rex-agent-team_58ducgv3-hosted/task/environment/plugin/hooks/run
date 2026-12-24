@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run one of this folder's hooks: run HOOK.py. One short path, because a seat's launch line is typed
+# into a terminal, and macOS cuts a typed line at 1,024 characters.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+"$here/../scripts/with-python" "$here/$1"
+code=$?
+# with no Python to run it, 2 refuses what team_guard.py would judge; from another hook it would never let a turn end
+[[ $code != 2 || $1 == team_guard.py ]] || code=1
+exit "$code"

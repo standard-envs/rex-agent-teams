@@ -1,0 +1,29 @@
+{
+  "description": "Agent-team messages for seats in Rex: tell a seat at session start what it is and how messages reach it, wake an idle seat (async rewake) and hand a busy one its messages at its next step. Inside a team run (TEAM_RUN set) the team's hooks also tell each session its seat and its skills; refuse the Agent, Task and Workflow tools, a question menu in the orchestrator's seat, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), a git push from a branch whose ticket is held by the defect-class stop, a merge that did not pass `board ready`, and everything a held seat could ship; hide secrets in what a tool gives back; record the orchestrator's first message from its person on the board; and, when a seat ships something or ends its turn, start the second AI that checks it. All of it is inert unless TEAM_TRANSPORT=rex.",
+  "hooks": {
+    "SessionStart": [{"hooks": [
+      {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" intro", "timeout": 5},
+      {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" wait", "async": true, "asyncRewake": true, "timeout": 86400},
+      {"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_start.py", "timeout": 30}
+    ]}],
+    "Stop": [{"hooks": [
+      {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" wait", "async": true, "asyncRewake": true, "timeout": 86400},
+      {"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_stop.py", "timeout": 30}
+    ]}],
+    "StopFailure": [{"hooks": [
+      {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" wait", "async": true, "asyncRewake": true, "timeout": 86400},
+      {"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_stop_failure.py", "timeout": 5}
+    ]}],
+    "UserPromptSubmit": [{"hooks": [
+      {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" drain", "timeout": 5},
+      {"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_prompt.py", "timeout": 30}
+    ]}],
+    "PreToolUse": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py\" drain", "timeout": 5}]},
+      {"matcher": "Agent|Task|Workflow|AskUserQuestion|Bash|Read|Grep|Glob|Skill|Edit|MultiEdit|Write|NotebookEdit", "hooks": [{"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_guard.py", "timeout": 30}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "Bash|Read|Grep|WebFetch|mcp__.*", "hooks": [{"type": "command", "command": "[ -z \"$TEAM_RUN\" ] || [ \"$TEAM_TRANSPORT\" != rex ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_after.py", "timeout": 30}]}
+    ]
+  }
+}

@@ -12,5 +12,6 @@ allow = [
     "team/plugins/rex-agent-team/tests/test_holds.py",
     "environment/services/attachment.py",
     "runner/tracker.py",
+    "environment/world/tracker.py",
     "team/launcher/runtime/check_reset.py",
 ]
