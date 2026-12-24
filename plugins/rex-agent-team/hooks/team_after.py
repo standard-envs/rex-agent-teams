@@ -5,8 +5,9 @@ It hides secrets in what the tool gave back before the model reads it (scripts/s
 starts the second AI (scripts/checker.py) after a command that ships something.
 
 Claude Code, Grok, Antigravity and Pi take a changed result, Claude Code only that of a tool that worked:
-what a failed command printed is not hidden. Codex takes only a message in its place, so it gets the
-hidden result as one.
+what a failed command printed is not hidden. Codex takes only a message in its place, and shows the command
+as failed, so it gets one only when a secret was hidden; messages alone come as added context, and its
+command's own result and status stay.
 
 Grok passes on nothing a session's start hook says, so a Grok seat is told it here, at its first tool call.
 
@@ -91,7 +92,7 @@ def main() -> int:
     note = "A secret in this result was hidden from you. Don't print it again; read it inside the script that needs it."
     hid = [note] if clean != call.result else []
     after = [said] if said else []
-    if os.environ.get("TEAM_CLI") == "codex":
+    if os.environ.get("TEAM_CLI") == "codex" and hid:
         whole = clean if isinstance(clean, str) else json.dumps(clean, ensure_ascii=False)  # its exit code too
         return calls.answer({"decision": "block", "reason": "\n\n".join(["\n".join([*hid, whole]), *after])})
     if call.agy:  # it takes text in place of the result, and no other note

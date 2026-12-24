@@ -3138,7 +3138,7 @@ READY_QUERY = (  # one line: gh passes it as a field
     " pageInfo { hasNextPage endCursor } }"
     " comments(first: 100, after: $comments) { nodes { author { login __typename } body }"
     " pageInfo { hasNextPage endCursor } }"
-    " reviewThreads(first: 100, after: $threads) { nodes { isResolved }"
+    " reviewThreads(first: 100, after: $threads) { nodes { id isResolved }"
     " pageInfo { hasNextPage endCursor } } } } }"
 )
 # the machine-readable state a review bot keeps in its summary comment:
@@ -3484,7 +3484,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if cwd is None and not (repo or os.environ.get("GH_REPO")):
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
     r, p, tip = whole_pr(args.pr, cwd, repo)
-    unresolved = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
+    unresolved = [n["id"] for n in p["reviewThreads"]["nodes"] if not n["isResolved"]]
     checks = blocking(p, tip)
     base = r.get("defaultBranchRef") or {}
     # isRequired answers for the PR's base, so it speaks for main only when the PR merges into main
@@ -3510,7 +3510,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     declined = {k: v for k, v in declined.items() if k not in args.without}
     base_ref = p.get("baseRefName") or "its base"
     merges = str(p.get("mergeable") or "UNKNOWN")
-    print(f"  unresolved review threads: {unresolved}")
+    named = f" ({', '.join(unresolved)})" if unresolved else ""
+    print(secrets_hidden.hide(f"  unresolved review threads: {len(unresolved)}{named}"))
     summary = "no reviews pending (with exclusions)" if declined or args.without else "every review bot finished"
     print(secrets_hidden.hide(f"  reviews at the head: {'; '.join(pending) or summary}"))
     if declined:
@@ -3530,7 +3531,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if p["state"] != "OPEN":
         nots.append(f"the PR is {p['state'].lower()}")
     if unresolved:
-        nots.append(f"{plural(unresolved, 'review thread')} open")
+        nots.append(f"{plural(len(unresolved), 'review thread')} open")
     nots.extend(pending)
     if p["state"] == "OPEN" and merges == "CONFLICTING":
         nots.append(f"conflicts with {base_ref}")

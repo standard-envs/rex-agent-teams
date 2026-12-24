@@ -5,8 +5,9 @@
 
 Every minute, and at once when a board change on a PR or the run's start nudges it (wake.py; where its pipe
 cannot be made it says so and reads each minute only), it reads the repo's open PRs from GitHub in one query.
-The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in. No model runs, and
-nothing is decided by one:
+The repo is --repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in. A ticket's unmerged PR
+that is not there is then asked for by number in each other repo a remote of its worktree names. No model runs,
+and nothing is decided by one:
 
   1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
@@ -20,7 +21,7 @@ nothing is decided by one:
      last row's, so a push, threads answered or opened again, or a new thread clears it again. A PR on no
      ticket of the run is looked at in every tenth read only (OTHERS), to spare the account's GitHub quota.
   2. The ping: each PR's newest `clear` row the orchestrator has not been told, of a PR on one of the
-     run's tickets, goes to it in one message, with what the reviewers wrote on each open thread, and a
+     run's tickets, goes to it in one message, with each open thread's id and what the reviewers wrote on it, and a
      `pinged` row with the same key is written once the message has gone. One that does not go is
      sent at the next read. A PR on no ticket of the run is on the board page only, and one whose
      ticket waits on the user is told once per head, in an earlier run of a carried board too. A row
@@ -36,6 +37,7 @@ ends when the run's workspace is another run's.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -44,6 +46,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -60,14 +63,20 @@ NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has no
 COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
 COMPARED = ("clean", "stale")  # the states a comparison of the base decided
 STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
-QUEUE = (  # one line: gh passes it as a field
-    "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
-    " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
-    " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
+TRUNK = " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
+PR = (
+    " number state headRefName headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
-    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } } } } } }"
+    " commits(last: 1) { nodes { commit { committedDate checkSuites(first: 1) { nodes { createdAt } } status { contexts { createdAt } } statusCheckRollup { state } } } }"
 )
+QUEUE = (  # one line: gh passes it as a field
+    "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {" + TRUNK
+    + " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor } nodes {" + PR + " } } } }"
+)  # fmt: skip
+ONE = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {" + TRUNK
+    + " pullRequest(number: $number) {" + PR + " } } }"
+)  # fmt: skip
 
 
 def slug(cwd: str | None) -> str | None:
@@ -89,11 +98,59 @@ def repo_of(run: Path, given: str | None) -> str:
     return repo
 
 
-def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The default branch and every open PR of $GH_REPO, each with its open threads' ids."""
+def own(tickets: Any, pr: dict[str, Any]) -> list[dict[str, Any]]:
+    """The tickets open PR `pr` can be of. Its number says so where a ticket's worktree names one repo. A fork and its
+    upstream can each have an open PR of that number, so where it names more, the worktree is also on the PR's
+    branch, or a branch of its repo has the PR's head commit. A branch of that name is not enough: a stranger's PR
+    is often from their `main`."""
+
+    def its(t: dict[str, Any]) -> bool:
+        if len(board.repos_of(t)) < 2:
+            return True
+        cwd = str(board.workdir(t))
+        if board.git(cwd, "branch", "--show-current") == pr["headRefName"]:
+            return True
+        return bool(board.git(cwd, "for-each-ref", "--contains", pr["headRefOid"], "refs/heads"))
+
+    return [t for t in tickets if str(t["pr"]) == str(pr["number"]) and its(t)]
+
+
+def elsewhere(run: Path, first: str, seen: list[dict[str, Any]]) -> dict[str, list[int]]:
+    """The other repos to ask, each with the PR numbers to ask it for: every repo a remote of a ticket's worktree
+    names, as a fork's PR is in the fork or in its upstream and the worktree does not say which. A ticket whose
+    worktree names the `first` repo too is left out when its PR is among the open ones `seen` there."""
+    out: dict[str, set[int]] = {}  # two tickets can share a PR
+    for t in board.fold(ours(run)[0]).values():
+        named = board.repos_of(t) if board.unmerged(t) else frozenset()
+        if first.lower() in named and any(own([t], pr) for pr in seen):
+            continue
+        for repo in sorted(named - {first.lower()}):
+            out.setdefault(repo, set()).add(int(t["pr"]))
+    return {repo: sorted(numbers) for repo, numbers in out.items()}
+
+
+def one(number: int) -> dict[str, Any]:
+    """$GH_REPO with its PR `number`, as `queue` reads them; {} when it has no such open PR."""
+    try:
+        got = (board.gh_graphql({"number": number}, None, None, ONE).get("data") or {}).get("repository") or {}
+    except board.BoardError as e:
+        if "Could not resolve to a PullRequest" in str(e):  # it is in another repo the worktree names
+            return {}
+        raise
+    return got if (got.get("pullRequest") or {}).get("state") == "OPEN" else {}
+
+
+def queue(only: list[int] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The default branch and every open PR of $GH_REPO, each with its open threads' ids. With `only`, its open PRs
+    of these numbers and nothing else: every open PR of a big upstream took 140 s to read (2026-12-23)."""
     prs: list[dict[str, Any]] = []
     after: dict[str, str] = {}
-    while True:
+    got: dict[str, Any] = {}
+    for number in only or []:
+        if its := one(number):
+            got = its
+            prs.append(its["pullRequest"])
+    while only is None:
         got = (board.gh_graphql(after, None, None, QUEUE).get("data") or {}).get("repository") or {}
         page = got.get("pullRequests") or {}
         prs += page.get("nodes") or []
@@ -241,7 +298,7 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]], others: bo
     last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched
         was = last.get(pr["number"]) or {}
-        got = clear(pr, was) if minder.insider(pr) and (others or ticket(run, tickets, pr["number"])) else None
+        got = clear(pr, was) if minder.insider(pr) and (others or ticket(run, own(tickets, pr), pr["number"])) else None
         if not got:
             continue
         base = pr.get("compared")  # the base tip GitHub answered for; none when the read failed
@@ -271,10 +328,11 @@ def ticket(run: Path, tickets: Any, number: int) -> dict[str, Any] | None:
     return board.watched_ticket(tickets, number, os.environ["GH_REPO"], str(board.roster_file(run).get("dir") or ""))
 
 
-def ping(run: Path, prs: list[dict[str, Any]]) -> None:
+def ping(run: Path, prs: list[dict[str, Any]], second: bool = False) -> None:
     """Step 2: tell the orchestrator each PR's newest clear row it has not been told, of a PR on one
     of the run's tickets. Any other PR is on the board page only: it is not the run's work. Its row is read
-    again each minute, so it is told once a ticket names that PR."""
+    again each minute, so it is told once a ticket names that PR. `second`: $GH_REPO is not the run's first
+    repo, so the message names it."""
     every, mine = ours(run)
     if not board.orchestrator_started(run, every):  # its rows wait until the run has started
         return
@@ -289,7 +347,7 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
         now = next((p for p in prs if p["number"] == e["pr"]), None)
         if not now or now["headRefOid"] != e["head"]:  # closed or merged, or pushed since: its row is a state already past
             continue
-        t = ticket(run, tickets, e["pr"])
+        t = ticket(run, own(tickets, now), e["pr"])
         if not t:
             continue
         # One ping per head while its ticket waits on the user: one parked PR's rows flapped between a failed
@@ -303,12 +361,25 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
             on = "waiting on the user" if t["state"] == "waiting" else "blocked"
             whose += f", {on}: {' '.join(why.split())}"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
-        said = [minder.words(i, None) for i in e.get("open") or [] if i in now["open"]]
+        if second:
+            text += f" It is in {os.environ['GH_REPO']}: pass `--repo {os.environ['GH_REPO']}` to `gh` and `board ready`."
+        said = [f"thread {i}\n{minder.words(i, None)}" for i in e.get("open") or [] if i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
             board.change(run, lambda _, done=done: [done])
             heads.add((e["pr"], e["head"]))
+
+
+@contextlib.contextmanager
+def asked_again() -> Iterator[None]:
+    """Say what a read failed on, and carry on: it is asked again at the next read."""
+    try:
+        yield
+    except (board.BoardError, pg.PgError, OSError) as e:
+        minder.complain(f"pr_queue: {e}")
+    except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
+        minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -338,18 +409,24 @@ def main(argv: list[str] | None = None) -> int:
             while run.is_dir():
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
-                try:
+                first, seen, others = "", [], {}
+                with asked_again():
                     if board.live_reading(run)[1]:
                         break
-                    os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
+                    first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
                     ref, prs = queue()
+                    seen = prs
                     reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
                     record(run, ref, prs, reads % OTHERS == 1)
                     ping(run, prs)
-                except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
-                    minder.complain(f"pr_queue: {e}")
-                except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
-                    minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
+                with asked_again():
+                    others = elsewhere(run, first, seen) if first else {}
+                for repo, numbers in others.items():
+                    with asked_again():  # one repo GitHub refuses does not stop the others
+                        os.environ["GH_REPO"] = repo
+                        ref, prs = queue(numbers)
+                        record(run, ref, prs, False)
+                        ping(run, prs, True)
                 if args.once:
                     break
                 if rfd is None:

@@ -584,7 +584,7 @@ def test_the_minder_reads_failing_models_before_it_wakes_any_seat(env, monkeypat
     did = []
     for step in ("down", "tell", "deliver", "wake", "nag"):
         monkeypatch.setattr(minder, step, lambda run, *a, step=step, **kw: did.append(step))
-    monkeypatch.setattr(minder, "counts", lambda run: "")
+    monkeypatch.setattr(minder, "named", lambda run: {"free": [], "idle": [], "quiet": [], "late": []})
     monkeypatch.setattr(minder, "NAG", 0)
     monkeypatch.setattr(minder.board, "live_reading", lambda run: (None, False))
     assert minder.main(["--run", str(env.run), "--once"]) == 0

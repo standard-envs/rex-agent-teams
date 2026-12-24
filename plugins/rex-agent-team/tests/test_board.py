@@ -1776,9 +1776,9 @@ def test_take_with_no_id_carries_on_with_the_pr_of_the_ticket_it_takes(run, monk
 
 
 def github_pr(monkeypatch, threads: list[bool], head: str = "abc") -> None:
-    """A fake GitHub for `board ready`: PR 7 at `head`, reviewed, green, with these threads."""
+    """A fake GitHub for `board ready`: PR 7 at `head`, reviewed, green, with these threads, PRRT_0 first."""
     p = {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "mergeable": "MERGEABLE",
-         "reviewThreads": {"nodes": [{"isResolved": r} for r in threads]},
+         "reviewThreads": {"nodes": [{"id": f"PRRT_{i}", "isResolved": r} for i, r in enumerate(threads)]},
          "reviews": {"nodes": []}, "comments": {"nodes": []}}  # fmt: skip
     green = {"statusCheckRollup": {"state": "SUCCESS"}}
     r = {"nameWithOwner": "O/R", "defaultBranchRef": {"name": "main", "target": green}}
@@ -1797,6 +1797,18 @@ def test_a_failed_ready_takes_back_an_earlier_pass_at_the_same_head(run, monkeyp
     assert b(run, "ready", "7") == 1 and not ready()
     github_pr(monkeypatch, [True, True])
     assert b(run, "ready", "7") == 0 and ready()
+
+
+def test_ready_names_each_open_thread_by_its_id(run, monkeypatch, capsys):
+    github_pr(monkeypatch, [True, False, False])
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "unresolved review threads: 2 (PRRT_1, PRRT_2)\n" in out and "PRRT_0" not in out
+    assert "PR 7 is not ready: 2 review threads open" in err
+    github_pr(monkeypatch, [True])
+    assert b(run, "ready", "7") == 0
+    assert "unresolved review threads: 0\n" in capsys.readouterr().out
+    assert "reviewThreads(first: 100, after: $threads) { nodes { id isResolved }" in board.READY_QUERY
 
 
 def test_ready_acts_as_the_seat_it_is_given(run, monkeypatch):

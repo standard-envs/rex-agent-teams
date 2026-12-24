@@ -1159,7 +1159,26 @@ def test_a_secret_in_a_message_is_hidden_on_every_cli(run, heard, monkeypatch):
         assert KEY not in out and "[from agent3] use [secret hidden]" in out
     monkeypatch.setenv("TEAM_CLI", "codex")
     got = json.loads(said(bash))
-    assert got["decision"] == "block" and got["reason"].endswith("fine\n\nMessages for you (team inbox):\n[from agent3] use [secret hidden]")
+    assert KEY not in json.dumps(got) and "[from agent3] use [secret hidden]" in got["hookSpecificOutput"]["additionalContext"]
+    got = json.loads(said(bash | {"tool_response": f"x {KEY}"}))
+    assert KEY not in json.dumps(got) and got["reason"].endswith(
+        "x [secret hidden]\n\nMessages for you (team inbox):\n[from agent3] use [secret hidden]"
+    )
+
+
+def test_a_message_does_not_replace_a_codex_commands_own_result(run, heard, monkeypatch):
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
+    monkeypatch.setenv("TEAM_CLI", "codex")
+    body = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": {"stdout": "fine"}}
+    inbox.post(run, "agent2", "orchestrator", "[from orchestrator] take T5")
+    got = heard(team_after.main, body)  # a `block` would show the command as failed
+    said = "Messages for you (team inbox):\n[from orchestrator] take T5"
+    assert got == {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": said}}
+    inbox.post(run, "agent2", "orchestrator", "[from orchestrator] take T6")
+    got = heard(team_after.main, body | {"tool_response": {"stdout": KEY}})
+    assert got["decision"] == "block" and KEY not in got["reason"]
+    assert got["reason"].endswith('{"stdout": "[secret hidden]"}\n\nMessages for you (team inbox):\n[from orchestrator] take T6')
+    assert heard(team_after.main, body) == {}
 
 
 def test_an_antigravity_orchestrator_does_not_end_its_turn_on_an_unread_message(run, monkeypatch, capsys):
@@ -2143,6 +2162,51 @@ def test_minder_report_dedups_unchanged_counts_and_rearms_after_clear(run, monke
     assert len(sent) == 3 and len(counted()) == 3
 
 
+def test_minder_report_sends_a_line_only_for_a_new_name(run, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent, who = [], {}
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    monkeypatch.setattr(minder, "named", lambda r: {k: who.get(k, []) for k in ("free", "idle", "quiet", "late")})
+
+    def told(**now) -> bool:
+        who.clear()
+        who.update(now)
+        before = len(sent)
+        assert minder.report(run) is False  # nothing waits: the line went, or was recorded
+        last = [e for e in board.read_events(run)[0] if e["op"] == "counted"][-1]
+        assert last["named"] == {k: now.get(k, []) for k in ("free", "idle", "quiet", "late")}
+        assert all(name in last.get("text", "") for names in now.values() for name in names)
+        return len(sent) > before
+
+    assert told(idle=["agent1", "agent2"])
+    assert not told(idle=["agent1"])  # one only left the line
+    assert told(idle=["agent1", "agent2"])  # it worked and went idle again
+    assert told(idle=["agent1"], free=["agent2"])  # idle, and now there is a ticket it may take
+    assert not told(idle=["agent1", "agent2"])  # free turned idle: it was named
+    assert told(idle=["agent1", "agent2"], quiet=["T1 (agent3)"])
+    assert told(idle=["agent1", "agent2"], quiet=["T1 (agent3)"], late=["agent3"])
+    assert not told()
+    board.change(run, lambda _: [board.event("minder", "counted", board.NO_TICKET, text="1 idle seat(s)")])
+    assert told(idle=["agent1"])  # a row from before rows held names
+
+
+def test_minder_report_records_a_lost_name_while_the_lead_is_busy(run, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent, busy, seats = [], [False], {"agent1", "agent2"}
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: set(seats))
+    monkeypatch.setattr(minder, "lead_busy", lambda r: busy[0])
+    assert minder.report(run) is False and len(sent) == 1
+    busy[0] = True
+    seats.remove("agent2")  # it works
+    assert minder.report(run) is False
+    seats.add("agent2")  # and is idle again before the lead's turn ends
+    assert minder.report(run) is True and len(sent) == 1
+    busy[0] = False
+    assert minder.report(run) is False and len(sent) == 2 and "agent1, agent2" in sent[1]
+
+
 def test_minder_report_defers_while_orchestrator_is_busy(run, monkeypatch):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent = []
@@ -2173,7 +2237,7 @@ def test_minder_retries_a_count_held_back_by_a_busy_lead_within_a_minute(run, mo
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent = []
     monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
-    monkeypatch.setattr(minder, "counts", lambda r: "1 free seat(s) with a ticket they may take: agent1; assign them")
+    monkeypatch.setattr(minder, "named", lambda r: {"free": ["agent1"], "idle": [], "quiet": [], "late": []})
     busy = {"lead": True}
     monkeypatch.setattr(minder, "lead_busy", lambda r: busy["lead"])
     at = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
