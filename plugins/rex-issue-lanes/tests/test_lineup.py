@@ -96,3 +96,4 @@ def test_the_lane_brief_says_when_a_finding_is_valid(tmp_path):
     plan = dict(team.template_plan(run, opts["templates"], opts["paths"]))
     brief = plan[run / "brief.md"].decode()
     assert "A finding is valid only when all three are yes" in brief
+    assert "a real user, a real tool or an unattended run causes it" in brief
