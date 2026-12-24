@@ -287,6 +287,23 @@ def test_claude_asks_nothing_on_its_first_start_and_shows_no_key(program, tmp_pa
     assert env["SEAT_PANE_KEY"] == KEY and "ANTHROPIC_API_KEY" not in env
 
 
+@pytest.mark.parametrize("gateway", ["", "http://proxy"])
+def test_antigravity_asks_nothing_on_its_first_start(program, tmp_path, gateway):
+    """In a terminal, agy stops at the "gateway" that Harbor writes for `--prompt`, then at the enterprise terms."""
+    (cache := tmp_path / ".gemini/antigravity-cli/cache").mkdir(parents=True)
+    provider = "gateway" if gateway else "gemini"
+    given = {"modelProvider": provider, "colorScheme": "dark", "trustedWorkspaces": ["/mine"]}
+    (cache.parent / "settings.json").write_text(json.dumps(given))
+    (cache / "onboarding.json").write_text('{"enterpriseOnboardingComplete": false}')
+    program.first_start(["agy"], {"HOME": str(tmp_path), "PWD": "/w", "AGY_LLM_GATEWAY_URL": gateway})
+    said = json.loads((cache.parent / "settings.json").read_text())
+    assert said.pop("modelProvider", None) == (None if gateway else "gemini")
+    assert said == {"colorScheme": "dark", "trustedWorkspaces": ["/mine", "/w"]}
+    done = json.loads((cache / "onboarding.json").read_text())
+    assert done["onboardingComplete"] and done["consumerOnboardingComplete"]
+    assert done["enterpriseOnboardingComplete"] is bool(gateway)
+
+
 def test_a_seats_own_line_gets_its_prompt_typed_once_its_screen_is_still(program, tmp_path, monkeypatch):
     rex = tmp_path / "rex"
     rex.write_text(f"""#!/bin/sh

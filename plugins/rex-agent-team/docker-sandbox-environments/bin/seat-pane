@@ -273,8 +273,16 @@ def first_start(command: list[str], env: dict[str, str]) -> None:
             for at in {cwd, env["PWD"]}:
                 data.setdefault("projects", {}).setdefault(at, {})["hasTrustDialogAccepted"] = True
     if "agy" in names:
+        gateway = bool(env.get("AGY_LLM_GATEWAY_URL"))
+        with settings(home / ".gemini/antigravity-cli/settings.json") as data:
+            if gateway:  # it opens on the gateway by the variable, and in a terminal refuses this setting
+                data.pop("modelProvider", None)
+            trusted = data.setdefault("trustedWorkspaces", [])
+            trusted += sorted({cwd, env["PWD"]} - set(trusted))
         with settings(home / ".gemini/antigravity-cli/cache/onboarding.json") as data:
             data.update(consumerOnboardingComplete=True, onboardingComplete=True)
+            if gateway:
+                data["enterpriseOnboardingComplete"] = True
 
 
 @contextlib.contextmanager
