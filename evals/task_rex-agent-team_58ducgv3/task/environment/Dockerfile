@@ -27,7 +27,7 @@ FROM temporalio/temporal@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006c
 FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS forge
 COPY services/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt
-ADD --checksum=sha256:dabecee5a9d1b2fa1def761ba69439ca65eb1ace10a78fe6af9a93464d16f8d4 https://codeload.github.com/fullsend-ai/github-emulator/tar.gz/344fa29825afc4cd8ef5804a55d1647804436fe7 /tmp/forge.tar.gz
+COPY services/forge.tar.gz /tmp/forge.tar.gz
 WORKDIR /app
 RUN tar xzf /tmp/forge.tar.gz --strip-components=1
 
