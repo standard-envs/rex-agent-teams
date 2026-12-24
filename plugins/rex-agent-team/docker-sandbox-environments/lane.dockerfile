@@ -39,6 +39,11 @@ USER agent
 ENV PATH=/home/agent/.local/bin:/home/agent/.grok/bin:$PATH
 RUN if ! command -v uvx || ! command -v uv; then curl -fsSL https://astral.sh/uv/install.sh -o /tmp/uv.sh && sh /tmp/uv.sh && rm /tmp/uv.sh; fi
 RUN file --version && uvx --version && uv tool run --help >/dev/null
+# se, for live workflow tracing (lane-start), and the Claude Code plugin whose hooks call it. The plugin stays out of
+# /opt/lane/plugins, which every Claude seat loads: lane-start puts it there on a lane connected to a workflow.
+RUN uv tool install standardenvs==0.2.3
+RUN git clone -q https://github.com/standard-envs/live-traces ~/.local/share/live-traces \
+ && git -C ~/.local/share/live-traces checkout -q e0ce33b8f1418a52fb8e6cf9aed1226b012b1572
 RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.354 && rm /tmp/i
 RUN curl -fsSL https://chatgpt.com/codex/install.sh -o /tmp/i && CODEX_NON_INTERACTIVE=1 sh /tmp/i --release 0.179.0 && rm /tmp/i
 RUN curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/i && bash /tmp/i && rm /tmp/i

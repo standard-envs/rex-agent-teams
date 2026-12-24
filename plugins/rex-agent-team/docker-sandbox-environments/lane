@@ -180,6 +180,28 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
         sleep 3
     done
 }
+ended() {  # <lane> <workflow id> <run> [event]: tell the workflow at LANE_WORKFLOW_URL that its run is over; with the event, that it
+    # is saved too, which can start a round there. Either may be sent twice. The key goes to curl on a pipe, so no process list shows it.
+    local body answer code= try bad=0
+    [[ $2 =~ ^[0-9A-Fa-f-]{36}$ && -n $3 ]] || return 0  # not traced. end's id came from the lane, and goes in an address that gets the key
+    body=$(jq -nc --arg lane "$1" --arg run "$3" --arg type "${4-}" \
+        '(if $type == "" then {} else {type: $type, version: 1} end) + {lane: $lane, run: $run}')
+    (. "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]]) ||
+        bad=1 code="LANE_WORKFLOW_URL in .env must be https://, or http:// on localhost only"
+    for ((try = 0; !bad; try++)); do
+        # .env as it is now: ./secrets may have given Docker a new key since follow started
+        answer=$(. "$here/.env" && printf 'Authorization: Bearer %s\n' "$LANE_WORKFLOW_KEY" |
+            curl -sS -m 20 -w ' %{http_code}' -H @- -H 'Content-Type: application/json' -d "$body" \
+                "${LANE_WORKFLOW_URL%/}/workflows/$2/end") || true
+        code=${answer##* }
+        [[ $code != 200 ]] || { echo "Told its workflow that $1's run $3 ended"; return 0; }
+        [[ $code == 000 || $code == 5* ]] && ((try < tries)) || break
+        sleep 3
+    done
+    [[ $code != 4* ]] || echo "lane: the workflow answered ${answer% *}" >&2  # it names what to fix
+    echo "lane: $1's workflow was not told that its run ended (${code/#000/no answer}). To send it again: $(printf '%q ' "$here/lane" ended "$@")" >&2
+    return 1
+}
 # How a lane ends: its orchestrator runs lane-done, follow sees that in the record, and this saves the lane and deletes it.
 saved=${LANE_SAVED:-$HOME/.local/share/rex-lanes}
 linear() { LINEAR_API_KEY=$LANE_LINEAR_KEY "$here/../scripts/with-python" "$here/sync/linear.py" "$1"; }  # <new folder>
@@ -288,8 +310,11 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         # Where the repo started and ended (lane-commits); one the lane could not give is null, and never stops the save.
         from=$(jq -c . lane-saved/commits/start.json 2>/dev/null) || from=null
         to=$(jq -c . lane-saved/commits/end.json 2>/dev/null) || to=null
-        jq -n --arg lane "$lane" --arg session "$session" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" \
-            '{lane: $lane, session: (if $session == $vm then null else $session end), vm: $vm, saved_at: $at,
+        workflow=$(cat lane-saved/workflow_id 2>/dev/null) || workflow=
+        run=$(cat lane-saved/run 2>/dev/null) || run=
+        jq -n --arg lane "$lane" --arg session "$session" --arg workflow "$workflow" --arg run "$run" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" \
+            '{lane: $lane, session: (if $session == $vm then null else $session end),
+              workflow_id: (if $workflow == "" then null else $workflow end), run: (if $run == "" then null else $run end), vm: $vm, saved_at: $at,
               commits: {start: $from, end: $to}}' >run.json ||
             keep "could not write its run.json"
         lock  # mv onto a folder that is there moves into it
@@ -324,11 +349,14 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         done
         [[ ! -d $dir/atif ]] || echo "Converted its logs to ATIF in $dir/atif"
     fi
-    # Last, once the run is all there: its row in saved, whose trigger wakes trace-to-skill (channel run_saved).
+    # Once the run is all there: its row in saved, whose trigger wakes trace-to-skill (channel run_saved).
     # The session logs are the run; a listener converts them itself, so atif/ (LANE_CONVERT) is not waited for.
     psql -XqAt -v ON_ERROR_STOP=1 -v vm="$vm" -v lane="$lane" -v folder="$dir" -d "$db" \
         <<<"insert into saved (vm, lane, folder) values (:'vm', :'lane', :'folder')" ||
         echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
+    # Last, as a round may start from it. The lane is saved and gone by now, whatever the workflow answers.
+    # Also when that row failed: the event names the run in the app, not the row, and after lane-done nothing else ends that run.
+    ended "$lane" "$(jq -r '.workflow_id // ""' "$dir/run.json")" "$(jq -r '.run // ""' "$dir/run.json")" workflow.run.ended || true
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
 poke() { say_to_lead "$(ref "$1" "$2")" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
@@ -396,7 +424,7 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
 follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
     local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped= mark=$here/sync/$1.$2.wrapped
     local up=0 pid= have fifo block= line r downs at text downat
-    local activity started poked run fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
+    local activity started poked run= fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
     if [[ -e $mark ]]; then
@@ -541,6 +569,8 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
     [[ $why != "is deleted" ]] || revoke "$2"  # by Docker, at its 24 hours
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
+    # A lane this did not save: its run is over, with no event. The app still takes what comes after: ./lane rm's event, or a woken lane's traces.
+    [[ $why == "is saved and deleted" ]] || ended "$1" "${LANE_WORKFLOW_ID-}" "$run" || true
 }
 sync() {  # <lane>: start following it, unless something already does
     local vm since
@@ -613,6 +643,10 @@ case "${1-}" in
             { echo "lane: name a lane after its board, in letters, digits and '-': $2 has others" >&2; exit 2; }
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
+        workflow_set=()
+        for v in LANE_WORKFLOW_ID LANE_WORKFLOW_KEY LANE_WORKFLOW_URL; do [[ -z ${!v-} ]] || workflow_set+=("$v"); done
+        (( ${#workflow_set[@]} == 0 || ${#workflow_set[@]} == 3 )) ||
+            { echo "lane: LANE_WORKFLOW_ID, LANE_WORKFLOW_KEY and LANE_WORKFLOW_URL must all be set, or none" >&2; exit 2; }
         # Your own CLI API proxy, on a Tailscale network, where the lane joins it. It answers every agent, so no
         # agent's own login goes in (lane-start would drop it): secrets is asked for them only without one.
         address='^https?://([a-z0-9-]+([.][a-z0-9-]+)+)(:[0-9]+)?$' host= keys=
@@ -635,7 +669,7 @@ case "${1-}" in
         fi
         [[ -z ${LANE_RTK-} || $LANE_RTK =~ ^[A-Za-z0-9._-]+([[:space:]]*,[[:space:]]*[A-Za-z0-9._-]+)*$ ]] ||
             { echo "lane: LANE_RTK is true or seats by name, as opus,agent3, not: $LANE_RTK" >&2; exit 2; }
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         from=$(images | tail -1)
@@ -721,6 +755,7 @@ case "${1-}" in
         [[ -n ${LANE_LINEAR_KEY-} ]] || { echo "lane: set LANE_LINEAR_KEY in .env, a Linear key that can read (docs/setup.md, step 7)" >&2; exit 2; }
         linear "${2:-$saved/linear-boards}/$(date +%F-%H%M%S)" ;;
     follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
+    ended) [[ $# == 4 || $# == 5 ]] || usage; ended "${@:2}" ;;  # what a send that failed prints
     ls)
         sbx --cloud ls
         for on in $({ awk -F, 'sub(/\.lane-host$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; echo "$on"; } | sort -u); do

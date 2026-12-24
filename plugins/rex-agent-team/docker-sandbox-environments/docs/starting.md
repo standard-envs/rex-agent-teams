@@ -95,6 +95,7 @@ A stopped lane keeps its disk, and any connection wakes it, billing again. A Rex
 | | How a lane gets it | Can an agent in the lane read it? |
 |---|---|---|
 | GitHub, and the keys in `.env` | Docker's proxy adds it to each request | No, it sees a stand-in |
+| `LANE_WORKFLOW_KEY`, sent by `./secrets` to the host of `LANE_WORKFLOW_URL` | Docker's proxy adds it to each request; one key serves every lane on that host. Your Mac uses the one in `.env` to [end a lane's run](ending.md#what-is-saved) | No, it sees a stand-in |
 | A key your own `local/secrets` sends with `sbx --cloud secret set-custom` (see [App keys](#app-keys)) | Docker's proxy adds it to each request to its hosts; `$HOME/.lane-keys` names its variable and hosts | No, it sees a stand-in |
 | Whatever your own `local/secrets` prints with `--lane` | `./lane up` pipes it in, into `~/.lane-env` | Yes, until the lane is deleted |
 | `LANE_PROXY_KEY` | The same | Yes, until the lane is deleted |
@@ -117,6 +118,18 @@ put GitHub "$(gh auth token)" set github
 put STRIPE_SECRET_KEY "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin
 put LINEAR_API_KEY "${LINEAR_API_KEY:?set LINEAR_API_KEY on the Mac}" set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin
 ```
+
+For live workflow tracing, source the shared workflow file after those first three lines. It reads all three settings from this folder's `.env` (not the shell's) and sends the key only when all three are set, to the host of `LANE_WORKFLOW_URL`:
+
+```
+. "$here/secrets-workflow"
+```
+
+Keep this line when your `local/secrets` replaces `./secrets`. Only the key is proxied, so a lane gets the `se` stand-in and never the real key.
+
+One workflow holds all your lanes. Make it once in the app and name it after the team, such as `rex`; its id is `LANE_WORKFLOW_ID`. `./lane up billing` then shows there as the lane `billing`, with each run of it underneath.
+
+As the lane starts, `lane-start` connects it with `se`, gives Claude Code seats the [live-traces](https://github.com/standard-envs/live-traces) plugin, and has `se` add its hooks for Codex, Antigravity, Pi and Grok. It says so if tracing is off for the lane, or for one CLI's seats. The team starts either way.
 
 For a private Linear download, supply a personal API key on the Mac and restrict its proxy entry to
 `uploads.linear.app`. The orchestrator can then [stage the file](../../docs/trackers.md) when the

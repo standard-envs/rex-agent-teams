@@ -20,6 +20,9 @@ dock() {  # Docker's sbx, where the lane in hand runs. Over ssh it is given this
         *) far -n "$on" "sbx$(printf ' %q' "$@")" ;;
     esac
 }
+# The addresses LANE_WORKFLOW_KEY may go to: https, or plain http on this machine. se refuses other plain http too, but also takes
+# an IPv6 host, a login in the address and HTTPS:// in capitals, which this refuses. Groups 2 and 3: the host.
+workflow_address='^(https://([A-Za-z0-9.-]+)|http://(localhost|127[.]0[.]0[.]1))(:[0-9]+)?(/.*)?$'
 put() {  # <name> <key> <sbx arguments>: the key goes in on a pipe, so no process list shows it
     local name=$1 key=$2
     shift 2

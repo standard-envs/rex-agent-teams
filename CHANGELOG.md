@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Cloud lanes can record each lane as a live workflow run: set `LANE_WORKFLOW_ID`, `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` in `.env`. One workflow holds all your lanes, each under its own name. `lane-start` connects the lane and adds the tracing hooks of each CLI on its own, so one that fails leaves only that CLI's seats untraced. Once a lane is saved, your Mac tells the workflow that its run ended, as the last step. A lane that stops or is deleted unsaved ends its run without that event. `run.json` carries `workflow_id` and `run`. The key goes to Docker's proxy by `./secrets`, never into the lane, and only to an `https://` address or to localhost. A lane with none set behaves as before. Needs a new image: `./build && ./lane upload`.
+
 - `board ready` no longer crashes when GitHub lists a check run as null: it says `GitHub has not finished listing the checks` and does not pass, the PR queue waits the same way, and a null check on the default branch makes it read that branch's checks whole.
 
 - Removed the first roll call, `evals/task_rex-agent-team_zjzk2evx`. It ran the seats without Rex or the recorded services. `evals/task_rex-agent-team_58ducgv3` checks that all ten workers answer, on a Rex lane.
