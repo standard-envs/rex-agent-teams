@@ -16,8 +16,8 @@ pairs=(); for v in "${key_vars[@]}"; do pairs+=("$v" "$LANE_PROXY_KEY"); done
         "${pairs[@]}" DEEPSEEK_BASE_URL "$LANE_PROXY/v1" GOOGLE_GEMINI_BASE_URL "$LANE_PROXY" \
         NO_PROXY "${NO_PROXY:+$NO_PROXY,}$host" no_proxy "${no_proxy:+$no_proxy,}$host"
 } >> ~/.lane-env
-# Docker's list in ~/.lane-keys names these same variables, unset or given the proxy's key in the shell, so their
-# lines come out. A missing list stays missing; a list left with no lines stays an empty file, its mode kept.
+# Docker's list in ~/.lane-keys names these variables, so their lines come out; lane-start keeps its own copies.
+# A missing list stays missing; an unreadable one stops here, as lane:671 writes it for the lane's own user.
 if [[ -f ~/.lane-keys ]]; then
     drop="${unset_vars[*]} ${key_vars[*]}"
     kept=$(grep -vE "^(${drop// /|})( |\$)" ~/.lane-keys) || [[ $? == 1 ]]

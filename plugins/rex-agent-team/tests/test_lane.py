@@ -1120,6 +1120,7 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
         (
             (
                 "DEEPSEEK_API_KEY api.deepseek.com\nANTHROPIC_API_KEY api.anthropic.com\n"
+                "CLAUDE_CODE_OAUTH_TOKEN \nGEMINI_API_KEY generativelanguage.googleapis.com\n"
                 "GEMINI_API_KEY_OLD example.com\nSTRIPE_SECRET_KEY api.stripe.com\n"
             ),
             "GEMINI_API_KEY_OLD example.com\nSTRIPE_SECRET_KEY api.stripe.com\n",
@@ -1149,6 +1150,7 @@ def test_lane_proxy_takes_the_names_it_replaces_out_of_docker_s_key_list(tmp_pat
 
 
 def test_without_a_proxy_docker_s_key_list_is_left_as_it_is(tmp_path):
+    """Without LANE_PROXY, lane-roster never runs lane-proxy, so a trim moved outside that branch turns this red."""
     env = fake(tmp_path)
     env |= {"PATH": f"{env['PATH']}:{HERE / 'bin'}"}
     keys = "DEEPSEEK_API_KEY api.deepseek.com\nSTRIPE_SECRET_KEY api.stripe.com\n"
