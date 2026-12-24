@@ -21,9 +21,9 @@ and nothing is decided by one:
      last row's, so a push, threads answered or opened again, or a new thread clears it again. A PR on no
      ticket of the run is looked at in every tenth read only (OTHERS), to spare the account's GitHub quota.
   2. The ping: each PR's newest `clear` row the orchestrator has not been told, of a PR on one of the
-     run's tickets, goes to it in one message, with each open thread's id and what the reviewers wrote on it, and a
-     `pinged` row with the same key is written once the message has gone. One that does not go is
-     sent at the next read. A PR on no ticket of the run is on the board page only, and one whose
+     run's tickets, goes to it in one message, with each open thread's id and what the reviewers wrote on it, and what a
+     review bot wrote only in the text of its review of that head (board.review_points), and a `pinged` row with
+     the same key is written once the message has gone. One that does not go is sent at the next read. A PR on no ticket of the run is on the board page only, and one whose
      ticket waits on the user is told once per head, in an earlier run of a carried board too. A row
      whose PR has closed, or has a newer head, is a state already past and is not told. Nothing is sent
      (a red default branch included) until anyone but the run's own scripts has written to this run
@@ -366,6 +366,10 @@ def ping(run: Path, prs: list[dict[str, Any]], second: bool = False) -> None:
         if second:
             text += f" It is in {os.environ['GH_REPO']}: pass `--repo {os.environ['GH_REPO']}` to `gh` and `board ready`."
         said = [f"thread {i}\n{minder.words(i, None)}" for i in e.get("open") or [] if i in now["open"]]
+        # What a bot put only in its review's text has no thread to name. These states come once every review is done.
+        if e["state"] in ("threads", *COMPARED):
+            points = board.review_points(board.whole_pr(e["pr"], None, None)[1], e["head"])
+            said += [f"no thread, in {p['bot']}'s review\n{p['text']}\n{p['url']}" for p in points]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)

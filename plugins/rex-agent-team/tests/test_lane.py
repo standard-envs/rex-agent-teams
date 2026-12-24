@@ -3845,6 +3845,36 @@ def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
     assert (tmp_path / "sent").read_text().splitlines() == [str(runs / "first"), str(runs / "next")]
 
 
+@pytest.mark.parametrize(
+    ("du", "says"),
+    [
+        # du says 1 when it may not read a folder in /tmp, and the sizes of the others still stand
+        ("printf '%s\\t%s\\n' 1048576 /a 3040870 /b 524288 /c 10 /d 9 /e 8 /f 7 /g; exit 1",
+         " Largest: /b 2.9 GB, /a 1.0 GB, /c 0.5 GB, /d 0.0 GB, /e 0.0 GB, /f 0.0 GB."),
+        ("exit 1", ""),
+        ("printf '9\\t/a\\n'; exit 124", ""),  # as `timeout` ends it: not every folder was seen
+    ],
+    ids=["sizes", "fails", "out of time"],
+)  # fmt: skip
+def test_disk_warning_names_the_largest_folders(tmp_path, du, says):
+    root = usage_root(tmp_path)
+    team = root / "opt/lane/plugin/bin/team"
+    team.parent.mkdir(parents=True)
+    team.write_text('#!/bin/bash\necho "$5" >> "$HOME/sent"\n')
+    team.chmod(0o755)
+    (root / "dev/shm/lane-usage.run").write_text(f"{tmp_path}/r1\n")
+    for folder in (".cache/T1", "workspace/repo/.worktrees/wt", "workspace/repo/.claude/worktrees/wt"):
+        (tmp_path / folder).mkdir(parents=True)
+    env = fake(tmp_path, df="echo header; echo 'root 5000000 1 12 99% /'", timeout=f'echo "$*" >> {tmp_path}/asked; shift; exec "$@"',
+               du=du, sleep=f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept') | {"LANE_ROOT": str(root)}  # fmt: skip
+    subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
+    (sent,) = (tmp_path / "sent").read_text().splitlines()
+    assert sent.endswith(f"ask owners to clean up merged worktrees and finished scratch.{says}")
+    assert (tmp_path / "asked").read_text().split() == [
+        "60", "du", "-xsk", f"{tmp_path}/.cache/T1", f"{tmp_path}/workspace/repo/.worktrees/wt",
+        f"{tmp_path}/workspace/repo/.claude/worktrees/wt", f"{root}/tmp/*"]  # fmt: skip
+
+
 # LANE_RTK: bin/rtk stands in front of the image's rtk; a fake one here says what it was asked and for which record.
 RTK_GAIN = {"summary": {"total_commands": 3, "total_input": 900, "total_output": 300, "total_saved": 600, "avg_savings_pct": 66.7},
             "output_accounting": {"scope": "long text", "retrieved_output_tokens": 40}, "commands": [{"id": 1}]}

@@ -314,10 +314,13 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
 
 
 @pytest.mark.parametrize("skill, phrases", [
-    ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit", "detached checkout", "/dev/null", "process id you saved"]),
+    ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit", "detached checkout", "/dev/null", "process id you saved",
+                               "a variable the same line sets once", "mktemp -d -p $HOME/.cache/<ID>", "ask its interpreter", "Run it as a command of its own"]),
     ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition"]),
-    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions"]),
-    ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid"]),
+    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions",
+                                       "takes it out of the PR", "read each point at its link", "titled `QUESTION: <the question in plain words>`", "Merge no migration PR", "write the order once"]),
+    ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread"]),
+    ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back"]),
 ])
 def test_seats_get_the_review_and_handoff_checks(skill, phrases):

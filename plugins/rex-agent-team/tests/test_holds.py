@@ -152,6 +152,8 @@ def test_a_compaction_holds_the_seat_until_it_reads_its_skills_again(run, hook, 
     assert team_start.main() == 0
     prompt = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
     assert "until you have" in prompt.lower() and "cat <path>" in prompt and "loop over names" in prompt
+    now, summary = "Read these skills now, each in full, before your next command", "also when a summary tells you to resume at once"
+    assert now in prompt and summary in prompt and prompt.index(summary) < prompt.index(skills[0])
     assert all(f in prompt for f in skills)
     why = hook("agent2", "Write", file_path="x.py")
     assert bool(why) == holds_again

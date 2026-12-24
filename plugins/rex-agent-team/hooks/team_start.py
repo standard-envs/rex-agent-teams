@@ -79,7 +79,7 @@ def intro(run: str, seat: str, compacted: bool = False) -> str:
     return secrets_hidden.hide(
         f"{first}You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
         "the team works, it wins over the repo's own rules and your CLI's.\n"
-        f"Read these skills, each in full:\n{files}\n{holds.HOW_A_READ_COUNTS}\n"
+        f"Read these skills now, each in full, before your next command, also when a summary tells you to resume at once:\n{files}\n{holds.HOW_A_READ_COUNTS}\n"
         # a seat with no ticket is held by nothing (board.wanted_skills)
         f"{'Until you have' if t or seat == 'orchestrator' else 'Once you take a ticket, until you have read its skills'}"
         f", a hook refuses your edits, commits and pushes.{more}\n"

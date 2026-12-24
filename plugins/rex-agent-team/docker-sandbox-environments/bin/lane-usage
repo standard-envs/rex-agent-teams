@@ -39,6 +39,14 @@ tell() {
     "$root/opt/lane/plugin/bin/team" --run "$1" send orchestrator "$2" --from minder --when-idle >/dev/null 2>&1
     local r=$?; ((r == 0 || r == 3 || r == 4))  # as in wrap(): 3 and 4 went, and are not sent twice
 }
+# Where the space went, for the warning: an orchestrator ran 157 commands to find out (2026-12-24). One folder du may
+# not read whole fails it, and the rest still count; one that runs out of time has not seen them all, and says nothing.
+largest() {
+    local seen
+    seen=$(timeout 60 du -xsk "$HOME"/.cache/* "$HOME"/workspace/*/{.worktrees,.claude/worktrees}/* "$root"/tmp/* 2>/dev/null)
+    (($? == 124)) || printf '%s\n' "$seen" | sort -rn | awk -F'\t' 'NF > 1 && NR <= 6 { said = said (said ? ", " : " Largest: ") $2 sprintf(" %.1f GB", $1 / 1048576) }
+        END { if (said) print said "." }'
+}
 [[ -s $out ]] || printf 'time\tload1\tcpus\tmem_available_mib\tmem_total_mib\tswap_used_mib\toom_kills\tmem_wait_avg10\n' >>"$out"
 while :; do
     read -r load _ <"$proc/loadavg"
@@ -54,7 +62,7 @@ while :; do
         if ((10#$free >= rearm)); then
             low=
         elif ((10#$free < reserve)) && run=$(active_run) && [[ $run != "$low" ]] &&
-            tell "$run" "Low disk space on / ($free KiB free, below 3 GiB). Defer heavy work and ask owners to clean up merged worktrees and finished scratch."; then
+            tell "$run" "Low disk space on / ($free KiB free, below 3 GiB). Defer heavy work and ask owners to clean up merged worktrees and finished scratch.$(largest)"; then
             low=$run
         fi
     fi

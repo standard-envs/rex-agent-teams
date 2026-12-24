@@ -71,8 +71,11 @@ Each item here cost a seat a turn or more in an earlier run.
   variable (its `--help` names it), never into `$HOME/.config`. A temporary fixture, config or script a
   real run (`board ran`) needs, one you will not commit, is scratch too, never in the worktree: `board ready`
   refuses a run made on uncommitted changes. Committed inputs stay in the worktree.
-- Delete your scratch with `board scratch-rm <ID>`. The guard reads `$HOME` in a path, but refuses `rm` on a
-  path another variable names, and drops the whole command it is in.
+- Delete your scratch with `board scratch-rm <ID>`. The guard reads `$HOME` and a variable the same line sets once
+  to a plain path (`S=$HOME/.cache/<ID>; rm -rf $S/x`). It refuses any other variable and drops the whole command.
+- Make a temporary folder with `mktemp -d -p $HOME/.cache/<ID>`: nobody in the team can delete one in `/tmp`.
+- To find an installed package's source, ask its interpreter (`.venv/bin/python -c 'import x; print(x.__file__)'`),
+  never `find /`, and put the path on the ticket with `board note`.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
   services and save any needed output outside the tree. From the root checkout run `board worktree-rm <ID>`
   for the clean tree you created; on a ticket that changed hands, ask the orchestrator to run it. It deletes
@@ -80,7 +83,8 @@ Each item here cost a seat a turn or more in an earlier run.
   handed-over tree. A done ticket with no PR gets
   `board worktree-rm <ID>` too. Run it directly, never through `board bg`, which itself holds the tree.
 - `pkill -f <pattern>` also matches the shell that runs it and kills it (exit 144): bracket the pattern's first
-  character, as in `pkill -f '[v]ite --port 3090'`.
+  character, as in `pkill -f '[v]ite --port 3090'`. Run it as a command of its own: the bracket does not help when
+  the same command names that path again.
 - Every seat runs as the same user, so a CLI's name (`codex`, `claude`, `agy`) matches your teammates' sessions.
   Signal only a process id you saved when you started it, and check it is yours before every signal, the second
   one too.

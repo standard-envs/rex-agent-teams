@@ -10,6 +10,8 @@ watching CI and reading PR threads.
 
 1. **A message that changes nothing gets no reply.** No "got it", no "still running". A Minder counts line
    that names only idle seats with nothing at their rung gets no reply unless you add or split work for them.
+   If your CLI asks for a visible answer, write `ok` and nothing else. Write to the user only when something they
+   asked for or wait on has changed, never to say that nothing has.
 2. **You don't watch CI or a PR, and no seat does.** The PR queue tells you when GitHub is done with
    one, and you pass its message to the PR's seat; `board ready` says whether it is ready. Minder
    tells you when the default branch breaks. Send the work and end your turn.

@@ -730,8 +730,96 @@ def test_nothing_else_under_home_is_scratch(run, checkout, command):
     assert got and "$HOME/.cache/<ticket id>" in got["permissionDecisionReason"]
 
 
+OWN = "$HOME/.cache/T1"
+
+
+@pytest.mark.parametrize("command", [
+    f"S={OWN}; rm -rf $S/x", f'S="{OWN}"\nrm -rf "$S/x" ${{S}}/y', f"S={OWN}; rm -rf $S", f"S={OWN} && rm -rf $S/x",
+    f"S={OWN}; W=$S/work; rm -rf $W", f"S={OWN} W=$S/work; rm -rf $W", f"ls; S={OWN}; (cd /; rm -rf $S/x)",
+    f"S={OWN}; sleep 1 & rm -rf $S/x", f"S={OWN}\nls && sleep 1 & rm -rf $S/x", f"S={OWN} && ls 2>&1; rm -rf $S/x", f"S={OWN} && ls |& cat; rm -rf $S/x",
+    f"S={OWN} && for x in a b; do ls $x & done; wait; rm -rf $S/x",
+    f"S={OWN}; if true; then rm -rf $S/x; fi", f"for i in 1 2; do ls; done; S={OWN}; rm -rf $S/x",
+    f"false && (ls); S={OWN}; rm -rf $S/x", f"S={OWN}; cd $S && rm -rf x", f"S={OWN}; echo $(rm -rf $S/x)",
+    f"S={OWN}; cat > $S/f <<'EOF'\nif x\nEOF\nrm -rf $S/x", f"S={OWN}; find $S -name x -exec rm -rf {{}} +",
+    f"find {OWN} -type f -delete", f"S={OWN}; find $S -mindepth 1 -delete",
+    f"find {OWN} -mindepth 1 ! -name keep -exec rm -rf {{}} +", f"find {OWN} -name x -exec rm -r -- {{}} \\;",
+])  # fmt: skip
+def test_a_delete_through_a_variable_the_line_sets_once_goes_by_its_value(run, checkout, command):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf $S/x", f"S={OWN}; S=/etc; rm -rf $S/x", f"rm -rf $S/x; S={OWN}",
+    # not surely set
+    f"true && S={OWN}; rm -rf $S/x", f"false &&\nS={OWN}; rm -rf $S/x", f"false && # why\nS={OWN}; rm -rf $S/x",
+    f"true || S={OWN}; rm -rf $S/x", f"ls | S={OWN}; rm -rf $S/x", f"S={OWN} | cat; rm -rf $S/x", f"S={OWN} & rm -rf $S/x",
+    # the whole list goes to the background, its first command too
+    f"S={OWN} && sleep 1 & wait; rm -rf $S/x", f"S={OWN} &&\nsleep 1 & rm -rf $S/x", f"S={OWN} && {{ ls; sleep 1; }} & rm -rf $S/x",
+    f"S={OWN} && ls | cat & rm -rf $S/x", f"S={OWN} && ((1)) & rm -rf $S/x", f"S={OWN} && >log & rm -rf $S/x",
+    f"if false; then S={OWN}; fi; rm -rf $S/x", f"if false\nthen\nS={OWN}\nfi\nrm -rf $S/x",
+    f"for i in; do\nS={OWN}\ndone; rm -rf $S/x", f"while false; do\nS={OWN}; done; rm -rf $S/x",
+    f"case a in\nb)\nS={OWN}\n;; esac; rm -rf $S/x", f"f() {{\nS={OWN}\n}}; rm -rf $S/x", f"function f {{\nS={OWN}\n}}; rm -rf $S/x",
+    f"time {{ ls; }}; if false\nthen\nS={OWN}\nfi; rm -rf $S/x", f"(S={OWN}); rm -rf $S/x", f"S={OWN} ls; rm -rf $S/x",
+    # set by something else too
+    f"S={OWN}; read S; rm -rf $S/x", f"S={OWN}; for S in /etc; do rm -rf $S; done", f"S={OWN}; unset S; rm -rf $S/x",
+    f"export S={OWN}; rm -rf $S/x", f"S={OWN}; printf -v S /etc; rm -rf $S/x", f"S={OWN}; mapfile -t S; rm -rf $S/x",
+    f"S={OWN}; S+=/../../x; rm -rf $S", f"S=({OWN} /etc); rm -rf $S/x", f"S={OWN}; local S; rm -rf $S/x",
+    # to what is not known, or is not one path
+    "S=$(mktemp -d); rm -rf $S", f"S={OWN}/$(ls); rm -rf $S", f"S={OWN}`ls`; rm -rf $S", "S=$D/x; rm -rf $S", f"S={OWN}$((1)); rm -rf $S",
+    f"S='{Path.home()}/.cache/T1/x /etc'; rm -rf $S", f"S=$'\\x2f'; rm -rf $S",
+    # another shell has no such variable
+    f"S={OWN}; bash -c 'rm -rf $S/x'", f"S={OWN}; bash <<'EOF'\nrm -rf $S/x\nEOF", f'bash -c "S={OWN}; rm -rf $S/x"',
+    f'eval "S={OWN}; rm -rf $S/x"', f"S={OWN}; board bg T1 'rm -rf $S/x'",
+    # a place no typed path may name either
+    "S=$HOME; rm -rf $S", "S=; rm -rf $S/etc", "S=$HOME/.cache/T2; rm -rf $S", "S=../..; rm -rf $S", "S=../../src; rm -rf $S/x",
+    f"S={OWN}; rm -rf $S/../T2", "S=../..; find $S -delete", "S=../..; cd $S && git clean -fd",
+    # a find whose rm names something of its own, or that leaves its folder
+    f"find {OWN} -name x -exec rm -rf /x {{}} +", f"find {OWN} -exec rm -rf {{}}/../../x +", f"find -L {OWN} -name x -exec rm -rf {{}} +",
+    f"find -L {OWN} -name x -delete", f"find {OWN} -follow -delete", f"find {OWN} -exec rm -rf /x \\; -delete",
+    f"find {OWN} -exec rm {{}} + -exec sh -c 'rm -rf /x' \\;", "find ../../src -exec rm -rf {} +",
+])  # fmt: skip
+def test_a_variable_that_may_hold_something_else_is_still_refused(run, checkout, command):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
+    assert got and "deleting" in got["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "B=main; git push -f origin $B", "K=$HOME/.ssh/id_rsa; cat $K", "D=/dev/sda; dd if=x of=$D", "R=/; grep -rn x $R",
+])  # fmt: skip
+def test_a_variables_value_passes_the_other_checks_too(run, command):
+    got = guard(bash(command, str(Path.home() / "work")), run)
+    assert got and "refused in a team run" in got["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(("command", "passes"), [
+    ("grep -rn x . --exclude-dir=.worktrees", True), ("grep -rn --exclude-dir .worktrees x .", True),
+    ("grep -i -- '-r' .", True), ("find $(dirname src/x)/.. -name x", True),
+    ("grep -rn x . --exclude-dir=node_modules", False), ("grep -rn x ~ --exclude-dir=.worktrees", False),
+    ("grep -rn x .worktrees --exclude-dir=.worktrees", False), ("cat $HOME/.ssh/$(echo id_rsa)", False),
+])  # fmt: skip
+def test_a_search_is_judged_by_what_it_reads(run, checkout, command, passes):
+    at = checkout / "src" if "dirname" in command else checkout
+    assert (guard(bash(command, str(at)), run) is None) == passes
+
+
+def test_an_excluded_folder_name_does_not_leave_out_the_other_place_for_worktrees(run, checkout):
+    (checkout / ".claude" / "worktrees").mkdir(parents=True)
+    line = "grep -rn x . --exclude-dir=.worktrees"
+    assert guard(bash(line, str(checkout)), run)
+    assert guard(bash(f"{line} --exclude-dir=worktrees", str(checkout)), run) is None
+
+
+def test_a_refused_delete_says_who_can_do_it_and_a_refused_search_who_to_ask(run, checkout):
+    delete, search = (guard(bash(c, str(checkout)), run)["permissionDecisionReason"] for c in ("rm -rf /tmp/x", "grep -rn x /"))
+    assert delete.endswith("can delete it in a shell of their own.") and "A yes does not lift this" in delete and "ask" not in delete
+    assert "If the work needs it, ask " in search and "A yes" not in search
+
+
 def test_a_delete_through_a_variable_asks_for_the_literal_path(run, checkout):
-    for command in ('rm -rf "$D"', "rm -rf $X/../name", "rm -rf $X/../*", "rm -rf $X/../", 'find "$(cmd)" -delete'):
+    for command in ('rm -rf "$D"', "rm -rf $X/../name", "rm -rf $X/../*", "rm -rf $X/../", 'find "$(cmd)" -delete',
+                    "cd $X && rm -rf ../wt"):
         got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
         assert got and "only a variable names" in got["permissionDecisionReason"], command
 

@@ -2522,6 +2522,31 @@ def test_a_long_round_or_ruling_keeps_its_full_text_in_a_file(run, monkeypatch, 
     assert "A" * 40 not in row and "A" * 40 not in whole  # hidden in the file as on the row
 
 
+@pytest.mark.parametrize("where", [0, 1, 4], ids=["before the verb", "after the verb", "after the arguments"])
+def test_from_the_second_redesign_of_a_pr_on_the_ruling_says_to_take_the_part_out(run, monkeypatch, capsys, where):
+    """One PR had 11 redesign rulings, each a new rule for the same part (2026-12-23)."""
+    monkeypatch.setattr(board, "pr_facts", lambda number, cwd, repo: {"head": "abc123"})
+    b(run, "add", "work", "--class", "build", "--seat", "orchestrator")
+
+    def ruling() -> str:
+        argv = ["ruling", "T1", "redesign", "one lock"]
+        capsys.readouterr()
+        assert b(run, *argv[:where], "--seat", "orchestrator", *argv[where:]) == 0
+        return capsys.readouterr().out
+
+    plain = "T1: redesign ruling recorded; the findings count starts again\n"
+    assert [ruling(), ruling()] == [plain, plain]  # no PR yet
+    b(run, "take", "T1", "--seat", "agent1")
+    for pr in ("7", "8"):  # each PR has a count of its own
+        assert b(run, "put", "T1", "--pr", pr, "--seat", "agent1") == 0
+        assert ruling() == plain
+        for n in (2, 3):
+            said = ruling()
+            assert said.startswith(plain) and f"redesign {n} on this PR: name the part the findings are in and take it out" in said
+        b(run, "reopen", "T1", "more to do", "--seat", "orchestrator")
+        b(run, "take", "T1", "--seat", "agent1")
+
+
 @pytest.mark.parametrize("verb", ["put", "done"])
 def test_a_long_put_or_done_note_keeps_its_full_text_in_a_file(run, monkeypatch, verb):
     monkeypatch.setattr(board, "pr_facts", lambda number, cwd, repo: {"head": "abc123"})

@@ -5,8 +5,9 @@ a file redirected from or to is one of its own: `<` or `>`, and the file. What i
 `bash -c '...'`, `eval '...'`, a here-document or a here-string. A wrapper (`env`, `timeout 60`,
 `xargs`) is read as the command it starts, and so is what follows `rex ... --`.
 
-Nothing is expanded or run: a variable stays as written, and a substitution's output reads as "".
-So a script file's contents, a variable's value and what a pipe feeds a shell are not seen.
+Nothing is expanded or run: a variable stays as written, and a substitution's output reads as "", or as
+`$()` in prefixed_commands, whose caller has to know where one was. So a script file's contents, a
+variable's value and what a pipe feeds a shell are not seen.
 """
 
 from __future__ import annotations
@@ -14,14 +15,18 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Iterator
-from itertools import count
+from itertools import count, takewhile
 from pathlib import Path
 
-Scope = tuple[int, ...]  # the subshells a command runs in, outermost first; () is the shell itself
+# the subshells a command runs in, outermost first; () is the shell itself. A negative one is a shell of its
+# own (`bash -c`, a here-document it runs), which has none of the variables set around it
+Scope = tuple[int, ...]
 Command = tuple[list[str], Scope]
+Read = tuple[list[str], Scope, bool]  # and whether it surely runs, in the shell itself: see Reader.commands
 
 SHELLS = {"bash", "dash", "sh", "zsh"}
 KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
+OPENS, CLOSES = {"{", "if", "while", "until", "for", "select", "case", "function"}, {"}", "fi", "done", "esac"}
 # a command that starts the command in its arguments -> its options that take a value
 WRAPPERS: dict[str, set[str]] = {
     "caffeinate": {"-t", "-w"},
@@ -41,40 +46,44 @@ WRAPPERS: dict[str, set[str]] = {
 WORD_ENDS = " \t\n;|&<>()"
 REDIRECT = re.compile(r"<<<|<<-?|&>>?|>>|[<>]&|<>|>\||[<>]")
 BACKTICKS = re.compile(r"`((?:\\.|[^`\\])*)`?", re.DOTALL)
+OPERATOR = re.compile(r"&&|\|\||\|&|;;&?|;&|[;|&)]")
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'?", re.DOTALL)
 
 
 def simple_commands(text: str) -> list[Command]:
     """Each simple command in `text` as (words, scope), in the order the shell starts them, with
     leading assignments, wrappers and keywords dropped."""
-    return [(cmd, at) for cmd, at, _ in followed(text, (), count()) if cmd]
+    return [(cmd, at) for cmd, at, _, _ in followed(text, (), count()) if cmd]
 
 
-def prefixed_commands(text: str) -> list[tuple[list[str], Scope, list[str]]]:
-    """simple_commands with the words each dropped (its assignments, wrappers and keywords), and a
-    line of assignments alone as a command of no words."""
-    return list(followed(text, (), count()))
+def prefixed_commands(text: str) -> list[tuple[list[str], Scope, list[str], bool]]:
+    """simple_commands with the words each dropped (its assignments, wrappers and keywords) and whether it
+    surely runs, and a line of assignments alone as a command of no words. A substitution reads as `$()`."""
+    return list(followed(text, (), count(), "$()"))
 
 
-def followed(text: str, scope: Scope, ids: Iterator[int]) -> Iterator[tuple[list[str], Scope, list[str]]]:
-    """The commands of `text`, each followed by those in the text it hands to a shell."""
-    read: list[Command] = []
-    Reader(text, read, ids).commands(scope)
-    for words, at in read:
+def followed(
+    text: str, scope: Scope, ids: Iterator[int], unknown: str = "", typed: bool = True
+) -> Iterator[tuple[list[str], Scope, list[str], bool]]:
+    """The commands of `text`, each followed by those in the text it hands to a shell, which the shell around
+    it may have filled in first: those are not `typed`, and none of them is sure."""
+    read: list[Read] = []
+    Reader(text, read, ids, unknown).commands(scope)
+    for words, at, sure in read:
         cmd = program(words)
-        yield cmd, at, words[: len(words) - len(cmd)]
+        yield cmd, at, words[: len(words) - len(cmd)], sure and typed
         if not cmd:
             continue
         if cmd[0] == "eval":  # in this same shell
-            yield from followed(" ".join(cmd[1:]), at, ids)
+            yield from followed(" ".join(cmd[1:]), at, ids, unknown, False)
         elif Path(cmd[0]).name == "rex" and "--" in cmd:  # a command for another pane, or its text
             rest = cmd[cmd.index("--") + 1 :]
             text = rest[0] if len(rest) == 1 else shlex.join(rest)
-            yield from followed(text, (*at, next(ids)), ids)
+            yield from followed(text, (*at, ~next(ids)), ids, unknown, False)
         elif Path(cmd[0]).name in SHELLS:
             flags, rest = shell_args(cmd[1:])
             if "c" in flags and rest:
-                yield from followed(rest[0], (*at, next(ids)), ids)
+                yield from followed(rest[0], (*at, ~next(ids)), ids, unknown, False)
 
 
 def program(words: list[str]) -> list[str]:
@@ -119,8 +128,9 @@ def reads_input(words: list[str]) -> bool:
 
 
 class Reader:
-    def __init__(self, text: str, out: list[Command], ids: Iterator[int]) -> None:
+    def __init__(self, text: str, out: list[Read], ids: Iterator[int], unknown: str = "") -> None:
         self.text, self.out, self.ids = text, out, ids
+        self.unknown = unknown  # what a command substitution reads as
         self.i = 0
         # here-documents whose bodies start at the next newline: delimiter, whether it was quoted,
         # whether leading tabs go, and the command they feed
@@ -133,13 +143,23 @@ class Reader:
         return (*scope, next(self.ids))
 
     def commands(self, scope: Scope, closer: str = "") -> None:
-        """Read commands up to `closer`, or to the end of the text."""
+        """Read commands up to `closer`, or to the end of the text. One surely runs, in this shell, when it is
+        first or follows only `;` or a newline, is in no `if`, loop, `case` or function, and is not piped
+        or put in the background, which `&` does to its whole list: `a && b &`."""
         words: list[str] = []
+        before, depth = "", 0  # the operators since the last command, and the compound commands around this one
+        begun = len(self.out)  # where the list being read starts
 
         def end() -> None:
-            nonlocal words
+            nonlocal words, before, depth
             if words:
-                self.out.append((words, scope))
+                alone = not self.text.startswith(("|", "&"), self.i) or self.text.startswith(("||", "&&"), self.i)
+                self.out.append((words, scope, alone and not depth and not set(before) & set("|&")))
+                lead = [*takewhile(KEYWORDS.__contains__, words)]
+                first = words[len(lead) : len(lead) + 1]
+                depth += sum(w in OPENS for w in lead + first) - bool(CLOSES & set(first))
+                depth = depth if depth >= 0 else len(self.text)  # an end with no start: nothing after it is sure
+                before = ""
             words = []
 
         while self.i < len(self.text):
@@ -153,6 +173,8 @@ class Reader:
                 self.i += 1
             elif c == "\n":
                 end()
+                if not depth and not set(before) & set("|&"):  # else the list goes on
+                    begun = len(self.out)
                 self.i += 1
                 self.bodies(scope)
             elif c == "#":  # a word's own `#` was read with the word, so this starts a comment
@@ -170,9 +192,15 @@ class Reader:
                 end()
                 self.i += 1
                 self.commands(self.sub(scope), ")")
-            elif c in ";|&)":
+                before = ""
+            elif m := OPERATOR.match(self.text, self.i):
                 end()
-                self.i += 1
+                if m[0] == "&" and not depth:
+                    self.out[begun:] = [(w, at, False) for w, at, _ in self.out[begun:]]
+                if m[0] in ("&", ";") and not depth:
+                    begun = len(self.out)
+                before += m[0]
+                self.i = m.end()
             else:
                 word = self.word(scope)
                 if word.endswith("=") and self.at("("):  # an array: its items are not commands
@@ -230,14 +258,14 @@ class Reader:
         elif m := BACKTICKS.match(self.text, self.i):
             self.i = m.end()
             inner = re.sub(r"\\([`\\$])", r"\1", m[1])
-            Reader(inner, self.out, self.ids).commands(self.sub(scope))
+            Reader(inner, self.out, self.ids, self.unknown).commands(self.sub(scope))
         elif self.at("${"):
             self.i += 2
             return "${" + self.quoted(scope, "}") + "}"
         else:
             self.i += 1
             return self.text[self.i - 1]
-        return ""
+        return self.unknown
 
     def arithmetic(self, scope: Scope) -> None:
         depth = 2
@@ -259,9 +287,9 @@ class Reader:
             self.docs.append((target, literal, m[0] == "<<-", words))
         elif target and m[0] != "<<<" and not (m[0] in ("<&", ">&") and (target.isdigit() or target == "-")):
             # `<>` opens its file to write as well as read
-            self.out.append(([">" if m[0] == "<>" else m[0].strip("&|")[0], target], scope))
+            self.out.append(([">" if m[0] == "<>" else m[0].strip("&|")[0], target], scope, False))
         elif m[0] == "<<<" and reads_input(words):
-            Reader(target, self.out, self.ids).commands(self.sub(scope))
+            Reader(target, self.out, self.ids, self.unknown).commands((*scope, ~next(self.ids)))
 
     def bodies(self, scope: Scope) -> None:
         """Read past the here-document bodies that start here."""
@@ -276,8 +304,8 @@ class Reader:
                 if (line.lstrip("\t") if tabs else line) == delimiter:
                     break
                 lines.append(line)
-            body = Reader("\n".join(lines), self.out, self.ids)
+            body = Reader("\n".join(lines), self.out, self.ids, self.unknown)
             if reads_input(words):
-                body.commands(self.sub(scope))
+                body.commands((*scope, ~next(self.ids)))
             elif not literal:
                 body.quoted(scope, "")

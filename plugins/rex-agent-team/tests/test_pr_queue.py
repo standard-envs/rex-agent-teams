@@ -17,6 +17,21 @@ for folder in ("scripts", "hooks"):
 
 import pr_queue
 import wake
+from test_rex import B, env, listed  # noqa: F401  (env is a fixture)
+
+
+@pytest.fixture(autouse=True)
+def reviews(monkeypatch):
+    """The reviews a ping reads: (commit, text) of each, by one bot, none unless a test adds some."""
+    left: list[tuple[str, str]] = []
+
+    def whole_pr(number, cwd, repo):
+        nodes = [{"author": {"login": "review-bot", "__typename": "Bot"}, "commit": {"oid": oid}, "body": body,
+                  "url": f"https://x/pull/{number}#{i}"} for i, (oid, body) in enumerate(left)]  # fmt: skip
+        return {}, {"number": number, "reviews": {"nodes": nodes}}, {}
+
+    monkeypatch.setattr(pr_queue.board, "whole_pr", whole_pr)
+    return left
 
 
 def started(log):
@@ -216,6 +231,57 @@ def test_a_ping_for_a_ticket_blocked_on_the_user_says_so(monkeypatch, tmp_path):
     assert "waiting on the user: the plan adds a 30-day Delete rule on the bucket: apply it?" in sent[0]
     assert "T2, agent2's" in sent[1] and "waiting on the user" not in sent[1]
     assert "blocked: waits on T1's migration" in sent[2] and "waiting on the user" not in sent[2]
+
+
+TOLD = "Check each against the code before it is acted on."
+
+
+@pytest.mark.parametrize("state", ["clean", "stale", "threads", "failed"])
+def test_a_point_only_in_a_reviews_text_goes_with_the_ping_once(monkeypatch, tmp_path, reviews, state):
+    log, sent, open_ids = [], [], ["t1"] if state == "threads" else []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue.minder, "words", lambda key, cwd: "a.py:3\nreview-bot: off by one")
+    monkeypatch.setattr(pr_queue, "clear", lambda pr, was=None: (state, "left"))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {"id": "T1", "seat": "agent1", "owner": None})
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    reviews += [
+        ("old", "```\nNitpick comments:\n- a point on the commit before\n```"),
+        ("a", "```\nInline comments:\n- in a thread\n\nArchitecture findings:\n- major: two owners\n\nNitpick comments:\n- name it\n```"),
+    ]
+    started(log)
+    pr = {"number": 7, "headRefOid": "a", "state": "OPEN", "open": open_ids}
+    pr_queue.record(tmp_path, {}, [pr])
+    pr_queue.ping(tmp_path, [pr])
+    pr_queue.ping(tmp_path, [pr])  # a minute later
+    (said,) = sent
+    points = ["major: two owners" in said, "- name it" in said, "https://x/pull/7#1" in said]
+    assert points == [state != "failed"] * 3 and said.count(TOLD) == (state != "failed")
+    assert "in a thread" not in said and "the commit before" not in said
+    assert ("off by one" in said) == (state == "threads")
+
+
+def test_a_secret_in_a_reviews_text_is_masked_in_the_message(monkeypatch, env, reviews):
+    """Through the real minder.send and `team send`, which writes a message of many lines to a file."""
+    log, run = [], env.run
+    monkeypatch.setenv("TEAM_PAUSE", "0")
+    monkeypatch.setenv("TEAM_VERIFY_WAIT", "0")
+    listed(env, "starts", B["orch"])
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, number: {"id": "T1", "seat": "agent1", "owner": None})
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    key = f"ghp_{'a1' * 18}"
+    reviews.append(("a", f"```\nArchitecture findings:\n- major: the log holds {key}\n```"))
+    started(log)
+    log.append(pr_queue.board.event("pr-queue", "clear", pr_queue.board.NO_TICKET, pr=7, head="a", state="clean", key="k", repo="o/r", text="PR 7: left"))
+    pr_queue.ping(run, [{"number": 7, "headRefOid": "a", "state": "OPEN", "open": []}])
+    (message,) = (run / "msgs").iterdir()
+    assert "- major: the log holds [secret hidden]" in message.read_text()
+    assert not [p for p in run.rglob("*") if p.is_file() and key in p.read_text()] and log[-1]["op"] == "pinged"
 
 
 def reviewer(
