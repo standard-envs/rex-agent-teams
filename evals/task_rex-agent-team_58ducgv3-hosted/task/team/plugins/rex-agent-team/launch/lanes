@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Start (or top up) the issue lanes on this Mac: one Rex session, `lanes`, with a window per seat of
+# issue-lanes' lineups/lanes.json.
+#   launch/lanes [--dry-run] [--fresh] [--roster] [more lanes_up.py options]
+#   launch/lanes --view-from HOST   (which seats run on HOST's Rex server, and its board page)
+# Run it in any terminal on the Mac that runs the seats. --dry-run starts nothing.
+set -euo pipefail
+
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+# A checkout keeps plugins/rex-issue-lanes beside plugins/rex-agent-team; a plugin install keeps
+# <marketplace>/rex-issue-lanes/<version> beside <marketplace>/rex-agent-team/<version>.
+lanes_up=${ISSUE_LANES_DIR:+$ISSUE_LANES_DIR/scripts/lanes_up.py}
+if [[ -z $lanes_up && -f $plugin/../rex-issue-lanes/scripts/lanes_up.py ]]; then
+    lanes_up=$plugin/../rex-issue-lanes/scripts/lanes_up.py
+fi
+if [[ -z $lanes_up ]]; then
+    lanes_up=$(ls -td "$plugin"/../../rex-issue-lanes/*/scripts/lanes_up.py 2>/dev/null | head -n 1 || true)
+fi
+if [[ -z $lanes_up || ! -f $lanes_up ]]; then
+    echo 'launch/lanes: rex-issue-lanes not found; install the rex-issue-lanes plugin or set ISSUE_LANES_DIR' >&2
+    exit 1
+fi
+exec python3 "$lanes_up" "$@"

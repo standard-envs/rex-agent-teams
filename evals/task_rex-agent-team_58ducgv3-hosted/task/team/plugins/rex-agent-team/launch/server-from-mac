@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# From the Mac: show the Linux server's team in the Rex app, the session with a window per seat,
+# plus the live board.
+#   launch/server-from-mac [--check] [--directory DIR]
+# Run it in a terminal on the Mac. The server starts a new run when no seat is running and
+# reconnects to the running seats otherwise; the scripts run from the repo checkout on the server
+# (the server lineup's host_repo), reached over ssh as its ssh_host, and the Rex app reaches the
+# server's Rex server as the host of the same name (added when missing). --check tests both routes
+# and starts nothing.
+set -euo pipefail
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+exec /usr/bin/python3 "$plugin/server/rex-server-orchestra" "$@"

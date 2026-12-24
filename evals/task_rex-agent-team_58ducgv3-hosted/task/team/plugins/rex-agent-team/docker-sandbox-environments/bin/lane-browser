@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# playwright-cli's headless browser, one per seat. What it saves stays out of the repo.
+set -euo pipefail
+export PLAYWRIGHT_MCP_CONFIG=~/.playwright/cli.json PLAYWRIGHT_CLI_SESSION=${TEAM_SEAT:-default}
+export PLAYWRIGHT_MCP_OUTPUT_DIR=~/.cache/lane-browser/$PLAYWRIGHT_CLI_SESSION
+# Chromium will not start with its own sandbox where the machine forbids one. The lane is then the only sandbox.
+export PLAYWRIGHT_MCP_SANDBOX=true
+unshare -Urpnf true 2>/dev/null || PLAYWRIGHT_MCP_SANDBOX=false
+exec playwright-cli "$@"

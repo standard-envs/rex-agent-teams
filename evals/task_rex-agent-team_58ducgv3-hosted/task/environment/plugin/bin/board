@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The run's board command (scripts/board.py), on a new enough Python whatever CLI runs it.
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+exec "$plugin/scripts/with-python" "$plugin/scripts/board.py" "$@"

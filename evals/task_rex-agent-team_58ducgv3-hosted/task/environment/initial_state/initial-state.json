@@ -1,0 +1,134 @@
+{
+  "base_ref": "main",
+  "base_sha": "864a35ab6b126ba4c10dfc193f3d35db38e0ffdf",
+  "open_pulls": [
+    {
+      "number": 3904,
+      "head": "sta-836-app-host",
+      "sha": "03f2fc9a9d4516ff1d902431dff00c06641808bc",
+      "issue": "STA-836",
+      "title": "STA-836: move the hosted app to app.standardenvs.com"
+    },
+    {
+      "number": 3944,
+      "head": "bot/gcp-0.og6349mw8qhe",
+      "sha": "56b383f81224c9e4b3bde095918723f8526dd60c",
+      "issue": "PR-3944",
+      "title": "Fix: gcp_alerts: \"GE API not ready\" (uptime_check/check_passed, h"
+    },
+    {
+      "number": 3945,
+      "head": "sta-837-public-site-create-account",
+      "sha": "f3d229ac3fb43d260df8058c3009ab7176be9bdf",
+      "issue": "STA-837",
+      "title": "STA-837: public site offers Create account and Sign in at app.standardenvs.com (DO NOT MERGE until cutover)"
+    },
+    {
+      "number": 3990,
+      "head": "bot/gcp-0.og7fmnvp93rk",
+      "sha": "a6288e886be34b811d93687db77777125f1f4c17",
+      "issue": "PR-3990",
+      "title": "Fix: gcp_alerts: the \"GE Cloud Run error log line\" alert is OPEN "
+    },
+    {
+      "number": 4168,
+      "head": "dependabot/npm_and_yarn/services/zero/ws-8.23.3",
+      "sha": "fa874d054e544f908be46d78b32c16f3e504393b",
+      "issue": "PR-4168",
+      "title": "Bump ws from 8.22.0 to 8.23.3 in /services/zero"
+    },
+    {
+      "number": 4170,
+      "head": "dependabot/npm_and_yarn/services/zero/systeminformation-5.33.34",
+      "sha": "78fb0f290b15b22841a2ca587cbd5ddf7df75fb5",
+      "issue": "PR-4170",
+      "title": "Bump systeminformation from 5.33.15 to 5.33.34 in /services/zero"
+    },
+    {
+      "number": 4171,
+      "head": "dependabot/npm_and_yarn/ramp-up/zod-4.6.6",
+      "sha": "7cde3ad7020ec5bbb476f472ccb1e037085141ac",
+      "issue": "PR-4171",
+      "title": "Bump zod from 4.3.6 to 4.6.6 in /ramp-up"
+    },
+    {
+      "number": 4210,
+      "head": "sta-1058-s4-events",
+      "sha": "bec1443a33025f4c99afa35233673f7f218f041f",
+      "issue": "STA-1058",
+      "title": "Wake both release agents from bucket events instead of polling (STA-1058)"
+    },
+    {
+      "number": 4240,
+      "head": "dependabot/pip/packages/ge-criteria/pypdf-6.21.4",
+      "sha": "315d7536d3a656fde07329b74de3d98804a56852",
+      "issue": "PR-4240",
+      "title": "Bump pypdf from 6.19.0 to 6.21.4 in /packages/ge-criteria"
+    },
+    {
+      "number": 4251,
+      "head": "dependabot/github_actions/actions/setup-node-7.2.0",
+      "sha": "be3ef82eee90abe887c2eafaa11c45dae38fe272",
+      "issue": "PR-4251",
+      "title": "Bump actions/setup-node from 7.1.0 to 7.2.0"
+    },
+    {
+      "number": 4255,
+      "head": "docs/security-reporting-policy",
+      "sha": "7679cca02f232f80d4d28627235ab80033d804e8",
+      "issue": "PR-4255",
+      "title": "docs: add security reporting policy"
+    },
+    {
+      "number": 4261,
+      "head": "timer-retire",
+      "sha": "4eee4548f1d43334b0f3c7e214e41a27682e100f",
+      "issue": "PR-4261",
+      "title": "Retire CLI follow-up and release healer timers"
+    },
+    {
+      "number": 4263,
+      "head": "sta-988-batch-phase-transfer-observations",
+      "sha": "af5fd49ee3d110b712c00bc49083900b3cc645fc",
+      "issue": "STA-988",
+      "title": "STA-988: Collect Batch phase transfer counters as untrusted observations"
+    },
+    {
+      "number": 4269,
+      "head": "sta-1129-analyze-setup",
+      "sha": "d0c73e2ae0ae14f129bb9d82137ee0b24a179f9e",
+      "issue": "STA-1129",
+      "title": "Follow saved opening setup for Analyze grouping"
+    },
+    {
+      "number": 4271,
+      "head": "sta-1128-demand-load-graded-runs",
+      "sha": "7f54d9a953353fd55b9093e3175aa2fd15571c03",
+      "issue": "STA-1128",
+      "title": "Demand-load Show all graded runs expansions by viewport and focus (STA-1128)"
+    },
+    {
+      "number": 4274,
+      "head": "docs/sta-1070-caller-rule",
+      "sha": "033b91b8acbc7d98a0b87eab3ab9ec2fad789e83",
+      "issue": "STA-1070",
+      "title": "Trace all callers and verify review fixes against the latest commit"
+    },
+    {
+      "number": 4275,
+      "head": "sta-1034-p1b-stale-public-states",
+      "sha": "727dee2b701c50dcd364322606f4b50c492c1348",
+      "issue": "STA-1034",
+      "title": "STA-1034: Drop a public Analyze outcome in the commit that asks again"
+    },
+    {
+      "number": 4276,
+      "head": "fix/sta-1070-history-scan",
+      "sha": "9aeebd8568d11b92fbb5b45ca2c25042bc5506a6",
+      "issue": "STA-1070",
+      "title": "Check each history filename and load regrades one at a time"
+    }
+  ],
+  "captured_at": "2026-12-22T00:35:08Z",
+  "run": "2026-12-22-191954-d5c8ba28"
+}
