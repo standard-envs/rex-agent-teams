@@ -60,8 +60,11 @@ class Retention(unittest.TestCase):
                     "team_harness.harbor": SimpleNamespace(
                         TeamAgent=object, TeamEnvironment=Base
                     ),
+                    "team_harness.harbor.environment": SimpleNamespace(
+                        to_team_policy=object
+                    ),
                     "team_harness.sandbox": SimpleNamespace(
-                        NetworkPolicy=object, SandboxSpec=object
+                        SandboxSpec=object
                     ),
                 },
             ),
