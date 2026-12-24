@@ -11,7 +11,7 @@ LANE_HOST=build-box ./lane up billing   # on a machine of yours, not Docker's cl
 LANE_ROSTER=e LANE_RTK=true ./lane up billing   # settings for one lane go in front, as many as you like
 ```
 
-Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. Seats, their sessions and `lane-done` start fresh. A name is letters, digits and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
+Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. It also gets the work that lane never pushed, in `$HOME/.lane-unpushed`. Seats, their sessions and `lane-done` start fresh. A name is letters, digits and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
 
 Then, in the Rex app:
 

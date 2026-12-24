@@ -119,6 +119,10 @@ Each item here cost a seat a turn or more in an earlier run.
   worktree; install in your own. In a cloud lane (`command -v lane-ready`), run `lane-ready` when you
   create the worktree, before the first test that needs dependencies or the first push.
   Call a test red only when its assertion fails. Fix missing tools and rerun the same test.
+- Never pass `--depth` or a `--shallow-` option to `git fetch` or `git pull` in the shared clone or a worktree: all of
+  them share one history, and it is cut for every seat. Fetch the commit without it. If git says 'refusing to merge
+  unrelated histories' or finds no merge base, run `git rev-parse --is-shallow-repository`, and on `true` tell the
+  orchestrator, who runs `git fetch --unshallow origin` once.
 - A worktree named on your ticket holds someone's unfinished work: read its `git status` and
   `git log origin/main..` first.
 

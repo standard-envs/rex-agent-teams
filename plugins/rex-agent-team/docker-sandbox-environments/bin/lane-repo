@@ -18,10 +18,13 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
         git config --global user.email "$email"
     fi
     # A renamed repo's current name: an origin on the old one sends `gh pr create` to the old owner, which fails
-    # with "Head repository can't be blank" (2026-12-16). Without an answer from gh, the given name stands.
+    # with "Head repository can't be blank" (2026-12-16). Without an answer from gh, the given name stands, and this says so.
     now=$(name "$repo")
     if [[ $repo == *github.com[:/]* ]]; then
-        now=$(gh repo view "$now" --json nameWithOwner --jq .nameWithOwner) && [[ -n $now ]] || now=$(name "$repo")
+        now=$(gh repo view "$now" --json nameWithOwner --jq .nameWithOwner) && [[ -n $now ]] || {
+            now=$(name "$repo")
+            echo "lane-repo: GitHub did not give this repo's current name, so origin keeps $now; if it was renamed, run git remote set-url origin <new address>"
+        }
     fi
     if [[ -d $dir/.git ]]; then
         of=$(git -C "$dir" remote get-url origin)

@@ -61,6 +61,7 @@ def no_real_github(monkeypatch):
     import board
 
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
+    monkeypatch.setattr(board, "current_name", lambda repo: repo)  # no repo was renamed
     monkeypatch.setattr(board, "tell_orchestrator", lambda run, seat, text: None)
 
 

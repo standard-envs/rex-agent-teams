@@ -4,6 +4,24 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `./lane up` puts the work that the last lane of the name never pushed, from its newest save on the Mac, in the new lane as `$HOME/.lane-unpushed`, and names the save.
+
+- `board ready` and the merge guard find a PR's ticket after its repo was renamed on GitHub, so the ticket's own checks (a real run, the defect-class stop, an audit hold) apply again. When no ticket has the PR, `board ready` says `ticket: none on this board has PR <n> in <repo>` and names one with that number in another repo.
+
+- `lane-repo` says when GitHub did not give the repo's current name, so `origin` may have an old one.
+
+- `team send` presses Enter once more, over Rex and cmux, when an idle seat still has the typed line in its box.
+
+- `team` takes `--seat NAME` before or after the verb, as `board` does: the sender of `send` and `assign` when `--from` is not given. A secret in a sender's name is hidden.
+
+- `lane-ready` installs a tracked npm folder with `npm ci` from its `package-lock.json`, and `--check` names one that is not installed.
+
+- A team run lets a headless CLI's `--help` through (`codex exec --help`), and its refusal says who to ask to test such a CLI.
+
+- `push_check` stays empty when the repo's pre-push hook runs in the checkout, so the same checks no longer run twice for one push.
+
+- Skills: the orchestrator looks in `$HOME/.lane-unpushed` before it blocks or rebuilds work, starts a way around a wait on the user, puts the command or link in every request, names the deployed commit before it says "live", and checks the user's guess about a state; held work is pushed to a `-held` branch at once; no seat fetches with a depth limit in the shared clone; a key a page shows once goes straight to a file.
+
 - `board bg` makes the ticket's `$HOME/.cache/<ID>` scratch when it has no worktree and no scratch yet, and says so, in place of refusing. The guard judges the command there from the start, and also in the folder a `board note --worktree` earlier on the line gives the ticket.
 
 - The message that a `board bg` command ended repeats at most 200 characters of the command, so it no longer goes to a file the seat has to open for the exit code.

@@ -3,8 +3,8 @@
 
   team.py [--run RUN_DIR] roster [--json]
   team.py [--run RUN_DIR] status
-  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--when-idle|--held|--force] [--log EVENT [--pr N]]
-  team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME]
+  team.py [--run RUN_DIR] [--seat NAME] send TAB MESSAGE|- [--from NAME] [--when-idle|--held|--force] [--log EVENT [--pr N]]
+  team.py [--run RUN_DIR] [--seat NAME] assign TAB TICKET [--outside-merged] [--from NAME]
   team.py [--run RUN_DIR] clear TAB [--force]
   team.py [--run RUN_DIR] peek TAB [-n N]
   team.py [--run RUN_DIR] inbox [TAB] [-n N]
@@ -73,9 +73,13 @@ its secrets hidden, which its team_after.py hook hands over with its next tool r
 team_stop.py hook before its turn ends; send reports it delivered, or queued for its next tool call,
 or types it after all when the seat went idle before a hook took it.
 An idle or blocked one gets the line typed (`rex send`, then `rex send-key enter`), since typing is
-what wakes it. Nothing is sent or cleared into the caller's own block ($REX_BLOCK). A message with a newline,
+what wakes it. Over rex and cmux, when an idle seat still shows the typed line in its box after the
+wait, send presses Enter once more and reads it again. Nothing is sent or cleared into the caller's own block ($REX_BLOCK). A message with a newline,
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
 instead, because a newline would submit early. Every send is appended to RUN_DIR/messages.jsonl.
+
+--seat NAME, before or after the verb, names the sender for send and assign as --from does (--from
+wins); the other verbs take it and it changes nothing there.
 
 assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
@@ -658,12 +662,7 @@ class Cmux:
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: cmux would not type into its prompt: {tail}")
-        if state == "busy":
-            return QUEUED, False
-        sleep(wait)
-        if pane_state(self, agent) != "busy":
-            return " (typed, but it still looks idle: peek to check it started)", True
-        return " (typed, started)", False
+        return (QUEUED, False) if state == "busy" else after_typing(self, agent, sleep, wait)
 
 
 class Tui(Tmux):
@@ -886,12 +885,7 @@ class Rex:
                 inbox.requeue(run, agent.tab, typed)
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: rex would not type into its block: {tail}")
-        if state == "busy":
-            return QUEUED, False
-        sleep(wait)
-        if pane_state(self, agent) not in ("busy", "blocked"):
-            return " (typed, but it still looks idle: peek to check it started)", True
-        return " (typed, started)", False
+        return (QUEUED, False) if state == "busy" else after_typing(self, agent, sleep, wait)
 
     @staticmethod
     def unseen(agent: Agent, run: Path, state: str, got: str, short: str, wait: float) -> tuple[str, bool]:
@@ -936,24 +930,41 @@ def nonblank(text: str) -> list[str]:
     return [ln.rstrip() for ln in text.splitlines() if ln.strip()]
 
 
+def after_typing(term: Cmux | Rex, agent: Agent, sleep: Callable[[float], None], wait: float) -> tuple[str, bool]:
+    """The note for a line just typed to an idle seat, and whether it shows a problem. When the seat is still
+    idle with that line in its box, Enter is pressed once more: Pi dropped the first on 7 of 62 lines
+    (2026-12-22). Only on a line of ours, which starts `[from `, never on a menu's row or a person's text."""
+    sleep(wait)
+    if drafted(term, agent).startswith("[from ") and pane_state(term, agent) == "idle" and term.enter(agent.target):
+        sleep(wait)
+    if pane_state(term, agent) not in ("busy", "blocked"):
+        return " (typed, but it still looks idle: peek to check it started)", True
+    return " (typed, started)", False
+
+
 def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
-    """Whether a seat's input box holds text someone is typing: a line typed there would join it.
-    Its last prompt row near the bottom of the screen (pi: a row between its last two rules); the
-    text an empty prompt shows is no draft."""
+    """Whether a seat's input box holds text someone is typing: a line typed there would join it."""
+    return bool(drafted(term, agent))
+
+
+def drafted(term: Tmux | Cmux | Rex, agent: Agent) -> str:
+    """The first row of the text in a seat's input box, "" when it is empty: its last prompt row near the
+    bottom of the screen (pi: the first row between its last two rules); the text an empty prompt shows is no
+    draft."""
     harness = "cursor-agent" if agent.harness == "grok" else agent.harness
     # the whole screen, bottom up: a draft of a few lines pushes its first row (pi: the box's upper rule)
     # past the last few lines, and anything older on the screen is above the input box
     screen = nonblank(term.capture(agent.target, 60) or "")
     if harness == "pi":
         rules = [i for i, ln in enumerate(screen) if RULE.match(ln.strip())]
-        return len(rules) >= 2 and rules[-1] - rules[-2] > 1
+        return screen[rules[-2] + 1].strip() if len(rules) >= 2 and rules[-1] - rules[-2] > 1 else ""
     row = PROMPT_ROWS.get(harness, PROMPT_ROW)
     for ln in reversed(screen):
         if m := row.match(ln):
             text = m.group(1).strip()
             hint = NO_DRAFT.get(harness)
-            return bool(text) and not (hint and hint.match(text))
-    return False
+            return "" if hint and hint.match(text) else text
+    return ""
 
 
 def last_said(term: Tmux | Cmux | Rex, agent: Agent) -> str | None:
@@ -1146,8 +1157,9 @@ def cmd_send(
     message = message.strip().replace("\r\n", "\n").replace("\r", "\n")
     if not message:
         raise TeamError("empty message")
-    sender = (
+    sender = secrets_hidden.hide(
         args.sender
+        or args.acting
         or os.environ.get("TEAM_FROM")
         or os.environ.get("TEAM_SEAT")  # set in every tab orchestra.py started
         or "orchestrator"
@@ -1319,7 +1331,7 @@ def cmd_assign(
     args.force, args.busy_hint = False, "wait for its reply, or assign another seat"  # assign has no --force
     cmd_clear(roster, args, sleep)
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
-    sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
+    sender = args.sender or args.acting or os.environ.get("TEAM_SEAT") or "orchestrator"
     take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
     args.message = secrets_hidden.hide(
         f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
@@ -1941,6 +1953,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=run_default,
         help="run directory (default: $TEAM_RUN)",
     )
+    ap.add_argument(
+        "--seat",
+        dest="acting",
+        metavar="NAME",
+        help="the sender for send and assign when --from is not given, before or after the verb; changes nothing on the others",
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def command(name: str, help: str) -> argparse.ArgumentParser:
@@ -1951,6 +1969,7 @@ def build_parser() -> argparse.ArgumentParser:
             default=argparse.SUPPRESS,
             help=argparse.SUPPRESS,
         )
+        p.add_argument("--seat", dest="acting", metavar="NAME", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         return p
 
     r = command("roster", "tab, role, harness, model, target")
@@ -1963,7 +1982,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--from",
         dest="sender",
         metavar="NAME",
-        help="sender tab (default: $TEAM_FROM, then $TEAM_SEAT, then orchestrator)",
+        help="sender tab (default: --seat, then $TEAM_FROM, then $TEAM_SEAT, then orchestrator)",
     )
     how = s.add_mutually_exclusive_group()
     how.add_argument(

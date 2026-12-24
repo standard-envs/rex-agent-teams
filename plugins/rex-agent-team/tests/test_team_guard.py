@@ -652,6 +652,21 @@ def test_the_other_ways_to_start_a_headless_agent_are_refused(run, command):
     assert got["permissionDecision"] == "deny" and "review.py" in got["permissionDecisionReason"]
 
 
+@pytest.mark.parametrize("command", ["codex exec --help", "claude -p --help", "pi -p --help", "codex -m x exec --help | head -40"])
+def test_the_help_of_a_headless_command_passes(run, command):
+    assert guard(bash(command), run) is None
+
+
+@pytest.mark.parametrize("command", [
+    "codex exec -- --help", "codex exec 'explain --help'", "claude -p 'what does --help say'",
+    "codex exec --help && codex exec 'fix it'", "claude -p --help; claude -p x",
+])  # fmt: skip
+def test_a_prompt_that_only_mentions_help_is_refused_and_says_who_to_ask(run, command):
+    got = guard(bash(command), run)
+    assert got["permissionDecision"] == "deny"
+    assert "ask the orchestrator to approve an interactive session in your own tmux" in got["permissionDecisionReason"]
+
+
 @pytest.mark.parametrize("command", ["rex send -- 'git status'", "agy --model x", "cursor-agent --resume s1"])
 def test_a_rex_command_or_an_agent_in_its_own_pane_passes(run, command):
     assert guard(bash(command), run) is None

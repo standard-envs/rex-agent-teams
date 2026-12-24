@@ -54,7 +54,7 @@ Seats must run Claude with this plugin's hooks and `TEAM_TRANSPORT=rex` set. `or
   - `failed`: exits 1 with the reason.
 - A message that went but could not be logged exits 4: it was sent, so don't send it again.
 - A message to a busy orchestrator that is not Claude goes to its inbox, and its hooks hand it over at its next tool call or before its turn ends, so a report reaches it while it works. Only one to a seat with an open prompt waits (`held for orchestrator, blocked`): the minder sends it once the prompt is gone (with no minder running, it is refused).
-- An idle seat on any other harness gets the line typed: pasted, then Enter as its own call, then its screen read again. `(typed, but it still looks idle)` means `team peek` it; in the Mac run two typed tasks sat unsent for two hours.
+- An idle seat on any other harness gets the line typed: pasted, then Enter as its own call, then its screen read again, with one more Enter over Rex or cmux when the line is still in its box. `(typed, but it still looks idle)` means `team peek` it; in the Mac run two typed tasks sat unsent for two hours.
 - `team clear <seat>` types `/clear` (`/new` for Codex), because a slash command can't travel as a message. It refuses a busy seat and your own block; the Mac run typed `/clear` into the orchestrator's own prompt three times. Codex's `/new` and agy's `/clear` open a menu: `clear` presses Enter on it only when the row it wants is highlighted, and otherwise exits 1 `did not finish`, so `team peek` the seat.
 
 **Without `team`.** The raw commands:

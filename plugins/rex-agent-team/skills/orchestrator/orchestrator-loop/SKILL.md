@@ -52,6 +52,11 @@ Before the first assignment:
 
 ## Continuing a run on a new lane
 
+- When `$HOME/.lane-unpushed` exists, it holds what the last lane never pushed. Before you assign or block anything,
+  run `git bundle list-heads $HOME/.lane-unpushed/<repo>/commits.bundle` and match it to the commits the open
+  tickets' handoffs name. For each match not on GitHub:
+  `git fetch $HOME/.lane-unpushed/<repo>/commits.bundle refs/heads/<branch>:refs/heads/<branch>-held`, then have its
+  seat start from that branch. Never ask the user to restore it, and never rebuild it before you have looked there.
 - Read the carried board with `board show` and `board left`.
 - Run `ssh <host> 'command -v <tool> || mise which <tool>'` on each host in `$HOME/.lane-hosts` for the tools
   the brief's checks need. Put every missing tool on the board with `board note`; never search a host's whole disk.
@@ -75,6 +80,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
    An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
    what it unblocks, and, from a cloud lane or a server, that the lane cannot reach the Mac.
+   When the team can redo or go around what it waits for, start that in the same turn and tell the user the wait is
+   optional. Each time you ask for a command or a click, put the command or link in that message and say in one plain
+   sentence what it is and what it gives them. A pointer to an earlier message or an issue comment is not enough.
    Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
    user's words on the ticket as they came.
@@ -108,6 +116,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    A hold that ends on the user's word is `board block <ticket> "<the question>" --human`, one question they can
    answer in a line. Without `--human` it is missing from the board's list of what waits on them. To change why a
    ticket is blocked, run `board block` again; do not reopen it for that.
+   When you hold or block a ticket whose commits are not on GitHub, order the `-held` push of the wind-down skill in
+   the same turn. The lane's own save is a second copy, never the reason to skip it.
    When a seat you stopped has answered the mistake, check it and `board release` the seat, or give its ticket
    to another, in that same turn.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
@@ -147,6 +157,11 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   this turn that shows it; otherwise name what you checked.
 - Before you list a release or migration as waiting on the user, read the latest scheduled release run
   (`gh run list --workflow <release>`); a release it already shipped is not an ask.
+- 'Live' and 'deployed' name the commit in that deploy's own log: a run's title can name another. Merged is not live,
+  and a tag is not a published version. Say 'nothing needs you' or 'everything is done' only with this turn's
+  `board show` listing no ticket blocked on the user and none open.
+- The user's guess about a state (lost, broken, already done) is a lead. Check it before you write it on a ticket or
+  act on it.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.

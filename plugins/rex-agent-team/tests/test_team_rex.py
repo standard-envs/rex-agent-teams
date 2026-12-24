@@ -378,6 +378,90 @@ def test_a_busy_seat_on_another_cli_gets_an_inbox_message_not_a_typed_line(env, 
     assert entry["to"] == seat and entry["text"] == "hello [secret hidden]"
 
 
+PI_BOX = "out\n" + "─" * 40 + "\n{}\n" + "─" * 40 + "\n0.0%/1.0M (auto)\n"
+PI_BUSY = "out\n── ⠧ Working ───\n" + PI_BOX.format("")
+
+
+def pi_that(env, after):
+    """A Pi seat, and a sleep that shows after(<Enters pressed so far>) on its screen once the line is typed."""
+    agents = {**ROSTER["agents"], "pi1": {"tab_title": "pi1", "block": "block:0000-pi1", "command": "pi"}}
+    (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
+    screen = env.state / "screens" / "block:0000-pi1.txt"
+    screen.write_text(PI_BOX.format(""))
+
+    def sleep(_seconds):
+        if typed(env):
+            screen.write_text(after(sum(c[-1] == "enter" for c in typed(env))))
+
+    return sleep
+
+
+KEPT = PI_BOX.format("[from orchestrator] take T5 and read its whole\nspec first")
+
+
+def test_a_line_left_in_the_box_gets_one_more_enter(env, capsys):
+    sleep = pi_that(env, lambda enters: PI_BUSY if enters == 2 else KEPT)
+    assert team(env, "send", "pi1", "take T5 and read its whole spec first", sleep=sleep) == 0
+    assert "(typed, started)" in capsys.readouterr().out
+    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5 and read its whole spec first", "enter", "enter"]
+
+
+def test_a_line_still_in_the_box_after_a_second_enter_is_reported_and_not_pressed_again(env, capsys):
+    assert team(env, "send", "pi1", "take T5", sleep=pi_that(env, lambda enters: KEPT)) == ht.UNSEEN
+    assert "still looks idle" in capsys.readouterr().out
+    assert [c[-1] for c in typed(env)].count("enter") == 2
+
+
+@pytest.mark.parametrize("why", ["empty", "busy", "blocked", "a person's text", "a menu"])
+def test_no_second_enter_unless_the_seat_is_idle_with_our_line_in_its_box(env, why):
+    shown = {"empty": PI_BOX.format(""), "busy": PI_BUSY.replace("out", "[from orchestrator] x"), "blocked": KEPT,
+             "a person's text": PI_BOX.format("half a thought"), "a menu": PI_BOX.format("› 1. Yes, run it")}[why]  # fmt: skip
+
+    def after(_enters):
+        if why == "blocked":
+            status(env, "block:0000-pi1", "blocked")
+        return shown
+
+    team(env, "send", "pi1", "take T5", sleep=pi_that(env, after))
+    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5", "enter"]
+
+
+def test_a_codex_that_asks_to_approve_a_command_gets_no_second_enter(env):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+
+    def asks(_seconds):  # its screen reads idle while the prompt is open, and Enter would say yes
+        if typed(env):
+            screen.write_text("› [from orchestrator] take T5\n\n  Would you like to run rm -rf build?\n› 1. Yes, proceed (y)\n  2. No\n")
+
+    team(env, "send", "codex1", "take T5", sleep=asks)
+    assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5", "enter"]
+
+
+@pytest.mark.parametrize("argv, sender", [
+    (["--run", "R", "--seat", "agent9", "send", "codex1", "hi"], "agent9"),
+    (["--run", "R", "send", "--seat", "agent9", "codex1", "hi"], "agent9"),
+    (["send", "codex1", "hi", "--seat", "agent9", "--run", "R"], "agent9"),
+    (["--seat", "agent9", "send", "codex1", "hi", "--from", "agent8", "--run", "R"], "agent8"),
+    (["--run", "R", "send", "--from", "agent8", "codex1", "hi", "--seat", "agent9"], "agent8"),
+    (["--run", "R", "send", "codex1", "hi", "--seat", KEY_LIKE], "[secret hidden]"),
+    (["--run", "R", "--seat", KEY_LIKE, "send", "codex1", "hi"], "[secret hidden]"),
+    (["--run", "R", "send", "codex1", "hi", "--from", KEY_LIKE], "[secret hidden]"),
+])  # fmt: skip
+def test_seat_names_the_sender_in_every_option_order(env, monkeypatch, argv, sender):
+    monkeypatch.setenv("TEAM_SEAT", "opus1")  # the seat the command runs in, which --seat goes before
+    ht.main([str(env.run) if a == "R" else a for a in argv], sleep=lambda s: None)
+    assert typed(env)[0][-1] == f"[from {sender}] hi"
+    assert KEY_LIKE not in (env.run / "messages.jsonl").read_text()
+
+
+@pytest.mark.parametrize("argv", [["--seat", "agent9", "log", "agent8", "done", "x"], ["log", "agent8", "done", "x", "--seat", "agent9"]])
+def test_seat_changes_nothing_on_another_verb(env, argv):
+    (env.run / "logbook.md").write_text("| when | who | event | detail |\n|---|---|---|---|\n")
+    assert team(env, *argv) == 0
+    row = (env.run / "logbook.md").read_text()
+    assert "agent8" in row and "agent9" not in row
+
+
 def test_a_seat_that_goes_idle_before_its_hooks_take_the_message_gets_it_typed(env, capsys):
     screen = env.state / "screens" / f"{B['codex1']}.txt"
     screen.write_text(CODEX_BUSY)
@@ -698,6 +782,21 @@ def ticket(env, monkeypatch):
 
     assert board.main(["--run", str(env.run), "--seat", "orchestrator", "add", "fix the page"]) == 0
     return lambda *argv: board.main(["--run", str(env.run), *argv])
+
+
+@pytest.mark.parametrize("argv, sender", [
+    (["--seat", "agent9", "assign", "opus1", "T1"], "agent9"),
+    (["assign", "--seat", "agent9", "opus1", "T1"], "agent9"),
+    (["assign", "opus1", "T1", "--seat", "agent9"], "agent9"),
+    (["assign", "opus1", "T1", "--seat", "agent9", "--from", "agent8"], "agent8"),
+    (["assign", "opus1", "T1", "--seat", KEY_LIKE], "[secret hidden]"),
+])  # fmt: skip
+def test_assign_takes_its_sender_from_seat_in_every_option_order(env, ticket, argv, sender):
+    status(env, B["opus1"], "idle")
+    took = []
+    assert team(env, *argv, sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
+    assert took[0]["body"].startswith(f"[from {sender}] ")
+    assert KEY_LIKE not in (env.run / "messages.jsonl").read_text()
 
 
 def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, capsys, ticket):
