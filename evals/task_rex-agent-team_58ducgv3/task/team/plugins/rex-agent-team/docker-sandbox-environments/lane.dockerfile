@@ -118,7 +118,7 @@ RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt
 # The image keeps Ubuntu's own tar, whichever way it was built.
 RUN if grep -qs VirtualApple /proc/cpuinfo; then sudo rm /usr/local/bin/tar; fi
 # The tools and packages of the opening checkout and of every open pull request (Python, uv, node, pnpm, mise), downloaded
-# while there is a network: the lane has none. Only the caches stay, outside the home, where every seat shares them.
+# once for all seats: a run starts with them in place. Only the caches stay, outside the home, where every seat shares them.
 # build.py fills opening/, with Harbor's wheels as uv caches them, so no build needs that private repository.
 RUN sudo install -d -o agent -g agent /opt/prep && sudo ln -s /opt/prep/node/bin/node /usr/local/bin/node
 ENV UV_PYTHON_INSTALL_DIR=/opt/prep/python UV_CACHE_DIR=/opt/prep/uv COREPACK_HOME=/opt/prep/corepack \
@@ -135,10 +135,9 @@ RUN --mount=type=bind,source=opening,target=/opening set -e; mkdir /tmp/prep; cd
       git ls-files '*pnpm-lock.yaml' | while read -r lock; do (cd "$(dirname "$lock")" && pnpm install --frozen-lockfile --ignore-scripts); done; \
     done; cd /; rm -rf /tmp/prep
 # Copied, not linked: linking a file out of an image layer makes the container copy it up one at a time, minutes instead of seconds.
-ENV UV_OFFLINE=1 MISE_OFFLINE=1 COREPACK_ENABLE_NETWORK=0 npm_config_offline=true \
-    UV_LINK_MODE=copy npm_config_package_import_method=copy
+ENV UV_LINK_MODE=copy npm_config_package_import_method=copy AGY_CLI_DISABLE_AUTO_UPDATE=true
 # Rex gives its terminals none of these settings (lane-start says so too), so every shell of a seat reads them from this file.
-RUN env | grep -E '^(UV|MISE|COREPACK|npm_config)_' | sort | sed 's/^/export /' >> /etc/sandbox-persistent.sh && cat /etc/sandbox-persistent.sh
+RUN env | grep -E '^(UV|MISE|COREPACK|npm_config|AGY_CLI)_' | sort | sed 's/^/export /' >> /etc/sandbox-persistent.sh && cat /etc/sandbox-persistent.sh
 RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt
 
 # ./build check only; never part of the image.
