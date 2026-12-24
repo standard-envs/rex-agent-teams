@@ -7,11 +7,11 @@ import tarfile
 from pathlib import Path
 
 ROOTS = (".claude/projects", ".codex/sessions", ".gemini/antigravity-cli", ".pi/agent/sessions",
-         ".cursor/projects", ".lane-commits", "runs/probe")
+         ".grok/agent-host/sessions", ".cursor/projects", ".lane-commits", "runs/probe")
 
 
 def wanted(path):
-    return (path.suffix == ".jsonl" or path.name in ("start.json", "end.json", "team.toml")
+    return (path.suffix == ".jsonl" or path.name.startswith("session.sqlite") or path.name in ("start.json", "end.json", "team.toml")
             or path.match("board*.json") or path.match("runs/probe/inbox/*/*.json"))
 
 
