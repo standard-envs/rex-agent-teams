@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `evals/task_rex-agent-team_58ducgv3` starts the whole team on the recorded realtime-tracing request and ends when the orchestrator has a pong from all ten workers. Its board, Git history and app database are in the folder. Run `./start.sh` there.
+
 - `./lane up` puts the work that the last lane of the name never pushed, from its newest save on the Mac, in the new lane as `$HOME/.lane-unpushed`, and names the save.
 
 - `board ready` and the merge guard find a PR's ticket after its repo was renamed on GitHub, so the ticket's own checks (a real run, the defect-class stop, an audit hold) apply again. When no ticket has the PR, `board ready` says `ticket: none on this board has PR <n> in <repo>` and names one with that number in another repo.
