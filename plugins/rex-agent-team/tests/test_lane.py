@@ -895,12 +895,14 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n
     (tmp / ".env").write_text(dotenv)
     (tmp / "secrets").write_text("#!/bin/bash\necho export KEY=stand-in\n")
     (tmp / "secrets").chmod(0o755)
+    # The command, not bash's own printf, which writes an entry in two parts: up runs some sbx calls at once, and one
+    # could log inside another.
     log = tmp / "log"
     templates = '[{"name": "lane-20260101-000000"}, {"name": "img-20260101-000000"}]'
     keep = f'[[ -z "{fails}" || $* != *"{fails}"* ]] || exit 1; [[ -n "{sent}" && $* == *"{sent}"* ]] && cat > {tmp}/sent || cat >> {log}'
     env = fake(
         tmp,
-        sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
+        sbx=f"""/usr/bin/printf '\\n> %s\\n' "$*" >> {log}; case "$*" in
             *"template ls"*) echo '{templates}' ;; *"secret ls"*) {keys} ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
         psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
@@ -2926,7 +2928,7 @@ def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]', owner=None):
     if owner is not None:
         (tmp / "local" / "auth-owner.json").write_text(owner)
     log = tmp / "log"
-    env = fake(tmp, sbx=f"""printf '\\n> %s\\n' "$*" >> {log}; case "$*" in *"ls --json"*) echo '{lanes}' ;; *"exec -i"*) cat >> {log} ;; esac""")
+    env = fake(tmp, sbx=f"""/usr/bin/printf '\\n> %s\\n' "$*" >> {log}; case "$*" in *"ls --json"*) echo '{lanes}' ;; *"exec -i"*) cat >> {log} ;; esac""")
     run = subprocess.run([tmp / "lane", "sign-in", *args], check=False, env=env, capture_output=True, text=True)
     return (log.read_text() if log.exists() else ""), run
 
