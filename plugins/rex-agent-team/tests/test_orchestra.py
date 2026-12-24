@@ -225,6 +225,13 @@ def test_a_claude_seat_loads_each_plugin_a_lane_put_in_TEAM_PLUGINS_ROOT_after_t
     assert orchestra.trust_flags("claude", []) == ["--plugin-dir", str(PLUGIN)]
 
 
+def test_codex_trust_flags_also_keep_a_seat_off_the_shared_background_process():
+    flags = orchestra.trust_flags("codex", ["/work"])
+    assert "--dangerously-bypass-hook-trust" in flags
+    assert "-c" in flags and 'projects={"/work"={trust_level="trusted"}}' in flags
+    assert "--no-daemon" not in flags
+
+
 def test_a_rerun_adds_nothing_and_a_closed_tab_comes_back(env, capsys):
     assert up(env) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
@@ -475,6 +482,17 @@ def test_the_launch_line_quotes_the_tab_and_run(tmp_path):
     assert line == (
         f"export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN={shlex.quote(str(tmp_path / 'a run'))};"
         f" {codex_line(tmp_path)}"
+    )
+
+
+def test_a_workflow_lane_launch_line_also_names_its_run_seat_and_lane(tmp_path, monkeypatch):
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "billing")
+    seat = {"tab": "agent1", "command": "codex"}
+    line = orchestra.launch_line(seat, tmp_path / "a run", [str(tmp_path)])
+    run = shlex.quote(str(tmp_path / "a run"))
+    assert line == (
+        f"export TEAM_TRANSPORT=rex TEAM_SEAT=agent1 TEAM_RUN={run} SE_WORKFLOW_RUN='a run'"
+        f" SE_WORKFLOW_SEAT=agent1 SE_WORKFLOW_LANE=billing; {codex_line(tmp_path)}"
     )
 
 

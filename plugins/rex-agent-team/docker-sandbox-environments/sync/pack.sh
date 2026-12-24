@@ -2,6 +2,7 @@
 # In it: every CLI's session logs, the team's run folders, and lane-saved/, which holds
 #   files.sha256   the checksum of every other file, for the Mac to check its copy against
 #   session        the orchestrator's session id
+#   workflow_id    the live workflow id, when this lane was connected to one, and run: its run's name there
 #   counts         how many rows each table of the record has
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
 #   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
@@ -83,6 +84,15 @@ export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
 stage=$(mktemp -d /tmp/lane-save.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/lane-saved"
+workflow=$(. ~/.lane-env >/dev/null 2>&1; printf %s "${SE_WORKFLOW_ID-}") || workflow=
+if [[ -n $workflow ]]; then
+    # The newest run folder's name, which each seat's launch line gave se as SE_WORKFLOW_RUN. ./lane and lane-start pass
+    # no TEAM_RUNS_ROOT into a lane, and a run folder outside ~/.local/state/rex-agent-team would not be saved below either.
+    run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) || run=
+    run=${run%%$'\n'*} run=${run%/lineup.json}
+    { printf '%s\n' "$workflow" > "$stage/lane-saved/workflow_id" && printf '%s\n' "${run##*/}" > "$stage/lane-saved/run"; } ||
+        echo "the workflow's id and run could not be kept"
+fi
 for item in panes session; do
     [[ ! -e $keep/$item ]] || cp -R "$keep/$item" "$stage/lane-saved/"
 done

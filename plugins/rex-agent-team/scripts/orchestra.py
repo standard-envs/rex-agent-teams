@@ -474,8 +474,8 @@ def trust_flags(name: str, trust: list[str]) -> list[str]:
         return ["--plugin-dir", str(PLUGIN_DIR), *(f for p in extra for f in ("--plugin-dir", str(p)))]
     if name == "codex":
         folders = ",".join(f'{json.dumps(d)}={{trust_level="trusted"}}' for d in trust)
-        # bypass: Codex would stop at the hooks for a person to review them. The folder's own hooks run
-        # too, as its MCP servers do in any trusted folder (SECURITY.md: a team runs what its repo holds)
+        # bypass stops the hook-review prompt; -c trusts the folders, whose own hooks and MCP servers then
+        # run (SECURITY.md). Both also keep a seat off Codex's shared process: removing them mixes seats.
         return ["--dangerously-bypass-hook-trust", "-c", f"projects={{{folders}}}"]
     if name == "agy":  # and the folder its hooks are in (guarded)
         return ["--settings", json.dumps({"trustedWorkspaces": [*trust, str(HOOKS / "antigravity")]})]
@@ -632,13 +632,20 @@ def claude_function(flags: list[str]) -> str:
 
 def launch_line(seat: dict[str, Any], run: Path, trust: list[str]) -> str:
     """The line typed into a seat's shell: TEAM_TRANSPORT=rex arms the plugin's hooks, TEAM_SEAT and
-    TEAM_RUN tell them, team.py and board.py who and where the seat is."""
+    TEAM_RUN name the seat and run; a workflow lane also names its run, seat and lane for live tracing."""
     command = seat_command(trusted(seat, trust), run.name, seat["tab"])
     again = claude_function(trust_flags("claude", trust)) if program(seat) == "claude" else ""
-    return (
+    exports = (
         f"export TEAM_TRANSPORT=rex TEAM_SEAT={shlex.quote(seat['tab'])}"
-        f" TEAM_RUN={shlex.quote(str(run))}; {again}{command}"
+        f" TEAM_RUN={shlex.quote(str(run))}"
     )
+    if lane := os.environ.get("SE_WORKFLOW_LANE"):
+        exports += (
+            f" SE_WORKFLOW_RUN={shlex.quote(run.name)}"
+            f" SE_WORKFLOW_SEAT={shlex.quote(seat['tab'])}"
+            f" SE_WORKFLOW_LANE={shlex.quote(lane)}"
+        )
+    return f"{exports}; {again}{command}"
 
 
 def prepare_run(

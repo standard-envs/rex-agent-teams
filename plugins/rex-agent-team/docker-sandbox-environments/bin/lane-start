@@ -51,6 +51,37 @@ if [[ -z ${GH_REPO-} ]]; then
 fi
 # The plugin's own repo, for the wind-down's plugin PR: its folder is LANE_PLUGIN_CHECKOUT.
 lane-plugin >> "$HOME/.lane-env"
+# Live tracing: connect before recording the workflow, and hand se its stand-in key on stdin only.
+se_connect() {  # [--cli <name>]: in a folder that is deleted after, as se writes a project file where it runs
+    printf '%s\n' "$LANE_WORKFLOW_KEY" | (cd "$dir_se" && timeout 10 se workflow connect "$LANE_WORKFLOW_ID" --key-stdin "$@") >/dev/null 2>&1
+}
+if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
+    # LANE_WORKFLOW_KEY is Docker's proxy stand-in for the set-custom secret; ./lane does not forward it.
+    if ! command -v se >/dev/null 2>&1; then
+        echo "lane-start: se is not installed, so live tracing is off" >&2
+    elif [[ -z ${LANE_WORKFLOW_KEY-} || -z ${LANE_WORKFLOW_URL-} ]]; then
+        echo "lane-start: LANE_WORKFLOW_KEY or LANE_WORKFLOW_URL is missing, so live tracing is off" >&2
+    elif ! printf '%s\n' "$LANE_WORKFLOW_KEY" | timeout 10 se auth --url "$LANE_WORKFLOW_URL" --key-stdin >/dev/null 2>&1; then
+        echo "lane-start: se auth failed; live tracing is off" >&2
+    else
+        dir_se=$(mktemp -d) || dir_se=
+        if [[ -n $dir_se ]] && se_connect; then
+            export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=$lane
+            printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$lane" >> "$HOME/.lane-env"
+            # Claude Code's hooks are a plugin, and the launcher has every Claude seat load what is in this folder.
+            cp -R ~/.local/share/live-traces/plugins/live-traces "${TEAM_PLUGINS_ROOT-}/" ||
+                echo "lane-start: the live-traces plugin could not be added, so Claude Code seats are not traced" >&2
+            # se adds the hooks of the others, each on its own: one that fails leaves only that CLI's seats untraced.
+            for cli in codex:codex antigravity:agy pi:pi grok:cursor-agent; do  # se's name for it, and its command
+                ! command -v "${cli#*:}" >/dev/null 2>&1 || se_connect --cli "${cli%:*}" ||
+                    echo "lane-start: se could not add its hooks, so ${cli%:*} seats are not traced" >&2
+            done
+        else
+            echo "lane-start: se workflow connect failed; live tracing is off" >&2
+        fi
+        [[ -z $dir_se ]] || rm -rf -- "$dir_se"
+    fi
+fi
 # The browser trusts only the certificates in its own store, added one at a time.
 if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     mkdir -p ~/.pki/nssdb

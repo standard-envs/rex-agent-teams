@@ -48,7 +48,18 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `linear/<project>/` | the Linear board as it stood when the lane started, with `LANE_LINEAR_KEY` ([below](#the-linear-board)) |
 | `atif/` | the converted logs |
 | `save.log` | how the save went: how many files came whole, each that did not, each saved under another name, what the lane said, and every earlier try |
-| `run.json` | the lane's name, the orchestrator's session id (null when none ran), the VM id, when it was saved, and `commits`: where the repo started and ended |
+| `run.json` | the lane's name, the orchestrator's session id (null when none ran), `workflow_id` and `run` (both null when no workflow was connected), the VM id, when it was saved, and `commits`: where the repo started and ended |
+
+When the lane was connected to a live workflow, your Mac tells the workflow that its run ended:
+
+- **After a save**, by `lane-done` or `./lane rm`: the `workflow.run.ended` event, which can start a round there. It is the last step, once the lane is deleted and its row is in `saved`.
+- **When the lane stops or is deleted before a save**, as at Docker's time limit: a plain end, with no event. If `./lane rm <lane>` can still save it, that sends the event.
+
+After `./lane rm` the workflow may get both, in either order: the event still counts, and the plain end changes nothing.
+
+With no answer or a server error it tries up to five times. If the workflow still was not told, `./lane rm` or `sync/<lane>.log` gives the command that sends it again, and the save stands. The plain end needs the Mac copying the lane's record; without that, the run stays open until you end it in the app.
+
+`workflow_id` is the workflow's UUID, which `lane-start` records only after `se workflow connect` succeeds. `run` is the name of the team's newest run folder, which the seats' traces carry.
 
 `commits` is `{"start": ..., "end": ...}`. Each reading has `at` (UTC), `repo` (owner/name), `remote` (the default branch on GitHub at that moment: `ref` and `sha`, or `error` when GitHub could not be read) and `checkout` (the lane's clone: `path`, `sha`, `branch`, and `dirty` when it held changes not committed). `start` is taken by `lane-start` right after the repo is pulled, before any seat starts, and is never taken again in that lane; `end` by `lane-done`, or by the save when the lane ended without it. A reading the lane could not give is null. A run of the work is `start.checkout.sha` to `end.remote.sha`.
 
