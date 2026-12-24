@@ -144,9 +144,10 @@ class Reader:
     def commands(self, scope: Scope, closer: str = "") -> None:
         """Read commands up to `closer`, or to the end of the text. One surely runs, in this shell, when it is
         first or follows only `;` or a newline, is in no `if`, loop, `case` or function, and is not piped
-        or put in the background."""
+        or put in the background, which `&` does to its whole list: `a && b &`."""
         words: list[str] = []
         before, depth = "", 0  # the operators since the last command, and the compound commands around this one
+        begun = len(self.out)  # where the list being read starts
 
         def end() -> None:
             nonlocal words, before, depth
@@ -171,6 +172,8 @@ class Reader:
                 self.i += 1
             elif c == "\n":
                 end()
+                if not depth and not set(before) & set("|&"):  # else the list goes on
+                    begun = len(self.out)
                 self.i += 1
                 self.bodies(scope)
             elif c == "#":  # a word's own `#` was read with the word, so this starts a comment
@@ -191,6 +194,11 @@ class Reader:
                 before = ""
             elif c in ";|&)":
                 end()
+                behind = c == "&" and not self.at("&&") and before[-1:] not in ("&", "|")
+                if behind and not depth:
+                    self.out[begun:] = [(w, at, False) for w, at, _ in self.out[begun:]]
+                if (behind or c == ";") and not depth:
+                    begun = len(self.out)
                 before += c
                 self.i += 1
             else:
