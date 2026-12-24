@@ -26,7 +26,7 @@ up:
   - picks the run folder: --run NAME (refused while the session is open for another run, whose seats
     work and get their messages there); else the run under --runs-root whose agents.json names the
     live session (by its id, which Rex never reuses, else by its label, the newest); else the
-    first free <mm-dd-yy>-<team>, <mm-dd-yy>-<team>-a, ... under --runs-root, <team> being the
+    first free <yyyy-mm-dd-hhmmss>-<team>, then with -a, -b, ... under --runs-root, <team> being the
     lineup's `lineup` name (a lane's is the lane's own name), else its file's stem;
   - writes lineup.json (the lineup as launched; a different one is kept as lineup.<utc>.json), the
     team-run templates that are missing (an existing file is kept) and the board, so the board
@@ -427,7 +427,8 @@ def pick_run(
                 same_label.append(p.parent)
         if same_label and not dsn:
             return same_label[0]
-    stem = datetime.now().strftime("%m-%d-%y") + "-" + team.safe_name(tag)
+    # to the second: a lane's start is a new machine, which cannot see that an earlier start took the name
+    stem = datetime.now().strftime("%Y-%m-%d-%H%M%S") + "-" + team.safe_name(tag)
     return root / next(n for n in teamrun.names(stem, "a") if not (root / n).exists() and n not in taken)
 
 

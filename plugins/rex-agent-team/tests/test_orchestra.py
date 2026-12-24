@@ -17,6 +17,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -150,7 +151,15 @@ def replace_block_id(env, label: str, block_id: str) -> None:
     edit_session(env, reopen)
 
 
+def clock(monkeypatch, *times):
+    """Has new runs read these times, one each, and the last from then on."""
+    left = [datetime.fromisoformat(t) for t in times]
+    fake = SimpleNamespace(now=lambda: left.pop(0) if len(left) > 1 else left[0])
+    monkeypatch.setattr(orchestra, "datetime", fake)
+
+
 def test_a_new_run_is_named_after_the_lineups_team(env, capsys, monkeypatch):
+    clock(monkeypatch, "2026-12-24 07:23:01")
     active = env["tmp"] / "lane-usage.run"
     monkeypatch.setenv("LANE_USAGE_RUN", str(active))
     # a lane's lineup is named after the lane, and its board's title is the run's name
@@ -158,7 +167,7 @@ def test_a_new_run_is_named_after_the_lineups_team(env, capsys, monkeypatch):
     lane.write_text(json.dumps(json.loads(env["lineup"].read_text()) | {"lineup": "my-lane"}))
     assert up(env, "--workspace", "my-lane", lineup=lane) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
-    assert run.name == datetime.now().strftime("%m-%d-%y") + "-my-lane"
+    assert run.name == "2026-12-24-072301-my-lane"
     assert active.read_text() == f"{run}\n"
 
 
@@ -944,12 +953,13 @@ def test_a_running_postgres_tab_keeps_its_model(pg_env, capsys):
     assert store.store_for(run).roster_data() == before
 
 
-def test_a_new_postgres_run_skips_a_name_already_in_runs(pg_env, capsys):
+def test_a_new_postgres_run_skips_a_name_already_in_runs(pg_env, capsys, monkeypatch):
     env = pg_env
-    today = datetime.now().strftime("%m-%d-%y") + "-mac"
-    store.new_run(env["tmp"] / "elsewhere" / today, env["dsn"], "mac", today, env["tmp"] / "mac.lock")
+    clock(monkeypatch, "2026-12-24 07:23:01")
+    name = "2026-12-24-072301-mac"
+    store.new_run(env["tmp"] / "elsewhere" / name, env["dsn"], "mac", name, env["tmp"] / "mac.lock")
     assert up(env, lineup=env["pg"]) == 0
-    assert Path(capsys.readouterr().out.splitlines()[0]).name == today + "-a"
+    assert Path(capsys.readouterr().out.splitlines()[0]).name == name + "-a"
 
 
 def test_a_new_run_in_an_open_session_says_its_tabs_keep_their_old_run(pg_env, capsys):
@@ -998,8 +1008,16 @@ def test_mac_lineup_names_the_local_store():
     assert opts["team"] == "mac" and opts["workspace"] == "Mac Orchestra"
 
 
-def test_a_day_with_every_letter_suffix_taken_goes_on_to_two_letters(tmp_path):
-    stem = datetime.now().strftime("%m-%d-%y") + "-mac"
+def test_a_lane_started_twice_in_a_day_has_two_run_names(tmp_path, monkeypatch):
+    # each start is a new machine: no earlier run's folder or database is there to make the name differ
+    clock(monkeypatch, "2026-12-24 07:23:01", "2026-12-24 16:05:40")
+    names = [orchestra.pick_run(tmp_path / machine, None, None, "general").name for machine in ("first", "second")]
+    assert names == ["2026-12-24-072301-general", "2026-12-24-160540-general"]
+
+
+def test_a_time_with_every_letter_suffix_taken_goes_on_to_two_letters(tmp_path, monkeypatch):
+    clock(monkeypatch, "2026-12-24 07:23:01")
+    stem = "2026-12-24-072301-mac"
     taken = {stem, *(f"{stem}-{c}" for c in "abcdefghijklmnopqrstuvwxyz")}
     assert orchestra.pick_run(tmp_path, None, None, "mac", taken=taken) == tmp_path / f"{stem}-aa"
 

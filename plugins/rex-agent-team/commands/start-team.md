@@ -48,7 +48,7 @@ If any one of these can't be worked out from their message and the files, ask th
 ## Where everything is
 
 - **Runs root.** The folder the user names; otherwise `$TEAM_RUNS_ROOT` when it is set, else `~/.local/state/rex-agent-team/mac/runs` (as `/rex-agent-team:orchestra` uses).
-- **Run name.** The existing run's folder when picking up. A new run made by `orchestra.py up` is `<mm-dd-yy>-<team>[-a…]`, `<team>` being the lineup's `lineup` name (`mac`, `mac-b`, a lane's own name); one made by `team.py team` is the roster's `run` (the `--name` you gave `discover`).
+- **Run name.** The existing run's folder when picking up. A new run made by `orchestra.py up` is `<yyyy-mm-dd-hhmmss>-<team>[-a…]`, `<team>` being the lineup's `lineup` name (`mac`, `mac-b`, a lane's own name); one made by `team.py team` is the roster's `run` (the `--name` you gave `discover`).
 - **RUN_DIR.** The first line `team.py team` prints.
 
 ## Opening steps
