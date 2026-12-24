@@ -19,13 +19,19 @@ Before the first assignment:
 - Ask the user for every production number, access or signed-in check the backlog needs, all in one
   message.
 - In a cloud lane, read `$HOME/.lane-sign-ins` and ask the user once, in your first reply, for any
-  browser sign-in it lacks, naming `./lane sign-in <lane> <name>` on their Mac.
+  browser sign-in it lacks, naming `./lane sign-in <lane> <name>` on their Mac. A listed sign-in can have
+  expired, so open one page with each one the backlog needs. `./lane sign-in` only sends a file already saved on
+  the Mac. For a missing, empty or expired one, give all the steps:
+  `PLAYWRIGHT_CLI_SESSION=<name> npx -y @playwright/cli@0.1.25 open --headed https://<site>`, sign in until the app
+  itself shows, the same command with `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
 - In a cloud lane, read `$HOME/.lane-keys` (each service key Docker's proxy holds, by variable and host),
   and in the same first reply name any key the backlog needs that it lacks. Include a key for
   `uploads.linear.app` if a seat needs a private Linear file (see `docs/trackers.md`). Ask for the
   proxy configuration, never for a secret in chat.
-- In a cloud lane, run `lane-commits` and put its `start` line (where the repo stood on GitHub and in the
-  lane's clone before any seat started) at the top of the Pick-up-here issue as you open it.
+- Open this run's Pick-up-here issue, in every setup. Search the project for one titled with this run; if there is
+  none, create it now (the `wind-down` skill says what goes in), and update it at every merge. In a cloud lane, run
+  `lane-commits` and put its `start` line (where the repo stood on GitHub and in the lane's clone before any seat
+  started) at the top of it.
 - Every rung that has seats has a ticket. Write mechanical tickets for the LOW seats, or do not start them.
 - Split a hard ticket so the MEDIUM seats get build slices.
 - Never open a blocking menu, and never hold work on a question the architecture already established
@@ -85,8 +91,10 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,
    what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
    In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
-   `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on;
-   while one seat still works, tell the user and let it finish. On a Mac or server, when a release has no `qa` ticket
+   `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on.
+   Your own ticket for the whole run does not count as taken: hand it off and block it. An unanswered question to the
+   user, or a release that may come later, is no reason to wait; the next lane does that check.
+   While one seat still works, tell the user and let it finish. On a Mac or server, when a release has no `qa` ticket
    yet, give its QA to an idle seat at the `qa` rung first; otherwise offer to wind down the idle seats. Before you
    offer that, read this run's own issues in the tracker: one whose acceptance criteria nobody has checked goes on
    the board as a `trace` ticket for a LOW seat. Make no other
@@ -321,6 +329,9 @@ about 5 to 10 at a time, by your judgment.
    `board bg <qa ticket> -- gh run watch <run id> -i 60 --exit-status`. Cut no other release until
    it has succeeded or failed. A failed release stops the line.
 5. QA runs per release, not per merge: one `qa` ticket for the release (the `live-qa` skill).
+6. A release nobody has started has no run to watch. Never poll for one in a loop or with a timed `sleep`. Block its
+   QA ticket on it, naming the commit it must contain, and read the release list once each time something else wakes
+   you. Once a run exists, follow it as in item 4.
 
 **Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
 Rebase once, when the line clears. Migrations land one at a time.

@@ -14,8 +14,8 @@ hooks, and releases a `running` hold as soon as its server exits. Once the
 orchestrator has received its first message from its person (`board.orchestrator_started`) and its pane
 is not busy, it sends the roster's lead tab one line of counts when it names a seat or ticket the run's
 last `counted` row did not (`news`: free seats with a ticket they may take, idle seats with nothing at
-their rung and no ticket of their own in review, taken tickets gone quiet, and messages held over ten
-minutes; 2026-12-09: 2h27m with no assignment),
+their rung and no ticket of their own in review, taken tickets gone quiet except the orchestrator's own,
+and messages held over ten minutes; 2026-12-09: 2h27m with no assignment),
 and every NAG seconds reminds it about servers still left running. On turn end / StopFailure or every
 NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
 orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
@@ -402,7 +402,8 @@ def named(run: Path) -> dict[str, list[str]]:
     if free or empty:  # read the panes once, and only when a seat could be named
         typable = ready(run)
         free, empty = [s for s in free if s in typable], [s for s in empty if s in typable]
-    quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at)]
+    leads = {s for s, r in seats.items() if r.get("role") == "orchestrator"}  # who reads the line, not to be asked
+    quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at) and t["seat"] not in leads]
     late = sorted(
         {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
     )

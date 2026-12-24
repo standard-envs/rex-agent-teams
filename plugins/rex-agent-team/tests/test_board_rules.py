@@ -1284,7 +1284,11 @@ def test_outcome_says_a_ticket_no_seat_took_has_no_grade(run, monkeypatch, capsy
     assert "once it is put back" in capsys.readouterr().err
 
 
-SEATED = [lambda verb, *rest: ("--seat", "agent1", verb, *rest), lambda verb, *rest: (verb, "--seat", "agent1", *rest)]
+SEATED = [
+    lambda verb, *rest: ("--seat", "agent1", verb, *rest),
+    lambda verb, *rest: (verb, "--seat", "agent1", *rest),
+    lambda verb, tid, *rest: (verb, tid, "--seat", "agent1", *rest),
+]
 
 
 @pytest.mark.parametrize("order", ["rsv", "srv", "rvs", "svr", "vrs", "vsr"])
@@ -1332,18 +1336,8 @@ def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_
     assert b(run, *seated("ran", "T1", "pwd > where")) == 1  # no worktree and no scratch
     err = capsys.readouterr().err
     assert '`board note T1 "<line>" --worktree <path>`' in err and "`mkdir -p $HOME/.cache/T1`" in err
-    assert b(run, *seated("bg", "T1", "--", "true")) == 1
-    assert "`mkdir -p $HOME/.cache/T1`" in capsys.readouterr().err
     scratch = tmp_path / ".cache" / "T1"
-    scratch.mkdir(parents=True)
-    assert b(run, *seated("ran", "T1", "pwd > where")) == 0
-    assert (scratch / "where").read_text().strip() == str(scratch)
-    assert "scope: scratch (no commit)" in capsys.readouterr().err
-    b(run, "note", "T1", "moved", "--worktree", str(tmp_path / "gone"), "--seat", "agent1")
-    assert b(run, *seated("ran", "T1", "--", "pwd > where")) == 0
-    assert "scope: scratch (registered worktree missing, no commit)" in capsys.readouterr().err
-    ran = tickets(run)["T1"]["ran"]
-    assert ran["text"] == "ran `pwd > where`: exit 0" and not ran.get("head") and not ran.get("dirty")
+    assert not scratch.exists()  # its record must say where the real run happened, so ran makes none
     stub = tmp_path / "team_stub.py"
     stub.write_text("")
     real = subprocess.Popen
@@ -1352,9 +1346,45 @@ def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_
         def __init__(self, argv, **kw):
             real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))]).wait()
 
-    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
-    assert b(run, *seated("bg", "T1", "--", "pwd > bg-where")) == 0
-    assert (scratch / "bg-where").read_text().strip() == str(scratch)
+    with monkeypatch.context() as m:
+        m.setattr(board.subprocess, "Popen", Foreground)
+        assert b(run, *seated("bg", "T1", "--", "pwd > bg-made")) == 0  # bg makes it, and says so
+        out = capsys.readouterr().out
+        assert str(scratch) in out and '`board note T1 "<line>" --worktree <path>`' in out
+        assert (scratch / "bg-made").read_text().strip() == str(scratch)
+        assert b(run, *seated("bg", "T1", "--", "pwd > bg-where")) == 0
+        assert "--worktree" not in capsys.readouterr().out  # there already: nothing to say
+        assert (scratch / "bg-where").read_text().strip() == str(scratch)
+    assert b(run, *seated("ran", "T1", "pwd > where")) == 0
+    assert (scratch / "where").read_text().strip() == str(scratch)
+    assert "scope: scratch (no commit)" in capsys.readouterr().err
+    b(run, "note", "T1", "moved", "--worktree", str(tmp_path / "gone"), "--seat", "agent1")
+    assert b(run, *seated("ran", "T1", "--", "pwd > where")) == 0
+    assert "scope: scratch (registered worktree missing, no commit)" in capsys.readouterr().err
+    ran = tickets(run)["T1"]["ran"]
+    assert ran["text"] == "ran `pwd > where`: exit 0" and not ran.get("head") and not ran.get("dirty")
+
+
+@pytest.mark.parametrize("seated", SEATED)
+def test_bg_makes_no_scratch_for_a_missing_worktree_an_unknown_id_or_over_a_file(run, tmp_path, monkeypatch, capsys, seated):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(board.subprocess, "Popen", lambda *a, **kw: pytest.fail("it ran"))
+    b(run, "add", "one", "--worktree", str(tmp_path / "gone"), "--seat", "user")
+    assert b(run, *seated("bg", "T1", "--", "true")) == 1
+    assert "T1 has no worktree or scratch on this machine" in capsys.readouterr().err
+    assert b(run, *seated("bg", "T9", "--", "true")) == 2
+    assert "no ticket 'T9' on the board" in capsys.readouterr().err
+    assert not (tmp_path / ".cache").exists()
+    b(run, "add", "two", "--seat", "user")
+    path = tmp_path / ".cache" / "T2"
+    path.parent.mkdir()
+    path.write_text("a file")
+    assert b(run, *seated("bg", "T2", "--", "true")) == 2
+    assert f"cannot make {path}: File exists" in capsys.readouterr().err and path.read_text() == "a file"
+    path.unlink()
+    path.symlink_to(tmp_path / "nowhere")
+    assert b(run, *seated("bg", "T2", "--", "true")) == 2
+    assert f"cannot make {path}: File exists" in capsys.readouterr().err and not (tmp_path / "nowhere").exists()
 
 
 @pytest.mark.parametrize("seated", SEATED)

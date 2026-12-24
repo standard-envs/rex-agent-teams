@@ -43,7 +43,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - End your turn to wait on anything: a push, a test run, a bot, an approval; never sleep, poll a task's status or
   hold a turn open. Start a push, tests or a review with `board bg <id> -- <command>`, and the real run with
   `board ran --bg <id> <command>`: each messages you when it ends. `board ran` records the ticket's real run,
-  so a push or a unit test suite never goes through it.
+  so a push or a unit test suite never goes through it. Run a single `board` or `team` command directly, however
+  slow it is: through `board bg` it wakes you again only to say it ended.
 - Never end a turn on a list of steps you can still do yourself ('X and Y remain'): do them. End a turn only to
   wait on something you name.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.
@@ -82,7 +83,9 @@ Each item here cost a seat a turn or more in an earlier run.
   work around it meanwhile).
 - When GitHub refuses a call for its rate limit, stop: every seat shares one account, so never call in a loop.
   `GraphQL: API rate limit already exceeded` is the hourly quota. `gh api rate_limit` can still show thousands
-  left; ask `gh api graphql -f query='{rateLimit{remaining resetAt}}'`. Update a PR's body with
+  left; ask `gh api graphql -f query='{rateLimit{remaining resetAt}}'`. REST can be refused too
+  (`HTTP 403: API rate limit exceeded`) while `gh api rate_limit` still shows thousands left. Treat the refusal as
+  true, make no more calls, and wait for the `reset` time it shows. Update a PR's body with
   `gh api -X PATCH repos/OWNER/NAME/pulls/<n> -F body=@<file>`. Wait for the reset to open or merge a PR: the
   guard reads only `gh pr create` and `gh pr merge`. A `secondary rate limit` is too many calls at once: wait
   2 minutes (`board bg <id> -- 'sleep 120'`, and end your turn), then try once.

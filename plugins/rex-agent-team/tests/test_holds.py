@@ -1828,6 +1828,22 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
     assert "held over 10 minutes for agent3" in minder.counts(run)
 
 
+def test_the_minder_never_asks_the_orchestrator_about_its_own_quiet_ticket(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: set())  # every pane busy: only the quiet part can show
+    monkeypatch.setenv("BOARD_QUIET_MIN", "0")
+    for title in ("the run", "page copy"):
+        assert b(run, "add", title, "--class", "build", *ORCH) == 0
+    assert b(run, "take", "T1", *ORCH) == 0
+    assert minder.counts(run) == ""  # its ticket for the whole run waits on nobody
+    assert b(run, "take", "T2", "--seat", "agent2") == 0
+    line = minder.counts(run)
+    assert "1 taken ticket(s) quiet" in line and "T2 (agent2)" in line and "T1" not in line
+    roster = json.loads((run / "agents.json").read_text())
+    roster["agents"]["agent2"]["role"] = "orchestrator"  # the role says who leads, not the tab's name
+    (run / "agents.json").write_text(json.dumps(roster))
+    assert minder.counts(run) == ""
+
+
 def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0

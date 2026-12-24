@@ -121,7 +121,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           is stopped; it prints GitHub's approval state, and a line when GitHub still blocks the
           merge. A seat pastes its output into its ready message.
   bg      runs any command (a push, a review, tests) detached in the ticket's worktree (else its
-          $HOME/.cache/ID scratch; ran too, for a ticket with no PR), its output
+          $HOME/.cache/ID scratch, which it makes; ran too, for a ticket with no PR, but only in one
+          that is there), its output
           in RUN/ran/ID-bg-<UTC>.log, and messages the seat its exit code when it ends; no `ran` is
           recorded. scratch-rm deletes $HOME/.cache/ID, ID a ticket on the board in its exact case.
 A note, handoff, block or answer over 300 characters is kept whole in RUN/notes/ID-<UTC>.md, and its
@@ -1855,6 +1856,8 @@ def cmd_bg(run: Path, args: argparse.Namespace) -> int:
     argv = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not argv:
         raise BoardError("say what to run: board bg ID -- COMMAND...")
+    if not t["worktree"] and not run_dir(t) and TICKET_ID.match(t["id"]):
+        make_scratch(t["id"])
     where_ = must_run_dir(t)
     with using_directory(where_) as fd:
         return ran_in_background(run, seat, t["id"], argv, fd, where_)
@@ -1897,10 +1900,28 @@ def own_flags(command: list[str], run: str | None = None, seat: str | None = Non
     return command[start:end], found
 
 
+def scratch_dir(tid: str) -> Path:
+    """The ticket's scratch, $HOME/.cache/ID, there or not."""
+    return Path.home() / ".cache" / tid
+
+
+def make_scratch(tid: str) -> None:
+    """Make the scratch `board bg` runs in: seats made it by hand 12 times in one run (2026-12-22)."""
+    path = scratch_dir(tid)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as e:  # a file or a broken link is in its place, say
+        raise BoardError(f"cannot make {path}: {e.strerror}")
+    print(secrets_hidden.hide(
+        f"{tid}: no worktree registered, so it runs in its scratch, made now: {path}. For work that needs a checkout:"
+        f' `board note {tid} "<line>" --worktree <path>`'
+    ))
+
+
 def run_dir(t: dict[str, Any]) -> str | None:
     """Where `board ran` and `board bg` run: the ticket's worktree, else its scratch $HOME/.cache/ID,
     where a research ticket keeps its files (125 of 137 sessions had no worktree, 2026-12-15)."""
-    scratch = Path.home() / ".cache" / t["id"]
+    scratch = scratch_dir(t["id"])
     return workdir(t) or (str(scratch) if scratch.is_dir() else None)
 
 
@@ -1912,6 +1933,11 @@ def must_run_dir(t: dict[str, Any]) -> str:
         f"{t['id']} has no worktree or scratch on this machine:"
         f" `board note {t['id']} \"<line>\" --worktree <path>`, or `mkdir -p $HOME/.cache/{t['id']}`"
     )
+
+
+# The longest command a `board bg` end message repeats: 80 of a run's 475 board messages passed team.MAX_LINE
+# with the whole command in them, and went to a file the seat had to open for an exit code (2026-12-22)
+BG_SHOWN = 200
 
 
 def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, bg: str | None = None) -> int:
@@ -1931,6 +1957,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, 
         at = "at=$(git rev-parse --short HEAD 2>/dev/null) || at=unknown; [[ -z $(git status --porcelain --untracked-files=normal 2>/dev/null) ]] || at+=' with uncommitted edits'"
         cmd = f"at=unknown; cd {shlex.quote(bg)} && {{ {at}; }} && bash -o pipefail -c {shlex.quote(shell)}"
         shown = secrets_hidden.hide(" ".join(shell.split()))  # a key the shell put in it stays out of the message
+        shown = shown if len(shown) <= BG_SHOWN else shown[:BG_SHOWN] + "…"  # cut once hidden: half a key looks like none
         said = shlex.quote(f"{tid}: `{shown}` ended, exit ") + '"$code"' + shlex.quote(", on ") + '"$at"' + shlex.quote(f" — log {log}")
         how = ":"
     else:
@@ -2094,7 +2121,7 @@ def cmd_scratch_rm(run: Path, args: argparse.Namespace) -> int:
     ID is a ticket on the board, in its exact case."""
     if args.id not in tickets_now(run) or not TICKET_ID.match(args.id):
         raise Refused(f"{args.id} is no ticket on the board (its id, exact case): nothing removed")
-    path = Path.home() / ".cache" / args.id
+    path = scratch_dir(args.id)
     if path.is_symlink() or path.is_file():
         path.unlink()
     elif path.is_dir():
