@@ -4,9 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- `evals/task_rex-agent-team_58ducgv3-hosted` is the same startup as one ordinary task, for the platform. Its `environment` folder holds everything the image is built from. Run `./start.sh` there.
-
-- `evals/task_rex-agent-team_58ducgv3` starts the whole team on the recorded realtime-tracing request and ends when the orchestrator has a pong from all ten workers. Its board, Git history and app database are in the folder. Run `./start.sh` there.
+- `evals/task_rex-agent-team_58ducgv3` starts the whole team on the recorded realtime-tracing request and ends when the orchestrator has a pong from all ten workers. Its `environment` folder holds everything the image is built from: the board, Git history, app database, services, plugin and skills. Run `./start.sh` there.
 
 - `./lane up` puts the work that the last lane of the name never pushed, from its newest save on the Mac, in the new lane as `$HOME/.lane-unpushed`, and names the save.
 

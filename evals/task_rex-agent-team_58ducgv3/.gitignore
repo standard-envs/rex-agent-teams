@@ -1,7 +1,3 @@
 /jobs/
 /.env
-/.eval-venv/
 __pycache__/
-
-# Joined from its committed parts on the first launch.
-/task/environment/initial_state/history.pack

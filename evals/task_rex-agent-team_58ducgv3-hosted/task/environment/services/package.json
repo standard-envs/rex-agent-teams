@@ -1,1 +1,0 @@
-{"name":"rex-services","private":true,"dependencies":{"@octokit/rest":"22.0.0","@pome-sh/twin-linear":"0.3.3"}}
