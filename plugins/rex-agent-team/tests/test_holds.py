@@ -94,6 +94,17 @@ def test_a_seat_edits_only_once_it_has_opened_its_tickets_skills(run, hook, tool
     assert hook("agent2", tool, "a new session", file_path="x.py")  # it remembers nothing
 
 
+def test_only_a_hold_the_seat_cannot_clear_by_reading_is_told_to_the_orchestrator(run, hook, monkeypatch):
+    told = []
+    monkeypatch.setattr(board, "tell_orchestrator", lambda run_, seat, text: told.append(text))
+    started(run)
+    assert "you are held" in hook("agent2", "Write", file_path="x.py")
+    assert held(run) == {"agent2": ["skills"]} and told == []
+    with pytest.raises(board.Refused):
+        board.rule(run, "agent2", "no-run", "T1 has no real run recorded", "T1")
+    assert told == ["agent2 is held: T1 has no real run recorded"]
+
+
 @pytest.mark.parametrize(("source", "holds_again"), [("compact", True), ("resume", False)])
 def test_a_compaction_holds_the_seat_until_it_reads_its_skills_again(run, hook, monkeypatch, capsys, source, holds_again):
     started(run)

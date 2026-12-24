@@ -139,7 +139,7 @@ Start with [`.env.example`](../.env.example), which lists every setting. For wha
 
 Make the `bin` files, `sign-in` and `secrets` executable. Keep logins out of `bin`, `home` and `etc`, which go into the image.
 
-After changing anything in `local/` but `secrets` (`local/plugins` too), or the plugin, run `./build && ./lane upload`. The plugin goes in as last committed. New lanes use the new image, and running ones keep theirs.
+After changing anything in `local/` but `secrets` (`local/plugins` too), or the plugin, run `./build && ./lane upload`. The plugin goes in as last committed. New lanes use the new image, and running ones keep theirs. A new lane prints how many commits its plugin is behind the plugin's repo; rebuild and upload before the next lane to close the gap.
 
 ## Not tried yet
 

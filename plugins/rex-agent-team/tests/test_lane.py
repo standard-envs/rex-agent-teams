@@ -2671,6 +2671,7 @@ def build_with_origin(tmp, origin):
     here = tmp / "env"
     shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env", "saved", "*.log"))
     url = f'[[ $* != *"remote get-url origin"* ]] || {{ {"echo " + origin if origin else "exit 2"}; exit; }}'
+    url += '; [[ $* != *"rev-parse HEAD" ]] || { echo abc123; exit; }; [[ $* != *"rev-parse --show-prefix" ]] || { echo plugins/team/; exit; }'
     docker = f'[[ $1 != build || -e {tmp}/staged.json ]] || cp "${{@: -1}}/lane.json" {tmp}/staged.json'
     env = fake(tmp, docker=docker, git=f"{url}; exec tar -cf - -T /dev/null") | {"TMPDIR": str(tmp)}
     run = subprocess.run([here / "build"], env=env, capture_output=True, text=True)
@@ -2681,6 +2682,7 @@ def build_with_origin(tmp, origin):
 def test_build_records_where_the_plugin_comes_from_without_its_login(tmp_path):
     staged = build_with_origin(tmp_path, "https://user:tok@example.com/o/plugin.git")
     assert staged["plugin_repo"] == "https://example.com/o/plugin.git"
+    assert (staged["plugin_commit"], staged["plugin_path"]) == ("abc123", "plugins/team/")
     assert staged["roster"] == json.loads((HERE / "lane.json").read_text())["roster"]  # the rest as it was
 
 
@@ -2763,6 +2765,37 @@ def test_lane_plugin_hands_seats_the_plugin_clone_or_says_why_not(tmp_path, clon
                               " access in this lane; the wind-down puts the plugin changes in its handoff\n")  # fmt: skip
     start = (HERE / "bin/lane-start").read_text()
     assert start.index('lane-plugin >> "$HOME/.lane-env"') < start.index("exec /opt/lane/plugin/launch/mac")
+
+
+@pytest.mark.parametrize(("since", "behind"), [("two", 2), ("level", 0), ("unknown", 0), ("elsewhere", 0), ("unrecorded", 0)])
+def test_lane_plugin_says_when_the_images_plugin_is_behind_its_repo(tmp_path, since, behind):
+    def git(*argv, cwd=tmp_path):
+        return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *argv], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()  # fmt: skip
+
+    def commit(folder):
+        (repo / folder).mkdir(parents=True, exist_ok=True)
+        (repo / folder / "f").open("a").write("x\n")
+        git("add", ".", cwd=repo)
+        git("commit", "-qm", folder, cwd=repo)
+        return git("rev-parse", "HEAD", cwd=repo)
+
+    repo, clone = tmp_path / "repo", tmp_path / "clone"
+    git("init", "-q", "-b", "main", str(repo))
+    built = commit("plugins/team")
+    for folder in {"two": ["plugins/team"] * 2, "elsewhere": ["plugins/other"]}.get(since, []):
+        commit(folder)
+    git("clone", "-q", str(repo), str(clone))
+    lane = {"plugin_repo": str(repo), "plugin_commit": "f" * 40 if since == "unknown" else built, "plugin_path": "plugins/team/"}
+    if since == "unrecorded":  # an image built before this
+        lane = {"plugin_repo": str(repo)}
+    (tmp_path / "lane.json").write_text(json.dumps(lane))
+    env = fake(tmp_path, **{"lane-repo": f"echo {clone}"})
+    run = subprocess.run([HERE / "bin/lane-plugin", tmp_path / "lane.json"], env=env, capture_output=True, text=True)
+    commit_line = f"export LANE_PLUGIN_COMMIT={lane['plugin_commit']}\n" if since != "unrecorded" else ""
+    assert (run.returncode, run.stdout) == (0, f"export LANE_PLUGIN_CHECKOUT={clone}\n{commit_line}")
+    assert run.stderr == (f"lane-start: this lane's team plugin is {behind} commits behind its repo; `./build && ./lane upload`,"
+                          " then a new lane, runs the newest\n" if behind else "")  # fmt: skip
 
 
 def test_lane_plugin_with_no_plugin_repo_clones_nothing(tmp_path):

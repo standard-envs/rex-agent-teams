@@ -649,7 +649,7 @@ def test_send_log_sends_and_logs_under_the_senders_name(env, capsys):
 
 @pytest.mark.parametrize(
     "event,why",
-    [("plan sent", "refused"), ("done; rm", "bad event"), ("done", "no logbook"), ("done", "read only")],
+    [("plan sent", "refused"), ("done; rm", "bad event"), ("a | b", "bad event"), ("done", "no logbook"), ("done", "read only")],
 )
 def test_send_log_does_both_or_neither(env, capsys, event, why):
     if why != "no logbook":
@@ -662,6 +662,29 @@ def test_send_log_does_both_or_neither(env, capsys, event, why):
     assert inbox.claim(env.run, "opus1") == []
     if why == "refused":
         assert (env.run / "logbook.md").read_text() == ""
+
+
+@pytest.mark.parametrize("label", ["0.4 merged", "merged, clean up", "build on 0.5 head"])
+@pytest.mark.parametrize("last", [True, False])
+def test_a_log_label_may_hold_digits_dots_and_commas(env, label, last):
+    (env.run / "logbook.md").write_text("")
+    status(env, B["orch"], "working")
+    log = ("--log", label)
+    assert team(env, "send", *(() if last else log), "orchestrator", "slice is in", "--from", "opus1", *(log if last else ())) == 0
+    (message,) = inbox.claim(env.run, "orchestrator")
+    assert message["body"] == "[from opus1] slice is in"
+    assert (env.run / "logbook.md").read_text().endswith(f"| opus1 | {label} | slice is in |\n")
+
+
+def test_a_secret_in_a_log_label_is_hidden(env, monkeypatch):
+    (env.run / "logbook.md").write_text("")
+    status(env, B["orch"], "working")
+    monkeypatch.setenv("TEST_TOKEN", "1.secret.value.12345")
+    assert team(env, "send", "orchestrator", "hi", "--from", "opus1", "--log", "used 1.secret.value.12345") == 0
+    assert team(env, "log", "opus1", "1.secret.value.12345", "got 1.secret.value.12345") == 0
+    rows = (env.run / "logbook.md").read_text()
+    assert team(env, "send", "orchestrator", "again", "--log", "used [secret hidden]") == 0  # as the minder sends a held one
+    assert "1.secret" not in rows and "| used [secret hidden] | hi |" in rows and "| [secret hidden] | got [secret hidden] |" in rows
 
 
 # -------------------------------------------------------------------------------------- assign

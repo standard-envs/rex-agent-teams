@@ -24,7 +24,11 @@ origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
 # A GitHub SSH origin becomes https: a lane has Docker's GitHub token, not an SSH key.
 origin=$(sed -E -e 's#^(https?://)[^/@]*@#\1#' -e 's#^(ssh://)?git@github\.com[:/]#https://github.com/#' <<<"$origin")
 if [[ -n $origin ]]; then
-    jq --arg r "$origin" '.plugin_repo = $r' "$here/lane.json" > "$stage/lane.json"
+    # The commit packed above and the plugin's folder in its repo: a lane says at its start when they are behind.
+    commit=$(git -C "$here/.." rev-parse HEAD)
+    path=$(git -C "$here/.." rev-parse --show-prefix)
+    jq --arg r "$origin" --arg c "$commit" --arg p "$path" '.plugin_repo = $r | .plugin_commit = $c | .plugin_path = $p' \
+        "$here/lane.json" > "$stage/lane.json"
 fi
 find "$stage" -name .DS_Store -delete
 

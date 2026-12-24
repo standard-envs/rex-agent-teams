@@ -116,7 +116,7 @@ The same with `owner` and `local/auth-owner.json`, and with `user` and `local/au
 
 **App keys.** Use [local/secrets](docs/starting.md#app-keys) to give Docker’s proxy keys for services such as Stripe or Linear’s upload host. `./lane up` lists their variables and hosts in `$HOME/.lane-keys`.
 
-**Plugin repo:** `./build` records where this plugin comes from (its clone's `origin`, any login in the address left out), and each lane clones that repo too, so the wind-down can open the plugin's own PR with the lane's GitHub access. A lane that cannot clone it says why as it starts, and the team starts anyway.
+**Plugin repo:** `./build` records where this plugin comes from (its clone's `origin`, any login in the address left out), with the plugin's commit (`plugin_commit`) and its folder there (`plugin_path`), and each lane clones that repo too, so the wind-down can open the plugin's own PR with the lane's GitHub access. A lane that cannot clone it says why as it starts, and the team starts anyway. One whose plugin is behind the clone prints one line with the number of commits.
 
 **Context:** Claude Code and Pi seats compact their conversation at about 400k tokens and Antigravity seats at 800k, not near the end of a 1M window. Claude Code reads `autoCompactWindow` in `home/.claude/settings.json`, Pi reads `compaction.modelOverrides` in `home/.pi/agent/settings.json`, and Antigravity reads `AGY_CLI_AUTO_COMPACT_OVERRIDE` from the image. Codex compacts on its own, earlier. Grok 4.7 seats compact at 85% of a 500k window, which `bin/lane-proxy` writes into each of their model tables; `/context-window` cannot switch it there. A change reaches lanes made after `./build` and `./lane upload`; a lane already running keeps its image.
 
