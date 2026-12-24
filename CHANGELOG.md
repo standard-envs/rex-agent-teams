@@ -38,6 +38,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - Skills: the orchestrator opens a page with each listed sign-in and gives every step to renew one, opens the Pick-up-here issue before the first assignment, never polls for a release nobody has started, and ends a cloud lane when only its own ticket is taken; every seat runs a single `board` or `team` command directly and takes a REST rate-limit refusal as true; `pgrep -af` on Linux; a script for a live image proves its imports there first.
 
+- With `LANE_PROXY`, a lane's `$HOME/.lane-keys` no longer lists DeepSeek's or Gemini's key, or the Anthropic and Claude keys the lane unsets: the proxy answers for them. `DEEPSEEK_BASE_URL` is set to the proxy's address beside DeepSeek's key.
+
 - A hold for unread skills no longer messages the orchestrator: the seat clears it by reading them. It still shows on the board, and every other hold is still sent.
 
 - `board worktree-rm` finds the main checkout from the ticket's tree, so it works from any folder outside that tree, also for a repository checked out inside another.

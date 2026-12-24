@@ -1172,6 +1172,7 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
     for v in ("LANE_PROXY_KEY", "ANTHROPIC_AUTH_TOKEN", "DEEPSEEK_API_KEY", "GEMINI_API_KEY"):
         assert f"export {v}=client\n" in shell
     assert "export GOOGLE_GEMINI_BASE_URL=https://box.example.ts.net:8317\n" in shell
+    assert "export DEEPSEEK_BASE_URL=https://box.example.ts.net:8317/v1\n" in shell
     assert (tmp_path / "sudo").read_text() == "tee /etc/codex/config.toml\n"
     codex = (tmp_path / "etc-codex").read_text()
     assert 'base_url = "https://box.example.ts.net:8317/v1"\nenv_key = "LANE_PROXY_KEY"\n' in codex
@@ -1188,6 +1189,52 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
         moved = "gemini-api://{model}" if was["cli"] == "agy" else "{model}"
         assert now == was | {"command": was["command"].replace("{model}", moved)}
     assert any(s["cli"] == "agy" for s in after["seats"])
+
+
+@pytest.mark.parametrize(
+    ("keys", "left"),
+    [
+        (
+            (
+                "DEEPSEEK_API_KEY api.deepseek.com\nANTHROPIC_API_KEY api.anthropic.com\n"
+                "CLAUDE_CODE_OAUTH_TOKEN \nGEMINI_API_KEY generativelanguage.googleapis.com\n"
+                "GEMINI_API_KEY_OLD example.com\nSTRIPE_SECRET_KEY api.stripe.com\n"
+            ),
+            "GEMINI_API_KEY_OLD example.com\nSTRIPE_SECRET_KEY api.stripe.com\n",
+        ),
+        ("DEEPSEEK_API_KEY api.deepseek.com\n", ""),
+        (None, None),
+    ],
+    ids=["drops-the-names-it-replaces", "every-line-dropped", "no-list-yet"],
+)
+def test_lane_proxy_takes_the_names_it_replaces_out_of_docker_s_key_list(tmp_path, keys, left):
+    env = fake(tmp_path, sudo="cat > /dev/null")
+    (tmp_path / ".gemini/antigravity-cli").mkdir(parents=True)
+    (tmp_path / ".gemini/antigravity-cli/settings.json").write_text("{}")
+    (tmp_path / ".grok").mkdir()
+    (tmp_path / ".grok/config.toml").write_text("")
+    if keys is not None:
+        (tmp_path / ".lane-keys").write_text(keys)
+        (tmp_path / ".lane-keys").chmod(0o600)
+    env |= {"LANE_PROXY": "https://box.example.ts.net:8317", "LANE_PROXY_KEY": "client"}
+    run = subprocess.run([HERE / "bin/lane-proxy", HERE.parent / "lineups/mac-roster.json"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    if keys is None:
+        assert not (tmp_path / ".lane-keys").exists()
+    else:
+        assert (tmp_path / ".lane-keys").read_text() == left
+        assert (tmp_path / ".lane-keys").stat().st_mode & 0o777 == 0o600
+
+
+def test_without_a_proxy_docker_s_key_list_is_left_as_it_is(tmp_path):
+    """Without LANE_PROXY, lane-roster never runs lane-proxy, so a trim moved outside that branch turns this red."""
+    env = fake(tmp_path)
+    env |= {"PATH": f"{env['PATH']}:{HERE / 'bin'}"}
+    keys = "DEEPSEEK_API_KEY api.deepseek.com\nSTRIPE_SECRET_KEY api.stripe.com\n"
+    (tmp_path / ".lane-keys").write_text(keys)
+    run = subprocess.run([HERE / "bin/lane-roster", HERE.parent / "lineups/mac-roster.json"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / ".lane-keys").read_text() == keys
 
 
 def test_a_row_saved_late_is_copied(tmp_path, pg_dsn, pg_cluster):

@@ -8,12 +8,21 @@ roster=${1:?usage: lane-proxy <roster>}
 host=${LANE_PROXY#*://} host=${host%%:*}
 # Docker's cloud sets these in every shell, and Claude would take them over the proxy. lane-join put the lane on
 # the proxy's network, which Docker's own proxy would refuse to reach.
+unset_vars=(ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN) key_vars=(DEEPSEEK_API_KEY GEMINI_API_KEY)
+pairs=(); for v in "${key_vars[@]}"; do pairs+=("$v" "$LANE_PROXY_KEY"); done
 {
-    echo 'unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN'
+    echo "unset ${unset_vars[*]}"
     printf 'export %s=%q\n' LANE_PROXY_KEY "$LANE_PROXY_KEY" ANTHROPIC_BASE_URL "$LANE_PROXY" ANTHROPIC_AUTH_TOKEN "$LANE_PROXY_KEY" \
-        DEEPSEEK_API_KEY "$LANE_PROXY_KEY" GOOGLE_GEMINI_BASE_URL "$LANE_PROXY" GEMINI_API_KEY "$LANE_PROXY_KEY" \
+        "${pairs[@]}" DEEPSEEK_BASE_URL "$LANE_PROXY/v1" GOOGLE_GEMINI_BASE_URL "$LANE_PROXY" \
         NO_PROXY "${NO_PROXY:+$NO_PROXY,}$host" no_proxy "${no_proxy:+$no_proxy,}$host"
 } >> ~/.lane-env
+# Docker's list in ~/.lane-keys names these variables, so their lines come out; lane-start keeps its own copies.
+# A missing list stays missing; an unreadable one stops here, as lane:671 writes it for the lane's own user.
+if [[ -f ~/.lane-keys ]]; then
+    drop="${unset_vars[*]} ${key_vars[*]}"
+    kept=$(grep -vE "^(${drop// /|})( |\$)" ~/.lane-keys) || [[ $? == 1 ]]
+    { [[ -z $kept ]] || printf '%s\n' "$kept"; } > ~/.lane-keys
+fi
 mkdir -p ~/.pi/agent
 (umask 077; jq -n '{providers: {deepseek: {baseUrl: "\(env.LANE_PROXY)/v1", apiKey: env.LANE_PROXY_KEY}}}' > ~/.pi/agent/models.json)
 # Codex reads its provider from /etc, as the headless review skips ~/.codex.
