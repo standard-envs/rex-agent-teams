@@ -818,7 +818,8 @@ def test_a_refused_delete_says_who_can_do_it_and_a_refused_search_who_to_ask(run
 
 
 def test_a_delete_through_a_variable_asks_for_the_literal_path(run, checkout):
-    for command in ('rm -rf "$D"', "rm -rf $X/../name", "rm -rf $X/../*", "rm -rf $X/../", 'find "$(cmd)" -delete'):
+    for command in ('rm -rf "$D"', "rm -rf $X/../name", "rm -rf $X/../*", "rm -rf $X/../", 'find "$(cmd)" -delete',
+                    "cd $X && rm -rf ../wt"):
         got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
         assert got and "only a variable names" in got["permissionDecisionReason"], command
 
