@@ -737,6 +737,7 @@ OWN = "$HOME/.cache/T1"
     f"S={OWN}; rm -rf $S/x", f'S="{OWN}"\nrm -rf "$S/x" ${{S}}/y', f"S={OWN}; rm -rf $S", f"S={OWN} && rm -rf $S/x",
     f"S={OWN}; W=$S/work; rm -rf $W", f"S={OWN} W=$S/work; rm -rf $W", f"ls; S={OWN}; (cd /; rm -rf $S/x)",
     f"S={OWN}; sleep 1 & rm -rf $S/x", f"S={OWN}\nls && sleep 1 & rm -rf $S/x", f"S={OWN} && ls 2>&1; rm -rf $S/x", f"S={OWN} && ls |& cat; rm -rf $S/x",
+    f"S={OWN} && for x in a b; do ls $x & done; wait; rm -rf $S/x",
     f"S={OWN}; if true; then rm -rf $S/x; fi", f"for i in 1 2; do ls; done; S={OWN}; rm -rf $S/x",
     f"false && (ls); S={OWN}; rm -rf $S/x", f"S={OWN}; cd $S && rm -rf x", f"S={OWN}; echo $(rm -rf $S/x)",
     f"S={OWN}; cat > $S/f <<'EOF'\nif x\nEOF\nrm -rf $S/x", f"S={OWN}; find $S -name x -exec rm -rf {{}} +",
@@ -755,7 +756,7 @@ def test_a_delete_through_a_variable_the_line_sets_once_goes_by_its_value(run, c
     f"true || S={OWN}; rm -rf $S/x", f"ls | S={OWN}; rm -rf $S/x", f"S={OWN} | cat; rm -rf $S/x", f"S={OWN} & rm -rf $S/x",
     # the whole list goes to the background, its first command too
     f"S={OWN} && sleep 1 & wait; rm -rf $S/x", f"S={OWN} &&\nsleep 1 & rm -rf $S/x", f"S={OWN} && {{ ls; sleep 1; }} & rm -rf $S/x",
-    f"S={OWN} && ls | cat & rm -rf $S/x",
+    f"S={OWN} && ls | cat & rm -rf $S/x", f"S={OWN} && ((1)) & rm -rf $S/x", f"S={OWN} && >log & rm -rf $S/x",
     f"if false; then S={OWN}; fi; rm -rf $S/x", f"if false\nthen\nS={OWN}\nfi\nrm -rf $S/x",
     f"for i in; do\nS={OWN}\ndone; rm -rf $S/x", f"while false; do\nS={OWN}; done; rm -rf $S/x",
     f"case a in\nb)\nS={OWN}\n;; esac; rm -rf $S/x", f"f() {{\nS={OWN}\n}}; rm -rf $S/x", f"function f {{\nS={OWN}\n}}; rm -rf $S/x",

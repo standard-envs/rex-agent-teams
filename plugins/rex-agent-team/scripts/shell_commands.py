@@ -46,6 +46,7 @@ WRAPPERS: dict[str, set[str]] = {
 WORD_ENDS = " \t\n;|&<>()"
 REDIRECT = re.compile(r"<<<|<<-?|&>>?|>>|[<>]&|<>|>\||[<>]")
 BACKTICKS = re.compile(r"`((?:\\.|[^`\\])*)`?", re.DOTALL)
+OPERATOR = re.compile(r"&&|\|\||\|&|;;&?|;&|[;|&)]")
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'?", re.DOTALL)
 
 
@@ -192,15 +193,14 @@ class Reader:
                 self.i += 1
                 self.commands(self.sub(scope), ")")
                 before = ""
-            elif c in ";|&)":
+            elif m := OPERATOR.match(self.text, self.i):
                 end()
-                behind = c == "&" and not self.at("&&") and before[-1:] not in ("&", "|")
-                if behind and not depth:
+                if m[0] == "&" and not depth:
                     self.out[begun:] = [(w, at, False) for w, at, _ in self.out[begun:]]
-                if (behind or c == ";") and not depth:
+                if m[0] in ("&", ";") and not depth:
                     begun = len(self.out)
-                before += c
-                self.i += 1
+                before += m[0]
+                self.i = m.end()
             else:
                 word = self.word(scope)
                 if word.endswith("=") and self.at("("):  # an array: its items are not commands
