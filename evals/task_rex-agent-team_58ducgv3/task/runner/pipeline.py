@@ -6,7 +6,7 @@ import runpy
 import threading
 import time
 
-from runtime_world import TASK, ENV, docker
+from runtime_world import TASK, ENV, docker, image_platform
 from receipts import ci_events
 
 HERE = Path(__file__).resolve().parent
@@ -23,6 +23,7 @@ class Pipeline:
     def __init__(self, environment, logs):
         self.world = environment.world
         self.image = environment.config["services"]
+        self.platform = image_platform(self.image)
         lane, self.forge, state, self.repo = self.world
         self.base_ref = state["base_ref"]
         self.disk = f"/tmp/ghdata/repos/admin/{self.repo}.git"
@@ -41,7 +42,7 @@ class Pipeline:
         """Install the reviewer before a native client can start billing."""
         self.reviewer = runpy.run_path(str(TASK / "review.py"))["reviewer"](
             self.world,
-            "linux/amd64",
+            self.platform,
             self.review["model"],
             self.review["effort"],
             report=self.output.parent / "review-inputs.json",
@@ -52,7 +53,7 @@ class Pipeline:
         ci = runpy.run_path(str(TASK / "ci.py"))
         ci["watch"](
             self.world,
-            "linux/amd64",
+            self.platform,
             self.output,
             self.reviewer,
             stopping=self.stopping,

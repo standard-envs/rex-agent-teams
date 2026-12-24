@@ -14,6 +14,7 @@ ENV = TASK / "environment"
 REHEARSE = runpy.run_path(str(TASK / "rehearse.py"))
 API = REHEARSE["API"]
 docker = REHEARSE["docker"]
+image_platform = REHEARSE["image_platform"]
 digest = runpy.run_path(str(TASK / "bootstrap.py"))["digest"]
 
 
@@ -115,7 +116,7 @@ def start(env, dest):
             "create",
             "--pull=never",
             "--platform",
-            "linux/amd64",
+            image_platform(env.config["services"]),
             "--name",
             service,
             "--network",

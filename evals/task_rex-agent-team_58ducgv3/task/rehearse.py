@@ -244,6 +244,12 @@ def wait_for_services(svc, seconds):
         time.sleep(1)
 
 
+def image_platform(image):
+    """What an image was built for, so every container of a trial runs on the same chip."""
+    shape = "{{.Os}}/{{.Architecture}}"
+    return docker("image", "inspect", "--format", shape, image).decode().strip()
+
+
 @contextmanager
 def opened(prefix, platform):
     """Own the lane and its sidecar until all probes finish, including on failure."""
@@ -394,7 +400,9 @@ def trials(prefix, platform, count):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--platform", default="linux/amd64", choices=["linux/amd64", "linux/arm64"]
+        "--platform",
+        choices=["linux/amd64", "linux/arm64"],
+        help="Defaults to what the images were built for.",
     )
     parser.add_argument("--prefix", default="rex-rehearsal")
     mode = parser.add_mutually_exclusive_group()
@@ -421,6 +429,7 @@ if __name__ == "__main__":
         help="OCR model session timeout in seconds, default from the recorded workflow.",
     )
     args = parser.parse_args()
+    args.platform = args.platform or image_platform(args.prefix + ":services")
     if args.review_model:
         if not args.ci_logs or (
             args.review_timeout is not None and args.review_timeout <= 0
