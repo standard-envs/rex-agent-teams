@@ -32,17 +32,19 @@ from pathlib import Path
 
 # How each CLI's headless start becomes an interactive one: the words to leave out, with how many
 # words follow each as its value, the words to add, and what stands before the prompt. The prompt is
-# the value of the word named in `prompt`, else what the harness pipes in.
+# the value of the word named in `prompt`, else what the harness pipes in; a long one can be in a file.
 CLIS = {
     "claude": {"drop": {"--print": 0, "--verbose": 0, "--output-format": 1}, "add": [], "before": ["--"]},
     # hooks/codex adds its options after the prompt, so nothing may end them there
     "codex": {"drop": {"exec": 0, "--skip-git-repo-check": 0, "--json": 0, "--": 0, "-": 0},
               "add": ["-c", "check_for_update_on_startup=false"], "before": []},
-    "agy": {"drop": {"--prompt": 1, "--print-timeout": 1, "--output-format": 1},
+    "agy": {"drop": {"--prompt": 1, "--print-timeout": 1, "--output-format": 1, "--input-format": 1},
             "prompt": "--prompt", "add": [], "before": ["--prompt-interactive"]},
     "pi": {"drop": {"--print": 0, "--mode": 1}, "add": ["--approve"], "before": ["--"]},
-    "grok": {"drop": {"--single": 1, "--output-format": 1, "--background-wait-timeout": 1},
-             "prompt": "--single", "add": ["--trust"], "before": []},
+    # The roster's limits are here, as se.toml's cursor-agent row can also reach Cursor's own CLI
+    "grok": {"drop": {"--single": 1, "--prompt-file": 1, "--output-format": 1, "--background-wait-timeout": 1},
+             "prompt": "--single", "add": ["--trust", "--no-subagents", "--disallowed-tools", "Execute"],
+             "before": []},
 }  # fmt: skip
 CLIS["cursor-agent"] = CLIS["grok"]  # Grok's unified build under its Cursor name (lane.dockerfile)
 # A plugin's command as Claude records the one a person typed. As text it is only read, never run.
@@ -53,7 +55,7 @@ COMMAND = re.compile(
 )
 # What the pane keeps when the launch has it too, by how the names begin: the team's and the terminal's.
 PANES_OWN = ("TEAM_RUN", "TEAM_SEAT", "TEAM_TRANSPORT", "TERM", "COLORTERM", "REX_")
-STOP_SEC = 10.0  # for the CLI to end by itself once it is asked to; the harness allows 20 s in all
+STOP_SEC = 10.0  # a wait, no cap: for the CLI to end once it is asked to; the harness allows 20 s in all
 
 
 def folder() -> Path:
@@ -212,11 +214,15 @@ def interactive(command: list[str], stdin: int, *, waits: bool = False) -> list[
             value = next(words, "")
         if name == row.get("prompt"):
             prompt = value
+        elif name == "--prompt-file":
+            prompt = Path(value).read_text()
     if waits:  # what the harness pipes in may never end
         return [*kept, *row["add"]]
     if prompt is None:
         with open(stdin, encoding="utf-8", errors="replace", closefd=False) as piped:
             prompt = piped.read()
+        if "--input-format" in command:  # Antigravity's stream-json: one turn a line
+            prompt = json.loads(prompt)["message"]["content"]
     if Path(command[at]).name == "claude":
         prompt = typed(kept, prompt)
     return [*kept, *row["add"], *row["before"], prompt]

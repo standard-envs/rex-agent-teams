@@ -237,7 +237,7 @@ def test_a_pane_that_closes_fails_its_seat(tmp_path, seat, pane):
     ("/h/pi -e /p/pi.ts --print --mode json --model m", "/h/pi -e /p/pi.ts --model m --approve",
      ["--", "PIPED"]),
     ("grok --single TOLD --always-approve --output-format streaming-json --background-wait-timeout 600",
-     "grok --always-approve --trust", ["TOLD"]),
+     "grok --always-approve --trust --no-subagents --disallowed-tools Execute", ["TOLD"]),
 ])  # fmt: skip
 def test_each_clis_headless_start_becomes_an_interactive_one(program, tmp_path, headless, opened, asked):
     (tmp_path / "piped").write_text("PIPED")
@@ -246,6 +246,16 @@ def test_each_clis_headless_start_becomes_an_interactive_one(program, tmp_path, 
             got = program.interactive(headless.split(), piped.fileno(), waits=waits)
         assert got == [*opened.split(), *prompt]
     assert program.interactive(["sh", "seat.sh"], 0) is None
+
+
+def test_a_long_prompt_that_the_harness_keeps_off_the_command_line_is_found(program, tmp_path):
+    (tmp_path / "long").write_text("LONG")
+    (tmp_path / "turn").write_text('{"event": "user", "message": {"role": "user", "content": "LONG"}}\n')
+    for headless in (f"grok --prompt-file {tmp_path}/long --session-id 1",
+                     "agy --output-format stream-json --input-format stream-json"):  # fmt: skip
+        with (tmp_path / "turn").open() as piped:
+            got = program.interactive(headless.split(), piped.fileno())
+        assert got[-1] == "LONG" and not {"--prompt-file", "--input-format"} & set(got)
 
 
 def test_a_recorded_plugin_command_is_typed_and_the_text_around_it_is_kept(program, tmp_path):

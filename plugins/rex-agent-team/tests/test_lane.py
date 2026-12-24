@@ -1932,6 +1932,10 @@ def test_an_eval_keeps_a_seat_from_starting_agents_as_the_roster_does():
     for cli, limit in (("claude", "--disallowedTools Agent,Workflow"), ("codex", "-c agents.enabled=false")):
         assert all(limit in seat["command"] for seat in seats if seat["cli"] == cli)
         assert limit in " ".join(loads[cli]["args"]), f"se.toml starts {cli} without {limit}"
+    pane = (HERE.parent / "docker-sandbox-environments/bin/seat-pane").read_text()  # for Grok, see its `add`
+    grok = "--no-subagents --disallowed-tools Execute"
+    assert all(grok in seat["command"] for seat in seats if seat["cli"] == "cursor-agent")
+    assert json.dumps(grok.split())[1:-1] in pane, f"seat-pane starts Grok without {grok}"
 
 
 def test_the_lane_image_puts_the_postgres_server_binaries_on_path():
