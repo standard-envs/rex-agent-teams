@@ -105,6 +105,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    condition in the block reason before redirecting the seat. Track the prerequisite while blocked. When
    it clears, `board reopen <ticket> "<why>"` without `--defect` and return the same PR to its owner before
    other work. Keep every push and review check.
+   A hold that ends on the user's word is `board block <ticket> "<the question>" --human`, one question they can
+   answer in a line. Without `--human` it is missing from the board's list of what waits on them. To change why a
+   ticket is blocked, run `board block` again; do not reopen it for that.
    When a seat you stopped has answered the mistake, check it and `board release` the seat, or give its ticket
    to another, in that same turn.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
@@ -202,6 +205,10 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
   receipt is read whole the same way, never as one field printed by a one-liner.
   Refuse a diff that changes prose about code without `context-check`'s line for each sentence.
+
+On a tracker run, before each Stop 1 and Stop 2 approval read the live issue, its comments and its parent's
+comments. When they changed since `plans/issues/<ID>.md` was written, rewrite that file and tell the seat what
+changed before you approve.
 
 A Stop 1 approval never says push. Approve Stop 2 only after reading the code diff in the seat's worktree and
 checking every 'invalid' local verdict against every site it names, never from the seat's summary. One ruling per
@@ -303,6 +310,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    `board worktree-rm <ticket>` from the root checkout. Get the removal receipt before reassignment.
    A merged tree whose creator's session is gone, or that came from an earlier run: run `board worktree-rm <ticket>`
    yourself from the root checkout; it refuses anything not clean at the merged head.
+   When a ticket changed hands, run `board worktree-rm` yourself: neither the seat that made the tree nor the one
+   that finished may.
    It also removes the clean tree of a done ticket that had no PR: ask for it when you close the ticket.
    If removal is unsafe, record the path, owner and reason in the handoff. Never force removal.
    QA waits for the release that carries the PR (the `live-qa` skill). Follow a run you wait on (Build images on
@@ -334,6 +343,11 @@ about 5 to 10 at a time, by your judgment.
    you. Once a run exists, follow it as in item 4.
 
 **Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
-Rebase once, when the line clears. Migrations land one at a time.
+Once Stop 2 approves a part, push it and open its PR with `gh pr create --base <the branch below>`, so its
+reviews run while the one below is still in its own rounds. Never keep an approved part as a local branch. The
+exceptions: the branch below is not pushed yet, its next push changes code this part calls, or no review bot has
+quota left. Fix a part's findings without waiting for the one below. Merge from the bottom, and never merge a part
+while its base is another part's branch. Rebase a part once, when the one below has merged: onto `origin/main`,
+with the PR's base set to `main`. Migrations land one at a time.
 
 **Done** means QA passed, the project says so, and nothing is running.

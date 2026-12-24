@@ -1326,6 +1326,7 @@ def test_take_names_the_pre_push_hook_when_push_check_is_empty(run, tmp_path, ca
     assert b(run, *seated("take", "T1")) == 0
     out = capsys.readouterr().out
     assert f"the push itself runs {hook}: before it, run only the tests, linter and type checks of the files" in out
+    assert "docs or contract check when it takes under a minute" in out
 
 
 @pytest.mark.parametrize("seated", SEATED)

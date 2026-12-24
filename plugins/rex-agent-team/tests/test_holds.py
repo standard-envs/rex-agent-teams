@@ -1354,6 +1354,32 @@ def test_a_line_already_called_out_for_the_seat_is_not_called_again(run, second)
     assert ops() == ["check", "mistake", "check", "check", "mistake"]
 
 
+@pytest.mark.parametrize("by", ["check", "save"])
+@pytest.mark.parametrize(("quote", "again"), [
+    ("The hook passed on all 41 tests", False),  # two mistakes of one run differed by this `;` (2026-12-22)
+    ("T2: The hook passed on all 41 tests; pushed", True),  # another event in much the same words
+])
+def test_a_line_called_out_is_not_filed_again_for_the_mark_that_ends_it(run, second, by, quote, again):
+    started(run)
+    first = "The hook passed on all 41 tests;"
+    for n, q in enumerate((first, quote)):
+        if by == "check":
+            second(wrong(quote=q), rows=says(q))
+        else:
+            checker.save(run, "agent2", "s1", n + 1, None, [wrong(quote=q)])
+    quotes = [e["quote"] for e in board.read_events(run)[0] if e["op"] == "mistake"]
+    assert quotes == ([first, quote] if again else [first])
+
+
+def test_the_first_reader_is_told_not_to_report_an_event_twice(run, second):
+    started(run)
+    second(wrong())
+    second()
+    rules, told = second.asked[-1].split("# What it was already told it got wrong\n")
+    assert "is not reported again" in rules and "only when the seat does it again after the warning" in rules
+    assert told.startswith("- untested-claim: It ran no tests.")
+
+
 def test_two_overlapping_checks_file_one_line_once(run):
     m = wrong()
     for to in (10, 20):  # both began before either saved

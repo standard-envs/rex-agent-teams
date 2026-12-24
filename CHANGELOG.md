@@ -86,6 +86,14 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - At the end of a run, a team reads the plugin repo's open PRs before it opens its own, and leaves out a change one of them already makes.
 
+- `board block` on a blocked ticket replaces its reason, and `--human` turns it into a question; `board ran` and `board bg` typed in a subfolder say which folder they run in; and a refused `board worktree-rm` on a ticket that changed hands names the orchestrator's command.
+
+- The second AI records one event as one mistake: a line already called out for the seat is not called again when only the mark that ends it differs, and its reader is told not to report a mistake again until the seat repeats it after the warning.
+
+- The orchestrator has an approved stacked part's PR opened at once on the branch below, reads the live issue and its parent's comments before each approval and rewrites the run's copy when they changed, puts a hold that waits on the user on their list with one question, and removes the tree of a ticket that changed hands.
+
+- Seats look at a result before they record a claim about it, signal only processes they started, check a failure on the base in a detached checkout, run the repo's docs or contract check before a push when it takes under a minute, and commit nothing while a push runs. Codex seats delete with `rm -r <typed path>` and read one skill file per script.
+
 - Roster E for cloud lanes: `rosters/e.json` puts ten Claude seats under roster A's orchestrator, started with `LANE_ROSTER=e ./lane up <name>`: three Opus 5.6 at xhigh effort, two at high, three Sonnet 5.6 at xhigh, and Haiku 5.5 at xhigh and at max. A lane roster with seats of its own can now bring the `rungs` that place them, which `lane-start` puts over `lane.json`'s. Needs a new build: `./build && ./lane upload`.
 
 - Every roster runs Opus 5.6 and Sonnet 5.6 (`claude-opus-5-6`, `claude-sonnet-5-6`) in place of 5.5, at the same efforts; Haiku stays on 5.5.

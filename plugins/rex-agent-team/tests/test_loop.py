@@ -314,9 +314,9 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
 
 
 @pytest.mark.parametrize("skill, phrases", [
-    ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit"]),
+    ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit", "detached checkout", "/dev/null", "process id you saved"]),
     ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition"]),
-    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm"]),
+    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back"]),
 ])
@@ -326,8 +326,16 @@ def test_seats_get_the_review_and_handoff_checks(skill, phrases):
         assert phrase in text
     if skill == "orchestrator/orchestrator-loop":
         assert "integration owner" not in text and "after recovery" not in text
+    if skill == "everyone/seat-basics":
+        assert "goes in the same command" not in text  # a claim written before its result is there
     if skill == "builder/review-findings":
         assert "twenty minutes" not in text and "20 minutes" not in text
+
+
+@pytest.mark.parametrize("brief", ["rex-agent-team/templates/team-run", "rex-agent-team/templates/alert-triage", "rex-issue-lanes/templates/lanes"])
+def test_every_brief_has_the_same_push_rules(brief):
+    text = (SCRIPTS.parents[1] / brief / "brief.md").read_text()
+    assert "docs or contract check when it takes under a minute" in text and "Commit nothing in that worktree" in text
 
 
 def test_lane_cleanup_protects_open_work():

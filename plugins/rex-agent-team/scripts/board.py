@@ -61,7 +61,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   put     hands the ticket back: to review (a PR is up, the merge is pending) or, with --done, done.
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
   block   puts it back blocked, or waiting on the person with --human; WHY is required. A ticket in
-          review can be blocked too, by the seat that put it there or a chief. With --human --keep,
+          review can be blocked too, by the seat that put it there or a chief. On a blocked ticket a
+          new WHY replaces the old, and --human turns it into a question. With --human --keep,
           a taken ticket stays taken: its seat works on through the question, which waits on the
           person until the ticket is put, dropped, blocked, done or reopened.
   done    closes a ticket (merged, or nothing left to do). reopen sends it back to open, with why,
@@ -1607,7 +1608,8 @@ def print_taken(run: Path, seat: str, tid: str) -> int:
         print(f"  before you push, run: {check.strip()} (team.toml push_check)")
     elif hook := pre_push_hook(t.get("worktree")):
         print(f"  the push itself runs {hook}: before it, run only the tests, linter and type checks of the"
-              " files you changed (team.toml push_check is empty)")  # fmt: skip
+              " files you changed, and the repo's docs or contract check when it takes under a minute"
+              " (team.toml push_check is empty)")  # fmt: skip
     if t["handoff"]:
         print(f"  last handoff: {handoff_line(t)}")
     history = [
@@ -1815,6 +1817,7 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     if t["pr"] and not git_:  # board ready checks a PR's real run was on its head
         raise Refused(f"{t['id']} has PR {t['pr']}: run it in the PR's worktree, `board note {t['id']} \"<line>\" --worktree <path>`")
     line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
+    say_where(t["id"], where_)
     with using_directory(where_) as fd:
         if args.bg:
             return ran_in_background(run, seat, t["id"], argv, fd)
@@ -1859,6 +1862,7 @@ def cmd_bg(run: Path, args: argparse.Namespace) -> int:
     if not t["worktree"] and not run_dir(t) and TICKET_ID.match(t["id"]):
         make_scratch(t["id"])
     where_ = must_run_dir(t)
+    say_where(t["id"], where_)
     with using_directory(where_) as fd:
         return ran_in_background(run, seat, t["id"], argv, fd, where_)
 
@@ -1933,6 +1937,17 @@ def must_run_dir(t: dict[str, Any]) -> str:
         f"{t['id']} has no worktree or scratch on this machine:"
         f" `board note {t['id']} \"<line>\" --worktree <path>`, or `mkdir -p $HOME/.cache/{t['id']}`"
     )
+
+
+def say_where(tid: str, where_: str) -> None:
+    """Say so when `ran` or `bg` was typed in a folder below the one it runs in: three runs typed in a
+    subfolder passed with no test in them (2026-12-22)."""
+    with contextlib.suppress(OSError):  # the folder it was typed in may be gone
+        here, root = Path.cwd().resolve(), Path(where_).resolve()
+        if root in here.parents:
+            sub = shlex.quote(str(here.relative_to(root)))
+            print(secrets_hidden.hide(f"{tid}: runs in {root}, not in the folder you typed it in:"
+                                      f" put `cd {sub} &&` in the command"), file=sys.stderr)
 
 
 # The longest command a `board bg` end message repeats: 80 of a run's 475 board messages passed team.MAX_LINE
@@ -2050,8 +2065,10 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         # below: none could while a lane ran out of disk (2026-12-19)
         chief, o = seat in chiefs(), t["outcome"]
         mine = seat == t["owner"] and (not o or ours(o, store.store_for(run).run_id))
+        may = f"the orchestrator runs `board worktree-rm {args.id}`"
         if not (mine or chief) or (o and not cleanup_due(t)):
-            raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome")
+            raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome"
+                          + ("" if mine or chief else f"; {may}"))
         if not o and (t["state"] != "done" or t["pr"] or not t["worktree"]):  # no merge to compare with: see on_default below
             if not t["worktree"]:
                 raise Refused(f"{args.id} has no worktree on the board: nothing removed")
@@ -2068,7 +2085,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             if e.get("worktree") == t["worktree"]:
                 first = e
         if not chief and (not first or first.get("by") != seat or not ours(first, store.store_for(run).run_id)):
-            raise Refused(f"{args.id}: keep the inherited worktree; you did not register it in this run")
+            raise Refused(f"{args.id}: keep the inherited worktree; you did not register it in this run; {may}")
         path = Path(t["worktree"])
         if here.is_relative_to(path):
             raise Refused(f"run worktree-rm from the root checkout, not from inside {path}")
@@ -2343,11 +2360,11 @@ def cmd_block(run: Path, args: argparse.Namespace) -> int:
                 raise Refused(
                     f"{t['id']} is open; only the orchestrator blocks an open ticket"
                 )
-        elif t["state"] == "review":
+        elif t["state"] in ("review", "blocked"):  # on a blocked one, the new reason replaces the old
             owner_or_chief(seat, t, "block it")
         else:
             raise Refused(
-                f"{t['id']} is {t['state']}; only a taken, in-review or open ticket is blocked"
+                f"{t['id']} is {t['state']}; only a taken, in-review, open or blocked ticket is blocked"
             )
         return [event(seat, "block", t["id"], text=why, human=args.human, keep=args.keep)]
 
