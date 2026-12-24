@@ -30,7 +30,7 @@ A lineup with `ssh: <host>` (or `O up --ssh <host>`) puts every seat on that mac
 - Run `O up` from this Mac. It makes the session on the host, adds the panes, and types each seat's start line into its shell; each pane starts in `--dir` on the host.
 - The run folder lives on the host. `O up` runs this same script there over ssh, so the host must keep the plugins checkout at the same path, and `<host>` must work both as an ssh host and as a Rex host.
 - Run `team` and `board` on the host, where the run folder is. They work on this Mac too only when both machines share that folder; `team` refuses a message the seat could not read.
-- A new run there is named `<mm-dd-yy>-<host>`, so two machines filing into one synced folder never pick the same name.
+- A new run there is named `<yyyy-mm-dd-hhmmss>-<host>`, so two machines filing into one synced folder never pick the same name.
 - The board tab runs `board show` on the host every 15 s; no page opens on this Mac.
 - A CLI missing from the host's login PATH is only a warning, because the panes' interactive shells also read `.zshrc`.
 - issue-lanes' `lanes` lineup is the worked example.

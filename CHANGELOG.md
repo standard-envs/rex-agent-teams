@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A new run's name has the time it starts, `<yyyy-mm-dd-hhmmss>-<team>` in place of `<mm-dd-yy>-<team>`. A lane started twice in a day under one name gave both runs one name, and live tracing filed the second under the first. Runs that exist keep their names.
+
 - The seats of the startup roll call and User Model evals have a network again. Their `task.toml` decides it; the runner used to turn it off whatever the file said. The packages stay in the image, and Antigravity no longer updates itself during a run.
 
 - The startup roll call and User Model evals build their images for the chip Docker runs on, where they always built for Intel. On an Apple machine that emulation broke the repository's pre-push check. `build.py --platform` still picks one. The seats' shells now also get the settings that point to the packages in the image.

@@ -84,7 +84,7 @@ launch/mac --dry-run ~/Projects/my-repo   # the run, each seat's command and the
 launch/mac ~/Projects/my-repo             # start, or top up a running team
 ```
 
-The argument is the repo every seat starts in (default: the current directory). `--workspace <lane>` names the Rex session and its one tab after the lane. A new run is `<mm-dd-yy>-<team>`, `<team>` being the lineup's `lineup` name (`mac` here, a lane's own name in a lane), and the board's title names it. The tab has the `orchestrator` pane on the left and the agents' panes in columns beside it; the board page is `http://127.0.0.1:8897/`, opened in your browser with `rex open` when the app's Remote Control allows it. Pick the session in the Rex app. In the orchestrator pane:
+The argument is the repo every seat starts in (default: the current directory). `--workspace <lane>` names the Rex session and its one tab after the lane. A new run is `<yyyy-mm-dd-hhmmss>-<team>`, from the time it starts, `<team>` being the lineup's `lineup` name (`mac` here, a lane's own name in a lane), and the board's title names it. The tab has the `orchestrator` pane on the left and the agents' panes in columns beside it; the board page is `http://127.0.0.1:8897/`, opened in your browser with `rex open` when the app's Remote Control allows it. Pick the session in the Rex app. In the orchestrator pane:
 
 ```
 /rex-agent-team:start-team meet your team
