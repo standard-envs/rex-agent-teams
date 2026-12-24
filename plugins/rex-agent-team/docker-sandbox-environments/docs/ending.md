@@ -54,7 +54,7 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 
 ### The Linear board
 
-Linear keeps no old version of a board, so an eval of a run needs a copy from when the run began. With `LANE_LINEAR_KEY` in `.env` ([step 7](setup.md#7-linear-and-other-tools)), `./lane up` takes one while the lane starts, and the save puts it in the run as `linear/`. Until then it is in `~/.local/share/rex-lanes/<lane>/linear-<vm id>/`. A copy that fails is said, and the lane starts anyway.
+Linear keeps no old version of a board, so an eval of a run needs a copy from when the run began. With `LANE_LINEAR_KEY` in `.env` ([step 7](setup.md#7-linear-and-other-tools)), `./lane up` takes one before the team starts, and the save puts it in the run as `linear/`. Until then it is in `~/.local/share/rex-lanes/<lane>/linear-<vm id>/`. A copy that fails is said, and the lane starts anyway.
 
 `./lane linear` takes one at any time, for a team that is not a lane too. It goes to `~/.local/share/rex-lanes/linear-boards/<date>-<time>/`, or to the folder you name: `./lane linear ~/boards/before`.
 

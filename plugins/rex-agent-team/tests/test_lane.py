@@ -949,9 +949,10 @@ COPIES = 'mkdir -p "$2/billing-0a1b" && echo "$LINEAR_API_KEY" > "$2/billing-0a1
 
 
 def test_up_keeps_the_linear_board_as_the_team_finds_it_and_the_key_on_the_mac(tmp_path):
-    did, run = up(tmp_path, "LANE_REPO=o/r\nLANE_LINEAR_KEY=reads\n", given=linear(tmp_path, f"sleep 0.3; {COPIES}"))
+    did, run = up(tmp_path, "LANE_REPO=o/r\nLANE_LINEAR_KEY=reads\n", given=linear(tmp_path, f"sleep 1; {COPIES}; echo copied >> {tmp_path}/log"))
     assert run.returncode == 0, run.stderr
-    assert (tmp_path / "saved/x/linear-sbx_1/billing-0a1b/board.json").read_text() == "reads\n"  # up waited for it
+    assert (tmp_path / "saved/x/linear-sbx_1/billing-0a1b/board.json").read_text() == "reads\n"
+    assert did.index("copied") < did.index("lane-start")  # whole before the team can change the board
     assert "reads" not in did and "LANE_LINEAR_KEY" not in did
 
 

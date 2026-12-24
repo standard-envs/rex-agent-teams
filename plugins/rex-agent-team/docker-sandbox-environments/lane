@@ -649,7 +649,8 @@ case "${1-}" in
         dock create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} "${limits[@]}"
         hold "$2"
         # The Linear board as the team finds it, for an eval of this run: from here on it changes, and Linear keeps no old
-        # one. It is read beside the rest, kept on this Mac (end puts it in the saved run), and never stops the lane.
+        # one. It is read beside the rest and is whole before the team starts. It stays on this Mac, where end puts it in
+        # the saved run, and never stops the lane.
         copying=
         if [[ -n ${LANE_LINEAR_KEY-} ]]; then
             linear "$saved/$2/linear-$(id "$2")" & copying=$!
@@ -696,14 +697,14 @@ case "${1-}" in
         { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env) | "\(.env) \(.hosts // .targets | join(" "))"' |
             dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
+        [[ -z $copying ]] || wait "$copying" ||
+            echo "lane: this run's eval has no Linear board to start from; ./lane linear copies it as it stands now" >&2
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | dock exec -i "$2" bash -lc \
             'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"
         show "$2"
         sync "$2"  # before the board, whose failing must not stop the copying
         board "$2"
-        [[ -z $copying ]] || wait "$copying" ||
-            echo "lane: this run's eval has no Linear board to start from; ./lane linear copies it as it stands now" >&2
         ready=1 ;;
     show) [[ $# == 2 ]] || usage; show "$2" ;;
     sign-in)

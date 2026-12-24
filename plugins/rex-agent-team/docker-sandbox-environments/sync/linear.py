@@ -100,6 +100,9 @@ def copy(folder: Path) -> str:
             "links": [], "attachmentCount": 0, "comments": [],
         }  # fmt: skip
         boards.setdefault((q["project"]["id"], q["team"]["id"]), (q["project"], []))[1].append(issues[q["id"]])
+    begun = {project for project, _ in boards}
+    for p in every("projects", "id name url teams(first: 1) { nodes { id } }"):  # one with no issues yet is a start too
+        boards |= {(p["id"], t["id"]): (p, []) for t in p["teams"]["nodes"] if p["id"] not in begun and t["id"] in teams}
     for c in sorted(every("comments", COMMENT), key=lambda c: c["createdAt"]):
         if q := issues.get((c["issue"] or {}).get("id")):
             q["comments"].append({
@@ -125,7 +128,7 @@ def copy(folder: Path) -> str:
         files.setdefault(q["id"], []).append(row)
     end = now()
     for (project, team), (about, rows) in boards.items():
-        name = about["url"].rstrip("/").rsplit("/", 1)[-1]
+        name = about["url"].split("/project/")[1].split("/")[0]
         if sum(p == project for p, _ in boards) > 1:  # a project that several teams share has a board for each
             name += "-" + teams[team]["key"]
         (folder / name).mkdir(parents=True, exist_ok=True)
@@ -134,7 +137,7 @@ def copy(folder: Path) -> str:
         for file, held in (("board.json", board), ("attachments.json", attached)):
             (folder / name / file).write_text(json.dumps(held, indent=1, ensure_ascii=False) + "\n")
     comments = sum(len(q["comments"]) for q in issues.values())
-    said = f"{len(boards)} projects, {len(issues)} issues and {comments} comments, in {folder}"
+    said = f"{len({project for project, _ in boards})} projects, {len(issues)} issues and {comments} comments, in {folder}"
     if loose := len(found) - len(issues):
         said += f". Left out, in no project: {loose}"
     if lost:

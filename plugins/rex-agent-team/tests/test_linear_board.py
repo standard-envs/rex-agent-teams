@@ -16,7 +16,7 @@ spec.loader.exec_module(linear)
 
 HOME = "https://linear.app/acme/"
 BILLING = {"id": "p1", "name": "Billing", "url": f"{HOME}project/billing-0a1b"}
-OPS = {"id": "p2", "name": "Ops", "url": f"{HOME}project/ops-2c3d"}
+OPS = {"id": "p2", "name": "Ops", "url": f"{HOME}project/ops-2c3d/overview"}  # as a link to one of its pages is
 
 
 def issue(n, project=BILLING, **more):
@@ -73,6 +73,15 @@ def test_each_project_gets_its_own_board_with_every_page_of_its_issues(copied):
     assert boards["billing-0a1b"]["project"] == {"id": "p1", "name": "Billing"}
     assert boards["ops-2c3d"]["team"] == {"id": "t1", "key": "ENG", "name": "Engineering", "states": [{"id": "s1", "type": "unstarted", "name": "Todo"}]}
     assert "2 projects, 4 issues and 0 comments" in said and "in no project: 1" in said
+
+
+def test_a_project_with_no_issues_yet_gets_an_empty_board(copied):
+    of = {"teams": {"nodes": [{"id": "t1"}]}}
+    boards, files, said = copied(projects=[BILLING | of, OPS | of], issues=[issue(1)])
+    assert [q["key"] for q in boards["billing-0a1b"]["issues"]] == ["ENG-1"]
+    assert boards["ops-2c3d"]["issues"] == files["ops-2c3d"] == []
+    assert boards["ops-2c3d"]["team"]["states"][0]["name"] == "Todo"
+    assert "2 projects, 1 issues" in said
 
 
 def test_a_project_of_two_teams_gets_a_board_for_each(copied):
