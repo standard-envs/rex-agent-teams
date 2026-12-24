@@ -46,9 +46,9 @@ Before the first assignment:
   under "This run's rulings" in `brief.md`. A yes covers every PR of the run, not only the ones named that turn, and
   no other branch rule; a no is not asked again.
 - Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
-  broadcast: a broadcast wakes idle seats into a full onboarding. Keep `brief.md` under 28,000 characters (`wc -m`):
-  Claude Code shows a `cat` past about 30,000 as a 2 KB preview. Replace a ruling that was overtaken, and point to
-  the plan file for its evidence.
+  broadcast: a broadcast wakes idle seats into a full onboarding. In a cloud lane the brief starts at about 28,000
+  characters, so `team assign` tells each seat to read it with a file-read tool; when you send a seat to it yourself,
+  say so too. Replace a ruling that was overtaken, and point to the plan file for its evidence.
 
 ## Continuing a run on a new lane
 
@@ -86,7 +86,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
    user's words on the ticket as they came.
-3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
+3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats or quiet tickets comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
    On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
@@ -198,6 +198,8 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - If `team assign` refuses, do not send the assignment text.
 - Read `team status` before `team assign`, and run `board add` and `team assign` as separate calls. Give the
   minder's free seats work first, never a busy one.
+- Seats that sign in as one user share that user's limits (keys made an hour, runs at once). Name the account on
+  each `qa` ticket, and give two checks that make keys different accounts or different hours.
 
 ## The two stops
 
@@ -220,6 +222,9 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
   receipt is read whole the same way, never as one field printed by a one-liner.
   Refuse a diff that changes prose about code without `context-check`'s line for each sentence.
+  When the repo's pre-push hook runs its whole test suite, clear one push or full suite at a time on a machine:
+  approve the next as "approved, push when I say", and send the word when the one before it reports its push. A hook
+  that takes under a minute needs no turn.
 
 On a tracker run, before each Stop 1 and Stop 2 approval read the live issue, its comments and its parent's
 comments. When they changed since `plans/issues/<ID>.md` was written, rewrite that file and tell the seat what

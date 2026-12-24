@@ -66,6 +66,40 @@ def hook(run, monkeypatch, capsys):
     return call
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    """A pinned clock for the board and the minder; call it to move it on some seconds."""
+    at = [datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)]
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at[0]
+
+    for module in (board, minder):
+        monkeypatch.setattr(module, "datetime", Pinned)
+
+    def on(seconds: float) -> None:
+        at[0] += timedelta(seconds=seconds)
+
+    return on
+
+
+def assigned(run, tid: str, seat: str) -> None:
+    """What `team assign` records before it clears the seat."""
+    board.change(run, lambda _: [board.event("orchestrator", "assign", tid, to=seat, text=f"to {seat}")])
+
+
+def told_at_start(run, monkeypatch, capsys, seat: str, source: str) -> str:
+    """What the SessionStart hook tells `seat`."""
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", seat)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "source": source})))
+    capsys.readouterr()
+    assert team_start.main() == 0
+    return json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+
+
 def started(run, seat="agent2", n=1, pr=None):
     b(run, "add", f"work {n}", "--class", "build", *ORCH)
     assert b(run, "take", f"T{n}", "--seat", seat) == 0
@@ -128,6 +162,33 @@ def test_a_compaction_holds_the_seat_until_it_reads_its_skills_again(run, hook, 
         assert "builder/review-findings" in hook("agent2", "Bash", command="git push")
         hook("agent2", "Read", file_path=skills[-1])
         assert hook("agent2", "Write", file_path="x.py") is None
+
+
+COMPACTED = "Your context was compacted, so the skills you read are gone. Read the files below before the next step"
+
+
+@pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact"])
+def test_only_after_a_compaction_a_seat_is_told_first_to_read_its_skills_again(run, monkeypatch, capsys, source):
+    started(run)
+    text = told_at_start(run, monkeypatch, capsys, "agent2", source)
+    assert text.startswith(COMPACTED) == (source == "compact") and (COMPACTED in text) == (source == "compact")
+    assert ("your next edit, commit or push is refused" in text) == (source == "compact")
+    idle = told_at_start(run, monkeypatch, capsys, "agent1", source)  # no ticket: nothing holds it
+    assert idle.startswith(COMPACTED) == (source == "compact") and "your next edit, commit or push is refused" not in idle
+
+
+def test_a_seat_cleared_for_a_new_ticket_is_told_that_one_and_its_skills(run, monkeypatch, capsys, clock):
+    started(run, pr=7)  # T1: agent2's, in review
+    b(run, "add", "work 2", "--class", "build", *ORCH)
+    b(run, "add", "new query", "--class", "database", *ORCH)
+    assert "Your ticket is T1: work 1" in told_at_start(run, monkeypatch, capsys, "agent2", "clear")
+    assigned(run, "T2", "agent2")
+    clock(5)
+    assigned(run, "T3", "agent2")  # the orchestrator's later word wins
+    text = told_at_start(run, monkeypatch, capsys, "agent2", "clear")
+    assert "Your ticket is T3: new query" in text and "builder/database-work/SKILL.md" in text
+    clock(board.ASSIGNED_FOR)
+    assert "Your ticket is T1: work 1" in told_at_start(run, monkeypatch, capsys, "agent2", "clear")
 
 
 @pytest.mark.parametrize("source", ["startup", "clear", "compact"])
@@ -287,6 +348,45 @@ def test_a_pr_nobody_is_on_comes_before_new_work(run, monkeypatch, capsys):
     assert b(run, "take", "T2", "--seat", "agent1") == 1
     assert "PR 7 (T1) has 2 open review threads" in capsys.readouterr().err
     assert b(run, "take", "T1", "--seat", "agent1") == 0
+
+
+def test_a_pr_whose_ticket_was_just_assigned_has_somebody_on_it(run, monkeypatch, capsys, clock):
+    started(run)
+    b(run, "note", "T1", "up", "--pr", "7", "--seat", "agent2")
+    b(run, "reopen", "T1", "not done", *ORCH)
+    b(run, "add", "work 2", "--class", "build", *ORCH)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+
+    def refused() -> bool:
+        try:
+            board.before_take(run, "agent1", board.tickets_now(run)["T2"])
+        except board.Refused as e:
+            assert "nobody is on these" in str(e) and "PR 7 (T1)" in str(e)
+            return True
+        return False
+
+    assert refused()
+    assigned(run, "T1", "agent2")
+    clock(board.ASSIGNED_FOR - 1)
+    assert not refused()
+    clock(1)
+    assert refused()  # agent2 never took it
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+
+
+def test_an_assignment_shows_its_ticket_as_taken_until_it_moves(run, clock):
+    b(run, "add", "work 1", "--class", "build", *ORCH)
+    assigned(run, "T1", "agent1")
+    assigned(run, "T1", "agent2")  # given to another seat instead
+    events = board.read_events(run)[0]
+    seen = board.with_assigned(board.fold(events))["T1"]
+    assert (seen["state"], seen["seat"], seen["owner"]) == ("taken", "agent2", "agent2")
+    assert board.fold(events)["T1"]["state"] == "open"  # the board itself: its seat has yet to take it
+    for op in ("take", "reassign", "put", "drop", "block", "reopen", "done"):
+        moved = board.fold([*events, board.event("agent2", op, "T1", to="agent1")])
+        assert moved["T1"]["assigned"] is None, op
+    noted = board.fold([*events, board.event("agent1", "note", "T1", text="look at the log first")])
+    assert board.with_assigned(noted)["T1"]["seat"] == "agent2"  # a note moves nothing
 
 
 def test_github_down_stops_nobody(run, monkeypatch):
@@ -1854,6 +1954,20 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
     assert "held over 10 minutes for agent3" in minder.counts(run)
 
 
+def test_the_minder_counts_a_seat_as_busy_from_its_assignment_on(run, monkeypatch, clock):
+    monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
+    b(run, "add", "page copy", "--class", "build", *ORCH)
+    assert minder.named(run)["free"] == ["agent1", "agent2"]
+    assigned(run, "T1", "agent2")
+    clock(board.ASSIGNED_FOR - 1)
+    who = minder.named(run)
+    assert who["free"] == [] and who["idle"] == ["agent1", "agent3"]  # the ticket is agent2's: nobody else's to take
+    clock(2)
+    assert minder.named(run)["free"] == ["agent1", "agent2"]  # it never took it
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert minder.named(run) == who
+
+
 def test_the_minder_never_asks_the_orchestrator_about_its_own_quiet_ticket(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: set())  # every pane busy: only the quiet part can show
     monkeypatch.setenv("BOARD_QUIET_MIN", "0")
@@ -1949,6 +2063,10 @@ def test_a_seat_is_not_sent_to_threads_the_orchestrator_said_to_leave(run, monke
     assert b(run, "ruling", "T1", "redesign", "the threads wait for the redesign", *ORCH) == 0
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
     assert team_stop.unfinished(run, "agent1") == "PR 8 (T2) has 2 open review threads, a conflict with its base"
+    assert b(run, "reopen", "T1", "goes on", "--seat", "agent2") == 0
+    assigned(run, "T1", "agent2")
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"  # assigning ends no ruling
 
 
 def test_open_threads_are_said_once_per_count_and_anything_else_every_time(run, monkeypatch):
@@ -2179,7 +2297,36 @@ def test_minder_sends_nothing_before_orchestrator_started(run, monkeypatch):
     assert [bool(e.get("red")) for e in board.read_events(run)[0] if e["op"] == "trunk"] == [True, False]
 
 
-def test_minder_report_dedups_unchanged_counts_and_rearms_after_clear(run, monkeypatch):
+def test_minder_report_waits_ten_minutes_between_lines_that_name_only_idle_or_quiet(run, monkeypatch, clock):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent, who = [], {}
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    monkeypatch.setattr(minder, "named", lambda r: {k: who.get(k, []) for k in ("free", "idle", "quiet", "late")})
+    counted = lambda: [e for e in board.read_events(run)[0] if e["op"] == "counted"]  # noqa: E731
+
+    who.update(idle=["agent1"])
+    assert minder.report(run) is False and len(sent) == 1 and counted()[-1]["sent"] is True
+    who.update(idle=["agent1", "agent2"], quiet=["T1 (agent3)"])
+    clock(minder.NAG - 1)
+    assert minder.report(run) is True and len(sent) == 1 and len(counted()) == 1  # held back, and not recorded
+    clock(1)
+    assert minder.report(run) is False and len(sent) == 2 and "agent1, agent2" in sent[1]
+
+    who.update(idle=["agent1"], free=["agent2"])
+    assert minder.report(run) is False and len(sent) == 3  # a free seat goes at once
+    who.update(idle=["agent1"], free=[], late=["agent3"])
+    assert minder.report(run) is False and len(sent) == 4  # and so does a late message
+    who.update(idle=[], late=[], quiet=[])
+    assert minder.report(run) is False and not counted()[-1].get("sent")  # recorded, not sent
+    who.update(idle=["agent1"])
+    clock(minder.NAG - 1)
+    assert minder.report(run) is True and len(sent) == 4  # the time runs from the last line sent
+    clock(1)
+    assert minder.report(run) is False and len(sent) == 5
+
+
+def test_minder_report_dedups_unchanged_counts_and_rearms_after_clear(run, monkeypatch, clock):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent, works = [], [True]
     monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or works[0])
@@ -2204,6 +2351,7 @@ def test_minder_report_dedups_unchanged_counts_and_rearms_after_clear(run, monke
     assert len(sent) == 1 and len(counted()) == 2 and not counted()[-1].get("text")
     minder.report(run)
     assert len(sent) == 1 and len(counted()) == 2
+    clock(minder.NAG)
 
     # When a non-empty count returns, failed send records nothing and retries on the next call.
     monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
@@ -2215,7 +2363,7 @@ def test_minder_report_dedups_unchanged_counts_and_rearms_after_clear(run, monke
     assert len(sent) == 3 and len(counted()) == 3
 
 
-def test_minder_report_sends_a_line_only_for_a_new_name(run, monkeypatch):
+def test_minder_report_sends_a_line_only_for_a_new_name(run, monkeypatch, clock):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent, who = [], {}
     monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
@@ -2226,6 +2374,7 @@ def test_minder_report_sends_a_line_only_for_a_new_name(run, monkeypatch):
         who.clear()
         who.update(now)
         before = len(sent)
+        clock(minder.NAG)  # past the wait between two lines
         assert minder.report(run) is False  # nothing waits: the line went, or was recorded
         last = [e for e in board.read_events(run)[0] if e["op"] == "counted"][-1]
         assert last["named"] == {k: now.get(k, []) for k in ("free", "idle", "quiet", "late")}
@@ -2244,13 +2393,14 @@ def test_minder_report_sends_a_line_only_for_a_new_name(run, monkeypatch):
     assert told(idle=["agent1"])  # a row from before rows held names
 
 
-def test_minder_report_records_a_lost_name_while_the_lead_is_busy(run, monkeypatch):
+def test_minder_report_records_a_lost_name_while_the_lead_is_busy(run, monkeypatch, clock):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent, busy, seats = [], [False], {"agent1", "agent2"}
     monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
     monkeypatch.setattr(minder, "ready", lambda r: set(seats))
     monkeypatch.setattr(minder, "lead_busy", lambda r: busy[0])
     assert minder.report(run) is False and len(sent) == 1
+    clock(minder.NAG)
     busy[0] = True
     seats.remove("agent2")  # it works
     assert minder.report(run) is False

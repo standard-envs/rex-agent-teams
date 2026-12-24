@@ -29,9 +29,9 @@ def recorded(run: Path) -> list[dict[str, Any]]:
 
 
 def ticket(events: list[dict[str, Any]], seat: str) -> dict[str, Any] | None:
-    tickets = board.fold(events)
+    tickets = board.with_assigned(board.fold(events))  # one just assigned comes before its older one in review
     taken = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == seat]
-    return taken[0] if taken else board.in_review(tickets).get(seat)
+    return max(taken, key=lambda t: t["last"]["ts"]) if taken else board.in_review(tickets).get(seat)
 
 
 def main() -> int:
@@ -50,11 +50,11 @@ def main() -> int:
             board.change(Path(run), lambda _: [board.event(seat, "compacted", board.NO_TICKET, session=call.session, text=text)])
         except (board.BoardError, board.Refused, pg.PgError, OSError) as e:  # an ended board too: the intro is still told
             print(secrets_hidden.hide(f"team_start: {seat}'s compaction was not recorded: {e}"), file=sys.stderr)
-    return calls.tell(call, intro(run, seat))
+    return calls.tell(call, intro(run, seat, call.source == "compact"))
 
 
-def intro(run: str, seat: str) -> str:
-    """What a seat's session is told as it starts."""
+def intro(run: str, seat: str, compacted: bool = False) -> str:
+    """What a seat's session is told as it starts, or goes on after a compaction."""
     events = recorded(Path(run))
     t, more = ticket(events, seat), ""
     if seat == "orchestrator":
@@ -69,8 +69,15 @@ def intro(run: str, seat: str) -> str:
     except (pg.PgError, OSError, ValueError):  # as recorded(): the intro still goes, without this run's own lessons
         run_id = None
     wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat, run_id))
+    first = ""
+    if compacted:  # the summary's own next step won over the text of a first start ten times (2026-12-24)
+        until = "; until then your next edit, commit or push is refused" if t or seat == "orchestrator" else ""
+        first = (
+            "Your context was compacted, so the skills you read are gone. Read the files below before the next step "
+            f"your summary names{until}.\n"
+        )
     return secrets_hidden.hide(
-        f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
+        f"{first}You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
         "the team works, it wins over the repo's own rules and your CLI's.\n"
         f"Read these skills, each in full:\n{files}\n{holds.HOW_A_READ_COUNTS}\n"
         # a seat with no ticket is held by nothing (board.wanted_skills)

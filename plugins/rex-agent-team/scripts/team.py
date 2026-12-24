@@ -1314,10 +1314,15 @@ def cmd_assign(
         t and t["state"] == "taken" and t["seat"] == agent.tab
         and picks and picks[-1]["op"] == "reassign" and picks[-1].get("to") == agent.tab
     )  # fmt: skip
+    sender = secrets_hidden.hide(args.sender or args.acting or os.environ.get("TEAM_SEAT") or "orchestrator")
+    check_line(sender, "sender")  # as cmd_send does, before it is on the board
     try:
         if not given:
             t = board.may_take(run, agent.tab, args.id, tickets, args.outside_merged)
         board.before_take(run, agent.tab, t)  # its own PR comes first, reassigned or not
+        if not given:  # on the board before the clear, so nothing offers the seat or the ticket meanwhile
+            gave = board.event(sender, "assign", t["id"], to=agent.tab, text=f"to {agent.tab}")
+            board.change(run, lambda _: [gave])
     except board.Refused as e:
         raise Refused(str(e))
     except board.BoardError as e:
@@ -1331,11 +1336,11 @@ def cmd_assign(
     args.force, args.busy_hint = False, "wait for its reply, or assign another seat"  # assign has no --force
     cmd_clear(roster, args, sleep)
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
-    sender = args.sender or args.acting or os.environ.get("TEAM_SEAT") or "orchestrator"
     take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
     args.message = secrets_hidden.hide(
         f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
-        f' messages are your assignments. Read {run.resolve() / "brief.md"} in full ("In a team'
+        f' messages are your assignments. Read {run.resolve() / "brief.md"} in full with your file-read'
+        f' tool, or in `sed -n` parts: one `cat` of it is cut short ("In a team'
         f' run, these win" settles any clash with your own rules), then '
         + (
             f"note that it is already yours (reassigned), so do not take it again; read its handoff"
@@ -1347,7 +1352,7 @@ def cmd_assign(
         + f" Skills, under {roles.SKILLS}: {', '.join(s + '/SKILL.md' for s in roles.skills(t['class']))}"
         + f". {board.holds.HOW_A_READ_COUNTS}"
     )
-    args.sender, args.log, args.pr, args.when_idle, args.held = secrets_hidden.hide(sender), None, None, False, False
+    args.sender, args.log, args.pr, args.when_idle, args.held = sender, None, None, False, False
     return cmd_send(roster, args, sleep)
 
 

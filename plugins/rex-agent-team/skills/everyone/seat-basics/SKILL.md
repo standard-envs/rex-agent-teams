@@ -38,8 +38,12 @@ Each item here cost a seat a turn or more in an earlier run.
   runs the hook: before it, run only the tests, linter and type checks of the files you changed, and the repo's
   docs or contract check when it takes under a minute. Run the hook's checks by hand only when the
   hook cannot run in this checkout, and say so.
-- Before a push, also run the repo's linter (for Python, `ruff check`) on the changed files. A formatter does not
-  wrap long comments or docstrings.
+- When a push stops only on tests of files your diff does not touch, run each of them alone three times on the same
+  head. If all pass, start the same push again at once and tell the orchestrator in one line; the Stop 2 approval
+  still holds and `--no-verify` is not needed. A second stop on the same test, a failure alone, or a test your diff
+  touches goes to the orchestrator first.
+- Before a push, when the repo has a linter configured, also run it (for Python, `ruff check`) on the changed files,
+  from the worktree's root. A formatter does not wrap long comments or docstrings.
 - List environment variable names only, never values (`env | cut -d= -f1`).
 - End your turn to wait on anything: a push, a test run, a bot, an approval; never sleep, poll a task's status or
   hold a turn open. Start a push, tests or a review with `board bg <id> -- <command>`, and the real run with

@@ -41,7 +41,7 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 
 ## Git and pull requests
 
-1. Do task work in a git worktree under this repo's `.claude/worktrees/` on its own branch, and keep the root checkout on `main`.
+1. Do task work in a git worktree under this repo's `.worktrees/` or `.claude/worktrees/` on its own branch, and keep the root checkout on `main`.
 2. One purpose per PR.
 3. Update a branch by rebasing onto `origin/main` and pushing with `--force-with-lease`; PRs are squash-merged.
 4. Validate every review finding against the code: a valid one is fixed in the PR with a test, and an invalid one is answered with the evidence and a short note at the flagged code, then resolved.

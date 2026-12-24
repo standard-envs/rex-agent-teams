@@ -252,6 +252,7 @@ COMMENT_MAX = 2000  # characters in one comment
 TAKE_COMMENTS = 10  # take prints this many of a ticket's latest comments
 OP_TEXT = {
     "add": "added",
+    "assign": "assigned",
     "take": "taken",
     "put": "put back for review",
     "drop": "dropped",
@@ -294,6 +295,7 @@ NO_TICKET = "-"  # the id of an event about a seat
 UNSHOWN = ("read", "check", "told", "started", "counted")  # ops the activity list leaves out: one for every file or turn, or once a run
 
 NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
+ASSIGNED_FOR = 300  # seconds an assignment counts before its seat takes it: the slowest took 99 (2026-12-24)
 F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
 CAUSES = ("fix", "spec", "rebase", "note", "repeat")  # why a review round; only fix costs
 RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
@@ -460,6 +462,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "state": "open",
                 "seat": None,
                 "owner": None,
+                "assigned": None,  # {to, ts} of a `team assign` its seat has not taken yet (with_assigned)
                 "model": None,
                 "models": {},  # seat -> the model it ran when it last got the ticket
                 "taken_at": None,
@@ -507,6 +510,10 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t["worktree"] = None
         if op in ("put", "drop", "reopen", "block", "done"):  # the ticket moves on, its question with it
             t["ask"] = None
+        if op == "assign":
+            t["assigned"] = {"to": str(e.get("to")), "ts": ts}
+        elif op in ("take", "reassign", "put", "drop", "block", "reopen", "done"):
+            t["assigned"] = None
         if op == "take":
             t.update(
                 state="taken", seat=by, owner=by, model=e.get("model"), taken_at=ts
@@ -558,6 +565,19 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
     scored(tickets)
     return tickets
+
+
+def with_assigned(tickets: dict[str, dict[str, Any]], at: datetime | None = None) -> dict[str, dict[str, Any]]:
+    """The tickets with each open one that `team assign` gave a seat less than ASSIGNED_FOR ago shown as
+    taken by that seat, which has yet to run `board take`."""
+    at, out = at or datetime.now(UTC), {}
+    for tid, t in tickets.items():
+        to = t["assigned"] or {}
+        since = parse_ts(to.get("ts"))
+        if t["state"] == "open" and since and (at - since).total_seconds() < ASSIGNED_FOR:
+            t = t | {"state": "taken", "seat": to["to"], "owner": to["to"]}
+        out[tid] = t
+    return out
 
 
 def scored(tickets: dict[str, dict[str, Any]]) -> None:
@@ -1502,7 +1522,7 @@ def before_take(run: Path, seat: str, t: dict[str, Any] | None, hold: bool = Tru
         rule(run, seat, "own-pr", None)
     if t and t["pr"]:
         return
-    left = [f"PR {x['pr']} ({x['id']}) has {needs}" for x in left_prs(run, tickets, live_tabs(run)) if (needs := pr_checked(run, x))]
+    left = [f"PR {x['pr']} ({x['id']}) has {needs}" for x in left_prs(run, with_assigned(tickets), live_tabs(run)) if (needs := pr_checked(run, x))]
     if left:
         raise Refused(
             f"nobody is on these, and they come before new work: {'; '.join(left)}. The orchestrator "

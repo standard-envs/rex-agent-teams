@@ -797,6 +797,49 @@ def test_assign_takes_its_sender_from_seat_in_every_option_order(env, ticket, ar
     assert team(env, *argv, sleep=lambda _: took.extend(inbox.claim(env.run, "opus1"))) == 0
     assert took[0]["body"].startswith(f"[from {sender}] ")
     assert KEY_LIKE not in (env.run / "messages.jsonl").read_text()
+    (gave,) = assigns(env)
+    assert (gave["by"], gave["id"], gave["to"], gave["text"]) == (sender, "T1", "opus1", "to opus1")
+    assert KEY_LIKE not in (env.run / "tickets.jsonl").read_text()
+
+
+def assigns(env) -> list[dict]:
+    """The assignments on the run's board."""
+    return [e for e in board.read_events(env.run)[0] if e["op"] == "assign"]
+
+
+def test_assign_is_on_the_board_before_the_seat_is_cleared(env, ticket, monkeypatch):
+    status(env, B["opus1"], "idle")
+    clear, seen = ht.cmd_clear, []
+
+    def cleared(*a):
+        seen.append((typed(env), [e["to"] for e in assigns(env)]))
+        return clear(*a)
+
+    monkeypatch.setattr(ht, "cmd_clear", cleared)
+    assert team(env, "assign", "opus1", "T1", sleep=lambda _: inbox.claim(env.run, "opus1")) == 0
+    assert seen == [([], ["opus1"])]
+    assert ticket("--seat", "opus1", "take", "T1") == 0  # the seat's own take works as before
+
+
+def test_two_assigns_in_a_row_work_when_the_first_carries_a_pr_that_needs_work(env, capsys, ticket, monkeypatch):
+    chief = ("--seat", "orchestrator")
+    assert ticket("note", "T1", "its PR", "--pr", "7", *chief) == 0 and ticket("add", "new work", *chief) == 0
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads" if t["pr"] else None)
+    monkeypatch.setenv("GH_REPO", "o/r")  # T1 has no worktree to read its repo from
+    for seat in ("opus1", "codex1"):
+        status(env, B[seat], "idle")
+    take = lambda seat: lambda _: inbox.claim(env.run, seat)  # noqa: E731
+    assert team(env, "assign", "codex1", "T2", sleep=take("codex1")) == 1  # nobody is on PR 7
+    assert "nobody is on these" in capsys.readouterr().err and assigns(env) == []
+    assert team(env, "assign", "opus1", "T1", sleep=take("opus1")) == 0
+    assert team(env, "assign", "codex1", "T2", sleep=take("codex1")) in (0, ht.UNSEEN), capsys.readouterr().err
+    assert [(e["id"], e["to"]) for e in assigns(env)] == [("T1", "opus1"), ("T2", "codex1")]
+
+
+def test_assign_records_no_sender_with_a_control_character(env, ticket):
+    status(env, B["opus1"], "idle")
+    assert team(env, "assign", "opus1", "T1", "--from", "a\x1bb") == 2
+    assert assigns(env) == [] and typed(env) == []
 
 
 def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, capsys, ticket):
@@ -815,6 +858,7 @@ def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, cap
     assert str(SCRIPTS.parent / "skills") in text and "everyone/seat-basics" in text and "builder/review-findings" in text
     assert "Read each file by its own path" in text and "cat <path>" in text and "loop over names is not counted" in text
     for part in ("T1: fix the page", "orchestrator is asking", str(env.run.resolve() / "brief.md"),
+                 "with your file-read tool, or in `sed -n` parts: one `cat` of it is cut short",
                  "In a team run, these win", "`board take T1`", "builder/review-findings"):  # fmt: skip
         assert part in text
 
@@ -836,6 +880,7 @@ def test_assign_sends_nothing_when_the_seat_may_not_take_it_or_is_busy(env, caps
     ticket("--seat", "codex1", "take", "T1")
     assert team(env, "assign", "opus1", "T1") == 1
     assert "T1 is taken by codex1" in capsys.readouterr().err
+    assert assigns(env) == []
     assert team(env, "assign", "opus1", "T9") != 0
     ticket("--seat", "codex1", "drop", "T1", "stuck")
     status(env, B["opus1"], "working")
@@ -856,6 +901,7 @@ def test_assign_delivers_a_ticket_reassigned_to_the_seat_with_no_take(env, capsy
     assert str(SCRIPTS.parent / "skills") in text and "everyone/seat-basics" in text and "builder/review-findings" in text
     assert "Read each file by its own path" in text and "cat <path>" in text and "loop over names is not counted" in text
     assert "already yours (reassigned)" in text and "`board show T1`" in text
+    assert assigns(env) == []  # the reassign is on the board already
     assert "board take" not in text
 
 
