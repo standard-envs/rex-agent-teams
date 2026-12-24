@@ -13,9 +13,8 @@ Our own words, drawn from common review and test-review practice.
 
 ## Worth versus validity
 
-A valid finding can still be not worth a change in this PR: a style preference, a rename across
-untouched files, a speculative edge the spec rules out. Say so in one line and close it. A valid
-finding about wrong behavior is always fixed here.
+A style preference, a rename across untouched files or a speculative edge the spec rules out is not
+valid under step 2: say so in one line and close it. A valid finding is always fixed here.
 
 ## Fix the cause
 
