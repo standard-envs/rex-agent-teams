@@ -482,6 +482,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "reason": None,
                 "held_by": None,
                 "findings": [],  # defect classes found since the last redesign ruling
+                "redesigns": [],  # the PR each redesign ruling was made on
                 "stop": None,  # the class that reached FINDINGS_STOP, until a redesign ruling
                 "order": len(tickets),
                 "last": {"ts": ts, "by": by, "text": e.get("text") or "added"},
@@ -531,6 +532,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             # it ends the stop of the class it answers: another at the limit was recorded during the stop
             left = [c for c in t["findings"] if c != t["stop"] and t["findings"].count(c) >= FINDINGS_STOP]
             t.update(findings=left, stop=left[0] if left else None)
+            t["redesigns"].append(str(t["pr"]))
         elif op == "put":
             t.update(state="done" if e.get("done") else "review", seat=None)
         elif op == "drop":
@@ -3103,6 +3105,9 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
     change(run, build)
     t = tickets_now(run)[args.id]
     print(f"{args.id}: {args.kind} ruling recorded; " + (f"stop: {stopped(t)}" if t["stop"] else "the findings count starts again"))
+    if t["pr"] and (n := t["redesigns"].count(str(t["pr"]))) > 1:  # one PR had 11, each a new rule for the same part (2026-12-23)
+        print(f"redesign {n} on this PR: name the part the findings are in and take it out, or move it to its own ticket; "
+              "another rule for the same part is not a redesign")  # fmt: skip
     return 0
 
 
@@ -3221,7 +3226,7 @@ READY_QUERY = (  # one line: gh passes it as a field
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
     + suites_part(RUNS)
     + " } } }"
-    " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } }"
+    " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } body url }"
     " pageInfo { hasNextPage endCursor } }"
     " comments(first: 100, after: $comments) { nodes { author { login __typename } body }"
     " pageInfo { hasNextPage endCursor } }"
@@ -3505,6 +3510,33 @@ def watched_ticket(tickets: Iterable[dict[str, Any]], pr: Any, repo: str, home: 
     return next((t for t in same if want in (repos_of(t) if t["worktree"] else remotes(home))), None)
 
 
+POINTS = re.compile(r"[A-Z][\w-]*(?: [\w-]+){0,3} (?:comments|findings):")  # a line that heads a part of a review's text
+
+
+def review_points(pr: dict[str, Any], head: str | None = None) -> list[dict[str, Any]]:
+    """What the review bots wrote only in the text of their reviews of `pr`, on any commit or on `head` alone:
+    each headed part, with its bot, commit and link and the `count` of points in it. The bot heads them in the
+    block it means for an agent; the part `Inline comments:` is threads already."""
+    out = []
+    for r in (pr.get("reviews") or {}).get("nodes") or []:
+        a, oid = r.get("author") or {}, str((r.get("commit") or {}).get("oid") or "")
+        if a.get("__typename") != "Bot" or head not in (None, oid):
+            continue
+        parts: list[list[str]] = []
+        part: list[str] | None = None
+        for line in str(r.get("body") or "").splitlines():
+            if POINTS.fullmatch(line.strip()):
+                parts.append(part := [line.strip()])
+            elif line.startswith("```"):
+                part = None
+            elif part is not None:
+                part.append(line)
+        for text in ("\n".join(p).strip() for p in parts if p[0] != "Inline comments:"):
+            count = max(1, len(re.findall(r"^- ", text, re.M)))
+            out.append({"bot": a["login"], "commit": oid, "url": str(r.get("url")), "text": text, "count": count})
+    return out
+
+
 def whole_pr(
     number: int, cwd: str | None, repo: str | None
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -3549,7 +3581,8 @@ def whole_pr(
 
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     """The facts a ready claim rests on, read from GitHub: the PR's head, its unresolved review
-    threads, whether every review bot finished at the head (`unreviewed`, from its reviews,
+    threads, the points that only a review's text holds (`review_points`: printed, never a reason to
+    refuse), whether every review bot finished at the head (`unreviewed`, from its reviews,
     comments and check runs), whether it conflicts with its base, its checks at the head, and the
     default branch's checks. Threads, reviews, comments and suites are read to their last page.
     `--without BOT`, repeatable, is the explicit override for a bot you judge cannot review: it
@@ -3602,6 +3635,13 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     merges = str(p.get("mergeable") or "UNKNOWN")
     named = f" ({', '.join(unresolved)})" if unresolved else ""
     print(secrets_hidden.hide(f"  unresolved review threads: {len(unresolved)}{named}"))
+    if points := review_points(p):  # a report, not a gate: whether each is answered is not on GitHub to read
+        at: dict[tuple[str, str, str], int] = {}  # one review's parts together
+        for x in points:
+            key = (x["bot"], x["commit"][:8], x["url"])
+            at[key] = at.get(key, 0) + x["count"]
+        where = "; ".join(f"{bot} at {oid}: {n}, {url}" for (bot, oid, url), n in at.items())
+        print(secrets_hidden.hide(f"  review text with no thread: {plural(sum(at.values()), 'point')} ({where})"))
     summary = "no reviews pending (with exclusions)" if declined or args.without else "every review bot finished"
     print(secrets_hidden.hide(f"  reviews at the head: {'; '.join(pending) or summary}"))
     if declined:

@@ -13,7 +13,9 @@ patch opened the edge the next round found. This is the way a round goes instead
    every thread in one message, once every bot has finished on your head. A failed check or a conflict is sent
    as soon as GitHub shows it, with whatever threads are open by then: fix it and push, and the next message
    brings the round on that push. A `reviewing` notice means wait. At an hour, `stalled` names what the
-   orchestrator should check. Neither ends the round.
+   orchestrator should check. Neither ends the round. A round is the open threads and the points in the review's
+   own text, which have no thread. The orchestrator's message carries both. Answer a point without a thread in one
+   comment on the PR that names it.
 2. **Validate each finding** against the code and the app, not the bot's description. No finding is
    built or passed by default. Reproducing it with made-up input is not enough. Ask three things: does
    it apply to what we are building, does a real user, a real tool or an unattended run cause it, and is

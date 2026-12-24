@@ -86,6 +86,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
    user's words on the ticket as they came.
+   A question for the user is a ticket of its own, `ASK-<topic>`, titled `QUESTION: <the question in plain words>`,
+   and the ticket that needs the answer is blocked on it. Say what changes for them. Use no ticket ids, commit ids
+   or words from our code. Never put `--human` on a work ticket whose title they have not seen.
 3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats or quiet tickets comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
@@ -125,7 +128,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
 not one step at a time. At the third revision of the same offline step, stop it: re-scope it, split it to
 another seat, or end it with its findings in the handoff. A shared resource (a measured database, a timed
-run) is named on its ticket with `board note`, not handed from seat to seat by message. The next step on the
+run) is named on its ticket with `board note`, not handed from seat to seat by message. When two tickets need one host,
+write the order once, as a note on each ticket; the holder messages the next seat when it is off. Change the order
+only when the user's own ask moves up. The next step on the
 same issue for the same seat is a note on its current ticket (`board note`, then `team send`), not a new
 ticket: a new ticket clears the seat into a full onboarding.
 
@@ -237,7 +242,8 @@ stop; a changed ruling says it replaces the last one.
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
 
-At a second `board ruling <id> redesign` on one PR, narrow it yourself. Keep in the PR the files with no open
+At a second `board ruling <id> redesign` on one PR, narrow it yourself. The ruling names the part the findings are
+in and takes it out of the PR. A new rule, check or wording for the same part is one more patch. Keep in the PR the files with no open
 finding that work without the rest; a file that needs a part that moves (a migration its code reads) moves with it.
 `board add` the rest as its own ticket (`--needs` the PR's ticket) and
 `board note <id> "decided: narrowed after the second redesign; <part> moved to <new id>"`. Tell the user in your
@@ -306,7 +312,9 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    for docs only). Only you or the user can run `board norun`, on any ticket, taken or not: when a seat says nothing in
    its ticket can run, run it yourself, never hand the seat the command. Read `board ready`'s whole output; never pipe it through grep or tail.
    `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
-   the branch does not require (Aikido, a review bot's check) never holds a merge.
+   the branch does not require (Aikido, a review bot's check) never holds a merge. When `board ready` prints
+   `review text with no thread`, read each point at its link and have it answered on the PR before the merge; no
+   open thread does not mean no open finding.
 4. `gh pr merge` goes in its own Bash call, after `board ready` printed ready: the guard judges the whole line
    before any of it runs, so `board ready ... && gh pr merge ...` is refused.
    `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
@@ -351,7 +359,8 @@ about 5 to 10 at a time, by your judgment.
 
 1. Cut a release once a batch is ready. Cut it sooner when a PR needs one already live (it depends on it)
    or a fix is urgent.
-2. A PR that touches migrations or release infrastructure goes in a release of its own.
+2. A PR that touches migrations or release infrastructure goes in a release of its own. Merge no migration PR
+   while a Deploy runs or waits: a release on a schedule can migrate under it, and the older code then refuses to start.
 3. Cut it from a `main` commit whose image build succeeded:
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`.
 4. Follow that release to its outcome: its Migrate database and Deploy runs, each with

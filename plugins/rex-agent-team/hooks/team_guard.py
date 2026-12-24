@@ -14,7 +14,8 @@ There it refuses:
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
   - deleting a folder that is not in a git worktree or a ticket's $HOME/.cache/<ticket id>, a main checkout's
-    included, or one only a variable names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
+    included, or one only a variable names (one the same line surely sets, once, is read: `placed`); a forced
+    push to main or master, or deleting it; writing over a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
     `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
@@ -33,10 +34,11 @@ import argparse
 import contextlib
 import io
 import os
+import re
 import shlex
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from fnmatch import fnmatchcase
 from itertools import takewhile
 from pathlib import Path
@@ -86,6 +88,7 @@ FD_EXEC = ("-x", "--exec", "-X", "--exec-batch")  # the command after them runs 
 AG_VALUED = (*VALUED, "-G", "--file-search-regex", "--depth", "--ignore", "--ignore-dir")
 # each search tool: its options that give what it looks for, and those that take some other value
 SEARCH_OPTIONS = {"rg": (PATTERN, RG_VALUED), "fd": (("--search-path",), FD_VALUED), "ag": (("-g",), AG_VALUED)}
+FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
 DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk", "mapper"))
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
@@ -127,16 +130,46 @@ def located(text: str, cwd: str) -> Iterator[tuple[list[str], Path]]:
         yield w, at
 
 
+VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
+ASSIGNED = re.compile(r"[A-Za-z_]\w*=")
+# commands that set the variables they name, besides a plain assignment
+SETTERS = {"for", "select", "read", "unset", "export", "declare", "typeset", "local", "readonly", "mapfile", "readarray",
+           "printf", "getopts"}  # fmt: skip
+
+
+def filled(word: str, known: dict[str, str]) -> str:
+    """`word` with each variable whose value is known in its place. One with a space in it stays: it may be
+    a line for another shell (`board ran T1 'rm -rf $S'`), which has none of them."""
+    return word if re.search(r"\s", word) else VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), word)
+
+
+def once(text: str, name: str) -> bool:
+    """Whether `text` sets the variable `name` in one place only, as `name=value` and no array."""
+    return re.findall(rf"(?<![\w$]){name}(?:\[[^]]*\]|\+)?=\(?", text) == [f"{name}="]
+
+
 def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
     """located's commands, each with the repo GH_REPO names for it (owner/name): set on the command,
     or earlier in its shell as a subshell's `cd` is. "" when the line sets none, None when what it sets
-    cannot be known: a variable, a substitution, `unset`, or `env` with options."""
+    cannot be known: a variable, a substitution, `unset`, or `env` with options. A variable is filled in
+    where its value is known: `text` sets it in one place, that surely runs, to plain text with no space."""
     here: dict[Scope, Path] = {(): Path(cwd)}
     told: dict[Scope, str | None] = {(): ""}
-    for w, scope, before in prefixed_commands(text):
+    known: dict[Scope, dict[str, str]] = {(): {}}
+    commands = prefixed_commands(text)
+    reset = {re.split(r"[=+\[]", a)[0] for w, *_ in commands if w and w[0] in SETTERS for a in w[1:]}
+    for w, scope, before, sure in commands:
         for n in range(1, len(scope) + 1):  # a subshell starts where the shell around it is
             here.setdefault(scope[:n], here[scope[: n - 1]])
             told.setdefault(scope[:n], told[scope[: n - 1]])
+            known.setdefault(scope[:n], {} if scope[n - 1] < 0 else {**known[scope[: n - 1]]})
+        # `$(...)/x` stays unknown; any other substitution reads as nothing, as in what follows here
+        w = [filled(a if a.startswith("$()/") else a.replace("$()", ""), known[scope]) for a in w]
+        if not w and sure and all(n >= 0 for n in scope) and all(ASSIGNED.match(b) for b in before):
+            for name, _, value in (b.partition("=") for b in before):
+                value = filled(value, {"HOME": str(Path.home()), **known[scope]})
+                if name not in reset and once(text, name) and not re.search(r"[\s$`\\]", value):
+                    known[scope][name] = value
         name = Path(w[0]).name if w else ""
         given = [b.partition("=")[2] for b in before if b.startswith("GH_REPO=")]
         if not w and given:  # a shell variable: gh sees it only when GH_REPO was exported already
@@ -169,8 +202,9 @@ def place(word: str, at: Path) -> Path:
     """The path a command's `word` names in the directory `at`, or the folder whose whole content it does."""
     for home in ("${HOME}", "$HOME"):
         word = word.replace(home, str(Path.home()))
-    path, known = at / os.path.expanduser(word), "$" not in word  # what `$X/..` is, only the shell knows
-    if known and ".." in Path(word).parts:  # out of where a link leads, not of where it is
+    path = at / os.path.expanduser(word)
+    known = "$" not in str(path)  # what `$X/..` is, only the shell knows
+    if known and ".." in path.parts:  # out of where a link leads, not of where it is
         path = path.resolve()
     if path.name in ("*", ".*"):
         path = path.parent.resolve() if known else path.parent
@@ -220,7 +254,8 @@ def current(at: Path) -> set[str]:
 
 
 def deep(args: list[str]) -> bool:
-    """Whether a command's options have it go through folders: -r or -R."""
+    """Whether a command's options have it go through folders: -r or -R, before any `--`."""
+    args = [*takewhile(lambda a: a != "--", args)]
     return any(a == "--recursive" or (a[:1] == "-" and a[1:2] != "-" and "r" in a.lower()) for a in args)
 
 
@@ -242,6 +277,14 @@ def deleted(w: list[str]) -> list[str]:
         dry = "n" in "".join(flags) and all(set(a[1:]) <= set("dfinqxX") for a in flags)  # none takes a value
         return [] if dry else [os.path.join(".", *git(w)[1], "")]  # each -C from the last, through a link
     return []
+
+
+def only_found(w: list[str]) -> bool:
+    """Whether a `find` deletes by `-exec rm` alone and that rm names nothing but what the find found, `{}`.
+    One that follows links finds what is outside its folders too."""
+    runs = [[*takewhile(lambda a: a not in (";", "+"), w[i + 1 :])] for i, a in enumerate(w) if a in FIND_EXEC]
+    named = [[a for a in r[1:] if not a.startswith("-")] for r in runs if r[:1] == ["rm"]]
+    return bool(runs) and named == [["{}"]] * len(runs) and not {"-L", "-follow"} & set(w)
 
 
 def in_worktree(path: Path) -> bool:
@@ -320,16 +363,22 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
     return [p for a in words[1:] if a and (p := spot(a, at)).exists()] if words[1:] else [at]
 
 
-def too_wide(path: Path, copies: bool) -> bool:
+def left_out(args: list[str]) -> set[str]:
+    """The names of the folders a grep leaves out."""
+    return {a.partition("=")[2] if "=" in a else b for a, b in zip(args, [*args[1:], ""]) if a.startswith("--exclude-dir")}
+
+
+def too_wide(path: Path, copies: bool, out: Iterable[str] = ()) -> bool:
     """Whether a search of all of `path` takes in far more than a repo; with `copies`, one that reads the
-    worktrees in a checkout too. One whose name holds a variable is not known, so it is not called that."""
+    worktrees in a checkout too, but for the folders named in `out`. One whose name holds a variable is not
+    known, so it is not called that."""
     if "$" in str(path):
         return False
     home, path = Path.home().resolve(), path.resolve()
     if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
         return True
     trees = (".worktrees", ".claude/worktrees")
-    return copies and any((path / d).is_dir() or path.match(d) for d in trees)
+    return copies and any(((path / d).is_dir() and not {*out} & {*Path(d).parts}) or path.match(d) for d in trees)
 
 
 DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id> or inside it, may be deleted."
@@ -376,12 +425,12 @@ def never(text: str, cwd: str, run: str | None = None) -> str | None:
             path = place(word, at)
             if not word or "$" in str(path):
                 return f"deleting a folder only a variable names is refused in a team run: type its literal path. {DELETABLE}"
-            if scratch(path, run) and name != "find":  # find -exec rm names a target of its own
+            if scratch(path, run) and (name != "find" or only_found(w)):  # find -exec rm can name a target of its own
                 continue
             if not in_worktree(path):
                 return f"deleting {path} is refused in a team run. {DELETABLE}{scratch_hint(path, run)} Leave it"
         for path in searched(w, at):
-            if too_wide(path, name not in SEARCHES):
+            if too_wide(path, name not in SEARCHES, left_out(args) if name in GREPS else ()):
                 hint = "" if too_wide(path, False) else ", or use `rg` or `git grep`, which skip the worktrees"
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name{hint}"
         if name == "git" and (words := git(w)[0])[:1] == ["push"]:
@@ -636,7 +685,10 @@ def main() -> int:
         why = f"searching all of {path} is refused in a team run. Search your worktree" if too_wide(path, False) else None
         why = f"opening {path} is refused in a team run" if secret(path) else why
     if why:
-        return calls.deny(call, f"{why}. If the work needs it, ask {board.human.name()}.")
+        who = board.human.name()
+        kept = why.startswith("deleting")  # no code reads a yes to a delete: a seat worked around one (2026-12-24)
+        end = f"A yes does not lift this: {who} can delete it in a shell of their own." if kept else f"If the work needs it, ask {who}."
+        return calls.deny(call, f"{why.rstrip('.')}. {end}")
     seat = os.environ.get("TEAM_SEAT")
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     if seat:

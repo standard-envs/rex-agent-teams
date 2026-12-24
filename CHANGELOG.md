@@ -6,6 +6,16 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - Cloud lanes can record each lane as a live workflow run: set `LANE_WORKFLOW_ID`, `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` in `.env`. One workflow holds all your lanes, each under its own name. `lane-start` connects the lane and adds the tracing hooks of each CLI on its own, so one that fails leaves only that CLI's seats untraced. Once a lane is saved, your Mac tells the workflow that its run ended, as the last step. A lane that stops or is deleted unsaved ends its run without that event. `run.json` carries `workflow_id` and `run`. The key goes to Docker's proxy by `./secrets`, never into the lane, and only to an `https://` address or to localhost. A lane with none set behaves as before. Needs a new image: `./build && ./lane upload`.
 
+- `board ready` prints the points a review bot wrote only in its review's text, which have no thread, with their links, and the PR queue's message carries them. They do not make `board ready` refuse.
+
+- From the second `board ruling <id> redesign` on one PR on, the command says to take the part the findings are in out of the PR. It refuses nothing.
+
+- The guard reads a path through a variable the same line surely sets, once (`S=$HOME/.cache/<ID>; rm -rf $S/x`), and passes `find -exec rm {}` in a ticket's own scratch, a `grep -r` that leaves the worktrees out, and a pattern after `--`. A refused delete says that a yes does not lift it, and who can delete the folder.
+
+- A lane's low-disk warning names the six largest scratch, worktree and `/tmp` folders. Needs `./build && ./lane upload`.
+
+- The skills and the start text say more: read your skills first after a compaction, take the part out at a second redesign, answer a review's text too, give each question for the user a ticket of its own in plain words, merge no migration while a Deploy runs, write the order for a shared host once, and stay quiet when nothing changed.
+
 - `board ready` no longer crashes when GitHub lists a check run as null: it says `GitHub has not finished listing the checks` and does not pass, the PR queue waits the same way, and a null check on the default branch makes it read that branch's checks whole.
 
 - Removed the first roll call, `evals/task_rex-agent-team_zjzk2evx`. It ran the seats without Rex or the recorded services. `evals/task_rex-agent-team_58ducgv3` checks that all ten workers answer, on a Rex lane.
