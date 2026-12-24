@@ -51,7 +51,7 @@ COMMAND = re.compile(
     r"(?:\s*<command-args>(.*?)</command-args>)?",
     re.DOTALL,
 )
-# What the pane keeps when the launch has it too: the team's own names and the terminal's.
+# What the pane keeps when the launch has it too, by how the names begin: the team's and the terminal's.
 PANES_OWN = ("TEAM_RUN", "TEAM_SEAT", "TEAM_TRANSPORT", "TERM", "COLORTERM", "REX_")
 STOP_SEC = 10.0  # for the CLI to end by itself once it is asked to; the harness allows 20 s in all
 
@@ -109,10 +109,10 @@ def launch(command: list[str]) -> int:
             said += part
     if not said:
         sys.exit(f"seat-pane: {seat}: its pane is busy")
-    try:
-        return int(said.removeprefix(b"go "))
-    except ValueError:
-        sys.exit(f"seat-pane: {seat}: its pane closed before the CLI ended")
+    code, _, why = said.removeprefix(b"go ").decode().partition(" ")
+    if why:
+        print(f"seat-pane: {seat}: {why}", file=sys.stderr)
+    return int(code) if code else sys.exit(f"seat-pane: {seat}: its pane closed before the CLI ended")
 
 
 def hang_up(line: socket.socket) -> None:
@@ -143,19 +143,32 @@ def wait() -> None:
     held = lock(seat) or sys.exit(f"seat-pane: another pane already waits for {seat}")
     path = folder() / f"{seat}.sock"
     with held:
+        listener = listen(path)
         while True:
+            print(f"{seat}: waiting for the harness to start its CLI", flush=True)
+            line, job, streams = take(listener)
             path.unlink(missing_ok=True)
-            with socket.socket(socket.AF_UNIX) as listener:
-                listener.bind(str(path))
-                listener.listen()
-                print(f"{seat}: waiting for the harness to start its CLI", flush=True)
-                line, job, streams = take(listener)
-                path.unlink()
+            listener.close()
             with line:
-                line.sendall(b"go ")
-                code = run(line, job, streams)
-                with contextlib.suppress(OSError):  # the harness may be gone
-                    line.sendall(str(code).encode())
+                with contextlib.suppress(OSError):  # the harness may be gone, here and below
+                    line.sendall(b"go ")
+                try:
+                    said = str(run(line, job, streams))
+                except Exception as error:  # noqa: BLE001 -- it fails its launch, never the pane
+                    said = f"1 {type(error).__name__}: {error}"
+                    print(f"seat-pane: {said}", file=sys.stderr)
+                listener = listen(path)  # first, as the harness can start the next CLI at once
+                with contextlib.suppress(OSError):
+                    line.sendall(said.encode())
+
+
+def listen(path: Path) -> socket.socket:
+    """A new socket at the path, which takes the next launch."""
+    path.unlink(missing_ok=True)
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(str(path))
+    listener.listen()
+    return listener
 
 
 def take(listener: socket.socket) -> tuple[socket.socket, dict, list[int]]:
@@ -199,12 +212,25 @@ def interactive(command: list[str], stdin: int, *, waits: bool = False) -> list[
             value = next(words, "")
         if name == row.get("prompt"):
             prompt = value
+    if waits:  # what the harness pipes in may never end
+        return [*kept, *row["add"]]
     if prompt is None:
         with open(stdin, encoding="utf-8", errors="replace", closefd=False) as piped:
             prompt = piped.read()
-    if Path(command[at]).name == "claude" and not waits:
+    if Path(command[at]).name == "claude":
         prompt = typed(kept, prompt)
-    return [*kept, *row["add"], *([] if waits else [*row["before"], prompt])]
+    return [*kept, *row["add"], *row["before"], prompt]
+
+
+def pull(command: list[str], name: str) -> str:
+    """Take an option out of the command, for one that Claude reads once only; its value."""
+    for at, word in enumerate(command):
+        option, given, value = word.partition("=")
+        if option == name:
+            value = value if given else command[at + 1]
+            del command[at : at + (1 if given else 2)]
+            return value
+    return ""
 
 
 def typed(command: list[str], prompt: str) -> str:
@@ -212,12 +238,8 @@ def typed(command: list[str], prompt: str) -> str:
     text around it goes to Claude's system prompt, added to the command."""
     if not (found := COMMAND.search(prompt)):
         return prompt
-    around = f"{prompt[: found.start()].strip()}\n\n{prompt[found.end() :].strip()}".strip()
-    if "--append-system-prompt" in command:  # Claude reads one of these only
-        at = command.index("--append-system-prompt")
-        around = f"{command[at + 1]}\n\n{around}".strip()
-        del command[at : at + 2]
-    if around:
+    around = (pull(command, "--append-system-prompt"), prompt[: found.start()], prompt[found.end() :])
+    if around := "\n\n".join(part.strip() for part in around if part.strip()):
         command += ["--append-system-prompt", around]
     return f"/{found[1]} {found[2] or ''}".strip()
 
@@ -231,10 +253,8 @@ def first_start(command: list[str], env: dict[str, str]) -> None:
         # Claude would ask whether to use this key, and show its end on the screen. A helper's it takes.
         if key := env.pop("ANTHROPIC_API_KEY", ""):
             env["SEAT_PANE_KEY"] = key
-            at = command.index("--settings") if "--settings" in command else None
-            given = json.loads(Path(command[at + 1]).read_text()) if at else {}
-            if at:  # Claude reads one of these only
-                del command[at : at + 2]
+            given = pull(command, "--settings") or "{}"  # a file or the settings themselves
+            given = json.loads(given if given.lstrip().startswith("{") else Path(given).read_text())
             at = next(n for n, word in enumerate(command) if Path(word).name == "claude") + 1
             both = home / ".seat-pane-settings.json"  # a file, as the given one can hold a key too
             both.unlink(missing_ok=True)
@@ -263,49 +283,47 @@ def settings(file: Path):
 def run(line: socket.socket, job: dict, streams: list[int]) -> int:
     """Run one launch in this pane; its exit code. A CLI with a row gets the pane's own terminal, any
     other command the harness's streams."""
-    env = environment(dict(os.environ), job["env"])
-    env["PWD"] = job["cwd"]
-    waits = env.get("GROUP_START") == "on_message"
-    command = interactive(job["command"], streams[0], waits=waits)
-    own_line = env.get("GROUP_PROMPT") if command is None else None
     try:
+        env = environment(dict(os.environ), job["env"])
+        env["PWD"] = job["cwd"]
+        waits = env.get("GROUP_START") == "on_message"
+        command = interactive(job["command"], streams[0], waits=waits)
+        own_line = env.get("GROUP_PROMPT") if command is None else None
         first_start(command or [], env)
         screen = command is not None or own_line is not None
         given = {} if screen else dict(zip(("stdin", "stdout", "stderr"), streams, strict=True))
         kept = termios.tcgetattr(0) if screen else None
         child = subprocess.Popen(command or job["command"], env=env, cwd=job["cwd"], process_group=0, **given)
-    except OSError as error:
-        print(f"seat-pane: {error}", file=sys.stderr)
-        return 127
     finally:
         for fd in streams:
             os.close(fd)
-    if screen:
-        foreground(child.pid)
-    ended, untyped = os.pidfd_open(child.pid), False
+    ended = os.pidfd_open(child.pid)
     try:
+        if screen:
+            foreground(child.pid)
         if own_line and not waits:
             type_prompt(own_line, child)
-    except (OSError, subprocess.CalledProcessError) as error:
-        untyped = True
-        end(child, ended)
-        print(f"seat-pane: the prompt could not be typed: {error}", file=sys.stderr)
-    if line in select.select([line, ended], [], [])[0]:  # the harness asks for the end, or is gone
-        end(child, ended)
-    os.close(ended)
-    code = child.wait() or int(untyped)
-    if screen:
-        foreground(os.getpgrp())
-        termios.tcsetattr(0, termios.TCSANOW, kept)
+        select.select([line, ended], [], [])  # until it ends, or the harness asks for that or is gone
+    finally:
+        if child.poll() is None:
+            end(child, ended)
+        os.close(ended)
+        if screen:
+            foreground(os.getpgrp())
+            termios.tcsetattr(0, termios.TCSANOW, kept)
+    code = child.wait()
     return code if code >= 0 else 128 - code
 
 
 def foreground(group: int) -> None:
-    """Give the pane's keyboard to a process group, as a shell does. Rex then names its program."""
+    """Give the pane's keyboard to a process group, as a shell does. Rex then names its program. One
+    that asked for the keyboard before this has been stopped, and goes on."""
     before = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
     with contextlib.suppress(OSError):
         os.tcsetpgrp(0, group)
     signal.signal(signal.SIGTTOU, before)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(group, signal.SIGCONT)
 
 
 def end(child: subprocess.Popen, ended: int) -> None:

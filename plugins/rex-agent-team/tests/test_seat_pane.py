@@ -1,5 +1,6 @@
 """`seat-pane`, which runs each agent of a team eval in its seat's own pane, against a stand-in for the CLIs in a real terminal."""
 
+import contextlib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -139,7 +140,7 @@ def test_the_cli_runs_in_the_pane_with_the_launchs_sign_in_and_the_teams_names(t
 def test_a_seat_that_starts_on_a_message_opens_without_its_prompt(tmp_path, seat, pane):
     ran = harness(tmp_path, seat, "claude", "--print", GROUP_START="on_message")
     ran.stdin.write("say hi")
-    ran.stdin.close()
+    ran.stdin.flush()  # and left open: nothing may wait for its end
     pane.shows("CLI is open").type(0)
     assert ran.wait(10) == 0
     assert json.loads((tmp_path / "home/started").read_text())["args"] == []
@@ -175,6 +176,48 @@ def test_a_seat_with_no_pane_or_a_busy_one_fails_by_name(tmp_path, seat, pane):
     assert ready.returncode == 1 and f"no pane waits for {seat}, {seat}x" in ready.stderr
 
 
+@pytest.mark.parametrize(("command", "more", "why"), [
+    (["claude", "--print"], {"ANTHROPIC_API_KEY": KEY}, "JSONDecodeError"),  # its settings are half written
+    (["codex-that-is-not-there"], {}, "FileNotFoundError"),
+    (["sh", "-c", "sleep 60"], {"GROUP_PROMPT": "hi"}, "REX_BLOCK"),  # the prompt cannot be typed
+])  # fmt: skip
+def test_a_launch_that_fails_says_why_and_leaves_the_pane_waiting(tmp_path, seat, pane, command, more, why):
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home/.claude.json").write_text('{"half')
+    ran = harness(tmp_path, seat, *command, **more)
+    said = ran.communicate(timeout=10)[1]
+    assert ran.returncode == 1 and f"{seat}: " in said and why in said and KEY not in said + pane.screen
+    pane.shows("waiting for the harness", times=2)
+
+
+def test_the_pane_waits_again_before_the_harness_hears_of_the_end(program, seat, monkeypatch):
+    heard = []
+
+    class Line(contextlib.nullcontext):
+        def sendall(self, said):
+            heard.append((said, program.ready([seat])))
+            if said == b"go ":
+                raise BrokenPipeError  # a harness that has gone does not end the pane
+
+    launches = iter([(Line(), {}, [])])
+    monkeypatch.setattr(program, "take", lambda listener: next(launches))
+    monkeypatch.setattr(program, "run", lambda *launch: 3)
+    monkeypatch.setenv("TEAM_SEAT", seat)
+    with pytest.raises(StopIteration):
+        program.wait()
+    assert heard == [(b"go ", 1), (b"3", 0)]
+
+
+def test_a_cli_that_read_the_keyboard_too_soon_goes_on(program):
+    child = subprocess.Popen(["sleep", "60"], process_group=0)
+    os.kill(child.pid, signal.SIGTTIN)  # what the terminal sends a group that is not yet in front
+    os.waitid(os.P_PID, child.pid, os.WSTOPPED)
+    program.foreground(child.pid)
+    assert os.waitid(os.P_PID, child.pid, os.WCONTINUED | os.WNOHANG)
+    child.kill()
+    child.wait()
+
+
 def test_a_pane_that_closes_fails_its_seat(tmp_path, seat, pane):
     ran = harness(tmp_path, seat, "claude", "--print")
     ran.stdin.close()
@@ -207,19 +250,22 @@ def test_each_clis_headless_start_becomes_an_interactive_one(program, tmp_path, 
 
 def test_a_recorded_plugin_command_is_typed_and_the_text_around_it_is_kept(program, tmp_path):
     (tmp_path / "piped").write_text(f"You lead.\n\n{RECORDED}\n\nThe task: go.")
-    with (tmp_path / "piped").open() as piped:
-        got = program.interactive(["claude", "--append-system-prompt", "Mine.", "--print"], piped.fileno())
-    assert got == ["claude", "--append-system-prompt", "Mine.\n\nYou lead.\n\nThe task: go.", "--",
-                   '/rex-agent-team:start-team "look at\nthis"']  # fmt: skip
+    for mine in (["--append-system-prompt", "Mine."], ["--append-system-prompt=Mine."]):
+        with (tmp_path / "piped").open() as piped:
+            got = program.interactive(["claude", *mine, "--print"], piped.fileno())
+        assert got == ["claude", "--append-system-prompt", "Mine.\n\nYou lead.\n\nThe task: go.", "--",
+                       '/rex-agent-team:start-team "look at\nthis"']  # fmt: skip
     assert program.typed(["claude"], "no command here") == "no command here"
 
 
-def test_claude_asks_nothing_on_its_first_start_and_shows_no_key(program, tmp_path):
+@pytest.mark.parametrize("settings", [["--settings", "FILE"], ["--settings=FILE"], ["--settings", "TEXT"], ["--settings=TEXT"]])
+def test_claude_asks_nothing_on_its_first_start_and_shows_no_key(program, tmp_path, settings):
     (tmp_path / ".claude.json").write_text('{"theme": "dark", "projects": {"/w": {"mine": 1}}}')
-    (tmp_path / "given.json").write_text('{"env": {"OTHER_KEY": "given-key"}}')
+    (tmp_path / "given.json").write_text(given := '{"env": {"OTHER_KEY": "given-key"}}')
     (home := tmp_path / "home").mkdir()
     env = {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(tmp_path), "PWD": "/w", "ANTHROPIC_API_KEY": KEY}
-    command = ["claude", "--settings", f"{tmp_path}/given.json", "--model", "m"]
+    settings = [word.replace("FILE", f"{tmp_path}/given.json").replace("TEXT", given) for word in settings]
+    command = ["claude", *settings, "--model", "m"]
     program.first_start(command, env)
     said = json.loads((tmp_path / ".claude.json").read_text())
     assert said["theme"] == "dark" and said["hasCompletedOnboarding"] and said["bypassPermissionsModeAccepted"]
