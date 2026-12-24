@@ -86,6 +86,12 @@ def verify_dependencies(services):
             )
 
 
+def engine_platform():
+    """The chip Docker runs on. Building for another one emulates it, and some system calls then fail."""
+    version = ["docker", "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"]
+    return subprocess.check_output(version, text=True).strip()
+
+
 def build(platform, prefix, cold):
     """Only send build inputs to Docker. Never include trial data or grading files."""
     runpy.run_path(str(TASK / "stage_plugin.py"))["stage"](TASK)
@@ -116,7 +122,9 @@ def build(platform, prefix, cold):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--platform", default="linux/amd64", choices=["linux/amd64", "linux/arm64"]
+        "--platform",
+        choices=["linux/amd64", "linux/arm64"],
+        help="Defaults to the chip Docker runs on.",
     )
     parser.add_argument("--prefix", default="rex-rehearsal")
     parser.add_argument(
@@ -125,4 +133,4 @@ if __name__ == "__main__":
         help="Rebuild every step and check base images against the registry.",
     )
     args = parser.parse_args()
-    build(args.platform, args.prefix, args.cold)
+    build(args.platform or engine_platform(), args.prefix, args.cold)

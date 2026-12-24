@@ -1,6 +1,6 @@
 # Rex User Model
 
-Start here with Docker configured for Linux amd64, Python 3.11 or later, Git and uv. Allow internet access for public dependencies and base images. The historical task inputs and Python runtime wheels are included. Keep model keys in the run directory, outside the task.
+Start here with Docker, Python 3.11 or later, Git and uv. Allow internet access for public dependencies and base images. The historical task inputs and Python runtime wheels are included. Keep model keys in the run directory, outside the task.
 
 ```sh
 python3 -I bootstrap.py
