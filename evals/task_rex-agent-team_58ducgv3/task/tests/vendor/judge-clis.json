@@ -1,0 +1,67 @@
+[
+ {
+  "judge": "agy",
+  "binary": "agy",
+  "version": "1.4.2",
+  "artifacts": {
+   "AMD64": {
+    "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.4.2/agy_cli_linux_x64.tar.gz",
+    "digest": "sha256:6395837ac0e193dd3fe50f1228e1c4aea345ca99636d54404ab7e74397d4091c",
+    "member": "antigravity"
+   },
+   "ARM64": {
+    "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.4.2/agy_cli_linux_arm64.tar.gz",
+    "digest": "sha256:08dd4a2ca52d531fef1dfae4ec2fbafcd56342bfa694c8193a60da2b26fb1898",
+    "member": "antigravity"
+   }
+  }
+ },
+ {
+  "judge": "claude-code",
+  "binary": "claude",
+  "version": "2.1.319",
+  "artifacts": {
+   "AMD64": {
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.319.tgz",
+    "digest": "sha512:14ee12776dc13b554240f8897b9bc6ddb367995e7e6224dabbba3596a2b716be55944e132dd2a2c98a70411c045cef75904da5d76129da2ec9d7d4fc31dda839",
+    "member": "package/claude"
+   },
+   "ARM64": {
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.319.tgz",
+    "digest": "sha512:3e5cb16994c0b94d151773ff111178f9d78c4634f9edcafdd121c2ad89acdc74de6ebdde22d116268cf0eb3abd72cf3cb5cf17a05f4448022084a5dfabd1c00a",
+    "member": "package/claude"
+   }
+  }
+ },
+ {
+  "judge": "codex",
+  "binary": "codex",
+  "version": "0.159.2",
+  "artifacts": {
+   "AMD64": {
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-x86_64-unknown-linux-musl.tar.gz",
+    "digest": "sha256:26586b0d246d41a799b0ef8ee1add370f0fb0721b3709340f28db612381616ea",
+    "member": "codex-x86_64-unknown-linux-musl",
+    "companions": {
+     "codex-code-mode-host": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
+      "digest": "sha256:fb6b0c4a7b24ed0728d1208ebc0061383da60debc6d61cf63e02c48ac7f7630f",
+      "member": "codex-code-mode-host-x86_64-unknown-linux-musl"
+     }
+    }
+   },
+   "ARM64": {
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-aarch64-unknown-linux-musl.tar.gz",
+    "digest": "sha256:472ee4d49464a4f8792bbf0162bd9ac18d7036dbc00900a03e95f715887e930f",
+    "member": "codex-aarch64-unknown-linux-musl",
+    "companions": {
+     "codex-code-mode-host": {
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.159.2/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
+      "digest": "sha256:011967737e5eef730963dd63636e1006408ced43cbb3d6ca68c5c233998d6430",
+      "member": "codex-code-mode-host-aarch64-unknown-linux-musl"
+     }
+    }
+   }
+  }
+ }
+]

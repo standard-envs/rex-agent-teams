@@ -10,5 +10,9 @@
   "vendor/harbor_rewardkit-0.2.4-py3-none-any.whl": {
     "commit": "5dc6e1290a03313edb733d2bd51ac6c0108ad9b1",
     "sha256": "715cbcc33ce139424fd8904ce27ee5e3545b4a881b72f4fdff9ef9e758fe18b0"
+  },
+  "vendor/harbor-uv-cache.tgz": {
+    "commit": "5dc6e1290a03313edb733d2bd51ac6c0108ad9b1 (main), 1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf (older pull requests, under two addresses)",
+    "sha256": "b9bb776bf66a51339297088aabbeb1d8ad5a0e9541987692f499e966706e8b63"
   }
 }
