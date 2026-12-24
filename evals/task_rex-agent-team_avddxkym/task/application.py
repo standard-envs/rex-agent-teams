@@ -11,6 +11,10 @@ import secrets
 import subprocess
 
 
+#: The project's database as the recorded run found it. Without one, its migrations build an empty one.
+DATABASE = Path(__file__).parent / "environment/initial_state/application.dump"
+
+
 def verify_schema(expected, current, report):
     """Require agreement between the checkout, Alembic's table and the migration report."""
     if (
@@ -133,6 +137,10 @@ def configure(service):
         f'CREATE ROLE "{login}" NOLOGIN; CREATE DATABASE replay OWNER gym_migrator;',
         "postgres",
     )
+    if DATABASE.is_file():
+        # It brings its own extension, publication, owners and grants.
+        execute(service, "pg_restore", "--exit-on-error", "-h", "/tmp/database", "-d", "replay", data=DATABASE.read_bytes())
+        return secrets_by_role
     sql(
         service,
         f'CREATE EXTENSION vector; CREATE PUBLICATION "{pub}"; ALTER PUBLICATION "{pub}" OWNER TO gym_migrator;',

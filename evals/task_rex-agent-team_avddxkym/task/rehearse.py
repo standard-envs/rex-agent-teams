@@ -57,6 +57,7 @@ def validate(root):
     manifest = json.loads((root / "opening.json").read_text())
     required = {
         "STA-993.bundle",
+        "application.dump",
         "board.json",
         "history.pack",
         "initial-state.json",
