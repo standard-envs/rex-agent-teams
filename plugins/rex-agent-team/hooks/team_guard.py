@@ -280,11 +280,11 @@ def deleted(w: list[str]) -> list[str]:
 
 
 def only_found(w: list[str]) -> bool:
-    """Whether a `find` deletes by `-exec rm` alone and that rm names nothing but what the find found, `{}`.
+    """Whether a `find` deletes nothing but what it found: by `-delete`, or by an `-exec rm` that names `{}` alone.
     One that follows links finds what is outside its folders too."""
     runs = [[*takewhile(lambda a: a not in (";", "+"), w[i + 1 :])] for i, a in enumerate(w) if a in FIND_EXEC]
     named = [[a for a in r[1:] if not a.startswith("-")] for r in runs if r[:1] == ["rm"]]
-    return bool(runs) and named == [["{}"]] * len(runs) and not {"-L", "-follow"} & set(w)
+    return bool(runs or "-delete" in w) and named == [["{}"]] * len(runs) and not {"-L", "-follow"} & set(w)
 
 
 def in_worktree(path: Path) -> bool:

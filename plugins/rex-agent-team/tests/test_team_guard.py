@@ -739,6 +739,7 @@ OWN = "$HOME/.cache/T1"
     f"S={OWN}; if true; then rm -rf $S/x; fi", f"for i in 1 2; do ls; done; S={OWN}; rm -rf $S/x",
     f"false && (ls); S={OWN}; rm -rf $S/x", f"S={OWN}; cd $S && rm -rf x", f"S={OWN}; echo $(rm -rf $S/x)",
     f"S={OWN}; cat > $S/f <<'EOF'\nif x\nEOF\nrm -rf $S/x", f"S={OWN}; find $S -name x -exec rm -rf {{}} +",
+    f"find {OWN} -type f -delete", f"S={OWN}; find $S -mindepth 1 -delete",
     f"find {OWN} -mindepth 1 ! -name keep -exec rm -rf {{}} +", f"find {OWN} -name x -exec rm -r -- {{}} \\;",
 ])  # fmt: skip
 def test_a_delete_through_a_variable_the_line_sets_once_goes_by_its_value(run, checkout, command):
@@ -770,6 +771,7 @@ def test_a_delete_through_a_variable_the_line_sets_once_goes_by_its_value(run, c
     f"S={OWN}; rm -rf $S/../T2", "S=../..; find $S -delete", "S=../..; cd $S && git clean -fd",
     # a find whose rm names something of its own, or that leaves its folder
     f"find {OWN} -name x -exec rm -rf /x {{}} +", f"find {OWN} -exec rm -rf {{}}/../../x +", f"find -L {OWN} -name x -exec rm -rf {{}} +",
+    f"find -L {OWN} -name x -delete", f"find {OWN} -follow -delete", f"find {OWN} -exec rm -rf /x \\; -delete",
     f"find {OWN} -exec rm {{}} + -exec sh -c 'rm -rf /x' \\;", "find ../../src -exec rm -rf {} +",
 ])  # fmt: skip
 def test_a_variable_that_may_hold_something_else_is_still_refused(run, checkout, command):

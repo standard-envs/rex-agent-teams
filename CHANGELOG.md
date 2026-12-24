@@ -10,7 +10,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - From the second `board ruling <id> redesign` on one PR on, the command says to take the part the findings are in out of the PR. It refuses nothing.
 
-- The guard reads a path through a variable the same line surely sets, once (`S=$HOME/.cache/<ID>; rm -rf $S/x`), and passes `find -exec rm {}` in a ticket's own scratch, a `grep -r` that leaves the worktrees out, and a pattern after `--`. A refused delete says that a yes does not lift it, and who can delete the folder.
+- The guard reads a path through a variable the same line surely sets, once (`S=$HOME/.cache/<ID>; rm -rf $S/x`), and passes `find -delete` and `find -exec rm {}` in a ticket's own scratch, a `grep -r` that leaves the worktrees out, and a pattern after `--`. A refused delete says that a yes does not lift it, and who can delete the folder.
 
 - A lane's low-disk warning names the six largest scratch, worktree and `/tmp` folders. Needs `./build && ./lane upload`.
 
