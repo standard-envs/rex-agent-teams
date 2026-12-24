@@ -1,0 +1,19 @@
+{
+  "revision": "864a35ab6b126ba4c10dfc193f3d35db38e0ffdf",
+  "objects": "ea64258229c99429a2ca968813b9768d076f43f58c6500ddcd8ebd23cb7dd580",
+  "operator": {
+    "runtime-map.json": "c0456e0a1411244f9c7519a5b6a9f821c35d7b707e0b13a6145d11266161c4ae"
+  },
+  "ocr": {
+    "repository": "https://github.com/davidbzyk/open-code-review"
+  },
+  "forge": {
+    "required_approving_review_count": 0
+  },
+  "review": {
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "workflow": ".github/workflows/open-code-review.yml",
+    "job": "review"
+  }
+}

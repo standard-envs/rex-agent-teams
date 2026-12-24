@@ -1,0 +1,10 @@
+{
+  "vendor/harbor-0.28.0-py3-none-any.whl": {
+    "commit": "5dc6e1290a03313edb733d2bd51ac6c0108ad9b1",
+    "sha256": "da345ae280bc25f1358d80956ee0747bd02a59bd0b78b0938424ff8011f842b1"
+  },
+  "vendor/team_harness-0.1.0-py3-none-any.whl": {
+    "commit": "ead3b14d252ae6132a970b010c0980961ab78255",
+    "sha256": "863578bcfd127beeed4f942fcb0f2463485cfc22837c07e47c60f88ade18c3a4"
+  }
+}
