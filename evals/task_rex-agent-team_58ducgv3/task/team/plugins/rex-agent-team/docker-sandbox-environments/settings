@@ -1,0 +1,8 @@
+# Sourced by the scripts here, with $here set: the settings in .env. One given on the command line wins, as in
+# LANE_TTL=8h ./lane up my-lane
+given=
+for v in ${!LANE_@}; do given+="$v=$(printf %q "${!v}");"; done
+[[ ! -f $here/.env ]] || . "$here/.env"
+eval "$given"
+image=${LANE_IMAGE:-lane}
+[[ $image =~ ^[a-z][a-z0-9-]*$ ]] || { echo "LANE_IMAGE is lowercase letters, digits and dashes, not: $image" >&2; exit 2; }

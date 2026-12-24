@@ -1,0 +1,8 @@
+# How Codex signs in, for every run here: a headless review skips ~/.codex/config.toml.
+model_provider = "lane"
+
+[model_providers.lane]
+name = "lane"
+base_url = "https://api.openai.com/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"

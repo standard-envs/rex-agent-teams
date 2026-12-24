@@ -1,0 +1,9 @@
+{
+  "orchestrator": {
+    "cli": "agy",
+    "model": "gemini-4-neon-{reasoning}",
+    "reasoning": "high",
+    "model_window": "neon",
+    "command": "agy --dangerously-skip-permissions --model {model}"
+  }
+}

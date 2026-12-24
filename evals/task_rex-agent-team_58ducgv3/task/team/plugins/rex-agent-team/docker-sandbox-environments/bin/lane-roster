@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The roster a lane starts its team from, printed as a path: the image's (roster A), with roster B over it when
+# ./lane was given LANE_ROSTER, and through your proxy when it was given LANE_PROXY.
+#   lane-roster <roster.json>
+set -euo pipefail
+roster=${1:?usage: lane-roster <roster.json>}
+# LANE_ROSTER_JSON, from ./lane's LANE_ROSTER: roster B, over roster A, field by field (a list it names is whole).
+if [[ -n ${LANE_ROSTER_JSON-} ]]; then
+    jq --argjson b "$LANE_ROSTER_JSON" '. * $b' "$roster" > ~/.lane-roster-b.json
+    roster=~/.lane-roster-b.json
+fi
+if [[ -n ${LANE_PROXY-} ]]; then
+    lane-proxy "$roster" >&2
+    roster=~/.lane-roster.json
+fi
+printf '%s\n' "$roster"

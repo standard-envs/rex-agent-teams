@@ -1,0 +1,11 @@
+{
+  "pulls": {},
+  "tests": {},
+  "workflow": {
+    "name": "CI",
+    "path": ".github/workflows/ci.yml"
+  },
+  "default_suites": [
+    "migrate"
+  ]
+}

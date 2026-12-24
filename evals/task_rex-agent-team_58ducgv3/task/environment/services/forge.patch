@@ -1,0 +1,734 @@
+--- /dev/null
++++ b/src/app/graphql/types/lane_checks.py
+@@ -0,0 +1,141 @@
++"""Expose the isolated repository's actual Actions runs, checks and statuses to gh."""
++from typing import Annotated,Optional,Union,NewType
++from datetime import datetime
++import strawberry
++from strawberry.types import Info
++from sqlalchemy import select
++from app.graphql.connections import Connection,build_connection
++from app.models.check import CheckRun as Check
++from app.models.commit_status import CommitStatus
++from app.models.actions import WorkflowRun as Run,Workflow
++from app.models.pull_request import PullRequest
++from app.models.issue import Issue
++
++GitObjectID = strawberry.scalar(NewType('GitObjectID',str),serialize=str,parse_value=str)
++
++@strawberry.type
++class Revision:
++    number:int
++
++@strawberry.type
++class AppRef:
++    slug:str
++
++@strawberry.type
++class Flow:
++    database_id:int
++    name:str
++
++@strawberry.type
++class FlowRun:
++    workflow:Flow
++
++@strawberry.type
++class FlowRef:
++    workflow_run:Optional[FlowRun]=None
++
++@strawberry.type
++class StatusContext:
++    context:str
++    state:str
++    target_url:Optional[str]
++    created_at:datetime
++    description:Optional[str]
++    @strawberry.field
++    def is_required(self,pull_request_number:Optional[int]=None,pull_request_id:Optional[strawberry.ID]=None)->bool:
++        return self.context=="focused-ci"
++
++@strawberry.type
++class CheckRun:
++    name:str
++    status:str
++    conclusion:Optional[str]
++    started_at:Optional[datetime]
++    completed_at:Optional[datetime]
++    details_url:Optional[str]
++    title:Optional[str]
++    check_suite:FlowRef
++    @strawberry.field
++    def is_required(self,pull_request_number:Optional[int]=None,pull_request_id:Optional[strawberry.ID]=None)->bool:
++        return self.name in ('CI','Open Code Review','Build images','Migrate database','Deploy')
++
++ContextItem=Annotated[Union[StatusContext,CheckRun],strawberry.union("CheckContext")]
++def page(items,first,after):
++    return build_connection(items,lambda item:item,len(items),first=first,after=after)
++
++@strawberry.type
++class StatusCheckRollup:
++    state:str
++    items:strawberry.Private[list]
++    @strawberry.field
++    def contexts(self,first:Optional[int]=100,after:Optional[str]=None)->Connection[ContextItem]:
++        return page(self.items,first,after)
++
++@strawberry.type
++class Suite:
++    conclusion:Optional[str]
++    app:AppRef
++    workflow_run:Optional[FlowRun]
++    numbers:strawberry.Private[list]
++    run:strawberry.Private[CheckRun]
++    @strawberry.field
++    def created_at(self)->Optional[datetime]:
++        return self.run.started_at
++    @strawberry.field
++    def check_runs(self,first:Optional[int]=100,after:Optional[str]=None)->Connection[CheckRun]:
++        return page([self.run],first,after)
++    @strawberry.field
++    def matching_pull_requests(self,first:Optional[int]=100,after:Optional[str]=None)->Connection[Revision]:
++        return page([Revision(number=n) for n in self.numbers],first,after)
++
++@strawberry.type
++class LegacyCommitStatus:
++    contexts:list[StatusContext]
++
++@strawberry.type
++class Commit:
++    oid:str
++    message:str=""
++    repo:strawberry.Private[int]=0
++
++    @strawberry.field
++    async def committed_date(self,info:Info)->datetime:
++        import asyncio,subprocess,re
++        from app.models.repository import Repository
++        from pathlib import Path
++        db=info.context["db"]
++        path=await db.scalar(select(Repository.disk_path).where(Repository.id==self.repo))
++        if not path or not Path(path).resolve().is_relative_to("/tmp/ghdata/repos") or not re.fullmatch("[0-9a-f]{40}",self.oid):
++            raise ValueError("Invalid local git object")
++        data=await asyncio.to_thread(subprocess.check_output,["git","-C",path,"show","-s","--format=%cI",self.oid,"--"],timeout=10)
++        return datetime.fromisoformat(data.decode().strip())
++
++    @strawberry.field
++    async def status(self,info:Info)->Optional[LegacyCommitStatus]:
++        rows=[row for row in await self.read(info.context["db"]) if isinstance(row,StatusContext)]
++        return LegacyCommitStatus(contexts=rows) if rows else None
++
++    async def read(self,db):
++        latest={}
++        for s in (await db.execute(select(CommitStatus).where(CommitStatus.repo_id==self.repo,CommitStatus.sha==self.oid).order_by(CommitStatus.id))).scalars():
++            latest['status',s.context]=StatusContext(context=s.context,state=s.state.upper(),description=s.description,target_url=s.target_url,created_at=s.created_at)
++        for c in (await db.execute(select(Check).where(Check.repo_id==self.repo,Check.head_sha==self.oid).order_by(Check.id))).scalars():
++            latest['check',c.name]=CheckRun(name=c.name,status=c.status.upper(),conclusion=c.conclusion.upper() if c.conclusion else None,started_at=c.started_at,completed_at=c.completed_at,details_url=c.details_url,title=c.output_title,check_suite=FlowRef())
++        for r,w in (await db.execute(select(Run,Workflow).join(Workflow,Workflow.id==Run.workflow_id).where(Run.repo_id==self.repo,Run.head_sha==self.oid).order_by(Run.id))).all():
++            latest['workflow',w.id]=CheckRun(name=w.name,status=r.status.upper(),conclusion=r.conclusion.upper() if r.conclusion else None,started_at=r.created_at,completed_at=r.updated_at if r.conclusion else None,details_url=None,title=w.name,check_suite=FlowRef(workflow_run=FlowRun(workflow=Flow(name=w.name,database_id=w.id))))
++        return list(latest.values())
++
++    @strawberry.field
++    async def status_check_rollup(self,info:Info)->Optional[StatusCheckRollup]:
++        items=await self.read(info.context['db'])
++        if not items:return None
++        outcomes=[i.state if isinstance(i,StatusContext) else i.conclusion or 'PENDING' for i in items]
++        state='FAILURE' if any(s in ('FAILURE','ERROR','CANCELLED','TIMED_OUT','ACTION_REQUIRED') for s in outcomes) else 'SUCCESS' if all(s in ('SUCCESS','SKIPPED','NEUTRAL') for s in outcomes) else 'PENDING'
++        return StatusCheckRollup(items=items,state=state)
++
++    @strawberry.field
++    async def check_suites(self,info:Info,first:Optional[int]=100,after:Optional[str]=None)->Connection[Suite]:
++        db=info.context['db']
++        nums=list((await db.execute(select(Issue.number).join(PullRequest,Issue.id==PullRequest.issue_id).where(PullRequest.repo_id==self.repo,PullRequest.head_sha==self.oid))).scalars())
++        items=[Suite(app=AppRef(slug='github-actions' if c.check_suite.workflow_run else 'trial-reviewer' if c.name=='Open Code Review' else 'github-emulator'),workflow_run=c.check_suite.workflow_run,conclusion=c.conclusion,numbers=nums,run=c) for c in await self.read(db) if isinstance(c,CheckRun)]
++        return page(items,first,after)
+--- a/src/app/graphql/types/repository.py
++++ b/src/app/graphql/types/repository.py
+@@ -1,6 +1,7 @@
+ """Strawberry GraphQL types for GitHub repositories."""
+
+ from datetime import datetime
++from .lane_checks import Commit,GitObjectID
+ from typing import Annotated, Optional, Union
+
+ import strawberry
+@@ -43,6 +44,7 @@
+
+ @strawberry.type
+ class Ref:
++    target: Optional[Commit] = None
+     """A Git reference (branch or tag)."""
+     name: str
+     prefix: str
+@@ -110,8 +112,30 @@
+
+ def ref_from_branch(branch) -> Ref:
+     """Convert a SQLAlchemy Branch model to a Ref Strawberry type."""
+-    return Ref(name=branch.name, prefix="refs/heads/")
+-
++    return Ref(name=branch.name, prefix="refs/heads/",target=Commit(oid=branch.sha,repo=branch.repo_id))
++
++
++from enum import Enum
++from app.graphql.types.enums import OrderDirection
++
++@strawberry.enum
++class ReleaseOrderField(Enum):
++    CREATED_AT="CREATED_AT"
++
++@strawberry.input
++class ReleaseOrder:
++    field: ReleaseOrderField
++    direction: OrderDirection
++
++@strawberry.type
++class Release:
++    name:Optional[str]
++    tag_name:str
++    is_draft:bool
++    is_latest:bool
++    is_prerelease:bool
++    created_at:datetime
++    published_at:Optional[datetime]
+
+ @strawberry.type
+ class Repository(Node):
+@@ -317,9 +341,22 @@
+     def pull_request_templates(self) -> list[PullRequestTemplate]:
+         return []
+
+-    @strawberry.field
+-    def latest_release(self) -> Optional[ReleaseStub]:
+-        return None
++    async def local_releases(self,info:Info):
++        from app.models.release import Release as R
++        db=info.context["db"]
++        rows=(await db.execute(select(R).where(R.repo_id==self.database_id).order_by(R.created_at.desc(),R.id.desc()))).scalars().all()
++        latest=next((r.id for r in rows if not r.draft and not r.prerelease and r.published_at),None)
++        return [Release(name=r.name, tag_name=r.tag_name, is_draft=r.draft, is_latest=r.id==latest,is_prerelease=r.prerelease,created_at=r.created_at,published_at=r.published_at) for r in rows]
++
++    @strawberry.field
++    async def latest_release(self,info:Info) -> Optional[Release]:
++        return next((r for r in await self.local_releases(info) if r.is_latest),None)
++
++    @strawberry.field
++    async def releases(self,info:Info, first:Optional[int]=30,after:Optional[str]=None,order_by:Optional[ReleaseOrder]=None) -> Connection[Release]:
++        rows=await self.local_releases(info)
++        if order_by and order_by.direction==OrderDirection.ASC: rows.reverse()
++        return build_connection(rows,lambda item:item,len(rows),first=first,after=after)
+
+     @strawberry.field
+     async def assignable_users(
+@@ -400,6 +437,10 @@
+             return user_from_model(user)
+         # Fallback: should not happen if data integrity is maintained
+         return GitHubUser(login="unknown", database_id=0)
++
++    @strawberry.field
++    def object(self,oid:GitObjectID)->Commit:
++        return Commit(oid=str(oid),repo=self.database_id)
+
+     @strawberry.field
+     async def default_branch_ref(self, info: Info) -> Optional[Ref]:
+--- a/src/app/graphql/types/pull_request.py
++++ b/src/app/graphql/types/pull_request.py
+@@ -1,6 +1,7 @@
+ """Strawberry GraphQL types for GitHub pull requests."""
+
+ from datetime import datetime
++from .lane_checks import Commit,StatusCheckRollup
+ from enum import Enum
+ from typing import Annotated, Optional
+
+@@ -21,7 +22,7 @@
+     ProjectV2Stub,
+     ReactionGroup,
+     ReviewRequestStub,
+-    StatusCheckRollup,
++
+     empty_connection,
+ )
+ from app.graphql.types.user import Actor, GitHubUser, _node_id, actor_from_model, user_from_model
+@@ -38,9 +39,35 @@
+     UNKNOWN = "UNKNOWN"
+
+
+-@strawberry.type
+-class ReviewType(Minimizable):
++from .tts_comment import Comment
++from .node import Node
++
++@strawberry.type(name="PullRequestReview")
++class ReviewType(Minimizable,Node,Comment):
++    commit: Optional[Commit]=None
+     """A pull request review."""
++
++    @strawberry.field
++    def reaction_groups(self)->list[ReactionGroup]:
++        return list(STANDARD_REACTION_GROUPS)
++
++    @strawberry.field
++    async def author_association(self,info:Info)->str:
++        from app.models.review import Review
++        from app.models.repository import Repository
++        from app.models.pull_request import PullRequest as PR
++        owner=await info.context['db'].scalar(select(Repository.owner_id).join(PR,PR.repo_id==Repository.id).join(Review,Review.pull_request_id==PR.id).where(Review.id==self.database_id))
++        return "OWNER" if owner==self._user_id else "NONE"
++
++    @strawberry.field
++    async def url(self,info:Info)->str:
++        from app.models.review import Review
++        from app.models.pull_request import PullRequest as PR
++        from app.models.issue import Issue
++        from app.models.repository import Repository
++        from app.config import settings
++        name,num=(await info.context['db'].execute(select(Repository.full_name,Issue.number).select_from(Review).join(PR,PR.id==Review.pull_request_id).join(Issue,Issue.id==PR.issue_id).join(Repository,Repository.id==Issue.repo_id).where(Review.id==self.database_id))).one()
++        return f"{settings.BASE_URL.rstrip('/')}/{name}/pull/{num}#pullrequestreview-{self.database_id}"
+
+     _MINIMIZE_KIND = "PullRequestReview"
+     database_id: int
+@@ -69,7 +96,7 @@
+ def review_from_model(review) -> ReviewType:
+     """Convert a SQLAlchemy Review model to a ReviewType Strawberry type."""
+     return ReviewType(
+-        database_id=review.id,
++        database_id=review.id, commit=Commit(oid=review.commit_id) if review.commit_id else None,
+         body=review.body,
+         state=review.state,
+         submitted_at=review.submitted_at,
+@@ -80,16 +107,17 @@
+
+
+ @strawberry.type
+-class Commit:
+-    """A Git commit within a pull request."""
+-    oid: str
+-    message: str = ""
+-
+-
+-@strawberry.type
+ class PullRequestCommit:
+     """A commit as exposed through GitHub's pull-request commit connection."""
+     commit: Commit
++
++
++@strawberry.type
++class PullRequestChangedFile:
++    change_type: str
++    path: str
++    additions: int
++    deletions: int
+
+
+ @strawberry.type
+@@ -139,17 +167,38 @@
+     def closed(self) -> bool:
+         return self.state in (PRState.CLOSED, PRState.MERGED)
+
+-    @strawberry.field
+-    def additions(self) -> int:
+-        return 0
+-
+-    @strawberry.field
+-    def deletions(self) -> int:
+-        return 0
+-
+-    @strawberry.field
+-    def changed_files(self) -> int:
+-        return 0
++    async def changed_paths(self, info: Info):
++        import asyncio, subprocess, re
++        from pathlib import Path
++        from app.models.repository import Repository
++        if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (self._base_sha, self._head_sha)):
++            raise ValueError("Missing git revisions")
++        db = info.context["db"]
++        path=(await db.execute(select(Repository.disk_path).where(Repository.id == self._repo_id))).scalar_one()
++        if not Path(path).resolve().is_relative_to('/tmp/ghdata/repos'):
++            raise ValueError("Invalid local git path")
++        raw=await asyncio.to_thread(subprocess.check_output,['git','-C',path,'diff','--no-ext-diff','--no-textconv','--numstat','--no-renames','-z',self._base_sha+'...'+self._head_sha,'--'],timeout=25)
++        kinds=await asyncio.to_thread(subprocess.check_output,['git','-C',path,'diff','--no-ext-diff','--no-textconv','--name-status','--no-renames','-z',self._base_sha+'...'+self._head_sha,'--'],timeout=25)
++        parts=kinds.split(b'\0')
++        changes={name: {b'A':'ADDED',b'D':'DELETED',b'T':'CHANGED',b'M':'MODIFIED'}[flag] for flag,name in zip(parts[::2],parts[1::2])}
++        result=[]
++        for line in raw.split(b'\0'):
++            if line:
++                a,d,name=line.split(b'\t',2)
++                result.append(PullRequestChangedFile(change_type=changes[name],path=name.decode(errors='replace'),additions=0 if a==b'-' else int(a),deletions=0 if d==b'-' else int(d)))
++        return result
++
++    @strawberry.field
++    async def additions(self,info:Info) -> int:
++        return sum(x.additions for x in await self.changed_paths(info))
++
++    @strawberry.field
++    async def deletions(self,info:Info) -> int:
++        return sum(x.deletions for x in await self.changed_paths(info))
++
++    @strawberry.field
++    async def changed_files(self,info:Info) -> int:
++        return len(await self.changed_paths(info))
+
+     @strawberry.field
+     def head_ref_oid(self) -> str:
+@@ -224,6 +273,12 @@
+         if self._merge_commit_sha:
+             return Commit(oid=self._merge_commit_sha, message="")
+         return None
++
++    @strawberry.field
++    async def author_association(self,info:Info)->str:
++        from app.models.repository import Repository
++        owner=await info.context["db"].scalar(select(Repository.owner_id).where(Repository.id==self._repo_id))
++        return "OWNER" if owner==self._user_id else "NONE"
+
+     @strawberry.field
+     async def author(self, info: Info) -> Optional[Actor]:
+@@ -403,7 +458,7 @@
+         pr = result.scalar_one_or_none()
+         commits = []
+         if pr:
+-            commits = [PullRequestCommit(commit=Commit(oid=pr.head_sha, message=""))]
++            commits = [PullRequestCommit(commit=Commit(oid=pr.head_sha, message="", repo=pr.repo_id))]
+         return build_connection(
+             commits, lambda c: c, len(commits),
+             first=first, after=after, last=last, before=before,
+@@ -500,8 +555,9 @@
+         return empty_connection()
+
+     @strawberry.field
+-    def files(self) -> Connection[Commit]:
+-        return empty_connection()
++    async def files(self,info:Info,first:Optional[int]=None,after:Optional[str]=None,last:Optional[int]=None,before:Optional[str]=None) -> Connection[PullRequestChangedFile]:
++        rows=await self.changed_paths(info)
++        return build_connection(rows,lambda x:x,len(rows),first=first,after=after,last=last,before=before)
+
+     @strawberry.field
+     def project_cards(
+--- a/src/app/graphql/types/issue.py
++++ b/src/app/graphql/types/issue.py
+@@ -28,8 +28,11 @@
+ from app.graphql.types.user import Actor, GitHubUser, _node_id, actor_from_model, user_from_model
+
+
++from .tts_comment import Comment
++from .node import Node
++
+ @strawberry.type
+-class IssueComment(Minimizable):
++class IssueComment(Minimizable,Node,Comment):
+     """A comment on an issue."""
+
+     _MINIMIZE_KIND = "IssueComment"
+--- a/src/app/graphql/types/review_thread.py
++++ b/src/app/graphql/types/review_thread.py
+@@ -170,9 +170,19 @@
+     return actor_from_model(user) if user else None
+
+
++from .tts_comment import Comment
++from .node import Node
++
+ @strawberry.type
+-class PullRequestReviewComment(Minimizable):
++class PullRequestReviewComment(Minimizable,Node,Comment):
+     """A review comment on a line or file of a pull request."""
++
++    @strawberry.field
++    async def author_association(self,info:Info)->str:
++        from app.models.pull_request import PullRequest as PR
++        from app.models.repository import Repository
++        owner=await info.context['db'].scalar(select(Repository.owner_id).join(PR,PR.repo_id==Repository.id).where(PR.id==self._row.pull_request_id))
++        return "OWNER" if self._user_id==owner else "NONE"
+
+     _MINIMIZE_KIND = "PullRequestReviewComment"
+
+@@ -243,7 +253,7 @@
+
+
+ @strawberry.type
+-class PullRequestReviewThread:
++class PullRequestReviewThread(Node):
+     """A review comment and its replies, resolvable as one conversation."""
+
+     path: str
+--- /dev/null
++++ b/src/app/graphql/types/tts_comment.py
+@@ -0,0 +1,76 @@
++"""Expose the stored reviewer text and its visible HTML to native Rex readers."""
++
++import html
++import re
++
++
++def render_comment(markdown):
++    """Escape user markup and hide only collapsed disclosures outside code."""
++    tokens = re.compile(
++        r"(?P<fence>^ {0,3}(?:`{3,}|~{3,}))|(?P<ticks>`+)|<!--.*?-->|</?details(?:\s[^>]*)?>",
++        re.I | re.S | re.M,
++    )
++    text = []
++    code = fence = None
++    hidden = 0
++    offset = 0
++    for token in tokens.finditer(markdown):
++        if not hidden:
++            text.append(markdown[offset : token.start()])
++        value = token[0]
++        offset = token.end()
++        if token["fence"]:
++            marker = value.lstrip()
++            if fence is None:
++                fence = marker
++                code = None
++            elif (
++                marker[0] == fence[0]
++                and len(marker) >= len(fence)
++                and re.compile(r"[ \t]*\r?(?:\n|$)").match(markdown, offset)
++            ):
++                fence = None
++        elif fence:
++            pass
++        elif token["ticks"]:
++            if code is None:
++                code = value
++            elif value == code:
++                code = None
++        elif not code:
++            if value.startswith("<!--"):
++                continue
++            if value.startswith("</"):
++                hidden = max(0, hidden - 1)
++            elif hidden or not re.search(r"\sopen(?=[\s=>])", value, re.I):
++                hidden += 1
++            continue
++        if not hidden:
++            text.append(value)
++    if not hidden:
++        text.append(markdown[offset:])
++    return "<p>" + html.escape("".join(text)).replace("\n", "<br>") + "</p>"
++
++
++import strawberry
++from typing import Optional
++from strawberry.types import Info
++from .user import Actor
++
++
++@strawberry.interface
++class Comment:
++    body: Optional[str]
++
++    @strawberry.field
++    def author(self, info: Info) -> Optional[Actor]:
++        raise NotImplementedError
++
++    @strawberry.field
++    def author_association(self, info: Info) -> str:
++        raise NotImplementedError
++
++    @strawberry.field(name="bodyHTML")
++    def body_html(self) -> str:
++        """Project visible review text for the Rex reader, omitting hidden bot metadata."""
++        return render_comment(self.body or "")
+--- a/src/app/graphql/mutations.py
++++ b/src/app/graphql/mutations.py
+@@ -114,6 +114,7 @@
+
+ @strawberry.input
+ class MergePullRequestInput:
++    expected_head_oid: Optional[str]=None
+     pull_request_id: strawberry.ID
+     commit_headline: Optional[str] = None
+     commit_body: Optional[str] = None
+@@ -1187,35 +1188,73 @@
+             else []
+         )
+
+-        # Mark as merged
+-        now = datetime.now(timezone.utc)
+-        pr.merged = True
+-        pr.merged_at = now
+-        pr.merged_by_id = current_user.id
+-        pr.merge_commit_sha = f"merge_{pr.head_sha[:8]}_{pr.base_sha[:8]}"
+-
+-        # Close the backing issue
+-        issue_result = await db.execute(
+-            select(IssueModel).where(IssueModel.id == pr.issue_id)
+-        )
+-        issue = issue_result.scalar_one_or_none()
+-        if issue and issue.state == "open":
+-            issue.state = "closed"
+-            issue.closed_at = now
+-            issue.state_reason = "completed"
+-            issue.closed_by_id = current_user.id
+-            if repo and repo.open_issues_count > 0:
+-                repo.open_issues_count -= 1
+-
+-        from app.services.closing_issue_service import close_linked_issues
+-
+-        closed_linked_issues = close_linked_issues(
+-            linked_issues,
+-            current_user,
+-            now,
+-        )
+-
+-        await db.commit()
++        from app.services.repository_lock import repository_write_lock
++        from app.services.branch_service import record_branch
++        from app.services.workflow_service import process_push_event
++        from app.graphql.types.lane_checks import Commit
++        import subprocess,os
++        if input.merge_method!="SQUASH" or not input.expected_head_oid:
++            raise ValueError("This isolated forge requires a squash merge with a verified head")
++        if not repo or pr.head_repo_id not in (None,pr.repo_id):
++            raise ValueError("Only local pull requests supported")
++        async with repository_write_lock(repo.id):
++            def git(*args,stdin=None):
++                return subprocess.check_output(["git",*args],text=True,input=stdin,cwd=repo.disk_path,
++                    env=dict(os.environ,GIT_AUTHOR_NAME=current_user.login,GIT_COMMITTER_NAME=current_user.login,
++                    GIT_AUTHOR_EMAIL="lane@example.test",GIT_COMMITTER_EMAIL="lane@example.test")).strip()
++            base_ref="refs/heads/"+pr.base_ref
++            head_ref="refs/heads/"+pr.head_ref
++            base=git('rev-parse','--verify','--end-of-options',base_ref)
++            head=git('rev-parse','--verify','--end-of-options',head_ref)
++            if base!=pr.base_sha or head!=pr.head_sha or head!=input.expected_head_oid or not pr.issue or pr.issue.state!='open':
++                raise ValueError("PR changed. Refresh and review the current revision.")
++            if git('merge-base',base,head)!=base:
++                raise ValueError("Rebase required on the current base")
++            checks=await Commit(oid=head,repo=repo.id).status_check_rollup(info)
++            if not checks or checks.state!="SUCCESS":
++                raise ValueError("Checks are incomplete")
++            title=input.commit_headline or f"{pr.issue.title} (#{pr.issue.number})"
++            msg=title+"\n\n"+(input.commit_body or "")
++            tree=git("rev-parse",head+"^{tree}")
++            merged=git("commit-tree",tree,"-p",base,stdin=msg)
++            # Mark as merged
++            now = datetime.now(timezone.utc)
++            pr.merged = True
++            pr.merged_at = now
++            pr.merged_by_id = current_user.id
++            pr.merge_commit_sha = merged
++
++            # Close the backing issue
++            issue_result = await db.execute(
++                select(IssueModel).where(IssueModel.id == pr.issue_id)
++            )
++            issue = issue_result.scalar_one_or_none()
++            if issue and issue.state == "open":
++                issue.state = "closed"
++                issue.closed_at = now
++                issue.state_reason = "completed"
++                issue.closed_by_id = current_user.id
++                if repo and repo.open_issues_count > 0:
++                    repo.open_issues_count -= 1
++
++            from app.services.closing_issue_service import close_linked_issues
++
++            closed_linked_issues = close_linked_issues(
++                linked_issues,
++                current_user,
++                now,
++            )
++
++            await record_branch(db,repo,pr.base_ref,merged)
++            await db.flush()
++            git("update-ref","--stdin",stdin=f"verify {head_ref} {head}\nupdate {base_ref} {merged} {base}\n")
++            try:
++                await db.commit()
++            except BaseException:
++                git("update-ref",base_ref,base,merged)
++                raise
++            await process_push_event(db,repo,current_user,before_sha=base,ref_name=pr.base_ref,after_sha=merged)
++            await db.commit()
+         await db.refresh(pr)
+
+         from app.services.closing_issue_service import dispatch_linked_issue_closed_events
+@@ -1226,6 +1265,11 @@
+             current_user,
+         )
+
++        from sqlalchemy.orm import selectinload
++        pr=(await db.execute(select(PRModel).where(PRModel.id==pr_id).options(
++            selectinload(PRModel.issue).selectinload(IssueModel.repository),
++            selectinload(PRModel.auto_merge)
++        ).execution_options(populate_existing=True))).scalar_one()
+         return MergePullRequestPayload(
+             pull_request=pull_request_from_model(pr),
+             client_mutation_id=input.client_mutation_id,
+--- a/src/app/graphql/queries.py
++++ b/src/app/graphql/queries.py
+@@ -342,6 +342,28 @@
+             if pr and await visible(info, await repository_of_issue(db, pr.issue)):
+                 return pull_request_from_model(pr)
+
++        elif type_name in ("PullRequestReviewThread","PullRequestReview","IssueComment"):
++            from app.models.comment import PRReviewComment,IssueComment
++            from app.models.review import Review
++            from app.models.pull_request import PullRequest as PR
++            from app.models.issue import Issue
++            from app.models.repository import Repository
++            from app.graphql.types.review_thread import build_threads
++            from app.graphql.types.pull_request import review_from_model
++            from app.graphql.types.issue import comment_from_model
++            typ={"PullRequestReviewThread":PRReviewComment,"PullRequestReview":Review,"IssueComment":IssueComment}[type_name]
++            item=await db.get(typ,db_id)
++            if not item:return None
++            if typ is IssueComment:
++                issue=await db.get(Issue,item.issue_id)
++                if issue and await visible(info,await repository_of_issue(db,issue)):
++                    return comment_from_model(item)
++                return None
++            repo=await db.scalar(select(Repository).join(PR,PR.repo_id==Repository.id).where(PR.id==item.pull_request_id))
++            if not repo or not await visible(info,repo):return None
++            if typ is Review:return review_from_model(item)
++            return next((row for row in await build_threads(info,item.pull_request_id) if row._root.id==db_id),None)
++
+         elif type_name in ("User", "Bot"):
+             from app.graphql.types.user import actor_from_model
+             from app.models.user import User
+--- a/src/app/api/review_comments.py
++++ b/src/app/api/review_comments.py
+@@ -138,6 +138,16 @@
+     if not comment_body:
+         raise HTTPException(status_code=422, detail="body is required")
+
++    parent_id = body.get("in_reply_to",body.get("in_reply_to_id"))
++    if parent_id is not None:
++        if type(parent_id) is not int or parent_id < 1 or parent_id > 2**63-1:
++            raise HTTPException(status_code=422,detail="Expected a review comment ID")
++        parent=await db.get(PRReviewComment,parent_id)
++        if parent is None or parent.pull_request_id != pr.id or parent.in_reply_to_id is not None:
++            raise HTTPException(status_code=422,detail="Expected a root comment on this pull request")
++        body=dict(body=comment_body,in_reply_to_id=parent.id,path=parent.path,
++                  position=parent.position,line=parent.line,side=parent.side,
++                  commit_id=parent.commit_id,diff_hunk=parent.diff_hunk)
+     path = body.get("path", "")
+     if not path:
+         raise HTTPException(status_code=422, detail="path is required")
+@@ -167,6 +177,11 @@
+     await db.refresh(comment)
+
+     return _review_comment_json(comment, owner, repo, pull_number, BASE)
++
++
++@router.post("/repos/{owner}/{repo}/pulls/{pull_number}/comments/{comment_id}/replies",status_code=201)
++async def reply_to_review_comment(owner:str, repo:str, pull_number:int, comment_id:int, body:dict, user:AuthUser, db:DbSession):
++    return await create_review_comment(owner,repo,pull_number,dict(body=body.get("body"),in_reply_to=comment_id),user,db)
+
+
+ @router.get("/repos/{owner}/{repo}/pulls/comments/{comment_id}")
+--- a/src/app/services/merge_readiness_service.py
++++ b/src/app/services/merge_readiness_service.py
+@@ -221,6 +221,11 @@
+         return MergeReadiness("DIRTY", False, False, reasons=["merge conflicts must be resolved"])
+     if pr.mergeable is None and conflicts is None:
+         return MergeReadiness("UNKNOWN", False, None, reasons=["mergeability is unknown"])
++
++    from release_gate import reason
++    blocked = reason(repository.id, issue.number)
++    if blocked:
++        return MergeReadiness("BLOCKED", False, True, reasons=[blocked])
+
+     branch_result = await db.execute(
+         select(Branch).where(
