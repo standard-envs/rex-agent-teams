@@ -10,5 +10,9 @@
   "vendor/team_harness-0.1.0-py3-none-any.whl": {
     "commit": "ead3b14d252ae6132a970b010c0980961ab78255",
     "sha256": "863578bcfd127beeed4f942fcb0f2463485cfc22837c07e47c60f88ade18c3a4"
+  },
+  "vendor/harbor-uv-cache.tgz": {
+    "commit": "1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf",
+    "sha256": "10443d1346b7fd312492a3ff7972d29b0ead781d9dd5f6e53bf6df1f8f9857cd"
   }
 }

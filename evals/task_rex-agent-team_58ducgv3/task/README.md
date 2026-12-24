@@ -21,7 +21,7 @@ Everything the trial starts from is in `environment/initial_state/`, each file w
 | `manifest.json` | The run and commit these came from |
 
 Rex's own database starts empty, and the packaged plugin creates it. Harbor and Team Harness are in `vendor/`. You need
-Docker, uv, Python 3 and the `ge-verifier:0.4.8` image.
+Docker, uv and Python 3.
 
 ```sh
 cp -n .env.example ../.env   # Set LANE_PROXY, LANE_PROXY_KEY and REWARDKIT_JUDGE in it.

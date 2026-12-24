@@ -32,6 +32,14 @@ def lane_context(dest):
         ignore=shutil.ignore_patterns("docker-sandbox-environments"),
     )
     (dest / "plugins").mkdir()
+    # The lane prepares the opening checkout's tools while the image is built. It keeps none of these files.
+    (dest / "opening").mkdir()
+    state = ENV / "initial_state"
+    for path in [*state.glob("history.pack.0*"), state / "shallow", TASK / "vendor/harbor-uv-cache.tgz"]:
+        shutil.copyfile(path, dest / "opening" / path.name)
+    pulls = json.loads((state / "initial-state.json").read_text())["open_pulls"]
+    commits = [json.loads((state / "manifest.json").read_text())["initial_checkout"], *(pull["sha"] for pull in pulls)]
+    (dest / "opening/commits").write_text("\n".join(commits) + "\n")
     # Keep the recorded plugin byte-identical. Only adapt the temporary recipe.
     recipe = (sandbox / "lane.dockerfile").read_text()
     base = "docker.io/sbx/shell-image:latest"
