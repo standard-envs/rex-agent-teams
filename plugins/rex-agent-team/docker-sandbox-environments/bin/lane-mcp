@@ -43,13 +43,31 @@ fi
 # Codex's own add signs in to a server that offers OAuth, and waits for a browser no lane has (2026-12-21), so its
 # table goes in as that add writes it, over any docker table already there. A dotted or inline key is no table: when
 # Codex then cannot read the file, the old one is put back.
+# A line is a header only outside a multiline string, so the awk follows TOML's quotes and comments: `open` is the
+# string that goes on to the next line.
 # A list that exits 0 with no `docker` row keeps the new file: Codex read it, and may only print its list another way.
 # The URL is not escaped: lane-start passes the lane's own MCP_GATEWAY_URL, and whoever sets that runs commands here.
 if command -v codex >/dev/null; then
     codex=${CODEX_HOME:-$HOME/.codex}/config.toml
     old=
     mkdir -p "${codex%/*}" && touch "$codex" && old=$(mktemp) && cp "$codex" "$old" &&
-        toml=$(awk '/^[[:space:]]*\[/ { skip = $0 ~ /^[[:space:]]*\[mcp_servers\.docker[].]/ } !skip' "$codex") &&
+        toml=$(awk -v basic='"""' -v literal="'''" '
+            open == "" && /^[[:space:]]*\[/ { skip = $0 ~ /^[[:space:]]*\[mcp_servers\.docker[].]/ }
+            !skip
+            {
+                q = open
+                for (i = 1; i <= length($0); i++) {
+                    c = substr($0, i, 1)
+                    three = substr($0, i, 3)
+                    if (c == "\\" && (q == "\"" || q == basic)) i++
+                    else if (length(q) == 3) { if (three == q) { i += 2; while (substr($0, i + 1, 1) == c) i++; q = "" } }
+                    else if (q != "") { if (c == q) q = "" }
+                    else if (c == "#") break
+                    else if (three == basic || three == literal) { q = three; i += 2 }
+                    else if (c == "\"" || c == "\047") q = c
+                }
+                open = length(q) == 3 ? q : ""
+            }' "$codex") &&
         printf '%s\n\n[mcp_servers.docker]\nurl = "%s"\n' "$toml" "$url" > "$codex" &&
         { list=$(codex mcp list 2>/dev/null) || listed <<<"$list" || cp "$old" "$codex"; } && listed <<<"$list" ||
         echo "lane-mcp: Codex seats have no MCP servers" >&2

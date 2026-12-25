@@ -3411,6 +3411,31 @@ def test_codex_keeps_the_new_file_when_it_lists_the_server_and_still_fails(tmp_p
     assert config == {"model": "m", "mcp_servers": {"docker": {"url": GATEWAY}}}
 
 
+@pytest.mark.parametrize(
+    ("before", "inside"),
+    [
+        ("a = '''\n[mcp_servers.docker]\nkeep this example\n[example]\n'''\n", ""),
+        ('a = """\n[mcp_servers.docker]\nkeep this example\n[example]\n"""\n', ""),
+        ('a = """\n\\"""\n[mcp_servers.docker]\n"""\n', ""),
+        ('a = """ends in a quote""""\nb = \'\'\'one line\'\'\'\n', ""),
+        ('# """ in a comment\na = \'holds """\'\nb = "holds \'\'\'"\n', ""),
+        ("", 'note = """\n[mcp_servers.other]\n"""\n'),
+    ],
+    ids=["literal", "basic", "escaped-quote", "closed-on-its-line", "not-a-string", "in-the-docker-table"],
+)
+def test_codex_table_headers_are_not_read_inside_a_multiline_string(tmp_path, before, inside):
+    """A header written in a multiline string is that string's text; only the real `docker` table is replaced."""
+    env = fake(tmp_path, claude="", codex='echo "docker  x"', agy="", grok="", pi="")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text(
+        f'{before}\n[mcp_servers.docker]\nurl = "http://old/mcp"\n{inside}\n[tools]\nweb = true\n'
+    )
+    run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stderr) == (0, "")
+    config = tomllib.loads((tmp_path / ".codex/config.toml").read_text())
+    assert config == tomllib.loads(before) | {"tools": {"web": True}, "mcp_servers": {"docker": {"url": GATEWAY}}}
+
+
 BARE = ". %s/.lane-env" % "~"  # the line a lane made before the fix wrote
 
 
