@@ -1148,6 +1148,34 @@ def test_a_saved_run_takes_the_linear_board_its_own_lane_started_from(tmp_path):
     assert [d.name for d in (tmp_path / "saved/x").glob("linear-*")] == ["linear-sbx_0"]
 
 
+def test_a_saved_run_has_the_linear_board_as_its_team_left_it(tmp_path):
+    reads = linear(tmp_path, f"{COPIES} && cat {tmp_path}/sbx {tmp_path}/events > {tmp_path}/before")
+    deleted, run = end(tmp_path, copy_of(GOOD), lane_env={"LANE_LINEAR_KEY": "reads"} | reads)
+    assert deleted, run.stderr
+    (board,) = (tmp_path / "saved/x").glob("2026*/linear-end/billing-0a1b/board.json")
+    assert board.read_text() == "reads\n"
+    before = (tmp_path / "before").read_text()
+    assert " rm " in before  # however slow Linear is, the lane is gone, and bills no more
+    assert "saved " not in before and "saved " in (tmp_path / "events").read_text()  # a listener finds the board there
+
+
+def test_a_save_that_fails_takes_no_linear_board(tmp_path):
+    """The team may work on in a lane that was kept, so the board is as it left it only once a save stands."""
+    deleted, _ = end(tmp_path, copy_of({LOG: b"log"}), lane_env={"LANE_LINEAR_KEY": "reads"} | linear(tmp_path, COPIES))
+    assert not deleted
+    assert not [*(tmp_path / "saved").rglob("linear-end")]
+
+
+def test_a_run_is_saved_without_the_linear_board_when_it_cannot_be_copied_and_says_so(tmp_path):
+    fails = linear(tmp_path, "echo 'lane: the Linear board could not be copied: 401' >&2; exit 1")
+    deleted, run = end(tmp_path, copy_of(GOOD), lane_env={"LANE_LINEAR_KEY": "reads"} | fails)
+    assert deleted
+    (saved,) = (tmp_path / "saved/x").glob("2026*")
+    assert not (saved / "linear-end").exists()
+    for said in (run.stderr, (saved / "save.log").read_text()):
+        assert "could not be copied: 401" in said and "./lane linear" in said
+
+
 def test_lane_linear_copies_the_board_now(tmp_path):
     lane_in(tmp_path)
     env = fake(tmp_path) | linear(tmp_path, COPIES)

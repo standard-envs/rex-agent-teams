@@ -11,7 +11,7 @@
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
 #   ./lane rtk <lane>                what rtk has saved each seat so far, on a lane started with LANE_RTK
-#   ./lane linear [folder]           copy the Linear board as it stands, for an eval to start from (up does this too)
+#   ./lane linear [folder]           copy the Linear board as it stands, for an eval to start from (up and the save do this too)
 #   ./lane rm <lane>                 ask every seat to wind down, then save, check and delete (now skips the wait)
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
@@ -357,6 +357,9 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     note "$lane" "$vm" gone || true
     unboard "$(at "$lane" "$vm")"
     echo "Deleted $lane"
+    # The board as the team left it, to score the run by. Only now, so a slow Linear keeps no lane up. From /, as below.
+    [[ -z ${LANE_LINEAR_KEY-} ]] || why=$(cd / && linear "$dir/linear-end" 2>&1 >/dev/null) ||
+        say "${why:-lane: the Linear board could not be copied}. The run is saved without it; ./lane linear copies it as it stands now"
     # LANE_CONVERT: a command that turns a folder of session logs into ATIF, as trace-to-skill's convert does.
     if [[ -n ${LANE_CONVERT-} ]]; then
         cd /  # not in the copy, where a file the lane made could be loaded as code

@@ -1,4 +1,4 @@
-"""Copy a Linear workspace as it stands, for evals to start from: linear.py <new folder>
+"""Copy a Linear workspace as it stands, for evals to start from or score against: linear.py <new folder>
 
 The folder appears once the copy is whole. Each project gets a folder in it, named as in the project's link (with the
 team's key after it, one for each team, when teams share the project), with
