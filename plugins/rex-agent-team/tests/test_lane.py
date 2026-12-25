@@ -4311,7 +4311,7 @@ def test_lane_image_checks_the_seats_tools():
 def test_the_lane_image_installs_the_pinned_workflow_cli():
     image = (HERE / "lane.dockerfile").read_text()
     _, seat = image.split("USER agent", 1)
-    assert "RUN uv tool install standardenvs==0.2.3\n" in seat
+    assert "RUN uv tool install standardenvs==0.2.4\n" in seat
 
 
 def test_the_lane_image_holds_claudes_tracing_plugin_outside_the_folder_every_claude_seat_loads():
