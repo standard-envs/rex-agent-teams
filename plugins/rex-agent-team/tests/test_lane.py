@@ -707,6 +707,13 @@ def test_a_lane_that_stops_or_goes_unsaved_ends_its_workflow_run_with_no_event(t
     assert "no longer copying" in out and "x is " in told  # a refusal changes neither
 
 
+def test_a_lane_that_goes_unsaved_ends_its_run_in_the_workflow_that_has_the_name(tmp_path):
+    (tmp_path / ".env").write_text(NAMED)
+    out, *_ = quiet_lane(tmp_path, 0, rounds=2, then="[]", curl=named_app(tmp_path))
+    assert asked(tmp_path) == ["trace-folders", f"workflows/{SHARED}", f"workflows/{WORKFLOW}", f"workflows/{WORKFLOW}/end"]
+    assert "Told its workflow that x's run run ended" in out
+
+
 @pytest.mark.parametrize("traced", [False, True], ids=["no workflow", "no run on record"])
 def test_follow_sends_no_end_without_a_workflow_and_a_run(tmp_path, traced):
     curl = app(tmp_path, "200")
@@ -1032,7 +1039,7 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'", fails=""):
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'", fails="", **more):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
     A lane command holding `sent` has its input kept in tmp/sent instead, and one holding `fails` fails."""
     lane_in(tmp)
@@ -1049,6 +1056,7 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n
             *"template ls"*) echo '{templates}' ;; *"secret ls"*) {keys} ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
         psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
+        **more,
     )  # fmt: skip
     run = subprocess.run([tmp / "lane", "up", "x", *args], check=False, env=env | (given or {}), capture_output=True, text=True)
     return (log.read_text() if log.exists() else ""), run
@@ -1157,6 +1165,55 @@ def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_
     assert "create --name x -t img-20260101-000000 --static-mcp linear --ttl 23h50m --on-timeout stop" in did
 
 
+SHARED = "22345678-1234-4234-8234-123456789abc"  # another person's workflow, of the same name as WORKFLOW
+NAMED = 'LANE_WORKFLOW="Rex Agent Teams"\nLANE_WORKFLOW_URL=https://example.test/api/ge/\nLANE_WORKFLOW_KEY=workflow-secret\n'
+
+
+def named_app(tmp, listed=None):
+    """A curl that stands in for an app with two workflows of one name, of which the key opens one. It adds each address
+    it is asked for to tmp/asked, and fails unless the key comes in on a pipe."""
+    if listed is None:
+        names = [(SHARED, "Rex Agent Teams"), (WORKFLOW, "Rex Agent Teams"), ("../../keys", "Odd")]
+        listed = json.dumps([{"folder_id": i, "name": n} for i, n in names])
+    (tmp / "listed").write_text(listed)
+    return (f"echo \"${{*: -1}}\" >> {tmp}/asked; [[ $* != *workflow-secret* && $(cat) == 'Authorization: Bearer workflow-secret' ]] || exit 2; "
+            f"case ${{*: -1}} in */trace-folders) cat {tmp}/listed ;; */{WORKFLOW}) ;; */{WORKFLOW}/end) echo ' 200' ;; "
+            "*) echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22 ;; esac")  # fmt: skip
+
+
+def asked(tmp):
+    return [a.removeprefix("https://example.test/api/ge/") for a in (tmp / "asked").read_text().splitlines()]
+
+
+def test_up_gives_the_lane_the_id_of_the_workflow_its_key_opens_by_name(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\n" + NAMED, curl=named_app(tmp_path))
+    assert run.returncode == 0, run.stderr
+    assert f"export LANE_WORKFLOW_ID={WORKFLOW}\n" in did and "Rex Agent Teams" not in did
+    assert asked(tmp_path) == ["trace-folders", f"workflows/{SHARED}", f"workflows/{WORKFLOW}"]
+    assert "workflow-secret" not in did + run.stdout + run.stderr
+
+
+def test_a_workflow_named_on_the_command_line_wins_over_env(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\n" + NAMED.replace("Rex Agent Teams", "Another"),
+                  given={"LANE_WORKFLOW": "Rex Agent Teams"}, curl=named_app(tmp_path))  # fmt: skip
+    assert run.returncode == 0 and f"export LANE_WORKFLOW_ID={WORKFLOW}\n" in did, run.stderr
+
+
+@pytest.mark.parametrize(("name", "listed"), [("Rex Agent Team", None), ("Odd", None), ("Rex Agent Teams", "<html>")],
+                         ids=["misspelled", "an id that is no UUID", "not the app"])  # fmt: skip
+def test_up_starts_the_lane_untraced_and_says_so_when_no_workflow_has_the_name(tmp_path, name, listed):
+    did, run = up(tmp_path, "LANE_REPO=o/r\n" + NAMED.replace("Rex Agent Teams", name), curl=named_app(tmp_path, listed))
+    assert run.returncode == 0 and "lane-start" in did
+    assert "export LANE_WORKFLOW_ID" not in did and asked(tmp_path) == ["trace-folders"]
+    assert f'no workflow named "{name}" opens with LANE_WORKFLOW_KEY' in run.stderr and "not be traced" in run.stderr
+
+
+def test_a_name_is_looked_up_only_at_an_address_that_may_get_the_key(tmp_path):
+    did, run = up(tmp_path, "LANE_REPO=o/r\n" + NAMED.replace("https:", "http:"), curl=named_app(tmp_path))
+    assert run.returncode == 0 and "export LANE_WORKFLOW_ID" not in did
+    assert "LANE_WORKFLOW_URL in .env must be https://" in run.stderr and not (tmp_path / "asked").exists()
+
+
 def test_up_passes_workflow_id_and_url_and_never_the_key(tmp_path):
     workflow_id = "12345678-1234-4234-8234-123456789abc"
     did, run = up(
@@ -1176,19 +1233,22 @@ def test_up_passes_workflow_id_and_url_and_never_the_key(tmp_path):
     "LANE_REPO=o/r\nLANE_WORKFLOW_URL=https://example.test/api/ge\n",
     "LANE_REPO=o/r\nLANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\nLANE_WORKFLOW_KEY=workflow-secret\n",
     "LANE_REPO=o/r\nLANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n",
-], ids=["id only", "no key", "key only", "url only", "no url", "no id"])
+    "LANE_REPO=o/r\nLANE_WORKFLOW=rex\n",
+], ids=["id only", "no key", "key only", "url only", "no url", "no id", "name only"])
 def test_up_refuses_half_workflow_settings_before_making_a_lane(tmp_path, dotenv):
     did, run = up(tmp_path, dotenv)
     assert run.returncode == 2 and "must all be set, or none" in run.stderr
     assert "create" not in did
 
 
-def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path):
+@pytest.mark.parametrize("workflow", ["LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n", 'LANE_WORKFLOW="Rex Agent Teams"\n'],
+                         ids=["id", "name"])  # fmt: skip
+def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path, workflow):
     lane_in(tmp_path)
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".env").write_text(
-        "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
+        workflow +
         "LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n"
     )
     args_log, stdin_log = tmp_path / "args", tmp_path / "stdin"
@@ -1209,7 +1269,8 @@ def test_secrets_puts_the_workflow_key_on_stdin_for_its_host(tmp_path):
     "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n",
     "LANE_WORKFLOW_URL=https://example.test/api/ge\n",
     "LANE_WORKFLOW_KEY=workflow-secret\n",
-], ids=["no key", "no url", "no id", "id only", "url only", "key only"])
+    "LANE_WORKFLOW=rex\n",
+], ids=["no key", "no url", "no id", "id only", "url only", "key only", "name only"])
 def test_secrets_refuses_incomplete_workflow_settings_before_putting_the_key(tmp_path, dotenv):
     lane_in(tmp_path)
     shutil.copy(HERE / "secrets", tmp_path / "secrets")

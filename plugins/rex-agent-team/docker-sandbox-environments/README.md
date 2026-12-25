@@ -74,7 +74,7 @@ After `LANE_IDLE` seconds of quiet (1200 by default), your Mac notifies you. If 
 | A Linux machine of yours that runs lanes in place of Docker's cloud, free and with no time limit ([setup](docs/own-machine.md)) | `LANE_HOST=build-box`, by its name in your `~/.ssh/config` |
 | The image for Intel or AMD machines ([other processors](#other-processors)) | `LANE_HOST=build-box ./lane upload` builds it when it is missing or older; `LANE_PLATFORM=linux/amd64 ./build` does by hand |
 | Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |
-| Live tracing of each lane as one workflow run | `LANE_WORKFLOW_ID`, `LANE_WORKFLOW_URL`, `LANE_WORKFLOW_KEY` (all three or none; `./secrets` sends the key) |
+| Live tracing of each lane as one workflow run | `LANE_WORKFLOW` (its name), `LANE_WORKFLOW_URL`, `LANE_WORKFLOW_KEY` (all three or none; `./secrets` sends the key) |
 | Your own CLI API proxy | `LANE_PROXY`, `LANE_PROXY_KEY`, `LANE_TAILSCALE_KEY` ([below](#your-own-cli-api-proxy)) |
 | Tools every seat has, whatever its CLI, once connected at agentic-platform.docker.com/mcp | `LANE_MCP=linear,notion` ([Linear](docs/starting.md#while-it-runs)) |
 | A copy of the Linear board with each run, for evals; `./lane linear` takes one at any time ([what it holds](docs/ending.md#the-linear-board)) | `LANE_LINEAR_KEY`, a Linear API key that can read |
