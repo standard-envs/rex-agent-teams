@@ -4310,28 +4310,53 @@ def test_a_quiet_lane_on_your_own_machine_is_poked_by_name_and_never_told_docker
     assert "x is deleted" in told
 
 
-@pytest.mark.parametrize(("built", "sent"), [("latest linux-amd64", "linux-amd64"), ("latest", None)], ids=["built", "not built"])
-def test_upload_to_your_own_machine_sends_the_image_for_its_processor(tmp_path, built, sent):
-    lane_in(tmp_path)
-    docker = f"""echo "$*" >> $HOME/docker; case "$*" in
-        *inspect*) tag=${{*: -1}}; [[ " {built} " == *" ${{tag##*:}} "* ]] || exit 1
-            [[ $* != *Architecture* ]] || {{ [[ $* == *amd64 ]] && echo amd64 || echo arm64; }}
-            [[ $* != *Created* ]] || echo 2026-01-05T09:06:53.446Z ;;
+def upload_to_box(tmp, mac, its, build=0):
+    """Run ./lane upload to an AMD64 machine from an ARM Mac: when each image was built ("" for none), and ./build's exit code."""
+    lane_in(tmp)
+    for tag, made in {"latest": mac, "linux-amd64": its}.items():
+        if made:
+            (tmp / f"made-{tag}").write_text(made)
+    (tmp / "build").write_text(f"""#!/bin/bash
+echo "${{LANE_PLATFORM-}}" >> $HOME/builds
+(( {build} )) || echo 2026-01-05T11:00:00.5Z > $HOME/made-${{LANE_PLATFORM//\\//-}}
+exit {build}\n""")
+    (tmp / "build").chmod(0o755)
+    docker = """echo "$*" >> $HOME/docker; case "$*" in
+        *inspect*) tag=${*: -1}; tag=${tag##*:}; [[ -f $HOME/made-$tag ]] || exit 1
+            [[ $* != *Architecture* ]] || { [[ $tag == *amd64 ]] && echo amd64 || echo arm64; }
+            [[ $* != *Created* ]] || cat $HOME/made-$tag ;;
         save*) echo "the image" ;;
     esac"""
-    env = fake(tmp_path, docker=docker, sbx=OWN_SBX, ssh=TO_BOX, uname="echo x86_64") | {"LANE_HOST": "box"}
-    run = subprocess.run([tmp_path / "lane", "upload"], env=env, capture_output=True, text=True)
-    did = (tmp_path / "log").read_text() if (tmp_path / "log").exists() else ""
-    if not sent:
-        assert run.returncode == 1 and "LANE_PLATFORM=linux/amd64 ./build" in run.stderr
-        assert "template load" not in did
-        return
+    env = fake(tmp, docker=docker, sbx=OWN_SBX, ssh=TO_BOX, uname="echo x86_64") | {"LANE_HOST": "box"}
+    run = subprocess.run([tmp / "lane", "upload"], env=env, capture_output=True, text=True)
+    read = lambda name: (tmp / name).read_text() if (tmp / name).exists() else ""
+    return run, read("builds").splitlines(), read("log"), read("docker")
+
+
+@pytest.mark.parametrize(("mac", "its", "builds"), [
+    ("2026-01-05T09:06:53.446Z", "2026-01-05T09:06:53.44Z", []),
+    ("2026-01-05T09:06:53.446Z", "2026-01-05T10:00:00Z", []),
+    ("", "2026-01-05T09:06:53.446Z", []),
+    ("2026-01-05T10:00:00Z", "2026-01-05T09:06:53.446Z", ["linux/amd64"]),
+    ("2026-01-05T10:00:00Z", "", ["linux/amd64"]),
+    ("", "", ["linux/amd64"]),
+], ids=["same second", "newer", "no image for the Mac", "older", "none", "no image at all"])  # fmt: skip
+def test_upload_to_your_own_machine_sends_a_current_image_for_its_processor(tmp_path, mac, its, builds):
+    run, built, did, docker = upload_to_box(tmp_path, mac, its)
     assert run.returncode == 0, run.stderr
-    assert "Sending lane:linux-amd64, built 2026-01-05T09:06:53 UTC, to box" in run.stdout
-    (new,) = re.findall(r"^tag lane:linux-amd64 (docker\.io/library/lane:[0-9]{8}-[0-9]{6})$", (tmp_path / "docker").read_text(), re.M)
+    assert built == builds
+    made = "2026-01-05T11:00:00" if builds else its.split(".")[0].rstrip("Z")
+    assert f"Sending lane:linux-amd64, built {made} UTC, to box" in run.stdout
+    (new,) = re.findall(r"^tag lane:linux-amd64 (docker\.io/library/lane:[0-9]{8}-[0-9]{6})$", docker, re.M)
     assert "> policy init allow-all\n" in did and "> template load /dev/stdin\nthe image\n" in did
     assert {f"docker.io/library/lane:2026010{n}-000000" for n in (1, 2)} == set(re.findall(r"^> template rm (\S+) --force$", did, re.M))
-    assert f"rmi {new}" in (tmp_path / "docker").read_text()  # its extra name on this Mac
+    assert f"rmi {new}" in docker  # its extra name on this Mac
+
+
+def test_upload_to_your_own_machine_sends_no_old_image_when_the_build_fails(tmp_path):
+    run, built, did, _ = upload_to_box(tmp_path, "2026-01-05T10:00:00Z", "2026-01-05T09:06:53.446Z", build=1)
+    assert run.returncode == 1 and built == ["linux/amd64"]
+    assert "template load" not in did and "Sending" not in run.stdout
 
 
 def test_upload_teaches_ssh_the_address_of_a_lane_on_your_own_machine_once(tmp_path):

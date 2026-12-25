@@ -104,9 +104,11 @@ Answer `y` to have every seat wind down first, `now` to stop at once, or `N` to 
 The cloud and each machine keep their own image and their own keys, so do the same for a machine you use:
 
 ```
-LANE_PLATFORM=linux/amd64 ./build && LANE_HOST=build-box ./lane upload    # its image, for Intel or AMD
-LANE_HOST=build-box ./secrets                                             # its keys
+./build && LANE_HOST=build-box ./lane upload    # its image
+LANE_HOST=build-box ./secrets                   # its keys
 ```
+
+The upload builds the image for an Intel or AMD machine itself, whenever yours is newer. To build only that one, put `LANE_PLATFORM=linux/amd64` in front of `./build`.
 
 `./build check` also opens the team once in the new image and prints every seat's screen.
 
