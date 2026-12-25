@@ -27,6 +27,7 @@ far() {  # [-n] <machine> <command>: run there; -n gives it no input. This Mac t
 unlocked=~/.ssh/lane-$on
 unlock() {  # before those calls. Another call here within the 10 minutes asks for no password
     [[ -n $on && $on != mac ]] || return 0
+    # macOS shows these settings only of an open Keychain: over ssh, a locked one gives "User interaction is not allowed"
     [[ $(shared=$unlocked far -n "$on" 'security show-keychain-info 2>&1') == *"not allowed"* ]] || return 0
     echo "Docker on $on needs its Keychain. Type the login password of that Mac:"
     ssh -t -S "$unlocked" -o ControlMaster=auto -o ControlPersist=10m -o ConnectTimeout=20 -o LogLevel=ERROR "$on" 'security unlock-keychain' ||
