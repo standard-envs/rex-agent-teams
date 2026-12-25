@@ -3400,6 +3400,17 @@ def test_a_codex_file_codex_cannot_read_after_the_edit_is_put_back(tmp_path, see
     assert (tmp_path / ".codex/config.toml").read_bytes() == seeded.encode()
 
 
+def test_codex_keeps_the_new_file_when_it_lists_the_server_and_still_fails(tmp_path):
+    """A listed `docker` server proves Codex read the new file, whatever its exit status."""
+    env = fake(tmp_path, claude="", codex='echo "docker  x"; exit 1', agy="", grok="", pi="")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text('model = "m"\n')
+    run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stderr) == (0, "")
+    config = tomllib.loads((tmp_path / ".codex/config.toml").read_text())
+    assert config == {"model": "m", "mcp_servers": {"docker": {"url": GATEWAY}}}
+
+
 BARE = ". %s/.lane-env" % "~"  # the line a lane made before the fix wrote
 
 

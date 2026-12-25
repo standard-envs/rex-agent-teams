@@ -49,7 +49,7 @@ if command -v codex >/dev/null; then
     mkdir -p "${codex%/*}" && touch "$codex" && old=$(mktemp) && cp "$codex" "$old" &&
         toml=$(awk '/^[[:space:]]*\[/ { skip = $0 ~ /^[[:space:]]*\[mcp_servers\.docker[].]/ } !skip' "$codex") &&
         printf '%s\n\n[mcp_servers.docker]\nurl = "%s"\n' "$toml" "$url" > "$codex" &&
-        { list=$(codex mcp list 2>/dev/null) || cp "$old" "$codex"; } && listed <<<"$list" ||
+        { list=$(codex mcp list 2>/dev/null) || listed <<<"$list" || cp "$old" "$codex"; } && listed <<<"$list" ||
         echo "lane-mcp: Codex seats have no MCP servers" >&2
     rm -f "$old"
 fi
