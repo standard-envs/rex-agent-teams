@@ -7,11 +7,19 @@ eval "$given"
 LANE_WORKFLOW=${LANE_WORKFLOW:-${LANE_WORKFLOW_ID-}}  # its first name, from when only an id would do
 image=${LANE_IMAGE:-lane}
 [[ $image =~ ^[a-z][a-z0-9-]*$ ]] || { echo "LANE_IMAGE is lowercase letters, digits and dashes, not: $image" >&2; exit 2; }
-# LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config.
+# LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config, or
+# mac for this Mac itself.
 on=${LANE_HOST-}
 [[ -z $on || $on =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
-    { echo "LANE_HOST is a machine's name in ~/.ssh/config, in letters, digits, '_' and '-', not: $on" >&2; exit 2; }
-far() { ssh -T -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$@"; }
+    { echo "LANE_HOST is mac, or a machine's name in ~/.ssh/config, in letters, digits, '_' and '-', not: $on" >&2; exit 2; }
+far() {  # [-n] <machine> <command>: run there; -n gives it no input. This Mac takes no ssh, and one to a Mac lacks Homebrew's PATH
+    local none=
+    [[ $1 != -n ]] || { none=-n; shift; }
+    set -- "$1" "PATH=\$PATH:/opt/homebrew/bin:/usr/local/bin; ${*:2}"
+    if [[ $1 != mac ]]; then ssh -T $none -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$@"
+    elif [[ -n $none ]]; then bash -c "$2" </dev/null
+    else bash -c "$2"; fi
+}
 dock() {  # Docker's sbx, where the lane in hand runs. Over ssh it is given this one's input only if it reads it
     [[ -n $on ]] || { sbx --cloud "$@"; return; }
     case "$1 ${2-}" in

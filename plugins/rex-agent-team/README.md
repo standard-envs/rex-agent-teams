@@ -159,7 +159,7 @@ One repo and the whole team in a VM in Docker's cloud, watched from the Mac's Re
 ./lane up billing     # clones the repo in .env's LANE_REPO
 ```
 
-[Every lane command](docker-sandbox-environments/docs/commands.md) is on one page, ready to copy: each roster, rtk, a Linux machine of yours, and what to run after a change.
+[Every lane command](docker-sandbox-environments/docs/commands.md) is on one page, ready to copy: each roster, rtk, a machine of yours or this Mac, and what to run after a change.
 
 `lane-repo` points `origin` at the repo's current GitHub name after a rename. When GitHub does not give that name, it says that `origin` keeps the one given and how to change it, and the lane still starts.
 

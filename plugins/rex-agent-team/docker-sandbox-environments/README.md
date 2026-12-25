@@ -71,7 +71,7 @@ After `LANE_IDLE` seconds of quiet (1200 by default), your Mac notifies you. If 
 | Which agents to leave out | `LANE_WITHOUT=neon,helium,grok` |
 | rtk on every seat, or on some for a comparison ([plugin README](../README.md)); `./lane rtk <lane>` shows what it saved | `LANE_RTK=true` or `LANE_RTK=opus,terra` |
 | Another roster for one lane: the orchestrator on Neon (B), GPT-6.3 Astra (C) or Grok 4.7 (D), or every seat on Claude (E) | `LANE_ROSTER=b`, `c`, `d` or `e` ([rosters](docs/starting.md#rosters)) |
-| A Linux machine of yours that runs lanes in place of Docker's cloud, free and with no time limit ([setup](docs/own-machine.md)) | `LANE_HOST=build-box`, by its name in your `~/.ssh/config` |
+| A machine of yours that runs lanes in place of Docker's cloud, free and with no time limit ([setup](docs/own-machine.md)) | `LANE_HOST=build-box`, by its name in your `~/.ssh/config`, or `LANE_HOST=mac` for this Mac |
 | The image for Intel or AMD machines ([other processors](#other-processors)) | `LANE_HOST=build-box ./lane upload` builds it when it is missing or older; `LANE_PLATFORM=linux/amd64 ./build` does by hand |
 | Your API keys | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` |
 | Live tracing of each lane as one workflow run | `LANE_WORKFLOW` (its name), `LANE_WORKFLOW_URL`, `LANE_WORKFLOW_KEY` (all three or none; `./secrets` sends the key) |
