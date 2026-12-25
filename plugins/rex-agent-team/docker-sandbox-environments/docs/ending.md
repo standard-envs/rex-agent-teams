@@ -79,7 +79,7 @@ A copy has every project the key can read, with or without issues, each in a fol
 | `board.json` | the project, its team's statuses, and its issues: text, status, priority, labels, parent, dates, links to other issues, comments and replies. `captured` is when the copying began and ended |
 | `attachments.json` | what is attached to those issues, with the file itself (`base64Content`) when it was uploaded to Linear |
 
-They are the two files that the `rex-agent-teams` gym of trace-to-skill loads into its Linear stand-in: give an eval the pair in `linear/`, from the project that the team worked on. People are `person-1`, `person-2` and so on, numbered anew in each copy, and links into your workspace go to `linear.test`, so a team in an eval is never sent to the real board. Not in a copy: archived issues, issues in no project, Linear documents, and images inside a text. Ticket text is copied as it is, so read it before you publish an eval.
+They are the two files that the `rex-agent-teams` gym of trace-to-skill loads into its Linear stand-in: give an eval the pair in `linear/`, from the project that the team worked on. To have trace-to-skill build a new eval from the run, copy that project's `board.json` to `linear-board.json` at the top of the run's folder, the one name it looks for. People are `person-1`, `person-2` and so on, numbered anew in each copy, and links into your workspace go to `linear.test`, so a team in an eval is never sent to the real board. Not in a copy: archived issues, issues in no project, Linear documents, and images inside a text. Ticket text is copied as it is, so read it before you publish an eval.
 
 ### The record
 

@@ -17,6 +17,7 @@ Run every command from `plugins/rex-agent-team/docker-sandbox-environments` in y
 | [9. Browser sign-ins](#9-browser-sign-ins-optional) | optional: seats that check a signed-in site |
 | [10. Build and upload the image](#10-build-and-upload-the-image) | the VM a lane starts from |
 | [11. Start a lane and check it](#11-start-a-lane-and-check-it) | the first run |
+| [12. Traces: live to an app, and to trace-to-skill](#12-traces-live-to-an-app-and-to-trace-to-skill-optional) | optional: watch every seat's steps as they happen, and refine the plugin from finished runs |
 
 [Not checked yet](#not-checked-on-a-clean-mac) lists what has not been run on a clean machine.
 
@@ -309,6 +310,49 @@ tail sync/<lane>.log                               # step 4: no ssh errors repea
 ```
 
 And the checks in [step 2](#2-postgres-on-the-mac) (the lane's Postgres), [6](#6-keys-or-your-own-cli-api-proxy) (the proxy), [7](#7-linear-and-other-tools) (tools), [8](#8-hosts-a-lane-may-ssh-to-optional) (hosts) and [9](#9-browser-sign-ins-optional) (sign-ins). A lane that runs bills credits until it ends, so end a test lane with `./lane rm <lane>`.
+
+## 12. Traces: live to an app, and to trace-to-skill (optional)
+
+**What for.** A saved lane has every seat's logs either way. This step sends them on, in two ways that share nothing, so you can have one, both or neither.
+
+### Live, to a Standard Environments workflow
+
+Each seat's steps show in the app while the team works, under the workflow, then the lane, then the run. You never name a run.
+
+1. In the app, open Evaluations, Workflows, and select Create workflow. Name it after the team: one workflow holds all your lanes. Copy the key its setup panel makes, which is not shown again. A key made under Settings, API keys, opens no workflow.
+2. Set all three in `.env`:
+   ```
+   LANE_WORKFLOW="Rex Agent Teams"
+   LANE_WORKFLOW_URL=https://<site>/api/ge
+   LANE_WORKFLOW_KEY=<the workflow's key>
+   ```
+3. Run `./secrets`, which gives the key to Docker's proxy, so a seat sees only a stand-in. Run it again when the key changes, and as `LANE_HOST=build-box ./secrets` for lanes on [your own machine](own-machine.md). A `local/secrets` of your own needs [one more line](starting.md#app-keys).
+4. Start a lane. One that was already running stays untraced.
+
+**Check:** `./lane up` does not say `will not be traced`, and once the team is at work the lane is under the workflow in the app. After it is saved, this prints an id and a run's name, not `null`:
+
+```
+jq '.workflow_id, .run' ~/.local/share/rex-lanes/<lane>/<run>/run.json
+```
+
+To trace nothing again, empty the three settings. What a lane sends when it ends is in [What is saved](ending.md#what-is-saved).
+
+### To trace-to-skill, on this Mac
+
+There is nothing to set in `.env`. Each saved lane adds a row to the `saved` table of the `lanes` database, which wakes a running trace-to-skill dashboard. There, add a workflow once, on the Workflows page:
+
+| Field | Value |
+|---|---|
+| Folder of its runs | `~/.local/share/rex-lanes`, or your `LANE_SAVED` |
+| Its project's se.toml | `plugins/rex-agent-team/se.toml` in your clone, by its full path |
+
+Then set its Target and turn on the lanes to refine: a lane starts off. With another `LANE_DB`, start the dashboard with `TRACE_TO_SKILL_LANES_DSN=postgresql:///<that name>`. Its own guide, Set up a Rex team, has the rest.
+
+**Check,** once a lane has been saved:
+
+```
+psql lanes -c "select lane, folder, saved_at from saved order by id desc limit 3"
+```
 
 ## Not checked on a clean Mac
 
