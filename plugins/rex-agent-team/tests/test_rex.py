@@ -350,7 +350,7 @@ def test_log_refuses_bad_fields_and_a_missing_logbook(env, capsys):
     assert team(env, "log", "opus1", "done", "x") == 2  # no logbook yet
     (env.run / "logbook.md").write_text("")
     assert team(env, "log", "opus1", "done", "two\nlines") == 2
-    assert team(env, "log", "opus1", "done; rm -rf", "x") == 2
+    assert team(env, "log", "opus1", "done\nrm -rf", "x") == 2
     assert team(env, "log", "opus1", "done", "bell\x07") == 2
     assert team(env, "log", "opus1", "done", "  ") == 2
     assert team(env, "log", "opus1", "done", "x", "--pr", "12\n| a | b | c | d |") == 2

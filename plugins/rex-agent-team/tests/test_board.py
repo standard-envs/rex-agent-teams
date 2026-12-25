@@ -2814,6 +2814,23 @@ def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys)
     assert git(Path.cwd(), "rev-parse", "feature") == git(Path.cwd(), "rev-parse", "HEAD")
 
 
+@pytest.mark.parametrize("seat", ["agent1", "orchestrator"])
+def test_worktree_rm_of_a_merged_ticket_that_is_not_done_names_board_done(run, cleanup_tree, seat, capsys):
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    err = capsys.readouterr().err
+    assert "only its owner or the orchestrator can remove" in err and "board done" not in err
+    for argv in (("--seat", seat, "worktree-rm", "T1"), ("worktree-rm", "T1", "--seat", seat)):
+        assert b(run, *argv) == 1
+        assert "T1 is not done: nothing removed. First: `board done T1`" in capsys.readouterr().err
+    assert cleanup_tree.exists() and tickets(run)["T1"]["worktree"]
+    assert b(run, "ran", "T1", "--seat", "agent1", "--", "true") == 0
+    assert b(run, "done", "T1", "--seat", seat) == 0
+    assert b(run, "worktree-rm", "T1", "--seat", seat) == 0
+    assert not cleanup_tree.exists()
+
+
 def test_ready_names_the_graphql_rate_limit_and_its_reset_time(run, tmp_path, monkeypatch, capsys):
     gh = tmp_path / "gh"
     gh.write_text("""#!/bin/sh

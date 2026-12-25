@@ -984,6 +984,14 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
     assert heard(team_stop.main, {"session_id": "s1"}) == {}
 
 
+def test_the_stop_hooks_text_for_a_conflict_says_what_holds_it_back(run, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "a conflict with its base")
+    said = heard(team_stop.main, {"session_id": "s1"})["reason"]
+    assert "PR 7 (T1) has a conflict with its base" in said and "`board bg <id> -- <command>`: this reminder waits" in said
+
+
 def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monkeypatch):
     monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
     monkeypatch.setattr(team_stop, "LIMIT", 0.1)
@@ -2367,6 +2375,83 @@ def test_minder_report_waits_ten_minutes_between_lines_that_name_only_idle_or_qu
     assert minder.report(run) is False and len(sent) == 5
 
 
+@pytest.fixture
+def lines(run, monkeypatch, clock):
+    """The minder's lines to an idle orchestrator, over the real board: `at` holds the seats whose pane is idle."""
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent, at = [], set()
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: set(at))
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    return sent, at
+
+
+def offered(run) -> list[list[str] | None]:
+    """What each line that went offered its free seats."""
+    return [e.get("offered") for e in board.read_events(run)[0] if e["op"] == "counted" and e.get("sent")]
+
+
+def test_minder_report_holds_back_a_free_seat_with_only_offered_tickets(run, lines, clock):
+    sent, at = lines
+    for title in ("one", "two"):
+        assert b(run, "add", title, "--class", "build", *ORCH) == 0
+    at.add("agent1")
+    assert minder.report(run) is False and len(sent) == 1 and offered(run) == [["T1", "T2"]]
+    at.add("agent2")  # free now, for the same two parked tickets
+    clock(minder.NAG - 1)
+    assert minder.report(run) is True and len(sent) == 1
+    clock(1)
+    assert minder.report(run) is False and len(sent) == 2 and "agent1, agent2" in sent[1]
+
+
+def test_minder_report_sends_a_free_seat_at_once_for_a_ticket_not_offered_before(run, lines):
+    sent, at = lines
+    assert b(run, "add", "one", "--class", "build", *ORCH) == 0
+    at.add("agent1")
+    minder.report(run)
+    # neither can be taken yet, so neither is a new offer: one needs T1, the other an outside PR
+    assert b(run, "add", "later", "--class", "build", "--needs", "T1", *ORCH) == 0
+    add = {"title": "outside", "class": "build", "waits_on": ["#9"]}
+    board.change(run, lambda _: [board.event("orchestrator", "add", "T3", **add)])
+    at.add("agent2")
+    assert minder.report(run) is True and len(sent) == 1
+    assert b(run, "add", "new", "--class", "build", *ORCH) == 0
+    assert minder.report(run) is False and len(sent) == 2 and offered(run) == [["T1"], ["T1", "T4"]]
+
+
+def test_minder_report_sends_a_higher_seat_at_once_for_a_ticket_no_other_could_take(run, lines):
+    sent, at = lines
+    assert b(run, "add", "look it up", "--class", "research", *ORCH) == 0
+    assert b(run, "add", "page", "--class", "build", *ORCH) == 0  # above agent3
+    at.add("agent3")
+    assert minder.report(run) is False and offered(run) == [["T1"]]
+    at.add("agent2")
+    assert minder.report(run) is False and len(sent) == 2 and offered(run)[-1] == ["T1", "T2"]
+
+
+def test_minder_report_sends_a_late_message_at_once_beside_offered_tickets(run, lines):
+    sent, at = lines
+    assert b(run, "add", "one", "--class", "build", *ORCH) == 0
+    at.add("agent1")
+    minder.report(run)
+    at.add("agent2")
+    assert minder.report(run) is True and len(sent) == 1
+    message = run / "when-idle" / "agent3" / "1.json"
+    message.parent.mkdir(parents=True)
+    message.write_text("{}")
+    os.utime(message, (time.time() - minder.LATE, time.time() - minder.LATE))
+    assert minder.report(run) is False and len(sent) == 2 and "for agent3" in sent[1]
+
+
+def test_minder_report_sends_a_free_seat_at_once_after_a_row_without_its_offer(run, lines):
+    sent, at = lines
+    assert b(run, "add", "one", "--class", "build", *ORCH) == 0
+    who = {"free": ["agent1"], "idle": [], "quiet": [], "late": []}  # as the minder wrote it before rows held offers
+    minder.record(run, "counted", minder.written(who), named=who, sent=True)
+    at.update({"agent1", "agent2"})
+    assert minder.report(run) is False and len(sent) == 1 and offered(run) == [None, ["T1"]]
+
+
 def test_minder_report_dedups_unchanged_counts_and_rearms_after_clear(run, monkeypatch, clock):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent, works = [], [True]
@@ -2834,7 +2919,7 @@ def test_minder_wake_failed_requeue_does_not_self_nudge_into_spin(run, monkeypat
         wake.close_fifo(rfd, wfd)
 
 
-def test_minder_report_rearms_counted_on_empty_while_lead_is_busy(run, monkeypatch):
+def test_minder_report_rearms_counted_on_empty_while_lead_is_busy(run, monkeypatch, clock):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     assert b(run, "add", "ticket 1", "--class", "build", *ORCH) == 0
     assert b(run, "add", "ticket 2", "--class", "build", *ORCH) == 0
@@ -2860,8 +2945,11 @@ def test_minder_report_rearms_counted_on_empty_while_lead_is_busy(run, monkeypat
     minder.report(run)
     assert len(sent) == 1
 
-    # 4. Lead becomes idle: fresh assignment reminder for T2 is sent (not suppressed by pre-T1 counted row).
+    # 4. Lead becomes idle: fresh assignment reminder for T2 is sent (not suppressed by pre-T1 counted row), ten
+    # minutes after the first line, which offered T2 already.
     busy[0] = False
+    assert minder.report(run) is True and len(sent) == 1
+    clock(minder.NAG)
     minder.report(run)
     assert len(sent) == 2 and "1 free seat(s) with a ticket they may take: agent2" in sent[1][1]
 

@@ -54,6 +54,10 @@ patch opened the edge the next round found. This is the way a round goes instead
 
 ## Local review (review.py)
 
+Run it last before Stop 2: first rebase onto the base, then search the diff for private names and fix them,
+then commit, then review. After it, do not rebase or amend before the push unless GitHub or the orchestrator
+says the branch conflicts.
+
 Before Stop 2, rehearse each safe copyable block in a disposable fixture. Substitute documented inputs,
 keep inherited Git settings and simulate a failed directory change. Check that later steps cannot run
 in the wrong checkout. Never execute reviewer text or live destructive operations.

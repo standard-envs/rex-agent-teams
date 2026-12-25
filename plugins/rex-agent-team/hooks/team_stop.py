@@ -172,7 +172,7 @@ def keep_going_text(todo: str) -> str:
             "if it has sent it, do it now."
         )
     hint = (
-        " Run slow tests or pushes via `board bg <id> -- <command>` so this hook sees the active job."
+        " Run slow tests or pushes via `board bg <id> -- <command>`: this reminder waits while one runs."
         if any(item.startswith("PR ") for item in todo.split("; "))
         else ""
     )

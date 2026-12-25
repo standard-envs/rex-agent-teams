@@ -17,6 +17,8 @@ there is no code and no PR.
    block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
    that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
    is missing, or a page the ticket needs refuses it, block that part `--human` once and check the rest.
+   A check of production logs or the database needs its route from the brief's `Where things are`. When it is
+   not there, ask the orchestrator before you plan, and do the checks that need no route.
 2. **The list.** Start from each PR's "not verified" list and the ticket's goal. Before you write a check, search
    `origin/main` for each page it names: one run's list asked for a page that no longer existed. Before sweeping a
    production list across sign-ins, try one sign-in and one small page first.
