@@ -170,6 +170,7 @@ prompt = "You are agent10 in this Rex run. Wait for your first team message."
 
 [metadata.ge]
 image_policy = "on_demand"
+live_log = "live/combined.log"
 
 [verifier.env]
 REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"

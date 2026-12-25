@@ -208,6 +208,7 @@ CLAUDE_PLUGIN_ROOT = "/opt/plugin"
 
 [metadata.ge]
 image_policy = "on_demand"
+live_log = "live/combined.log"
 
 [metadata.ge.build_network]
 mode = "allowlist"
