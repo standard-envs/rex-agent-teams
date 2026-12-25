@@ -16,12 +16,25 @@ far() {  # [-n] <machine> <command>: run there; -n gives it no input. This Mac t
     local none=
     [[ $1 != -n ]] || { none=-n; shift; }
     set -- "$1" "PATH=\$PATH:/opt/homebrew/bin:/usr/local/bin; ${*:2}"
-    if [[ $1 != mac ]]; then ssh -T $none -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$@"
+    if [[ $1 != mac ]]; then ssh -T $none ${shared:+-S "$shared"} -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$@"
     elif [[ -n $none ]]; then bash -c "$2" </dev/null
     else bash -c "$2"; fi
 }
+# Another Mac of yours keeps Docker's sign-in and the keys in its Keychain, which is locked to an ssh session, and an unlock
+# holds for one connection only. So the calls that need them share the one that unlock opens, which ssh closes 10 minutes
+# after its last use. No other call does: the copying would keep it open for as long as the lane runs.
+unlocked=~/.ssh/lane-$on
+unlock() {  # before those calls. Another call here within the 10 minutes asks for no password
+    [[ -n $on && $on != mac ]] || return 0
+    [[ $(shared=$unlocked far -n "$on" 'security show-keychain-info 2>&1') == *"not allowed"* ]] || return 0
+    echo "Docker on $on needs its Keychain. Type the login password of that Mac:"
+    ssh -t -S "$unlocked" -o ControlMaster=auto -o ControlPersist=10m -o ConnectTimeout=20 -o LogLevel=ERROR "$on" 'security unlock-keychain' ||
+        { echo "${0##*/}: the Keychain of $on is still locked; run this in a terminal, with that Mac's login password" >&2; return 1; }
+}
 dock() {  # Docker's sbx, where the lane in hand runs. Over ssh it is given this one's input only if it reads it
     [[ -n $on ]] || { sbx --cloud "$@"; return; }
+    local shared=
+    [[ $1 != create && $1 != secret ]] || shared=$unlocked
     case "$1 ${2-}" in
         "exec -i" | "secret set"* | "template load") far "$on" "sbx$(printf ' %q' "$@")" ;;
         # Docker's own 20 GB is too small: a team's clones and worktrees took 25 (2026-12-23). The file grows only as it fills.

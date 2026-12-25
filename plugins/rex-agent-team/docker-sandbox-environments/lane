@@ -708,6 +708,7 @@ case "${1-}" in
         from=$(images | tail -1)
         [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
         mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
+        unlock
         lane=$2 ready=
         trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running$(bills); ./lane rm $lane ends it" >&2' EXIT
         # The cloud fixes a lane's size when the image is uploaded, and ends it by a time limit. A machine of yours does neither.

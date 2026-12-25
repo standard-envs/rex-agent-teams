@@ -57,7 +57,7 @@ def lane_in(tmp):
 def fake(tmp, **commands):
     """Stand-ins for commands, and an environment that finds them first."""
     (tmp / "bin").mkdir()
-    for name, body in commands.items():
+    for name, body in ({"security": ""} | commands).items():  # never this Mac's own Keychain
         if not body:
             (tmp / "bin" / name).symlink_to(shutil.which("true"))
             continue
@@ -4573,6 +4573,44 @@ def test_secrets_go_to_the_machine_in_lane_host(tmp_path, own):
     assert did == "> secret set --force github\ntoken> secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin\ndeep" \
         "> secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin\nworkflow-secret"
     assert "token" not in run.stdout and "GitHub: sent to Docker on box" in run.stdout
+
+
+# Another Mac over ssh: its Keychain opens for the connection that unlocked it (ssh -S) and stays locked to every other one,
+# and its sbx needs it to make a lane and for the keys.
+KEYCHAIN = {
+    "ssh": '[[ " $* " != *" -S "* ]] || export SHARED=1\n' + TO_BOX,
+    "security": """if [[ $1 == unlock-keychain ]]; then
+    echo asked >> $HOME/asked; read -r typed; [[ $typed == right && -n ${SHARED-} ]] && touch $HOME/open
+elif [[ -z ${SHARED-} || ! -e $HOME/open ]]; then echo "security: User interaction is not allowed."; exit 36; fi""",
+    "sbx": """case "$*" in
+    create* | secret*) [[ -n ${SHARED-} && -e $HOME/open ]] || { echo "macOS Keychain denied access" >&2; exit 1; } ;;
+    *) [[ -z ${SHARED-} ]] || echo "$*" >> $HOME/strays ;;
+esac
+""" + OWN_SBX,
+}
+
+
+@pytest.mark.parametrize("password", ["right", "wrong"])
+@pytest.mark.parametrize("command", [["secrets"], ["lane", "up", "x"]], ids=["secrets", "up"])
+def test_another_macs_keychain_is_opened_with_its_password_for_the_calls_that_need_it(tmp_path, command, password):
+    lane_in(tmp_path)
+    shutil.copy(HERE / "secrets", tmp_path)
+    (tmp_path / ".env").write_text("LANE_REPO=o/r\nLANE_HOST=box\nOPENAI_API_KEY=key\n")
+    env = fake(tmp_path, psql="cat >/dev/null", createdb="", rex="", pgrep="", gh="echo token", **KEYCHAIN)
+    (tmp_path / "log").touch()  # a wrong password may stop it before anything reaches sbx
+    runs = [subprocess.run([tmp_path / command[0], *command[1:]], env=env, input=f"{password}\n", capture_output=True, text=True)
+            for _ in range(2 if password == "right" else 1)]  # fmt: skip
+    did = (tmp_path / "log").read_text(errors="replace")
+    needs = "> secret set --force openai\nkey" if command == ["secrets"] else "> create --name x "
+    if password == "wrong":
+        assert runs[0].returncode == 1 and f"{command[0]}: the Keychain of box is still locked" in runs[0].stderr
+        assert needs not in did and "may be running" not in runs[0].stderr
+        return
+    assert [run.returncode for run in runs] == [0, 0], runs[0].stderr
+    assert did.count(needs) == 2 and (tmp_path / "asked").read_text() == "asked\n"  # the second run found it open
+    assert not (tmp_path / "strays").exists()  # else the copying keeps an open Keychain's connection alive all day
+    if command != ["secrets"]:
+        assert did.count("SOME_KEY a.example.com b.example.com\n") == 2
 
 
 @pytest.mark.parametrize("own", [False, True], ids=["ours", "your own local/secrets"])
