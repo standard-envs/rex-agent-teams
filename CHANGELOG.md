@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `lane-mcp` leaves a multiline string in Codex's `config.toml` as it is. A line such as `[mcp_servers.docker]` inside `'''` or `"""` was read as a table header: the lines after it, up to the next header, were cut from the string, and Codex could still read the file, so nothing put them back. Needs `./build && ./lane upload`.
 - `lane-mcp` puts Codex's `config.toml` back when Codex cannot read it after the edit, and the lane still says `Codex seats have no MCP servers`. It used to leave the file unreadable when it already wrote `docker` as a dotted or inline key, or `mcp_servers` as an inline table: the `[mcp_servers.docker]` table added beside it is one Codex refuses. Needs `./build && ./lane upload`.
 - Lanes install `se` 0.2.4, in place of 0.2.3: a traced Grok seat shows its model and tokens, as the other seats do. Lanes get it after `./build && ./lane upload`; a running lane keeps its image.
 
