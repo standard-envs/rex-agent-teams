@@ -73,7 +73,7 @@ and for each lane:
 LANE_HOST=mac ./lane up billing
 ```
 
-Another Mac of yours is a machine like any other, by its name in `~/.ssh/config`: `LANE_HOST=my-other-mac`. macOS keeps Docker's sign-in from an ssh session, so on that Mac's own screen run `sbx login` once, and `sbx ls` after each restart: it starts Docker's service, which should then answer over ssh. That has [not been tried yet](starting.md#not-tried-yet). The name `mac` is always the one you type on.
+Another Mac of yours is a machine like any other, by its name in `~/.ssh/config`: `LANE_HOST=my-other-mac`. macOS keeps Docker's sign-in from an ssh session, so on that Mac's own screen run `sbx login` once, and `sbx ls` after each restart: it starts Docker's service, which then answers over ssh. The name `mac` is always the one you type on.
 
-- **Memory:** each lane is a VM of its own, outside Docker Desktop, so Docker Desktop's memory limit does not apply to it. It takes up to `LANE_MEMORY` (16 GiB by default) from the Mac. On a Mac with 16 GB, start a smaller one with fewer seats: `LANE_MEMORY=10240 LANE_WITHOUT=grok,helium,luna ./lane up billing`.
+- **Memory:** each lane is a VM of its own, outside Docker Desktop, so Docker Desktop's memory limit does not apply to it. It takes up to `LANE_MEMORY` (16 GiB by default) from the Mac. On a Mac with 16 GB, start a smaller one with fewer seats: `LANE_HOST=mac LANE_MEMORY=10240 LANE_WITHOUT=grok,helium,luna ./lane up billing`.
 - **Sleep:** a lane stops working while its Mac sleeps, and goes on when it wakes. Keep the Mac on power and awake for a long run: `caffeinate -s`.

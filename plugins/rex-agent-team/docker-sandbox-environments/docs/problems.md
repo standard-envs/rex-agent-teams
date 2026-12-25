@@ -26,7 +26,7 @@
 | `lane-start: LANE_WORKFLOW_KEY or LANE_WORKFLOW_URL is missing, so live tracing is off`, or `lane-start: se auth failed; live tracing is off` | The key did not reach Docker's proxy for this lane, or was revoked | Run `./secrets` (with `LANE_HOST` for a machine of yours; a `local/secrets` of your own needs [its line](starting.md#app-keys)), then start a new lane |
 | The orchestrator cannot read Linear | The lane was made before Linear was connected, or with another `LANE_MCP` | Connect it on Docker's MCP page and start a new lane |
 | `unknown --static-mcp server(s): linear`, as `./lane up` runs with `LANE_HOST` | Linear is not connected on that machine | Step 3 of [its setup](own-machine.md#set-the-machine-up-once), or on this Mac [the second command](own-machine.md#on-a-mac) |
-| `SBX could not read Docker credentials because macOS Keychain denied access`, with another Mac in `LANE_HOST` | Docker's service is not running there, and an ssh session cannot start it | On that Mac's own screen, run `sbx ls`, which starts it (not tried yet) |
+| `SBX could not read Docker credentials because macOS Keychain denied access`, with another Mac in `LANE_HOST` | Docker's service is not running there, and an ssh session cannot start it | On that Mac's own screen, run `sbx ls`, which starts it |
 | `lane: no image yet` with `LANE_HOST` set | That machine has no image of its own | `LANE_HOST=<machine> ./lane upload` |
 | `no tunnel to the board` | Another program has that port, or the lane is stopped | `./lane ls`, then `./lane board <lane>` |
 | `could not copy ...` from `./lane` | Postgres is not running on the Mac, or the lane is stopping | `pg_isready`, then `./lane sync <lane>` |
