@@ -68,7 +68,7 @@ All three or none: [how to set it up](setup.md#live-to-a-standard-environments-w
 | `LANE_WORKFLOW_URL` | The app's API address | `./lane up`, `./secrets`, the save |
 | `LANE_WORKFLOW_KEY` | A key mapped to that workflow. Keep it in `.env` too | `./secrets`, `./lane up`, the save |
 
-To start one lane without tracing, empty all three: `LANE_WORKFLOW= LANE_WORKFLOW_URL= LANE_WORKFLOW_KEY= ./lane up billing`.
+To start one lane without tracing, empty all three: `LANE_WORKFLOW= LANE_WORKFLOW_URL= LANE_WORKFLOW_KEY= ./lane up billing`. With the older name in `.env`, empty that too: `LANE_WORKFLOW_ID=`.
 
 ## On this Mac
 
