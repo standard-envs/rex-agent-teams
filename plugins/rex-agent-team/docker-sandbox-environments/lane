@@ -181,10 +181,26 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
         sleep 3
     done
 }
+uuid='^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
+workflow_id() {  # the id of the workflow in LANE_WORKFLOW, which may be its name. A workflow someone shared can have the same name, so it
+    # is one that LANE_WORKFLOW_KEY opens. The key goes to curl on a pipe, so no process list shows it.
+    local name=$LANE_WORKFLOW
+    [[ -n $name && ! $name =~ $uuid ]] || { printf %s "$name"; return; }
+    (
+        . "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]] ||
+            { echo "lane: LANE_WORKFLOW_URL in .env must be https://, or http:// on localhost only" >&2; exit 1; }
+        ask() { printf 'Authorization: Bearer %s\n' "$LANE_WORKFLOW_KEY" | curl -fsS -m 20 --retry 2 -H @- "${LANE_WORKFLOW_URL%/}/$1"; }
+        for id in $(ask trace-folders | jq -r --arg name "$name" --arg uuid "$uuid" '.[] | select(.name == $name).folder_id | select(test($uuid))'); do
+            ! ask "workflows/$id" >/dev/null || { printf %s "$id"; exit; }
+        done
+        echo "lane: no workflow named \"$name\" opens with LANE_WORKFLOW_KEY. Copy the name from the app's Workflows page" >&2
+        exit 1
+    )
+}
 ended() {  # <lane> <workflow id> <run> [event]: tell the workflow at LANE_WORKFLOW_URL that its run is over; with the event, that it
     # is saved too, which can start a round there. Either may be sent twice. The key goes to curl on a pipe, so no process list shows it.
     local body answer code= try bad=0
-    [[ $2 =~ ^[0-9A-Fa-f-]{36}$ && -n $3 ]] || return 0  # not traced. end's id came from the lane, and goes in an address that gets the key
+    [[ $2 =~ $uuid && -n $3 ]] || return 0  # not traced. end's id came from the lane, and goes in an address that gets the key
     body=$(jq -nc --arg lane "$1" --arg run "$3" --arg type "${4-}" \
         '(if $type == "" then {} else {type: $type, version: 1} end) + {lane: $lane, run: $run}')
     (. "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]]) ||
@@ -571,7 +587,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
     # A lane this did not save: its run is over, with no event. The app still takes what comes after: ./lane rm's event, or a woken lane's traces.
-    [[ $why == "is saved and deleted" ]] || ended "$1" "${LANE_WORKFLOW_ID-}" "$run" || true
+    [[ $why == "is saved and deleted" ]] || { workflow=$(workflow_id) && ended "$1" "$workflow" "$run"; } || true
 }
 sync() {  # <lane>: start following it, unless something already does
     local vm since
@@ -656,9 +672,9 @@ case "${1-}" in
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
         workflow_set=()
-        for v in LANE_WORKFLOW_ID LANE_WORKFLOW_KEY LANE_WORKFLOW_URL; do [[ -z ${!v-} ]] || workflow_set+=("$v"); done
+        for v in LANE_WORKFLOW LANE_WORKFLOW_KEY LANE_WORKFLOW_URL; do [[ -z ${!v-} ]] || workflow_set+=("$v"); done
         (( ${#workflow_set[@]} == 0 || ${#workflow_set[@]} == 3 )) ||
-            { echo "lane: LANE_WORKFLOW_ID, LANE_WORKFLOW_KEY and LANE_WORKFLOW_URL must all be set, or none" >&2; exit 2; }
+            { echo "lane: LANE_WORKFLOW, LANE_WORKFLOW_KEY and LANE_WORKFLOW_URL must all be set, or none" >&2; exit 2; }
         # Your own CLI API proxy, on a Tailscale network, where the lane joins it. It answers every agent, so no
         # agent's own login goes in (lane-start would drop it): secrets is asked for them only without one.
         address='^https?://([a-z0-9-]+([.][a-z0-9-]+)+)(:[0-9]+)?$' host= keys=
@@ -681,6 +697,8 @@ case "${1-}" in
         fi
         [[ -z ${LANE_RTK-} || $LANE_RTK =~ ^[A-Za-z0-9._-]+([[:space:]]*,[[:space:]]*[A-Za-z0-9._-]+)*$ ]] ||
             { echo "lane: LANE_RTK is true or seats by name, as opus,agent3, not: $LANE_RTK" >&2; exit 2; }
+        LANE_WORKFLOW_ID=$(workflow_id) || echo "lane: $2 will not be traced" >&2
+        [[ -z $LANE_WORKFLOW_ID ]] || export LANE_WORKFLOW=$LANE_WORKFLOW_ID  # follow ends the run there, whatever it is called by then
         for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done

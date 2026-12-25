@@ -127,7 +127,7 @@ For live workflow tracing, source the shared workflow file after those first thr
 
 Keep this line when your `local/secrets` replaces `./secrets`. Only the key is proxied, so a lane gets the `se` stand-in and never the real key.
 
-One workflow holds all your lanes. Make it once in the app and name it after the team, such as `rex`; its id is `LANE_WORKFLOW_ID`. `./lane up billing` then shows there as the lane `billing`, with each run of it underneath.
+One workflow holds all your lanes. Make it once in the app, name it after the team, and set that name as `LANE_WORKFLOW`, in quotes if it has spaces: `LANE_WORKFLOW="Rex Agent Teams"`. `./lane up billing` then shows there as the lane `billing`, with each run of it underneath. `./lane up` finds the workflow by its name and says so if `LANE_WORKFLOW_KEY` opens none; the lane then starts untraced. If you rename the workflow, change the setting too. An id works in place of the name, there or in `LANE_WORKFLOW_ID`, the setting's first name.
 
 As the lane starts, `lane-start` connects it with `se`, gives Claude Code seats the [live-traces](https://github.com/standard-envs/live-traces) plugin, and has `se` add its hooks for Codex, Antigravity, Pi and Grok. It says so if tracing is off for the lane, or for one CLI's seats. The team starts either way.
 

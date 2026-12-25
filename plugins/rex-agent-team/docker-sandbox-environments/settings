@@ -4,6 +4,7 @@ given=
 for v in ${!LANE_@}; do given+="$v=$(printf %q "${!v}");"; done
 [[ ! -f $here/.env ]] || . "$here/.env"
 eval "$given"
+LANE_WORKFLOW=${LANE_WORKFLOW:-${LANE_WORKFLOW_ID-}}  # its first name, from when only an id would do
 image=${LANE_IMAGE:-lane}
 [[ $image =~ ^[a-z][a-z0-9-]*$ ]] || { echo "LANE_IMAGE is lowercase letters, digits and dashes, not: $image" >&2; exit 2; }
 # LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config.
