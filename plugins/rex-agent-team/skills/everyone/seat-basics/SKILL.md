@@ -74,6 +74,10 @@ Each item here cost a seat a turn or more in an earlier run.
 - Delete your scratch with `board scratch-rm <ID>`. The guard reads `$HOME` and a variable the same line sets once
   to a plain path (`S=$HOME/.cache/<ID>; rm -rf $S/x`). It refuses any other variable and drops the whole command.
 - Make a temporary folder with `mktemp -d -p $HOME/.cache/<ID>`: nobody in the team can delete one in `/tmp`.
+  The guard still refuses `rm -rf "$T"` on the path it prints. For one you delete yourself, type its name:
+  `mkdir -p $HOME/.cache/<ID>/t1`, then `rm -rf $HOME/.cache/<ID>/t1`.
+- Claude Code itself refuses a delete by pattern (`rm -f $O/*`, `rm -f *`) and drops the whole command: write
+  over the old files, or give each run a new folder.
 - To find an installed package's source, ask its interpreter (`.venv/bin/python -c 'import x; print(x.__file__)'`),
   never `find /`, and put the path on the ticket with `board note`.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your

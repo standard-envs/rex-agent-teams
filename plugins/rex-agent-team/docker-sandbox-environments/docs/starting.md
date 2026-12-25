@@ -153,7 +153,7 @@ Start with [`.env.example`](../.env.example), which lists every setting. For wha
 
 Make the `bin` files, `sign-in` and `secrets` executable. Keep logins out of `bin`, `home` and `etc`, which go into the image.
 
-After changing anything in `local/` but `secrets` (`local/plugins` too), or the plugin, run `./build && ./lane upload`. The plugin goes in as last committed. New lanes use the new image, and running ones keep theirs. A new lane prints how many commits its plugin is behind the plugin's repo; rebuild and upload before the next lane to close the gap.
+After changing anything in `local/` but `secrets` (`local/plugins` too), or the plugin, run `./build && ./lane upload`. The plugin goes in as last committed. New lanes use the new image, and running ones keep theirs. Two lines say when a lane's plugin is old; rebuild and upload before the next lane to close the gap. First `./lane up` says, on your Mac and before it makes the lane, when the plugin there has commits newer than the image, whatever the image's age. Then a new lane prints how many commits its plugin is behind the plugin's repo on GitHub, which an image built before the evening of 23 December 2026 does not do.
 
 ## Not tried yet
 

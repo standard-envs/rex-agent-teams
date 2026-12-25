@@ -707,6 +707,12 @@ case "${1-}" in
         done
         from=$(images | tail -1)
         [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
+        # Said here, before there is a lane: an image from before the lane had its own line for this says nothing (2026-12-24).
+        if [[ $from =~ ([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})$ ]]; then
+            sent=$(printf '%s-%s-%sT%s:%s:%sZ' "${BASH_REMATCH[@]:1}")
+            newer=$(git -C "$here/.." rev-list --count --since="$sent" HEAD -- . 2>/dev/null) || newer=0
+            ((newer == 0)) || echo "lane: the image was uploaded $sent and the plugin here has $newer newer commits; ./build && ./lane upload first gives $2 the newest" >&2
+        fi
         mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
         unlock
         lane=$2 ready=

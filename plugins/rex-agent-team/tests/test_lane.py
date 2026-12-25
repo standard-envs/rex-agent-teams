@@ -4680,3 +4680,39 @@ def test_the_settings_page_names_every_seat_of_roster_a():
     seats = {s["model_window"] for s in json.loads((HERE.parent / "lineups/mac-roster.json").read_text())["seats"]}
     names = (HERE / "docs/settings.md").read_text().split("### Seat names")[1].split("\n## ")[0]
     assert seats - set(re.findall(r"`([a-z]+)`", names)) == set()
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["cloud", "own machine"])  # an image's name differs between them
+@pytest.mark.parametrize("made, newer", [("2026-01-05T00:00:00Z", 1), ("2025-12-31T00:00:00Z", 0), (None, 0)],
+                         ids=["newer commit", "older commits", "no history"])  # fmt: skip
+def test_up_says_before_it_makes_a_lane_that_its_image_is_older_than_the_plugin_here(tmp_path, own, made, newer):
+    plugin = tmp_path / "plugin"
+    lane = plugin / "docker-sandbox-environments"
+    lane.mkdir(parents=True)
+    if made:
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+        git = ["git", "-C", plugin, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        (plugin / "README.md").write_text("x")
+        subprocess.run([*git, "init", "-q"], check=True, env=env)
+        subprocess.run([*git, "add", "README.md"], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "x"], check=True, env=env | {"GIT_COMMITTER_DATE": made})
+        # The newest commit changes nothing in the plugin's folder, so it never counts.
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "elsewhere"], check=True, env=env | {"GIT_COMMITTER_DATE": "2026-01-06T00:00:00Z"})
+    if own:
+        lane_in(lane)
+        (lane / ".env").write_text("LANE_REPO=o/r\nLANE_HOST=box\n")
+        (lane / "secrets").write_text("#!/bin/bash\n")
+        (lane / "secrets").chmod(0o755)
+        (lane / ".ssh").mkdir()
+        env = fake(lane, sbx=OWN_SBX, ssh=TO_BOX + HOST, psql="cat >/dev/null", createdb="", rex="",
+                   pgrep='[[ $* != *"sbx exec"* ]]', nohup="")  # fmt: skip
+        run = subprocess.run([lane / "lane", "up", "x"], env=env, capture_output=True, text=True)
+        did = (lane / "log").read_text()
+    else:
+        did, run = up(lane, "LANE_REPO=o/r\n")
+    assert run.returncode == 0, run.stderr
+    assert "create --name x" in did  # it refuses nothing
+    said = [line for line in run.stderr.splitlines() if "newer commits" in line]
+    sent = "2026-01-02" if own else "2026-01-01"  # the newest image each stand-in has
+    assert said == [f"lane: the image was uploaded {sent}T00:00:00Z and the plugin here has {newer} newer commits;"
+                    " ./build && ./lane upload first gives x the newest"] * bool(newer)  # fmt: skip
