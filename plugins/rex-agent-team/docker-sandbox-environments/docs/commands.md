@@ -34,10 +34,10 @@ Name a lane after its board, in letters, digits and `-`: it goes on with the boa
 | `LANE_HOST=mac` | Runs the lane on [this Mac](own-machine.md#on-a-mac) |
 | `LANE_ROSTER=b`, `c`, `d` or `e` | Picks [another team](#rosters) |
 | `LANE_RTK=true`, or `LANE_RTK=opus,terra` for some seats | Turns on [rtk](../../README.md#cloud-lane), which shortens the shell output a seat reads |
-| `LANE_WITHOUT=neon,grok` | Leaves those seats out |
+| `LANE_WITHOUT=neon,grok` | Leaves those seats out, by [name](settings.md#seat-names). `astra,terra,luna` is every Codex seat |
 | `LANE_TTL=8h` | Stops the lane sooner than the default 23h50m. In the cloud only |
 
-Each can go in `.env` instead, as the default for every lane. The command line wins over `.env`, also when it is empty: `LANE_HOST= ./lane up billing` starts one in the cloud, and `LANE_ROSTER= ./lane up billing` one with roster A. [`.env.example`](../.env.example) has the rest.
+Each can go in `.env` instead, as the default for every lane. The command line wins over `.env`, also when it is empty: `LANE_HOST= ./lane up billing` starts one in the cloud, and `LANE_ROSTER= ./lane up billing` one with roster A. [Every setting](settings.md) has the rest.
 
 ### Rosters
 

@@ -4629,7 +4629,16 @@ def test_every_command_and_roster_is_in_the_usage_and_on_the_commands_page(tmp_p
         assert f"| `{roster.stem}` |" in page, roster.name
 
 
-def test_every_setting_the_lane_scripts_read_is_in_the_example():
+def test_every_setting_the_lane_scripts_read_is_in_the_example_and_on_the_settings_page():
     read = {s for f in ("lane", "settings", "build", "secrets") for s in re.findall(r"\$\{(LANE_[A-Z_]+)", (HERE / f).read_text())}
     assert "LANE_HOST" in read
-    assert read - set(re.findall(r"^(LANE_[A-Z_]+)=", (HERE / ".env.example").read_text(), re.M)) == set()
+    example = set(re.findall(r"^([A-Z_]+)=", (HERE / ".env.example").read_text(), re.M))
+    assert read - example == set()
+    rows = "".join(re.findall(r"^\| `.*", (HERE / "docs/settings.md").read_text(), re.M))
+    assert example - set(re.findall(r"`([A-Z_]+)`", rows)) == set()
+
+
+def test_the_settings_page_names_every_seat_of_roster_a():
+    seats = {s["model_window"] for s in json.loads((HERE.parent / "lineups/mac-roster.json").read_text())["seats"]}
+    names = (HERE / "docs/settings.md").read_text().split("### Seat names")[1].split("\n## ")[0]
+    assert seats - set(re.findall(r"`([a-z]+)`", names)) == set()

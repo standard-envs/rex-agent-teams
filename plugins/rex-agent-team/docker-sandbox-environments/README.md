@@ -13,6 +13,7 @@ LANE_HOST=build-box LANE_ROSTER=e LANE_RTK=true ./lane up <lane>
 ```
 
 - **[Every command](docs/commands.md)**, ready to copy: starting a lane each way, the rosters, looking at one, ending it, and what to run after a change
+- **[Every setting](docs/settings.md)**: each environment variable, what it does, and what you get without it
 - [Setting up a Mac](docs/setup.md): every first-time step, in order, each with a check that it worked
 - [Starting a lane](docs/starting.md): opening a lane in Rex, who can read your keys, changing the image
 - [Lanes on a machine of your own](docs/own-machine.md): running them on a Linux machine in place of Docker's cloud

@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Every lane setting is on one page: [`docs/settings.md`](plugins/rex-agent-team/docker-sandbox-environments/docs/settings.md) of the cloud lanes has each environment variable, what it does, what you get without it and which command reads it, and the seat names that `LANE_WITHOUT` and `LANE_RTK` take. The root README's settings gain `AGENT_TEAM_PG_PORT` and `AGENT_TEAM_PYTHON`.
 - `LANE_HOST=mac ./lane up billing` runs a lane on the Mac you type on, and `LANE_HOST=<name>` works for another Mac of yours too, not only a Linux machine. The image is the one `./build` makes, so Apple silicon runs it as it is, and Docker Desktop's memory limit does not apply. Set it up once, as [Lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md#on-a-mac) says. An ssh host of yours called `mac` needs another name.
 - `./secrets` replaces a GitHub, Anthropic or OpenAI key already stored on a machine in `LANE_HOST`. That machine's `sbx` asked first, with nobody to answer, so the old key stayed. A `local/secrets` of your own needs `--force` on its `secret set` lines for the same.
 - The lane setup guide has a step for traces (`docs/setup.md`, step 12): sending them live to a Standard Environments workflow, and having trace-to-skill pick up each saved lane, each with a check. The problems table has the messages of a lane that is not traced.

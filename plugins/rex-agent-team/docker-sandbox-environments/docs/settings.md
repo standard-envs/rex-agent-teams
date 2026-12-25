@@ -1,0 +1,89 @@
+# Every setting
+
+Each setting is an environment variable. Put one in `.env` for every lane, or in front of a command for that one time:
+
+```
+LANE_WITHOUT=astra,terra,luna LANE_RTK=true ./lane up billing
+```
+
+The command line wins over `.env`, also when it is empty: `LANE_HOST= ./lane up billing` starts a lane in the cloud. The Anthropic, OpenAI and DeepSeek keys are the exception: `./secrets` takes them from `.env` only. [`.env.example`](../.env.example) is the file to copy, and [every command](commands.md) has the settings in use.
+
+## Which lane, and who is in it
+
+Read by `./lane up`.
+
+| Setting | What it does | Not set |
+|---|---|---|
+| `LANE_HOST` | Where the lane runs: a machine's name in `~/.ssh/config`, or `mac` for [this Mac](own-machine.md#on-a-mac). `./secrets` and `./lane upload` go there too | Docker's cloud |
+| `LANE_ROSTER` | [The team](commands.md#rosters): `b`, `c`, `d`, `e`, or a file of your own in `rosters/` | Roster A |
+| `LANE_WITHOUT` | Seats to leave out, by [name](#seat-names), with commas: `neon,grok` | Every seat |
+| `LANE_RTK` | [rtk](../../README.md#cloud-lane), which shortens the shell output a seat reads: `true`, or some seats, `opus,terra` | Off |
+| `LANE_REPO` | The repo to work in, as `owner/name`. `./lane up billing owner/other` wins over it | You name it each time |
+| `LANE_MCP` | Tools for every seat, such as `linear,notion`. Empty (`LANE_MCP=`) is none | `linear` |
+| `LANE_TTL` | Stops the lane this long after it is made: `8h`. In the cloud only | `23h50m`, the longest there |
+| `LANE_SETUP` | A command to run in the fresh clone before the team opens: `"make install"` | Only the tools the repo pins are set up |
+| `LANE_REVIEW` | The command that reviews a ticket's work before its first push | The team's own review |
+| `LANE_SSH_HOSTS` | Machines the lane may ssh to, with spaces: `"build-box other-box"` | None |
+
+### Seat names
+
+For `LANE_WITHOUT` and `LANE_RTK`. `LANE_RTK` also takes a tab, such as `agent3`.
+
+| CLI | Rosters A to D |
+|---|---|
+| Claude Code | `opus`, `sonnet`, `haiku` |
+| Codex | `astra`, `terra`, `luna` |
+| Antigravity | `neon`, `helium` |
+| Cursor | `grok` |
+| Pi | `deepseek` |
+
+So a team with no Codex is `LANE_WITHOUT=astra,terra,luna`. It leaves out seats, never the orchestrator, so not with roster C, whose orchestrator is on Codex. Roster E is all Claude, and its names are in [`rosters/e.json`](../rosters/e.json).
+
+## Its size and image
+
+| Setting | What it does | Not set | Read by |
+|---|---|---|---|
+| `LANE_CPUS` | CPUs for each lane | `8` | `./lane upload` for the cloud, `./lane up` on your own machine |
+| `LANE_MEMORY` | Memory for each lane, in MiB | `16384` | The same |
+| `LANE_IMAGE` | The image's name. Two projects need two | `lane` | `./build`, `./lane upload`, `./lane up` |
+| `LANE_PLATFORM` | Builds for [another processor](../README.md#other-processors): `linux/amd64` | This Mac's own | `./build` |
+
+## Keys
+
+Put these in `.env`, not in front of a command, where your shell's history would keep them. [Keys](starting.md#keys) says which of them an agent can read. After a change to one that `./secrets` reads, run it again for each place lanes run.
+
+| Setting | What it is for | Read by |
+|---|---|---|
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` | The Claude, Codex and DeepSeek seats, without a proxy | `./secrets` |
+| `LANE_PROXY`, `LANE_PROXY_KEY`, `LANE_TAILSCALE_KEY` | [Your own CLI API proxy](../README.md#your-own-cli-api-proxy) in their place. All three or none | `./lane up` |
+| `LANE_LINEAR_KEY` | Keeps [a copy of the Linear board](ending.md#the-linear-board) with each run. Not set: no copy | `./lane up`, `./lane linear`, the save |
+
+## Live tracing
+
+All three or none: [how to set it up](setup.md#live-to-a-standard-environments-workflow).
+
+| Setting | What it is | Read by |
+|---|---|---|
+| `LANE_WORKFLOW` | The workflow's name in the app, in quotes: `"Rex Agent Teams"`. `LANE_WORKFLOW_ID` is its older name, and still works | `./lane up`, `./secrets` |
+| `LANE_WORKFLOW_URL` | The app's API address | `./lane up`, `./secrets`, the save |
+| `LANE_WORKFLOW_KEY` | A key mapped to that workflow. Keep it in `.env` too | `./secrets`, `./lane up`, the save |
+
+To start one lane without tracing, empty all three: `LANE_WORKFLOW= LANE_WORKFLOW_URL= LANE_WORKFLOW_KEY= ./lane up billing`.
+
+## On this Mac
+
+| Setting | What it does | Not set |
+|---|---|---|
+| `LANE_SAVED` | Where a finished lane's logs go | `~/.local/share/rex-lanes` |
+| `LANE_IDLE` | Seconds of quiet before the Mac notifies you and nudges a started team once | `1200` |
+| `LANE_DB` | The Postgres database with every lane's board and messages | `lanes` |
+| `LANE_LIST` | The list of the lanes this Mac started | `lanes.csv`, beside `./lane` |
+| `LANE_CONVERT` | A command that turns a folder of session logs into ATIF, run once a lane is saved | None |
+
+## Teams that are not lanes
+
+The Mac, Linux server, issue lanes and alert triage teams have settings of their own: [Settings](../../../../README.md#settings).
+
+## Not settings
+
+The scripts and seats pass each other more names, such as `TEAM_RUN`, `TEAM_SEAT`, `LANE_ROOT` and `LANE_ROSTER_JSON`. They set these themselves, so leave them alone.
