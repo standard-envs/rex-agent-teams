@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Lanes in Docker's cloud, from the Mac. `upload` and `up` spend credits. With LANE_HOST they run on a machine of yours.
-#   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build)
+#   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build). With
+#                                    LANE_HOST, to that machine, building the one for its processor first if need be
 #   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
 #                                    its board: a lane goes on with the board, grades and notes of the last of its name
 #   LANE_HOST=<machine> LANE_ROSTER=e LANE_RTK=true ./lane up <lane>    settings for one lane go in front of it
@@ -21,7 +22,7 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-usage() { sed -n '2,20s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,21s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 images() {  # a machine's own sbx gives a repository and a tag, where the cloud gives a name
     dock template ls --json | jq -r --arg i "$image" '.[] | .name // "\(.repository):\(.tag)" |
         select(test("^(" + $i + "(-[0-9]{8}-[0-9]{6})?|docker.io/library/" + $i + ":[0-9]{8}-[0-9]{6})$"))' | sort
@@ -619,11 +620,22 @@ case "${1-}" in
         else
             arch=$(far -n "$on" uname -m)
             case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
-            from=$image:latest  # or, when the machine's processor is not this Mac's, what LANE_PLATFORM built
-            [[ $(docker image inspect -f '{{.Architecture}}' "$from" 2>/dev/null) == "$arch" ]] || from=$image:linux-$arch
-            made=$(docker image inspect -f '{{.Created}}' "$from" 2>/dev/null) ||
-                { echo "lane: $on needs an image for $arch: LANE_PLATFORM=linux/$arch ./build" >&2; exit 1; }
-            echo "Sending $from, built ${made%%.*} UTC, to $on"
+            built() { docker image inspect -f '{{.Created}}' "$1" 2>/dev/null | sed 's/[.Z].*//'; }  # to the second; none: nothing
+            from=$image:latest
+            if [[ $(docker image inspect -f '{{.Architecture}}' "$from" 2>/dev/null) != "$arch" ]]; then
+                # Another processor than this Mac's has an image of its own. ./build alone leaves that one as it was, and
+                # a lane then started without what the build was for (2026-12-24), so a missing or older one is built here.
+                mac=$(built "$from") || mac=
+                from=$image:linux-$arch
+                made=$(built "$from") || made=
+                if [[ -z $made || $made < $mac ]]; then
+                    why="there is none yet"
+                    [[ -z $made ]] || why="it is older than $image:latest"
+                    echo "Building $from first: $why"
+                    LANE_PLATFORM=linux/$arch "$here/build"
+                fi
+            fi
+            echo "Sending $from, built $(built "$from") UTC, to $on"
             new=docker.io/library/$image:${new#"$image-"}  # what sbx there calls it
             reach
             dock policy init allow-all >/dev/null 2>&1 || true  # Docker makes no sandbox until one is chosen; one already chosen stays

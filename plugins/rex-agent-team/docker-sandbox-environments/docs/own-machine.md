@@ -28,9 +28,8 @@ It needs KVM (`/dev/kvm`), Docker, and an ssh sign-in from your Mac by key, unde
    ```
    ssh -L 8765:127.0.0.1:8765 build-box sbx mcp add linear --url https://mcp.linear.app/mcp --callback-port 8765
    ```
-4. Build the image for its processor and send it. An Intel or AMD machine needs one of its own when your Mac is Apple silicon:
+4. Send it the image. When its processor is not your Mac's, as with an Intel or AMD machine and Apple silicon, it needs one of its own, and this builds that one first when there is none or the Mac's is newer:
    ```
-   LANE_PLATFORM=linux/amd64 ./build
    LANE_HOST=build-box ./lane upload
    ```
 

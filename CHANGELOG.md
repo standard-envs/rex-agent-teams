@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `LANE_HOST=build-box ./lane upload` builds the image for that machine's processor first when there is none or `./build` has made a newer one for the Mac since. It used to send the one it had, so a lane there started without what the build was for, and said nothing. A failed build sends nothing.
+
 - The startup roll call and User Model evals name their live log in `task.toml` (`live_log` under `[metadata.ge]`), so the platform can show a run's output while it runs.
 
 - The startup roll call and User Model evals give the team's hub 4 CPUs and 8 GB, up from 2 and 4 GB, the same as the lane its agents work in. Docker needs more than that in total: a run has the hub, the lane, the services and a review at once.
