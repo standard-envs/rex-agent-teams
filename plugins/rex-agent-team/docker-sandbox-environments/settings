@@ -22,7 +22,8 @@ far() {  # [-n] <machine> <command>: run there; -n gives it no input. This Mac t
 }
 # Another Mac of yours keeps Docker's sign-in and the keys in its Keychain, which is locked to an ssh session, and an unlock
 # holds for one connection only. So the calls that need them share the one that unlock opens, which ssh closes 10 minutes
-# after its last use. No other call does: the copying would keep it open for as long as the lane runs.
+# after its last use. No other call does: Docker's service there answers them, template ls and load too, with the Keychain
+# locked, and the copying would keep the connection open for as long as the lane runs.
 unlocked=~/.ssh/lane-$on
 unlock() {  # before those calls. Another call here within the 10 minutes asks for no password
     [[ -n $on && $on != mac ]] || return 0
