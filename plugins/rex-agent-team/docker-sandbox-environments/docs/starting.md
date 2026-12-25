@@ -159,7 +159,7 @@ After changing anything in `local/` but `secrets` (`local/plugins` too), or the 
 
 - A lane on API keys alone. The real runs so far used CLI logins, handed over by a `local/secrets`.
 - On [a machine of your own](own-machine.md): a lane running for a whole day, two at once, and saving one after the machine restarted.
-- [On a Mac](own-machine.md#on-a-mac): ending and saving a lane there, Linear for its seats, and a lane on another Mac, whose `sbx` has answered over ssh. A lane on the Mac you type on has started, answered in Claude Code and Codex seats, and been traced.
+- [On a Mac](own-machine.md#on-a-mac): Linear for a lane's seats, and a team that worked through tickets there and was asked to wind down (`y`). A lane on the Mac you type on, and one on another Mac, have each started, answered, been traced, and been saved and deleted with `now`.
 - Rex on a phone, opened straight on a lane. Rex 1.0.1 can pair a phone with a lane's own Rex, and these are its calls, but no phone has finished pairing yet. In a shell of the lane:
   1. `rex api call server.pairing.open name=<lane>` prints a `link`, for one device and a few minutes. Anyone who has it can ask to pair, so send it only to yourself.
   2. On the phone, in Rex: **+**, **Add Host**, and paste the link. It shows a six-digit code.
