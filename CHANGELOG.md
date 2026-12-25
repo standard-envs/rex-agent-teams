@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `lane-mcp` puts Codex's `config.toml` back when Codex cannot read it after the edit, and the lane still says `Codex seats have no MCP servers`. It used to leave the file unreadable when it already wrote `docker` as a dotted or inline key, or `mcp_servers` as an inline table: the `[mcp_servers.docker]` table added beside it is one Codex refuses. Needs `./build && ./lane upload`.
+
 - `LANE_HOST=build-box ./lane upload` builds the image for that machine's processor first when there is none or `./build` has made a newer one for the Mac since. It used to send the one it had, so a lane there started without what the build was for, and said nothing. A failed build sends nothing.
 
 - The startup roll call and User Model evals name their live log in `task.toml` (`live_log` under `[metadata.ge]`), so the platform can show a run's output while it runs.

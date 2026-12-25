@@ -10,6 +10,7 @@ import shlex
 import signal
 import sqlite3
 import subprocess
+import sys
 import tarfile
 import time
 import uuid
@@ -3275,7 +3276,7 @@ def mcp_env(tmp_path, cli=None, broken=False):
     """An isolated PATH with system helpers and at most one agent CLI."""
     commands = tmp_path / "bin"
     commands.mkdir()
-    for name in ("bash", "jq", "awk", "mkdir", "touch"):
+    for name in ("bash", "jq", "awk", "mkdir", "touch", "mktemp", "cp", "rm"):
         (commands / name).symlink_to(shutil.which(name))
     if cli:
         binary = commands / cli
@@ -3381,6 +3382,22 @@ def test_codex_gets_the_gateway_without_its_add_waiting_for_a_browser(tmp_path):
     assert (run.returncode, run.stderr) == (0, "")
     config = tomllib.loads((tmp_path / ".codex/config.toml").read_text())
     assert config == {"model": "m", "tools": {"web": True}, "mcp_servers": {"docker": {"url": GATEWAY}}}
+
+
+@pytest.mark.parametrize(
+    "seeded",
+    ['mcp_servers.docker.url = "http://old/mcp"\nmodel = "m"\n\n\n', '[mcp_servers]\ndocker = { url = "http://old/mcp" }\n\n\n'],
+    ids=["dotted", "inline"],
+)
+def test_a_codex_file_codex_cannot_read_after_the_edit_is_put_back(tmp_path, seeded):
+    """A second `docker` server beside a dotted or inline one left Codex unable to read its settings at all."""
+    reads = f"'{sys.executable}' -c 'import sys, tomllib; tomllib.load(sys.stdin.buffer)'"
+    env = fake(tmp_path, claude="", codex=f'{reads} < "$HOME/.codex/config.toml" && echo "docker  x"', agy="", grok="", pi="")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text(seeded)
+    run = subprocess.run([HERE / "bin/lane-mcp", GATEWAY], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stderr) == (0, "lane-mcp: Codex seats have no MCP servers\n")
+    assert (tmp_path / ".codex/config.toml").read_bytes() == seeded.encode()
 
 
 BARE = ". %s/.lane-env" % "~"  # the line a lane made before the fix wrote
