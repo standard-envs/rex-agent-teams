@@ -44,7 +44,10 @@ patch opened the edge the next round found. This is the way a round goes instead
    round of replies alone needs no push.
 7. **Fix every valid finding in one push**, run the tests again after the last edit, then reply on
    each thread with what changed. Where the repo wants a note at a flagged line, it goes with the next
-   real fix, never in a push of its own. Leave the thread open after your reply; the orchestrator resolves
+   real fix, never in a push of its own. When declining a bot finding that will otherwise be re-raised on
+   later pushes (such as a suggested cap or guard the architecture intentionally omits), record a one-line
+   comment at the flagged line on the next real push (or explain why in the PR reply when no push is needed)
+   so review bots do not repeat the same finding in subsequent rounds. Leave the thread open after your reply; the orchestrator resolves
    it. Resolve one yourself only when its message, or the run's `brief.md`, says so.
 8. **A finding that cites a repo rule:** check the whole diff against that rule file once.
 9. **Ready** only with `board ready <pr>`'s output pasted in.

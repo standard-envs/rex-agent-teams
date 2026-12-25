@@ -34,11 +34,16 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
    `$HOME/.lane-unpushed`, but nobody else does. Name the branch and the full commit id in the handoff, so it can
    be found there.
    Never upload a bundle or patch to the tracker.
+   On a ticket that changed hands or a worktree created in an earlier run, ask the orchestrator to run
+   `board worktree-rm <ID>` instead of running it yourself.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
-   and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
+   and show each one stopped. Before writing that nothing is running, check active `lane-browser` sessions
+   and background databases in an uncut process list, and confirm every mistake row of the run is listed
+   with its state. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
    stays with it. After merge the creator confirms the tree is clean and output is no longer needed,
-   runs `board worktree-rm <ID>` from the root checkout and sends its receipt to the lead. This
+   runs `board worktree-rm <ID>` from the root checkout and sends its receipt to the lead; on a ticket
+   that changed hands or a worktree created in an earlier run, ask the orchestrator to run `board worktree-rm`. This
    deletes ignored files too. On refusal, keep the tree and report the path and reason.
    Use `board scratch-rm <ID>` for finished scratch. Before it, list the whole folder uncut and check your handoffs
    for files in it: a listing cut at 30 lines hid scripts that were still needed. Preserve dirty or handed-over work.

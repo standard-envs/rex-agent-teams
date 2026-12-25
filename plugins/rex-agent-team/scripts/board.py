@@ -3418,9 +3418,9 @@ def unreviewed(
     or never started, did not review it. A bot with no summary state
     needs a review on the head commit, or a clean pass of its runs there (`clean_pass`, which reads
     the suites of the commit it last reviewed through `suites_at`). If its check runs there all ended,
-    with one failed or none passed (out of quota, most often), it did not finish a review, which
-    waiting cannot change, and its runs' own titles say why: that never holds the PR up, whether or not
-    another bot reviewed the head. A run list cut off by the read's
+    with one failed or none passed (out of quota or paused, most often), it did not finish a review—even
+    when it left a review such as a thread reply on the head—which waiting cannot change, and its runs'
+    own titles say why: that never holds the PR up, whether or not another bot reviewed the head. A run list cut off by the read's
     page size cannot show that every run ended, so it is never taken as a decline. A check run still
     queued or going at the head is a reason whoever owns it, a reviewer that has posted or not.
     No reviewer at all is a reason too: an empty thread list is not a finished review. A run GitHub
@@ -3472,7 +3472,7 @@ def unreviewed(
                 declined[bot] = f"{', '.join(failed)} failed in its summary"
             elif open_ or not reviews:  # a state naming no review is no finished review
                 why.append(f"{bot} has not finished its {', '.join(open_ or ['review'])} at the head")
-        elif bot not in at_head:  # a review on the head commit is a finished review
+        else:  # check completed head runs even when the bot left a review (e.g. a thread reply) at head
             done = [r.get("conclusion") for r in mine if r.get("status") == "COMPLETED"]
             ended = (
                 bool(mine)
@@ -3482,7 +3482,7 @@ def unreviewed(
             )
             if ended:
                 declined[bot] = ", ".join(sorted({str(r.get("title") or r["name"]) for r in mine}))
-            elif not any(app == bot for app, _ in going):  # a run still going is listed below
+            elif bot not in at_head and not any(app == bot for app, _ in going):  # a run still going is listed below
                 gap = clean_pass(bot, last.get(bot), suites, earlier)
                 if gap:
                     why.append(f"{bot} has not reviewed the head: {gap}")

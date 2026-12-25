@@ -4088,6 +4088,34 @@ def test_the_command_rtk_rewrote_runs_in_rtk_whatever_the_seat(tmp_path):
     assert rtk_calls(tmp_path) == [f"{tmp_path}/.local/share/rtk/seats/agent2.db git status"]
 
 
+@pytest.mark.parametrize(("rewritten", "dropped"), [
+    ("rtk P=/x; sed -n 1p $P/a", True),
+    ("cd /repo && rtk proxy D=a V=b; cmp $D/x $V/x", True),
+    ("rtk git status", False),
+    ("FOO=1 rtk git status", False),
+])
+def test_bin_rtk_drops_rewrites_that_put_rtk_before_a_shell_assignment(tmp_path, rewritten, dropped):
+    root, run = rtk_root(tmp_path)
+    hook_json = json.dumps({"hookSpecificOutput": {"updatedInput": {"command": rewritten}}})
+    fake_rtk = root / "opt/rtk/rtk"
+    fake_rtk.write_text(
+        f'#!/bin/bash\necho "$RTK_DB_PATH $*" >> {tmp_path}/rtk-calls\n'
+        f"if [[ $1 == hook ]]; then printf '%s\\n' {shlex.quote(hook_json)}; "
+        f"elif [[ $1 == rewrite ]]; then printf '%s\\n' {shlex.quote(rewritten)}; fi\n"
+    )
+    fake_rtk.chmod(0o755)
+    hook = rtk_hook(tmp_path, "agent1", "true", "hook", "claude")
+    assert hook.returncode == 0
+    assert hook.stdout == ("" if dropped else f"{hook_json}\n")
+    rw = rtk_hook(tmp_path, "agent1", "true", "rewrite", "--", "P=/x; sed -n 1p")
+    assert rw.returncode == (1 if dropped else 0)
+    assert rw.stdout == ("" if dropped else f"{rewritten}\n")
+    assert rtk_calls(tmp_path) == [
+        f"{tmp_path}/.local/share/rtk/seats/agent1.db hook claude",
+        f"{tmp_path}/.local/share/rtk/seats/agent1.db rewrite -- P=/x; sed -n 1p",
+    ]
+
+
 def test_a_sample_is_a_line_per_seat_with_its_roster_name_and_the_save_keeps_each_record(tmp_path):
     root, run = rtk_root(tmp_path)
     seats = tmp_path / ".local/share/rtk/seats"

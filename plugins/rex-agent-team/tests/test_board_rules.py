@@ -1050,6 +1050,42 @@ def test_ready_does_not_wait_for_a_bot_whose_review_run_failed(run, monkeypatch,
     assert "did not review: review-bot" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("conclusion", "title"), [
+    ("SKIPPED", "Auto-reviews paused"),
+    ("NEUTRAL", "Rate limited"),
+    ("FAILURE", "HTTP 401"),
+])
+def test_ready_flags_declined_head_check_runs_even_when_bot_replied_in_threads(run, monkeypatch, capsys, conclusion, title):
+    at_head_reply = [{"author": BOT, "commit": {"oid": "abc123"}}]
+    head = [suite(1, conclusion, runs=(check_run(conclusion=conclusion, title=title),))]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", at_head_reply, suites=head)
+    assert b(run, "ready", "7") == 0
+    out = capsys.readouterr().out
+    assert f"did not review: review-bot: {title}" in out
+    assert "no reviews pending" in out and "every review bot finished" not in out
+
+
+@pytest.mark.parametrize("suites", [
+    [suite(1, "SUCCESS", runs=(check_run(conclusion="SUCCESS"),))],
+    [],
+], ids=["success run", "no check runs"])
+def test_ready_keeps_head_review_green_when_bot_check_passed_or_has_no_runs(run, monkeypatch, capsys, suites):
+    at_head_review = [{"author": BOT, "commit": {"oid": "abc123"}}]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", at_head_review, suites=suites)
+    assert b(run, "ready", "7") == 0
+    out = capsys.readouterr().out
+    assert "every review bot finished" in out and "did not review" not in out
+
+
+def test_ready_waits_when_head_review_bot_still_has_in_progress_check_run(run, monkeypatch, capsys):
+    at_head_reply = [{"author": BOT, "commit": {"oid": "abc123"}}]
+    head = [suite(1, None, runs=(check_run(status="IN_PROGRESS", conclusion=None, name="review"),))]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", at_head_reply, suites=head)
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "review-bot review is in_progress" in err and "did not review" not in out
+
+
 def test_ready_still_waits_for_a_bot_whose_run_is_going_beside_a_failed_one(run, monkeypatch, capsys):
     going = check_run(conclusion=None, status="IN_PROGRESS", name="deep")
     head = [suite(1, None, runs=(going, check_run(conclusion="FAILURE")))]

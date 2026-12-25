@@ -143,9 +143,14 @@ def filled(word: str, known: dict[str, str]) -> str:
     return word if re.search(r"\s", word) else VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), word)
 
 
-def once(text: str, name: str) -> bool:
-    """Whether `text` sets the variable `name` in one place only, as `name=value` and no array."""
-    return re.findall(rf"(?<![\w$]){name}(?:\[[^]]*\]|\+)?=\(?", text) == [f"{name}="]
+def once(commands: list[tuple[list[str], Scope, list[str], bool]], name: str) -> bool:
+    """Whether `commands` sets `name` in one place only, as `name=value` (not `+=` or an element),
+    leaving out quoted here-document bodies."""
+    pat = re.compile(rf"^{re.escape(name)}(?:\[[^]]*\]|\+)?=")
+    sets = [b[: b.index("=") + 1] for _, _, before, _ in commands for b in before if pat.match(b)]
+    if any(re.search(rf"\$\{{{re.escape(name)}:?=", a) for w, *_ in commands for a in w):
+        return False
+    return sets == [f"{name}="]
 
 
 def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
@@ -170,7 +175,7 @@ def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
         if not w and sure and all(n >= 0 for n in scope) and all(ASSIGNED.match(b) for b in before):
             for name, _, value in (b.partition("=") for b in before):
                 value = filled(value, {"HOME": str(Path.home()), **known[scope]})
-                if name not in reset and once(text, name) and not re.search(r"[\s$`\\]", value):
+                if name not in reset and once(commands, name) and not re.search(r"[\s$`\\]", value):
                     known[scope][name] = value
         name = Path(w[0]).name if w else ""
         given = [b.partition("=")[2] for b in before if b.startswith("GH_REPO=")]
@@ -297,21 +302,21 @@ def in_worktree(path: Path) -> bool:
     return mark is not None and mark.is_file() and real != mark
 
 
-def spot(word: str, at: Path) -> Path:
-    """The folder a search of `word` in `at` takes in: with a glob (`*`, `?`, `[`, `{`) in it, the
-    folder above its first globbed part, all of which the shell may fill it in with. From a variable
+def spot(word: str, at: Path) -> tuple[Path, str]:
+    """The folder a search of `word` in `at` takes in, and its first globbed part (`""` for none):
+    with a glob (`*`, `?`, `[`, `{`) in it, the folder above its first globbed part. From a variable
     on, it is not known."""
     path = place(word, at)
     for i, part in enumerate(path.parts):
         if "$" in part:
-            return path
+            return path, ""
         if any(c in part for c in "*?[{"):
-            return Path(*path.parts[:i]).resolve()
-    return path
+            return Path(*path.parts[:i]).resolve(), part
+    return path, ""
 
 
-def searched(w: list[str], at: Path) -> list[Path]:
-    """The folders a command searches all of."""
+def searched(w: list[str], at: Path) -> list[tuple[Path, str]]:
+    """The folders a command searches all of, each with any glob pattern below it."""
     name, args = Path(w[0]).name, w[1:]
     if name == "find":
         return [] if "-maxdepth" in args else [spot(a, at) for a in starts(args) if a]  # "": a `$(...)`
@@ -320,13 +325,33 @@ def searched(w: list[str], at: Path) -> list[Path]:
     if name == "fd":
         return fd_searched(args, at)
     given, valued = SEARCH_OPTIONS.get(name, (PATTERN, VALUED))
-    words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in (*given, *valued)]
-    if not {*given, "--files"} & set(args):
+    takes = (*given, *valued)
+    words, i, ended, has_pattern = [], 0, False, False
+    while i < len(args):
+        a = args[i]
+        if ended or a == "-" or not a.startswith("-"):
+            words.append(a)
+        elif a == "--":
+            ended = True
+        elif a.startswith("--"):
+            opt = a.partition("=")[0]
+            has_pattern = has_pattern or opt in given or opt == "--files"
+            if "=" not in a and opt in takes:
+                i += 1
+        else:
+            for k, c in enumerate(a[1:], 2):
+                opt = f"-{c}"
+                has_pattern = has_pattern or opt in given
+                if opt in takes:
+                    i += 0 if a[k:] else 1
+                    break
+        i += 1
+    if not has_pattern:
         words = words[1:]  # the first is what it looks for
-    return [p for a in words if a and (p := spot(a, at)).exists()] if words else [at]
+    return [s for a in words if a and (s := spot(a, at))[0].exists()] if words else [(at, "")]
 
 
-def fd_searched(args: list[str], at: Path) -> list[Path]:
+def fd_searched(args: list[str], at: Path) -> list[tuple[Path, str]]:
     """The folders an fd command searches: read left to right as fd does, each option taking its value
     first, so a value is never taken for an option or for `--`. It searches from its last
     --base-directory, and only in each --search-path when it has one, else in each path after what it
@@ -359,10 +384,10 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
                     break
         i += 1
     if bases:
-        at = spot(bases[-1], at)
+        at = spot(bases[-1], at)[0]
     if paths:
         return [spot(p, at) for p in paths]
-    return [p for a in words[1:] if a and (p := spot(a, at)).exists()] if words[1:] else [at]
+    return [s for a in words[1:] if a and (s := spot(a, at))[0].exists()] if words[1:] else [(at, "")]
 
 
 def left_out(args: list[str]) -> set[str]:
@@ -370,17 +395,30 @@ def left_out(args: list[str]) -> set[str]:
     return {a.partition("=")[2] if "=" in a else b for a, b in zip(args, [*args[1:], ""]) if a.startswith("--exclude-dir")}
 
 
-def too_wide(path: Path, copies: bool, out: Iterable[str] = ()) -> bool:
-    """Whether a search of all of `path` takes in far more than a repo; with `copies`, one that reads the
-    worktrees in a checkout too, but for the folders named in `out`. One whose name holds a variable is not
-    known, so it is not called that."""
+def glob_matches(name: str, pattern: str) -> bool:
+    """Whether shell glob `pattern` (including simple `{a,b}` braces) can match `name`."""
+    if m := re.search(r"\{([^}]*)\}", pattern):
+        return any(glob_matches(name, pattern[: m.start()] + alt + pattern[m.end() :]) for alt in m[1].split(","))
+    return fnmatchcase(name, pattern)
+
+
+def too_wide(path: Path, copies: bool, out: Iterable[str] = (), glob: str = "") -> bool:
+    """Whether a search of all of `path` (or `path/glob`) takes in far more than a repo; with `copies`, one
+    that reads the worktrees in a checkout too, but for the folders named in `out`. One whose name holds a
+    variable is not known, so it is not called that."""
     if "$" in str(path):
         return False
     home, path = Path.home().resolve(), path.resolve()
-    if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
+    if home.is_relative_to(path):
         return True
+    if path.parent == home and path.is_dir() and not (path / ".git").exists():
+        return not glob or glob[0] in "*?[{"
     trees = (".worktrees", ".claude/worktrees")
-    return copies and any(((path / d).is_dir() and not {*out} & {*Path(d).parts}) or path.match(d) for d in trees)
+    return copies and any(
+        ((path / d).is_dir() and not {*out} & {*Path(d).parts} and (not glob or glob_matches(Path(d).parts[0], glob)))
+        or path.match(d)
+        for d in trees
+    )
 
 
 DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id> or inside it, may be deleted."
@@ -431,9 +469,9 @@ def never(text: str, cwd: str, run: str | None = None) -> str | None:
                 continue
             if not in_worktree(path):
                 return f"deleting {path} is refused in a team run. {DELETABLE}{scratch_hint(path, run)} Leave it"
-        for path in searched(w, at):
-            if too_wide(path, name not in SEARCHES, left_out(args) if name in GREPS else ()):
-                hint = "" if too_wide(path, False) else ", or use `rg` or `git grep`, which skip the worktrees"
+        for path, glob in searched(w, at):
+            if too_wide(path, name not in SEARCHES, left_out(args) if name in GREPS else (), glob):
+                hint = "" if too_wide(path, False, glob=glob) else ", or use `rg` or `git grep`, which skip the worktrees"
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name{hint}"
         if name == "git" and (words := git(w)[0])[:1] == ["push"]:
             repo = at

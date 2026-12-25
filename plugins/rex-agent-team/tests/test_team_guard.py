@@ -804,6 +804,54 @@ def test_a_search_is_judged_by_what_it_reads(run, checkout, command, passes):
     assert (guard(bash(command, str(at)), run) is None) == passes
 
 
+def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    wt = str(checkout / ".worktrees" / "wt")
+    quoted = f"S={OWN}; cat > $S/run.sh <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub"
+    assert guard(bash(quoted, wt), run) is None
+    for bad in (
+        f"S={OWN}; S=/tmp; rm -rf $S/sub",
+        f"S={OWN}; cat > $S/run.sh <<EOF\n$(S=/tmp)\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; bash <<'EOF'\nS=/tmp\nrm -rf $S/sub\nEOF",
+    ):
+        got = guard(bash(bad, wt), run)
+        assert got and "deleting" in got["permissionDecisionReason"], bad
+
+
+@pytest.mark.parametrize(("command", "passes"), [
+    ("grep -rnE -- '--wait|healthcheck' $h", True),
+    ("grep -rnE -- '--wait|healthcheck' src", True),
+    ("grep -rn foo .", False),
+    ("grep -rn -- '--wait|healthcheck' .", False),
+    ("grep -rn -- '--wait|healthcheck'", False),
+    ("grep -rn -- -e /", False),
+    ("rg -- --files /", False),
+])
+def test_search_tracks_double_dash_left_to_right(run, checkout, command, passes):
+    assert (guard(bash(command, str(checkout)), run) is None) == passes
+
+
+@pytest.mark.parametrize(("command", "passes"), [
+    ("grep -rn x docker*", True),
+    ("grep -rn x .mise*", True),
+    ("grep -rn x $HOME/.cache/T-*", True),
+    ("rg x $HOME/.cache/T-*", True),
+    ("grep -rn x *", False),
+    ("grep -rn x .*", False),
+    ("grep -rn x .work*", False),
+    ("grep -rn x .worktrees*", False),
+    ("grep -rn x .claude*", False),
+    ("grep -rn x $HOME/.cache/*", False),
+    ("grep -rn x $HOME/.cache/?*", False),
+    ("rg x $HOME/.cache/*", False),
+])
+def test_prefixed_globs_pass_when_they_cannot_widen_to_worktrees_or_whole_cache(run, checkout, tmp_path, monkeypatch, command, passes):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".cache").mkdir(exist_ok=True)
+    (checkout / ".claude" / "worktrees").mkdir(parents=True, exist_ok=True)
+    assert (guard(bash(command, str(checkout)), run) is None) == passes
+
+
 def test_an_excluded_folder_name_does_not_leave_out_the_other_place_for_worktrees(run, checkout):
     (checkout / ".claude" / "worktrees").mkdir(parents=True)
     line = "grep -rn x . --exclude-dir=.worktrees"
