@@ -170,8 +170,12 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 | `AGENT_TEAM_SERVER_LINEUP` | The lineup the server scripts use. A lineup's `host_lineup` key gives its path on the server. |
 | `TEAM_RUNS_ROOT` | Where run folders go on a Mac (default `~/.local/state/rex-agent-team/mac/runs`) and for issue lanes and alert triage (default `~/.local/state/rex-agent-team/lanes/runs`). |
 | `AGENT_TEAM_STATE` | The Linux server's state folder; its runs go under `<state>/server/runs`. Default: `~/.local/state/rex-agent-team`. |
+| `AGENT_TEAM_PG_PORT` | The port of the Linux server's Postgres cluster. Change `store` in the lineup to match. Default: `5433`. |
+| `AGENT_TEAM_PYTHON` | The Python 3.14 or newer to try first. Default: the first one found. |
 | `AGENT_TEAM_PSQL` | The `psql` to run, if Homebrew's `postgresql@18` is not linked onto your `PATH`. Default: `psql`. |
 | `AGENT_TEAM_DIR`, `ISSUE_LANES_DIR` | Where each plugin finds the other, if neither the repo layout nor the plugin cache does. |
+
+Cloud lanes have their own settings, in their own `.env`: [every lane setting](plugins/rex-agent-team/docker-sandbox-environments/docs/settings.md).
 
 ## Before you run it
 
