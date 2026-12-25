@@ -1039,7 +1039,7 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "is deleted: no longer copying" in out
 
 
-def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'", fails="", **more):
+def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'", fails="", pgrep="", **more):
     """Run ./lane up x with this .env, and return what it asked Docker for, each with what it piped in.
     A lane command holding `sent` has its input kept in tmp/sent instead, and one holding `fails` fails."""
     lane_in(tmp)
@@ -1054,7 +1054,7 @@ def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n
         # lane pipes one call into another: each writes its own file, and one cat adds it to the log whole as it exits.
         sbx=f"""rec={tmp}/rec.$$; trap 'cat $rec >> {log}' EXIT; printf '\\n> %s\\n' "$*" > $rec; case "$*" in
             *"template ls"*) echo '{templates}' ;; *"secret ls"*) {keys} ;; *nproc*) printf '{size}\\n' ;; *"ls --json"*) echo '[{{"name": "x", "id": "sbx_1"}}]' ;; *"exec -i"*) {keep} ;; esac""",
-        psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep="",
+        psql="cat >/dev/null", ssh=ssh, createdb="", rex="", pgrep=pgrep,
         date='[[ " $* " != *" -v"* ]] || exit 1; exec /bin/date "$@"',  # as GNU date: no BSD -v, so up runs on Linux too
         **more,
     )  # fmt: skip
@@ -1196,6 +1196,24 @@ def test_up_gives_the_lane_the_id_of_the_workflow_its_key_opens_by_name(tmp_path
 def test_a_workflow_named_on_the_command_line_wins_over_env(tmp_path):
     did, run = up(tmp_path, "LANE_REPO=o/r\n" + NAMED.replace("Rex Agent Teams", "Another"),
                   given={"LANE_WORKFLOW": "Rex Agent Teams"}, curl=named_app(tmp_path))  # fmt: skip
+    assert run.returncode == 0 and f"export LANE_WORKFLOW_ID={WORKFLOW}\n" in did, run.stderr
+
+
+def test_the_copying_that_up_starts_keeps_the_workflow_when_it_is_renamed(tmp_path):
+    kept = tmp_path / "kept"
+    _, run = up(tmp_path, "LANE_REPO=o/r\n" + NAMED, curl=named_app(tmp_path), pgrep="exit 1", nohup=f'echo "$LANE_WORKFLOW" > {kept}')
+    assert run.returncode == 0, run.stderr
+    for _ in range(100):  # up starts it in the background
+        if kept.exists() and kept.read_text():
+            break
+        time.sleep(0.05)
+    assert kept.read_text() == f"{WORKFLOW}\n"
+
+
+def test_a_name_with_only_the_letters_of_an_id_is_looked_up(tmp_path):
+    name = "abcdef-" * 5 + "a"  # as long as an id
+    did, run = up(tmp_path, "LANE_REPO=o/r\n" + NAMED.replace("Rex Agent Teams", name),
+                  curl=named_app(tmp_path, json.dumps([{"folder_id": WORKFLOW, "name": name}])))  # fmt: skip
     assert run.returncode == 0 and f"export LANE_WORKFLOW_ID={WORKFLOW}\n" in did, run.stderr
 
 

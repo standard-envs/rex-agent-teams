@@ -181,7 +181,7 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
         sleep 3
     done
 }
-uuid='^[0-9A-Fa-f-]{36}$'
+uuid='^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
 workflow_id() {  # the id of the workflow in LANE_WORKFLOW, which may be its name. A workflow someone shared can have the same name, so it
     # is one that LANE_WORKFLOW_KEY opens. The key goes to curl on a pipe, so no process list shows it.
     local name=$LANE_WORKFLOW
@@ -698,6 +698,7 @@ case "${1-}" in
         [[ -z ${LANE_RTK-} || $LANE_RTK =~ ^[A-Za-z0-9._-]+([[:space:]]*,[[:space:]]*[A-Za-z0-9._-]+)*$ ]] ||
             { echo "lane: LANE_RTK is true or seats by name, as opus,agent3, not: $LANE_RTK" >&2; exit 2; }
         LANE_WORKFLOW_ID=$(workflow_id) || echo "lane: $2 will not be traced" >&2
+        [[ -z $LANE_WORKFLOW_ID ]] || export LANE_WORKFLOW=$LANE_WORKFLOW_ID  # follow ends the run there, whatever it is called by then
         for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
