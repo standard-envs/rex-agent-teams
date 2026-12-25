@@ -46,6 +46,7 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `lane-saved/commits/` | `start.json` and `end.json`, the readings `lane-commits` took (run.json's `commits`) |
 | `lane-saved/same-name/<n>/` | a file whose path differs from another's only in upper and lower case, which a Mac takes for one name, under its own path |
 | `linear/<project>/` | the Linear board as it stood when the lane started, with `LANE_LINEAR_KEY` ([below](#the-linear-board)) |
+| `linear-end/<project>/` | the same as the team left it, read once the team had stopped and the rest of the save was checked |
 | `atif/` | the converted logs |
 | `save.log` | how the save went: how many files came whole, each that did not, each saved under another name, what the lane said, and every earlier try |
 | `run.json` | the lane's name, the orchestrator's session id (null when none ran), `workflow_id` and `run` (both null when no workflow was connected), the VM id, when it was saved, and `commits`: where the repo started and ended |
@@ -65,7 +66,9 @@ With no answer or a server error it tries up to five times. If the workflow stil
 
 ### The Linear board
 
-Linear keeps no old version of a board, so an eval of a run needs a copy from when the run began. With `LANE_LINEAR_KEY` in `.env` ([step 7](setup.md#7-linear-and-other-tools)), `./lane up` takes one before the team starts, and the save puts it in the run as `linear/`. Until then it is in `~/.local/share/rex-lanes/<lane>/linear-<vm id>/`. A copy that fails is said, and the lane starts anyway.
+Linear keeps no old version of a board, so an eval of a run needs a copy from when the run began, and one from when it ended to score against. With `LANE_LINEAR_KEY` in `.env` ([step 7](setup.md#7-linear-and-other-tools)), `./lane up` takes one before the team starts, and the save puts it in the run as `linear/`. Until then it is in `~/.local/share/rex-lanes/<lane>/linear-<vm id>/`. A copy that fails is said, and the lane starts anyway.
+
+The save takes the second, `linear-end/`, once the team has stopped and every check has passed. When it fails, `save.log` says so and the run is saved without it. Both hold the whole board, so what other people and other lanes changed in between is in the second too.
 
 `./lane linear` takes one at any time, for a team that is not a lane too. Each copy is a new folder, `<date>-<time>/`, in `~/.local/share/rex-lanes/linear-boards/` or in the folder you name (`./lane linear ~/boards`), and the command prints where. The folder appears once the copy is whole.
 
@@ -76,7 +79,7 @@ A copy has every project the key can read, with or without issues, each in a fol
 | `board.json` | the project, its team's statuses, and its issues: text, status, priority, labels, parent, dates, links to other issues, comments and replies. `captured` is when the copying began and ended |
 | `attachments.json` | what is attached to those issues, with the file itself (`base64Content`) when it was uploaded to Linear |
 
-They are the two files that the `rex-agent-teams` gym of trace-to-skill loads into its Linear stand-in: give an eval the pair from the project that the team worked on. People are `person-1`, `person-2` and so on, and links into your workspace go to `linear.test`, so a team in an eval is never sent to the real board. Not in a copy: archived issues, issues in no project, Linear documents, and images inside a text. Ticket text is copied as it is, so read it before you publish an eval.
+They are the two files that the `rex-agent-teams` gym of trace-to-skill loads into its Linear stand-in: give an eval the pair in `linear/`, from the project that the team worked on. People are `person-1`, `person-2` and so on, numbered anew in each copy, and links into your workspace go to `linear.test`, so a team in an eval is never sent to the real board. Not in a copy: archived issues, issues in no project, Linear documents, and images inside a text. Ticket text is copied as it is, so read it before you publish an eval.
 
 ### The record
 

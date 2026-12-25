@@ -11,7 +11,7 @@
 #   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
 #   ./lane rtk <lane>                what rtk has saved each seat so far, on a lane started with LANE_RTK
-#   ./lane linear [folder]           copy the Linear board as it stands, for an eval to start from (up does this too)
+#   ./lane linear [folder]           copy the Linear board as it stands, for an eval to start from (up and the save do this too)
 #   ./lane rm <lane>                 ask every seat to wind down, then save, check and delete (now skips the wait)
 #   ./lane ls                        the lanes running, and lanes.csv: each one's Rex and ssh addresses and board
 # A lane gets the servers in LANE_MCP (default linear) that are connected at agentic-platform.docker.com/mcp.
@@ -334,6 +334,10 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
               workflow_id: (if $workflow == "" then null else $workflow end), run: (if $run == "" then null else $run end), vm: $vm, saved_at: $at,
               commits: {start: $from, end: $to}}' >run.json ||
             keep "could not write its run.json"
+        # The board as the team left it, to score the run by: the team is stopped and every check has passed. Read from /,
+        # as LANE_CONVERT is, and never in the way of the save.
+        [[ -z ${LANE_LINEAR_KEY-} ]] || why=$(cd / && linear "$part/linear-end" 2>&1 >/dev/null) ||
+            say "${why:-lane: the Linear board could not be copied}. The run is saved without it; ./lane linear copies it as it stands now"
         lock  # mv onto a folder that is there moves into it
         if kept "$lane" "$vm"; then  # by the other, while this one was copying
             cd "$dir" || keep "could not open $dir"
