@@ -293,7 +293,8 @@ def test_the_rex_command_is_TEAM_REX(env, capsys, monkeypatch):
     assert rexstub.calls(env["rex"]) == [["ls", "--json"]]
 
 
-def test_a_new_run_takes_the_next_free_name(env, capsys):
+def test_a_new_run_takes_the_next_free_name(env, capsys, monkeypatch):
+    clock(monkeypatch, "2026-12-24 07:23:01")  # both start in one second, however busy the machine
     assert up(env, "--workspace", "one") == 0
     first = Path(capsys.readouterr().out.splitlines()[0])
     assert up(env, "--workspace", "two") == 0
