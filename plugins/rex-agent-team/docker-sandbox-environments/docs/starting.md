@@ -8,6 +8,7 @@ First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [
 ./lane up billing                    # the repo in LANE_REPO
 ./lane up billing owner/other-repo   # or another one
 LANE_HOST=build-box ./lane up billing   # on a machine of yours, not Docker's cloud (own-machine.md)
+LANE_HOST=mac ./lane up billing         # on this Mac
 LANE_ROSTER=e LANE_RTK=true ./lane up billing   # settings for one lane go in front, as many as you like
 ```
 
@@ -114,7 +115,7 @@ A ticket that calls a service of your app, such as Stripe's test mode, needs tha
 here=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 . "$here/settings"
 on=${2-}  # the machine, when ./secrets calls this with --host <machine>
-put GitHub "$(gh auth token)" set github
+put GitHub "$(gh auth token)" set --force github
 put STRIPE_SECRET_KEY "$(sed -nE 's/^STRIPE_SECRET_KEY=//p' ~/<app>/.env)" set-custom --env STRIPE_SECRET_KEY --host api.stripe.com --value-stdin
 put LINEAR_API_KEY "${LINEAR_API_KEY:?set LINEAR_API_KEY on the Mac}" set-custom --env LINEAR_API_KEY --host uploads.linear.app --value-stdin
 ```
@@ -158,6 +159,7 @@ After changing anything in `local/` but `secrets` (`local/plugins` too), or the 
 
 - A lane on API keys alone. The real runs so far used CLI logins, handed over by a `local/secrets`.
 - On [a machine of your own](own-machine.md): a lane running for a whole day, two at once, and saving one after the machine restarted.
+- [On a Mac](own-machine.md#on-a-mac): ending and saving a lane there, Linear for its seats, and a lane on another Mac, whose `sbx` has answered over ssh. A lane on the Mac you type on has started, answered in Claude Code and Codex seats, and been traced.
 - Rex on a phone, opened straight on a lane. Rex 1.0.1 can pair a phone with a lane's own Rex, and these are its calls, but no phone has finished pairing yet. In a shell of the lane:
   1. `rex api call server.pairing.open name=<lane>` prints a `link`, for one device and a few minutes. Anyone who has it can ask to pair, so send it only to yourself.
   2. On the phone, in Rex: **+**, **Add Host**, and paste the link. It shows a six-digit code.

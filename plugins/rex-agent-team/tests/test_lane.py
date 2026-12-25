@@ -1470,9 +1470,9 @@ def test_secrets_puts_the_workflow_key_after_the_other_secrets_even_when_sbx_ref
     run = subprocess.run([tmp_path / "secrets"], env=env, capture_output=True, text=True)
     assert run.returncode == 1
     assert args_log.read_text().splitlines() == [
-        "--cloud secret set github",
-        "--cloud secret set anthropic",
-        "--cloud secret set openai",
+        "--cloud secret set --force github",
+        "--cloud secret set --force anthropic",
+        "--cloud secret set --force openai",
         "--cloud secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin",
         "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin",
     ]
@@ -4408,13 +4408,15 @@ fi
 ON_BOX = "lane,rex,ssh,board,updated\nx,ssh://x.box.lane-host,ssh x.box.lane-host,http://127.0.0.1:1/,t\n"
 
 
-def test_up_on_your_own_machine_makes_the_lane_there_and_keeps_it_up(tmp_path):
+@pytest.mark.parametrize("machine", ["box", "mac"])  # mac is this Mac, which no ssh reaches here
+def test_up_on_your_own_machine_makes_the_lane_there_and_keeps_it_up(tmp_path, machine):
     lane_in(tmp_path)
-    (tmp_path / ".env").write_text("LANE_REPO=o/r\nLANE_SSH_HOSTS=build\nLANE_HOST=box\n")
+    (tmp_path / ".env").write_text(f"LANE_REPO=o/r\nLANE_SSH_HOSTS=build\nLANE_HOST={machine}\n")
     (tmp_path / "secrets").write_text("#!/bin/bash\n")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".ssh").mkdir()
-    env = fake(tmp_path, sbx=OWN_SBX, ssh=TO_BOX + HOST, psql="cat >/dev/null", createdb="", rex="",
+    no_mac = '[[ " $* " != *" mac "* ]] || exit 255\n'
+    env = fake(tmp_path, sbx=OWN_SBX, ssh=no_mac + TO_BOX + HOST, psql="cat >/dev/null", createdb="", rex="",
                pgrep='[[ $* != *"sbx exec"* ]]', nohup='echo "$*" >> $HOME/held')  # fmt: skip
     run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
@@ -4424,9 +4426,9 @@ def test_up_on_your_own_machine_makes_the_lane_there_and_keeps_it_up(tmp_path):
     assert "--cloud" not in did
     assert "SOME_KEY a.example.com b.example.com\n" in did
     assert (tmp_path / "held").read_text().splitlines()[0] == "sbx exec x sleep infinity"  # else it stops within a minute
-    assert "x,ssh://x.box.lane-host,ssh x.box.lane-host," in (tmp_path / "lanes.csv").read_text()
+    assert f"x,ssh://x.{machine}.lane-host,ssh x.{machine}.lane-host," in (tmp_path / "lanes.csv").read_text()
     # No limit ends a lane there, so neither does its key: the line starts with the key itself.
-    assert re.fullmatch(rf"ssh-ed25519 \S+ rex-lane-{UUID}@box\n", (tmp_path / ".ssh/authorized_keys").read_text())
+    assert re.fullmatch(rf"ssh-ed25519 \S+ rex-lane-{UUID}@{machine}\n", (tmp_path / ".ssh/authorized_keys").read_text())
 
 
 def test_a_lane_on_your_own_machine_is_saved_and_deleted_there(tmp_path):
@@ -4487,7 +4489,7 @@ exit {build}\n""")
             [[ $* != *Created* ]] || cat $HOME/made-$tag ;;
         save*) echo "the image" ;;
     esac"""
-    env = fake(tmp, docker=docker, sbx=OWN_SBX, ssh=TO_BOX, uname="echo x86_64") | {"LANE_HOST": "box"}
+    env = fake(tmp, docker=docker, sbx=OWN_SBX, ssh=TO_BOX, uname="[[ $* == -m ]] && echo x86_64") | {"LANE_HOST": "box"}
     run = subprocess.run([tmp / "lane", "upload"], env=env, capture_output=True, text=True)
     read = lambda name: (tmp / name).read_text() if (tmp / name).exists() else ""
     return run, read("builds").splitlines(), read("log"), read("docker")
@@ -4525,7 +4527,7 @@ def test_upload_teaches_ssh_the_address_of_a_lane_on_your_own_machine_once(tmp_p
     mine = "Host box\n  HostName box.example.com\n"
     (tmp_path / ".ssh/config").write_text(mine)
     docker = '[[ $* != *Architecture* ]] || echo amd64; [[ $* != *Created* ]] || echo t'
-    env = fake(tmp_path, docker=docker, sbx=OWN_SBX, ssh=TO_BOX + f'printf "%s\\n" "$@" > {tmp_path}/went', uname="echo x86_64")
+    env = fake(tmp_path, docker=docker, sbx=OWN_SBX, ssh=TO_BOX + f'printf "%s\\n" "$@" > {tmp_path}/went', uname="[[ $* == -m ]] && echo x86_64")
     for _ in range(2):
         subprocess.run([tmp_path / "lane", "upload"], env=env | {"LANE_HOST": "box"}, check=True, capture_output=True)
     assert (tmp_path / ".ssh/config").read_text() == "Include rex-lane-hosts\n" + mine
@@ -4533,14 +4535,20 @@ def test_upload_teaches_ssh_the_address_of_a_lane_on_your_own_machine_once(tmp_p
     (tmp_path / "bin/ssh").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > {tmp_path}/went\n')
     subprocess.run(["/usr/bin/ssh", "-F", tmp_path / ".ssh/rex-lane-hosts", "my.lane.box.lane-host", "true"],
                    env=env | {"SHELL": "/bin/bash"}, capture_output=True, timeout=5)  # fmt: skip
-    assert (tmp_path / "went").read_text().splitlines()[-5:] == ["box", "sbx", "ssh", "proxy", "my.lane.sbx"]
+    assert (tmp_path / "went").read_text().splitlines()[-6:] == ["box", "PATH=$PATH:/opt/homebrew/bin:/usr/local/bin;", "sbx", "ssh", "proxy", "my.lane.sbx"]
     # An address in a repo's .gitmodules is anyone's: its machine is never an option of ssh, nor a * in it a file's name here.
     (tmp_path / "x;id.box.lane-host").touch()
-    for address, last in ("a.-Fevil.lane-host", ["--", "-Fevil", "sbx", "ssh", "proxy", "a.sbx"]), (
-        "x*.box.lane-host", ["--", "box", "sbx", "ssh", "proxy", "x*.sbx"]):  # fmt: skip
+    for address, last in ("a.-Fevil.lane-host", ["--", "-Fevil", "PATH=$PATH:/opt/homebrew/bin:/usr/local/bin;", "sbx", "ssh", "proxy", "a.sbx"]), (
+        "x*.box.lane-host", ["--", "box", "PATH=$PATH:/opt/homebrew/bin:/usr/local/bin;", "sbx", "ssh", "proxy", "x*.sbx"]):  # fmt: skip
         subprocess.run(["/usr/bin/ssh", "-F", tmp_path / ".ssh/rex-lane-hosts", address, "true"],
                        env=env | {"SHELL": "/bin/bash"}, cwd=tmp_path, capture_output=True, timeout=5)  # fmt: skip
-        assert (tmp_path / "went").read_text().splitlines()[-6:] == last
+        assert (tmp_path / "went").read_text().splitlines()[-7:] == last
+    # A lane on this Mac takes no ssh to a machine: its own sbx is asked.
+    (tmp_path / "went").unlink()
+    (tmp_path / "bin/sbx").write_text(f'#!/bin/bash\necho "$*" > {tmp_path}/asked\n')
+    subprocess.run(["/usr/bin/ssh", "-F", tmp_path / ".ssh/rex-lane-hosts", "my.lane.mac.lane-host", "true"],
+                   env=env | {"SHELL": "/bin/bash"}, capture_output=True, timeout=5)  # fmt: skip
+    assert (tmp_path / "asked").read_text() == "ssh proxy my.lane.sbx\n" and not (tmp_path / "went").exists()
     # Rex tries a Unix socket, which Docker's ssh refuses, and goes another way once ssh tells it so: at INFO, not at ERROR.
     rule = subprocess.run(["/usr/bin/ssh", "-G", "-F", tmp_path / ".ssh/rex-lane-hosts", "x.box.lane-host"], capture_output=True, text=True)
     assert "loglevel INFO" in rule.stdout.splitlines()
@@ -4562,7 +4570,7 @@ def test_secrets_go_to_the_machine_in_lane_host(tmp_path, own):
         assert run.stdout == "own --host box\n"
         return
     did = (tmp_path / "log").read_text()
-    assert did == "> secret set github\ntoken> secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin\ndeep" \
+    assert did == "> secret set --force github\ntoken> secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin\ndeep" \
         "> secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin\nworkflow-secret"
     assert "token" not in run.stdout and "GitHub: sent to Docker on box" in run.stdout
 
@@ -4582,7 +4590,7 @@ def test_secrets_asked_for_the_cloud_go_there_whatever_lane_host_says(tmp_path, 
     if own:
         assert run.stdout == "own --cloud\n"
         return
-    assert (tmp_path / "log").read_text().startswith("> --cloud secret set github\n")
+    assert (tmp_path / "log").read_text().startswith("> --cloud secret set --force github\n")
     assert "GitHub: sent to Docker\n" in run.stdout
 
 

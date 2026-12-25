@@ -31,6 +31,7 @@ Name a lane after its board, in letters, digits and `-`: it goes on with the boa
 | In front of `./lane up` | What it does |
 |---|---|
 | `LANE_HOST=build-box` | Runs the lane on [a machine of yours](own-machine.md) |
+| `LANE_HOST=mac` | Runs the lane on [this Mac](own-machine.md#on-a-mac) |
 | `LANE_ROSTER=b`, `c`, `d` or `e` | Picks [another team](#rosters) |
 | `LANE_RTK=true`, or `LANE_RTK=opus,terra` for some seats | Turns on [rtk](../../README.md#cloud-lane), which shortens the shell output a seat reads |
 | `LANE_WITHOUT=neon,grok` | Leaves those seats out |

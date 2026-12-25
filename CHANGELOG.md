@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `LANE_HOST=mac ./lane up billing` runs a lane on the Mac you type on, and `LANE_HOST=<name>` works for another Mac of yours too, not only a Linux machine. The image is the one `./build` makes, so Apple silicon runs it as it is, and Docker Desktop's memory limit does not apply. Set it up once, as [Lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md#on-a-mac) says. An ssh host of yours called `mac` needs another name.
+- `./secrets` replaces a GitHub, Anthropic or OpenAI key already stored on a machine in `LANE_HOST`. That machine's `sbx` asked first, with nobody to answer, so the old key stayed. A `local/secrets` of your own needs `--force` on its `secret set` lines for the same.
 - The lane setup guide has a step for traces (`docs/setup.md`, step 12): sending them live to a Standard Environments workflow, and having trace-to-skill pick up each saved lane, each with a check. The problems table has the messages of a lane that is not traced.
 - With `LANE_LINEAR_KEY` in `.env`, a saved lane also keeps the Linear board as its team left it, in `linear-end/` beside `linear/`, the board it started from, so an eval has both to score against. It is read once the run is saved and the lane deleted, so a slow Linear never keeps a lane up. When Linear cannot be read, `save.log` says so and the run is saved without it. It runs on your Mac: no new lane image is needed.
 

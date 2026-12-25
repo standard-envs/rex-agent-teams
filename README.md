@@ -13,7 +13,7 @@ One agent is the orchestrator: it hands out the tickets, checks the work and mer
 | | Where the agents run | Use it for | Start here |
 |---|---|---|---|
 | **Cloud lanes** | A VM in Docker's cloud per team, one repo in each | Many teams at once, with no agents running on your Mac. A finished team ends its own lane, and your Mac keeps its logs | [Cloud lanes](plugins/rex-agent-team/docker-sandbox-environments/README.md) |
-| **Lanes on your own machine** | The same VM, on a Linux machine of yours | The same as cloud lanes, with no credits and no time limit | [Lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md) |
+| **Lanes on your own machine** | The same VM, on a Linux machine of yours or a Mac | The same as cloud lanes, with no credits and no time limit | [Lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md) |
 | **Mac** | Panes of one Rex tab | One large change, on your own machine | [Quick start](#quick-start-a-team-on-one-large-change-one-mac) |
 | **Linux server** | A Rex session on the server | A team that keeps going while your Mac sleeps | [Server setup](plugins/rex-agent-team/docs/server.md) |
 | **Issue lanes** | A Rex session on your Mac | A queue of GitHub issues, one agent per issue | [Quick start](#quick-start-issue-lanes-one-mac) |

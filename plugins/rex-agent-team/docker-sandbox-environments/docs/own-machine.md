@@ -1,6 +1,6 @@
 # Lanes on a machine of your own
 
-A Linux machine of yours can run lanes in place of Docker's cloud. The image, the team, the board, the Rex app and the save are the same. Your Mac still starts each lane, copies its record and saves its traces. What differs:
+A Linux machine of yours, or [a Mac](#on-a-mac), can run lanes in place of Docker's cloud. The image, the team, the board, the Rex app and the save are the same. Your Mac still starts each lane, copies its record and saves its traces. What differs:
 
 | | Docker's cloud | Your machine |
 |---|---|---|
@@ -56,3 +56,24 @@ Put `LANE_HOST=build-box` in `.env` to make that the default; `LANE_HOST= ./lane
 Docker on your own machine stops a lane 30 seconds after the last connection to it ends. `./lane up` and `./lane sync` keep one open on the machine itself (`sbx exec <lane> sleep infinity`), so the team works on while your Mac sleeps. After the machine restarts, `./lane rm <lane>` starts the lane again to save it; its seats do not come back.
 
 To look inside one: `ssh <lane>.build-box.lane-host`.
+
+## On a Mac
+
+`LANE_HOST=mac` is the Mac you type on. Nothing goes over ssh, and Apple silicon runs the image `./build` made for it as it is. It needs Docker Desktop, which `./build` uses too, and `sbx` signed in (`sbx login`). Then, once:
+
+```
+LANE_HOST=mac ./secrets                                  # your keys, and the one for live tracing
+sbx mcp add linear --url https://mcp.linear.app/mcp      # opens the browser; not needed with LANE_MCP=
+LANE_HOST=mac ./lane upload                              # the image; again after a change to the plugin
+```
+
+and for each lane:
+
+```
+LANE_HOST=mac ./lane up billing
+```
+
+Another Mac of yours is a machine like any other, by its name in `~/.ssh/config`: `LANE_HOST=my-other-mac`. macOS keeps Docker's sign-in from an ssh session, so on that Mac's own screen run `sbx login` once, and `sbx ls` after each restart: it starts Docker's service, which then answers over ssh. The name `mac` is always the one you type on.
+
+- **Memory:** each lane is a VM of its own, outside Docker Desktop, so Docker Desktop's memory limit does not apply to it. It takes up to `LANE_MEMORY` (16 GiB by default) from the Mac. On a Mac with 16 GB, start a smaller one with fewer seats: `LANE_HOST=mac LANE_MEMORY=10240 LANE_WITHOUT=grok,helium,luna ./lane up billing`.
+- **Sleep:** a lane stops working while its Mac sleeps, and goes on when it wakes. Keep the Mac on power and awake for a long run: `caffeinate -s`.
