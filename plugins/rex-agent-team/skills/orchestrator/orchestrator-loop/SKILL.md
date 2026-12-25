@@ -243,6 +243,9 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - Viewer privacy, permission pools, shared-reader visibility and races are `hard` class, whatever their size.
 - A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
+- A ticket holds one PR, one worktree and one outcome. A second PR, in another repo too, is a ticket of its own
+  (`board add ... --needs <the first>`) before its branch is pushed: on the first ticket its review reaches nobody
+  and its tree cannot be removed.
 - Before you add a ticket that fixes something broken, run `git fetch`, then read `git log -5 origin/<default> -- <file>`
   and the open PRs that touch that file. If one fixes it, wait for that PR instead.
 - If `team assign` refuses, do not send the assignment text.
@@ -385,7 +388,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
    At each merge, use `team send` to ask the creator to stop services, save needed output and run
-   `board worktree-rm <ticket>` from the root checkout. Get the removal receipt before reassignment.
+   `board worktree-rm <ticket>` from the root checkout. `board show <ticket>` has the removal; ask for no message
+   about it.
    A merged tree whose creator's session is gone, or that came from an earlier run: run `board worktree-rm <ticket>`
    yourself from the root checkout; it refuses anything not clean at the merged head.
    When a ticket changed hands, run `board worktree-rm` yourself: neither the seat that made the tree nor the one

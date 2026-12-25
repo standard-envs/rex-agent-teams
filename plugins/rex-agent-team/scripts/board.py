@@ -19,7 +19,7 @@
   board.py [--run RUN_DIR] hold SEAT WHY
   board.py [--run RUN_DIR] release SEAT WHY
   board.py [--run RUN_DIR] round ID fix|spec|rebase|note|repeat TEXT
-  board.py [--run RUN_DIR] handoff [ID TEXT | --seat SEAT]
+  board.py [--run RUN_DIR] handoff [ID [TEXT] | --seat SEAT]
   board.py [--run RUN_DIR] outcome ID [--pr N] [--followup-of ID] [--repo OWNER/NAME]
   board.py [--run RUN_DIR] regression ID EVIDENCE
   board.py [--run RUN_DIR] backfill [--repo OWNER/NAME]
@@ -57,7 +57,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   note    one line of progress. --branch, --worktree and --pr record where the work lives, so a
           seat that takes the ticket over knows where to go. Any seat may note any ticket. --pr from
           a taken ticket's holder or a chief also moves it to review (not a qa ticket). --spec PATH
-          (the orchestrator or the person) gives the ticket a new spec.
+          (the orchestrator or the person) gives the ticket a new spec. A note or handoff that calls a
+          PR open which the ticket does not have prints how to record it.
   put     hands the ticket back: to review (a PR is up, the merge is pending) or, with --done, done.
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
   block   puts it back blocked, or waiting on the person with --human; WHY is required. A ticket in
@@ -70,9 +71,9 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           keeping its recorded real run; only --defect costs the seat that put it back its grade.
   round   the orchestrator records a review round as it ends, with its cause: fix (the seat's own
           mistake), spec, rebase, note or repeat. Only fix lowers the grade.
-  handoff one line on a ticket (its state, what's left, the next step), shown under it. With no
-          ticket it prints the text for the project's "Pick up here" issue and names the started
-          tickets with no line; with --seat, that seat's history in this run.
+  handoff one line on a ticket (its state, what's left, the next step), shown under it. With a
+          ticket and no text it prints that ticket's last one. With no ticket it prints the text for
+          the project's "Pick up here" issue and names the started tickets with no line; with --seat, that seat's history in this run.
   left    what stops the team from ending: a merged PR with no `outcome`, a ticket still taken, a
           started ticket with no handoff line (a PR still open needs only its ticket's handoff). It exits 1 while
           any is left, so a cloud lane's `lane-done` refuses to end the lane. A handoff written before
@@ -1771,6 +1772,29 @@ def cmd_comments(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+# How a note calls a PR open, the surest form first: its URL, `PR B is open: 12`, `opened PR 12` or `open as PR 12`,
+# then `PR 12 is open` or `#12 (docs) open`. A bare number counts only after `PR ... open:`, so no commit id does.
+PR_REF = r"(?:\bPR #?|#|/pull/)(\d+)\b"
+CALLED_OPEN = [re.compile(p) for p in (
+    r"\b[Oo]pen(?:ed)?(?: as|:)? \S*/pull/(\d+)\b",
+    r"\bPR\b[^:]{0,20} open: #?(\d+)(?=[,;.)]|$| at | head )",
+    rf"(?:\b[Oo]pened|\bopen as|\bopen:) (?:[\w./-]+ )?{PR_REF}",
+    rf"{PR_REF}(?: \([^)]*\))?,?(?: is)?(?: now)? \(?open\b(?! (?:threads?|findings?|questions?)\b)",
+)]  # fmt: skip
+
+
+def unlisted_pr(run: Path, tid: str, text: str) -> None:
+    """Say so when `text` calls a PR open that ticket `tid` does not have: the PR queue tells nobody of a review
+    on a PR no ticket has (four finished ones waited unseen in the run of 2026-12-24)."""
+    own = tickets_now(run)[tid]["pr"]
+    for sentence in re.split(r"(?<=[.;!?])\s+", secrets_hidden.hide(text)):
+        n = next((int(m[1]) for p in CALLED_OPEN if (m := p.search(sentence))), own)
+        if n != own and str(own) not in re.findall(PR_REF, sentence):
+            print(f"PR {n} is not on {tid}, so nobody is told of its review. If it is this ticket's: `board note {tid}"
+                  f' "PR open" --pr {n}`. A second PR needs a ticket of its own: ask the orchestrator.')
+            return
+
+
 def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     if args.text is None and not args.spec:
@@ -1805,6 +1829,8 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
     if new[0]["op"] == "put":
         warn_run(held | {k: v for k, v in fields.items() if v})
     print(f"{args.id}: {text}")
+    if args.pr is None:
+        unlisted_pr(run, args.id, args.text or "")
     return 0
 
 
@@ -2090,7 +2116,7 @@ def cleanup_due(t: dict[str, Any]) -> bool:
 def remind_cleanup(t: dict[str, Any]) -> None:
     if cleanup_due(t) and workdir(t):
         print(f"{t['owner']}: if you created this tree, save needed output, run board worktree-rm {t['id']} "
-              f"from the root checkout and confirm removal of {t['worktree']}. Otherwise report who owns it.")
+              f"from the root checkout. Report only a tree you kept, and why: {t['worktree']}.")
 
 
 def on_default(root: Path, commit: str) -> bool:
@@ -2948,10 +2974,14 @@ def handoff_line(t: dict[str, Any]) -> str:
 
 
 def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
-    """`handoff ID TEXT` records a ticket's handoff; `handoff` alone prints the text for the
-    project's issue; `handoff --seat SEAT` prints that seat's history in this run."""
+    """`handoff ID TEXT` records a ticket's handoff; `handoff ID` prints its last one; `handoff`
+    alone prints the text for the project's issue; `handoff --seat SEAT` prints that seat's history in this run."""
     if args.id is None:
         print(seat_history(run, args.of) if args.of else pick_up_here(run))
+        return 0
+    if args.text is None:
+        t = ticket(tickets_now(run), args.id)
+        print(f"{args.id}: {handoff_line(t) if t['handoff'] else 'no handoff yet'}")
         return 0
     if args.of:
         args.seat = args.of
@@ -2964,6 +2994,7 @@ def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: handed off ({text})")
+    unlisted_pr(run, args.id, args.text)
     return 0
 
 
@@ -5318,7 +5349,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("cause", choices=CAUSES)
     c.add_argument("text", help="one line: what the round was about")
-    c = command("handoff", "a ticket's handoff; alone, the project issue's text", seat=False)
+    c = command("handoff", "a ticket's handoff, or its last one with no text; alone, the project issue's text", seat=False)
     c.add_argument("id", nargs="?")
     c.add_argument("text", nargs="?", help="its state; what's left; the next step")
     c.add_argument("--seat", dest="of", help="with no ticket, the seat whose history to print")

@@ -68,7 +68,7 @@ The minder posts you one line when a seat or ticket is newly on it, never when i
 
 **Before the first task,** `team send <seat> "ping, answer only (read nothing now; your ticket comes in a fresh session): run <plugin>/bin/team send orchestrator pong --from <seat> --run <RUN_DIR>"` to every seat: one told only to reply looks for a way. Each send must say `delivered` (a Claude seat) or `typed, started` (any other), and each seat must answer. A seat that doesn't is fixed before it gets work.
 
-Anything longer than a line goes in a file under `plans/`, and the line names it. `team send` does this itself for text with a newline or over 600 characters.
+Anything longer than a line goes in a file under `plans/`, and the line names it. `team send` saves text with a newline or over 600 characters to a file itself: a Claude seat on Rex gets it whole with the file's path up to 4,000 characters, and any other seat gets the path. A plan still goes in a file under `plans/`.
 
 ## Seats by rung
 

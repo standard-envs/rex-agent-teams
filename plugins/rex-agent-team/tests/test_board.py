@@ -2771,6 +2771,83 @@ def test_a_handoff_keeps_600_characters_on_its_row_and_a_note_300(run, capsys):
     assert "shorten it to what was found" in err and "put the detail in a file" not in err
 
 
+NOT_LISTED = "PR {} is not on T1, so nobody is told of its review. If it is this ticket's: `board note T1 \"PR open\" --pr {}`"
+
+
+@pytest.fixture
+def held(run, capsys):
+    """T1, taken by agent1, with no PR."""
+    b(run, "add", "work", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    capsys.readouterr()
+    return run
+
+
+@pytest.mark.parametrize("verb", ["note", "handoff"])
+@pytest.mark.parametrize("text,number", [
+    ("PR B is open: 38, head 1a2b3c4d5; waits", 38),
+    ("pushed; #36 open at 1a2b3c4d5", 36),
+    ("PR 62 open at 1a2b3c4d5, waits for its first review", 62),
+    ("PR 2 is open: https://github.com/owner/repo/pull/31 at 1a2b3c4", 31),
+    ("PR 1 is open as PR 39 at 1a2b3c4d5", 39),
+    ("Opened PR 12. Next: the review", 12),
+    ("tests pass; " * 60 + "PR 12 is open", 12),  # past what the row keeps
+])  # fmt: skip
+def test_a_note_that_calls_a_pr_open_the_ticket_does_not_have_says_how_to_record_it(held, capsys, verb, text, number):
+    assert b(held, verb, "T1", text, "--seat", "agent1") == 0
+    out = capsys.readouterr().out
+    assert NOT_LISTED.format(number, number) in out and "A second PR needs a ticket of its own" in out
+    assert tickets(held)["T1"]["pr"] is None  # it says so, and records nothing
+
+
+@pytest.mark.parametrize("text", [
+    "PR open at 1234567",  # a commit id
+    "PR 12 has 2 open threads", "PR 12 is not open yet", "waits for PR 12", "next: open the PR",
+])  # fmt: skip
+def test_a_note_that_calls_no_numbered_pr_open_says_nothing_more(held, capsys, text):
+    assert b(held, "note", "T1", text, "--seat", "agent1") == 0
+    assert "is not on T1" not in capsys.readouterr().out
+
+
+def test_a_pr_the_ticket_has_gets_no_reminder_and_a_second_one_does(held, capsys):
+    assert b(held, "note", "T1", "PR 11 is open", "--pr", "11", "--seat", "agent1") == 0
+    assert b(held, "note", "T1", "PR 11 is open", "--seat", "agent1") == 0
+    assert b(held, "handoff", "T1", "PR 12 open, base is #11", "--seat", "agent1") == 0
+    assert "is not on T1" not in capsys.readouterr().out
+    assert b(held, "note", "T1", "PR 11 is done. PR 12 is open", "--seat", "agent1") == 0
+    assert NOT_LISTED.format(12, 12) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("pos", [["--pr", "12", "T1", "PR 12 is open"], ["T1", "--pr", "12", "PR 12 is open"], ["T1", "PR 12 is open", "--pr", "12"]])
+@pytest.mark.parametrize("order", ORDERS)
+def test_a_note_that_records_its_pr_gets_no_reminder_in_any_order(held, capsys, order, pos):
+    assert board.main(ORDERS[order]("note", pos, ["--seat", "agent1"], ["--run", str(held)])) == 0
+    assert "is not on T1" not in capsys.readouterr().out
+    assert tickets(held)["T1"]["pr"] == 12
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_a_handoff_with_no_text_prints_the_tickets_last_one(held, capsys, order):
+    show = ORDERS[order]("handoff", ["T1"], ["--seat", "agent1"], ["--run", str(held)])
+    assert board.main(show) == 0
+    assert capsys.readouterr().out == "T1: no handoff yet\n"
+    b(held, "handoff", "T1", "half done; tests left", "--seat", "agent1")
+    before = len(board.read_events(held)[0])
+    capsys.readouterr()
+    assert board.main(show) == 0
+    assert capsys.readouterr().out.endswith("agent1: half done; tests left\n")
+    assert len(board.read_events(held)[0]) == before  # it only reads
+    assert b(held, "handoff", "T1", "", "--seat", "agent1") == 2
+    assert b(held, "handoff", "T9") == 2
+
+
+def test_the_reminder_shows_no_secret_of_the_note(held, capsys):
+    key = "ghp_" + "a1B2" * 9
+    assert b(held, "note", "T1", f"PR 12 is open, key {key}", "--seat", "agent1") == 0
+    out = capsys.readouterr().out
+    assert NOT_LISTED.format(12, 12) in out and key not in out
+
+
 @pytest.fixture
 def cleanup_tree(run, tmp_path, monkeypatch):
     repo, tree = tmp_path / "repo", tmp_path / "work tree"
@@ -2803,6 +2880,7 @@ def test_worktree_rm_only_after_merge_and_done(run, cleanup_tree, first, capsys)
     assert b(run, *next(iter(actions.values()))) == 0
     reminder = capsys.readouterr().out
     assert "agent1" in reminder and "board worktree-rm T1" in reminder
+    assert "Report only a tree you kept" in reminder and "confirm" not in reminder
     assert tree.exists()
     assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
     err = capsys.readouterr().err  # it names who may
