@@ -334,10 +334,6 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
               workflow_id: (if $workflow == "" then null else $workflow end), run: (if $run == "" then null else $run end), vm: $vm, saved_at: $at,
               commits: {start: $from, end: $to}}' >run.json ||
             keep "could not write its run.json"
-        # The board as the team left it, to score the run by: the team is stopped and every check has passed. Read from /,
-        # as LANE_CONVERT is, and never in the way of the save.
-        [[ -z ${LANE_LINEAR_KEY-} ]] || why=$(cd / && linear "$part/linear-end" 2>&1 >/dev/null) ||
-            say "${why:-lane: the Linear board could not be copied}. The run is saved without it; ./lane linear copies it as it stands now"
         lock  # mv onto a folder that is there moves into it
         if kept "$lane" "$vm"; then  # by the other, while this one was copying
             cd "$dir" || keep "could not open $dir"
@@ -361,6 +357,9 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     note "$lane" "$vm" gone || true
     unboard "$(at "$lane" "$vm")"
     echo "Deleted $lane"
+    # The board as the team left it, to score the run by. Only now, so a slow Linear keeps no lane up. From /, as below.
+    [[ -z ${LANE_LINEAR_KEY-} ]] || why=$(cd / && linear "$dir/linear-end" 2>&1 >/dev/null) ||
+        say "${why:-lane: the Linear board could not be copied}. The run is saved without it; ./lane linear copies it as it stands now"
     # LANE_CONVERT: a command that turns a folder of session logs into ATIF, as trace-to-skill's convert does.
     if [[ -n ${LANE_CONVERT-} ]]; then
         cd /  # not in the copy, where a file the lane made could be loaded as code

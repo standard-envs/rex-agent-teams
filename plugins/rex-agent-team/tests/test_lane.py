@@ -1149,13 +1149,14 @@ def test_a_saved_run_takes_the_linear_board_its_own_lane_started_from(tmp_path):
 
 
 def test_a_saved_run_has_the_linear_board_as_its_team_left_it(tmp_path):
-    ssh = f'[[ $* != *"bash -s" ]] || {{ cat {tmp_path}/tgz; echo stopped >> {tmp_path}/order; }}; cat >/dev/null'
-    reads = linear(tmp_path, f"{COPIES} && echo copied >> {tmp_path}/order")
-    deleted, run = end(tmp_path, copy_of(GOOD), ssh=ssh, lane_env={"LANE_LINEAR_KEY": "reads"} | reads)
+    reads = linear(tmp_path, f"{COPIES} && cat {tmp_path}/sbx {tmp_path}/events > {tmp_path}/before")
+    deleted, run = end(tmp_path, copy_of(GOOD), lane_env={"LANE_LINEAR_KEY": "reads"} | reads)
     assert deleted, run.stderr
     (board,) = (tmp_path / "saved/x").glob("2026*/linear-end/billing-0a1b/board.json")
     assert board.read_text() == "reads\n"
-    assert (tmp_path / "order").read_text().split() == ["stopped", "copied"]  # what the team wrote last is in it
+    before = (tmp_path / "before").read_text()
+    assert " rm " in before  # however slow Linear is, the lane is gone, and bills no more
+    assert "saved " not in before and "saved " in (tmp_path / "events").read_text()  # a listener finds the board there
 
 
 def test_a_save_that_fails_takes_no_linear_board(tmp_path):
