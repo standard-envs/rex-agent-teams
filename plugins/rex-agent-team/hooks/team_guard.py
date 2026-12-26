@@ -298,6 +298,9 @@ def in_worktree(path: Path) -> bool:
     return mark is not None and mark.is_file() and real != mark
 
 
+TREES = (".worktrees", ".claude/worktrees")  # where a checkout keeps its worktrees
+
+
 def braces(word: str) -> list[str]:
     """`word` with each `{a,b}` in it written out, as the shell does before it looks at any file."""
     if not (m := re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", word)):
@@ -308,7 +311,8 @@ def braces(word: str) -> list[str]:
 def spot(word: str, at: Path) -> list[Path]:
     """The folders a search of `word` in `at` takes in. Each of `{a,b}`, and a part such as `docker*`, is what the
     shell fills it in with. Of any other glob, one in the home folder or above, or one that takes in a worktree
-    folder, it is the folder above, all of which it may take in. From a variable on, it is not known."""
+    folder or several worktrees, it is the folder above, all of which it may take in. From a variable on, it is not
+    known. The quotes are gone by here, so a glob in quotes counts as one."""
     path = place(word, at)
     i = next((i for i, part in enumerate(path.parts) if any(c in part for c in "$*?[{")), None)
     if i is None or "$" in path.parts[i]:
@@ -321,7 +325,8 @@ def spot(word: str, at: Path) -> list[Path]:
     if part[0] in "*?" or re.search(r"[\[{]|\*\*", part) or any(c in p for p in rest for c in "$*?[{"):
         return [above]
     named = glob.glob(part, root_dir=above)
-    return [above] if {".worktrees", ".claude"} & {*named} else [above.joinpath(n, *rest) for n in named]
+    several = len(named) > 1 and any(above.match(d) for d in TREES)
+    return [above] if several or {".worktrees", ".claude"} & {*named} else [above.joinpath(n, *rest) for n in named]
 
 
 def searched(w: list[str], at: Path) -> list[Path]:
@@ -413,8 +418,7 @@ def too_wide(path: Path, copies: bool, out: Iterable[str] = ()) -> bool:
     home, path = Path.home().resolve(), path.resolve()
     if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
         return True
-    trees = (".worktrees", ".claude/worktrees")
-    return copies and any(((path / d).is_dir() and not {*out} & {*Path(d).parts}) or path.match(d) for d in trees)
+    return copies and any(((path / d).is_dir() and not {*out} & {*Path(d).parts}) or path.match(d) for d in TREES)
 
 
 DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id> or inside it, may be deleted."

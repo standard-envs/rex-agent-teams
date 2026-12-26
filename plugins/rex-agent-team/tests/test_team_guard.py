@@ -863,11 +863,17 @@ def test_search_tracks_double_dash_left_to_right(run, checkout, command, passes)
     ("grep -rn x .[[:alpha:]]*", False),
     ("grep -rn x ../code/ap*", False),  # another checkout, with worktrees of its own
     ("grep -rn x ../code/ap*/src", True),
+    ("grep -rn x .worktrees/t-1*", True),  # one worktree
+    ("grep -rn x .worktrees/t-*", False),  # two
+    ("grep -rn x .worktrees/t-*/src", False),
+    ("find .worktrees/t-* -name x", False),
+    ("grep -rn x .claude/worktrees/t-*", False),
 ])
 def test_prefixed_globs_pass_when_they_cannot_widen_to_worktrees_or_whole_cache(run, checkout, tmp_path, monkeypatch, command, passes):
     monkeypatch.setenv("HOME", str(tmp_path))
     for made in (tmp_path / ".cache/T-1", checkout / "docker-a", checkout / "docs", checkout / ".mise.d", checkout / ".claude/worktrees",
-                 tmp_path / "code/app/.worktrees", tmp_path / "code/app/src"):
+                 tmp_path / "code/app/.worktrees", tmp_path / "code/app/src",
+                 *(checkout / at / t for at in (".worktrees", ".claude/worktrees") for t in ("t-1", "t-2"))):
         made.mkdir(parents=True, exist_ok=True)
     assert (guard(bash(command, str(checkout)), run) is None) == passes
 
