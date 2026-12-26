@@ -14,7 +14,8 @@ Each item here cost a seat a turn or more in an earlier run.
 2. A command a hook or sandbox refused is never done another way: not in another wording, a script or
    another tool. Do what the refusal says, or send the orchestrator the exact command and end your turn.
 3. A secret stays inside the script. Read it from an environment variable or the app's secret manager,
-   and print only the result.
+   and print only the result. Never run `bash -x`, `sh -x`, or `set -x` on a script while secrets or
+   `$HOME/.lane-env` are in the environment: shell tracing echoes exported keys into session output.
 4. A scratch database or local server is fine for testing your own work; don't ask. Never write a test
    that needs a database.
 5. Check that a file pattern matches something before you run tests with it. If you set off the whole
@@ -103,7 +104,9 @@ Each item here cost a seat a turn or more in an earlier run.
   the same command names that path again.
 - Every seat runs as the same user, so a CLI's name (`codex`, `claude`, `agy`) matches your teammates' sessions.
   Signal only a process id you saved when you started it, and check it is yours before every signal, the second
-  one too.
+  one too. Never chain an ownership check with `&& kill` (`readlink /proc/<pid>/cwd && kill ...` exits 0 and
+  kills before you read the path): read the check output in its own call, or gate `kill` on an explicit
+  ticket/worktree path match.
 - Start a server on a port nothing listens on: the start script checks first and stops when the port is taken.
   Cleanup never stops whatever holds the port.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
@@ -186,6 +189,8 @@ Each item here cost a seat a turn or more in an earlier run.
   'not re-run on <head>' for any that differ (board events 2012, 2972, 1858, 2504).
 - A rebase that stopped on a conflict is not 'clean': name the files you resolved by hand.
 - `board ran` is the proof run. Fix and test locally, and record a real run only when you expect it to pass.
+- When a probe stubs a service or runtime unavailable on the lane (such as Docker), report it as a stubbed probe
+  and never call it "the real run".
 - A tool's 'truncated output' warning means you have not read it. Read the saved file or the rest in
   slices before writing 'read', 'all', 'none' or a cause.
 - Join a check to the commit with `&&`, never `;`.
