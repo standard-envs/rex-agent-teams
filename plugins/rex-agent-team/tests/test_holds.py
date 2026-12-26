@@ -2012,6 +2012,24 @@ def test_the_minder_never_asks_the_orchestrator_about_its_own_quiet_ticket(run, 
     assert minder.counts(run) == ""
 
 
+@pytest.mark.parametrize("name", ["T1-bg-{}.log", "T1-{}.log"])  # `board bg`'s log, and `board ran --bg`'s
+def test_the_minder_calls_no_ticket_quiet_while_its_own_job_runs(run, monkeypatch, name):
+    monkeypatch.setattr(minder, "ready", lambda run_: set())
+    started(run)
+    monkeypatch.setenv("BOARD_QUIET_MIN", "0")
+    assert minder.named(run)["quiet"] == ["T1 (agent2)"]
+    log = run / "ran" / name.format(f"{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}")
+    log.parent.mkdir()
+    log.write_text("")
+    job = subprocess.Popen(["bash", "-c", f"sleep 30; : {log}"], start_new_session=True)
+    try:
+        assert minder.named(run)["quiet"] == []
+    finally:
+        os.killpg(job.pid, signal.SIGKILL)  # its sleep too
+        job.wait()
+    assert minder.named(run)["quiet"] == ["T1 (agent2)"]
+
+
 def test_a_seat_a_pr_holds_back_is_not_counted_free(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
@@ -2226,7 +2244,7 @@ def test_a_prs_needs_wait_while_the_seats_own_bg_job_on_it_runs(run, monkeypatch
     tid.write_text("")
     job = subprocess.Popen(["bash", "-c", f"sleep 30; : {tid}"], start_new_session=True)
     try:
-        assert team_stop.running(run, {"T1-bg"})
+        assert holds.running(run, {"T1-bg"})
     finally:
         os.killpg(job.pid, signal.SIGKILL)
         job.wait()
@@ -2265,9 +2283,9 @@ def test_the_stop_hook_leaves_a_server_its_own_bg_job_is_using(run, monkeypatch,
     log = run / "ran" / "T1-bg-20260101T000000000000Z.log"
     log.parent.mkdir()
     log.write_text("")
-    monkeypatch.setattr(team_stop, "processes", lambda: f"bash -c npm test >{log}")
+    monkeypatch.setattr(holds, "processes", lambda: f"bash -c npm test >{log}")
     assert team_stop.unfinished(run, "agent2") is None
-    monkeypatch.setattr(team_stop, "processes", lambda: "")  # the job ended and left the server up
+    monkeypatch.setattr(holds, "processes", lambda: "")  # the job ended and left the server up
     assert "41 node" in (team_stop.unfinished(run, "agent2") or "")
 
 

@@ -138,6 +138,27 @@ def left_running(worktree: str, seat: str | None, run: Path) -> list[str]:
     return out
 
 
+def running(run: Path, mine: set[str]) -> bool:
+    """Whether a `board ran --bg` or `board bg` on one of `mine` still runs: a process still writes its log.
+    A job that ended with no `ran` recorded (refused, killed) holds nothing back."""
+    jobs = None
+    for log in (run / "ran").glob("*.log"):
+        tid = log.stem.rpartition("-")[0]  # <id>-<stamp> (board ran --bg) or <id>-bg-<stamp> (board bg)
+        if tid in mine or tid.removesuffix("-bg") in mine:
+            jobs = jobs if jobs is not None else processes()
+            if str(log) in jobs:
+                return True
+    return False
+
+
+def processes() -> str:
+    """Every running process's command line."""
+    try:
+        return subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
 def started_by(pid: str, seat: str | None, run: Path | None) -> bool:
     """Whether process `pid` has `seat` (any seat, for None) and `run` (any run, for None) in its environment."""
     env = output(["ps", "eww", "-o", "command=", "-p", pid])

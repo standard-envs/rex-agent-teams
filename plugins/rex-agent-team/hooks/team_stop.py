@@ -14,7 +14,6 @@ from __future__ import annotations
 import os
 import re
 import signal
-import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -50,27 +49,6 @@ def when(ts: object) -> datetime | None:
         return None
 
 
-def running(run: Path, mine: set[str]) -> bool:
-    """Whether a `board ran --bg` or `board bg` on one of `mine` still runs: a process still writes its log.
-    A job that ended with no `ran` recorded (refused, killed) holds nothing back."""
-    jobs = None
-    for log in (run / "ran").glob("*.log"):
-        tid = log.stem.rpartition("-")[0]  # <id>-<stamp> (board ran --bg) or <id>-bg-<stamp> (board bg)
-        if tid in mine or tid.removesuffix("-bg") in mine:
-            jobs = jobs if jobs is not None else processes()
-            if str(log) in jobs:
-                return True
-    return False
-
-
-def processes() -> str:
-    """Every running process's command line."""
-    try:
-        return subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True, timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-
 def unfinished(run: Path, seat: str) -> str | None:
     """What `seat` still has to do before it stops; None when it may."""
     events = board.read_events(run)[0]
@@ -82,7 +60,7 @@ def unfinished(run: Path, seat: str) -> str | None:
         for e in events
         if e["op"] == "told" and e["for_seat"] == seat
     }
-    waiting = running(run, {t["id"] for t in tickets.values() if (t["seat"] or t["owner"]) == seat})
+    waiting = holds.running(run, {t["id"] for t in tickets.values() if (t["seat"] or t["owner"]) == seat})
 
     def fresh(m: dict) -> bool:
         at = told.get((m.get("run_id"), m["n"]))
@@ -116,13 +94,13 @@ def unfinished(run: Path, seat: str) -> str | None:
             needs = None  # it was told, and waits for the round or its rebase/test run (2026-12-22, 2026-12-25)
         else:
             last.unlink(missing_ok=True)
-        if needs and not running(run, {t["id"]}):  # the seat's own job on it may be what fixes it
+        if needs and not holds.running(run, {t["id"]}):  # the seat's own job on it may be what fixes it
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
             if once_only:
                 said[last] = key
         where_ = board.run_dir(t) if t["state"] == "review" else None  # where `board bg` started it
         up = holds.left_running(where_, seat, run) if where_ else []
-        if up and not running(run, {t["id"]}):  # its own `board bg` job may be what uses it
+        if up and not holds.running(run, {t["id"]}):  # its own `board bg` job may be what uses it
             todo.append(f"still running in {where_}: {', '.join(up)}")
     for path, needs in said.items():
         path.parent.mkdir(exist_ok=True)

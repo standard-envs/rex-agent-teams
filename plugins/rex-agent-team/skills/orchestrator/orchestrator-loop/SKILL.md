@@ -53,6 +53,8 @@ Before the first assignment:
   broadcast: a broadcast wakes idle seats into a full onboarding. In a cloud lane the brief starts at about 28,000
   characters, so `team assign` tells each seat to read it with a file-read tool; when you send a seat to it yourself,
   say so too. Replace a ruling that was overtaken, and point to the plan file for its evidence.
+  A ruling that changes a `team.toml` setting (`push_check`, a test worker cap) changes that file in the same call.
+  A message reaches only the sessions open now; a cleared seat reads the file.
 
 ## Continuing a run on a new lane
 
@@ -122,7 +124,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Before you ask, check that their earlier words do not answer it and that what it is about is still there. When the
    facts change, `board block <ASK id> "<the new question>" --human` replaces the question. Their answer closes it:
    `board done <ASK id> "<their words>"`, with no `board reopen`.
-3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats, quiet tickets, or free seats that could take only tickets the last line with a free seat already offered comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
+3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats, quiet tickets, or free seats that could take only tickets the last line with a free seat already offered comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets (one whose own `board bg` or `board ran --bg` job still runs is not counted) and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
    On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
@@ -339,7 +341,9 @@ as it is. The seat has ended its turn and waits for it.
 into this: on a rate limit that output is the error text.
 `gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=<PRRT_...>`
 
-**A finding you rule invalid never gets a push of its own.** When threads like that are all that is open, answer
+**A finding you rule invalid never gets a push of its own.** Send your reading of a finding as "I lean invalid: try
+<the state or break it names>, and tell me if it holds". It is a verdict only once a seat has run that.
+When threads like that are all that is open, answer
 each with the evidence, resolve them and merge. A note the repo wants at the code goes into the next real fix on
 this PR, or on the ticket of the next PR that touches that file (`board note`); push it alone only when the repo's
 rules say it must be in this same PR.
