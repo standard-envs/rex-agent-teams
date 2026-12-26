@@ -428,7 +428,7 @@ def down(run: Path, started: bool = True) -> None:
             record(run, "up", f"{seat}'s model answers again", for_seat=seat)
 
 
-def held_lead(run: Path, started: bool = True) -> None:
+def held_lead(run: Path) -> None:
     """Record when messages held for the lead pass LATE, once per spell, and when none remain
     (for Mac `downs.sql`). Like the lead's own `down`, this records even before `started`."""
     boss = lead(run)
@@ -440,7 +440,7 @@ def held_lead(run: Path, started: bool = True) -> None:
     ]
     was = [e["op"] for e in events]
     now_ts = time.time()
-    held = list((run / team.WHEN_IDLE / boss).glob("*.json"))
+    held = list((run / team.WHEN_IDLE / team.safe_name(boss)).glob("*.json"))
     late = False
     for p in held:
         try:
@@ -475,11 +475,12 @@ def named(run: Path) -> dict[str, list[str]]:
     still = [t for t in tickets.values() if board.quiet(t, at) and t["seat"] not in leads]
     max_idle = board.quiet_min() * 60.0
     quiet = [f"{t['id']} ({t['seat']})" for t in still if not holds.running(run, {t["id"]}, max_idle_sec=max_idle)]  # its job says when it ends
+    lead_dirs = {team.safe_name(s) for s in leads}
     late = sorted(
         {
             p.parent.name
             for p in (run / team.WHEN_IDLE).glob("*/*.json")
-            if p.parent.name not in leads and time.time() - p.stat().st_mtime >= LATE
+            if p.parent.name not in lead_dirs and time.time() - p.stat().st_mtime >= LATE
         }
     )
     return {"free": free, "idle": empty, "quiet": quiet, "late": late}
@@ -699,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
                             tell(run)
                             deliver(run)
                             wake(run)
-                        held_lead(run, started=started)
+                        held_lead(run)
                         if due or woke or _has_running_hold(run, events):
                             nag(run, send_due=due, started=started)
                         waiting = report(run) if started else False

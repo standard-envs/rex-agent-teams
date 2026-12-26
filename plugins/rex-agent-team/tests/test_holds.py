@@ -2034,6 +2034,32 @@ def test_minder_records_held_lead_and_clears_without_self_addressing_late_counts
     ]
 
 
+def test_minder_held_lead_and_named_sanitize_custom_lead_tab_name(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: set())
+    roster = json.loads((run / "agents.json").read_text())
+    roster["agents"]["lead tab"] = roster["agents"].pop("orchestrator") | {"tab_title": "lead tab"}
+    (run / "agents.json").write_text(json.dumps(roster))
+
+    held_path = team.hold(run, {"to": "lead tab", "from": "agent1", "text": "status"})
+    assert held_path.parent.name == team.safe_name("lead tab")
+    past_late = time.time() - minder.LATE
+    os.utime(held_path, (past_late, past_late))
+
+    minder.held_lead(run)
+    got = [e for e in board.read_events(run)[0] if e["op"] in ("held_lead", "held_lead_clear")]
+    assert [(e["op"], e["by"], e.get("for_seat")) for e in got] == [("held_lead", "minder", "lead tab")]
+    assert "open Rex on lead tab" in got[0]["text"]
+    assert minder.named(run)["late"] == []
+
+    held_path.unlink()
+    minder.held_lead(run)
+    got = [e for e in board.read_events(run)[0] if e["op"] in ("held_lead", "held_lead_clear")]
+    assert [(e["op"], e.get("for_seat")) for e in got] == [
+        ("held_lead", "lead tab"),
+        ("held_lead_clear", "lead tab"),
+    ]
+
+
 def test_the_minder_counts_a_seat_as_busy_from_its_assignment_on(run, monkeypatch, clock):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     b(run, "add", "page copy", "--class", "build", *ORCH)
