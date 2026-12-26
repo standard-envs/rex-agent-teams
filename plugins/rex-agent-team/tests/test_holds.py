@@ -3573,3 +3573,66 @@ def test_minder_down_detects_claude_429_case_insensitively_and_down_markers(run,
     minder.down(run, started=True)
     downs = [(e["op"], e.get("for_seat")) for e in board.read_events(run)[0] if e["op"] in ("down", "up")]
     assert downs == [("down", "orchestrator"), ("down", "agent1"), ("up", "agent1")]
+
+
+def test_stop_failure_requeues_delivered_messages_for_non_claude_seats(run, monkeypatch):
+    import team_stop_failure
+
+    mid = inbox.post(run, "agent1", "orchestrator", "retry after cooldown")
+    # Grok/Cursor deliver via inbox.take() (no inbox.py wait hook).
+    taken = inbox.take(run, "agent1")
+    assert [m["id"] for m in taken] == [mid]
+    assert inbox.state_of(run, "agent1", mid)["state"] == "delivered"
+
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"error": "rate_limit", "error_details": "429"})))
+    assert team_stop_failure.main() == 0
+    msg = inbox.state_of(run, "agent1", mid)
+    assert msg["state"] == "queued" and "delivered_at" not in msg
+
+
+def test_inbox_wait_ignores_stale_expired_down_marker_until_refreshed(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_TRANSPORT", "rex")
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+
+    mid = inbox.post(run, "agent2", "orchestrator", "wait for refreshed cooldown")
+    assert len(inbox.claim(run, "agent2")) == 1
+    marker = run / "locks" / "down-agent2.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    # Expired marker left on disk from an earlier StopFailure before team_stop_failure.py refreshes it.
+    marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(900.0, UTC).isoformat()}))
+
+    now_ts = [1000.0]
+    slept = []
+    monkeypatch.setattr(inbox, "POLL", 5.0)
+    monkeypatch.setattr(inbox.time, "time", lambda: now_ts[0])
+
+    def refresh_on_first_sleep(dt):
+        slept.append(dt)
+        now_ts[0] += dt
+        if len(slept) == 1:
+            marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(1020.0, UTC).isoformat()}))
+
+    monkeypatch.setattr(inbox.time, "sleep", refresh_on_first_sleep)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "StopFailure"})))
+    capsys.readouterr()
+    assert inbox.cmd_wait() == 2
+    assert slept == [5.0, 5.0, 5.0, 5.0]
+    assert "wait for refreshed cooldown" in capsys.readouterr().err
+
+    # If the stale expired marker is never refreshed, wait out the full 60s fallback.
+    slept.clear()
+    now_ts[0] = 2000.0
+    marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(1500.0, UTC).isoformat()}))
+
+    def advance_only(dt):
+        slept.append(dt)
+        now_ts[0] += dt
+
+    monkeypatch.setattr(inbox.time, "sleep", advance_only)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "StopFailure"})))
+    capsys.readouterr()
+    assert inbox.cmd_wait() == 2
+    assert sum(slept) == inbox.STOP_FAILURE_COOLDOWN

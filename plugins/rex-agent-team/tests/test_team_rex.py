@@ -1044,3 +1044,56 @@ def test_assignment_explains_direct_reads_and_masks_secrets(env, ticket, monkeyp
         text = next((env.run / "msgs").iterdir()).read_text()
     assert "builder/database-work/SKILL.md" in text and "cat <path>" in text and "loop over names" in text
     assert "[secret hidden]" in text and "orchestrator is asking" not in text
+
+
+def test_cooldown_blocks_minder_wake_and_team_send_until_expiry(env, monkeypatch, capsys):
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setenv("TEAM_VERIFY_WAIT", "0.01")
+    monkeypatch.setenv("TEAM_PAUSE", "0")
+    now = datetime.now(UTC)
+    future = (now + timedelta(seconds=120)).isoformat(timespec="seconds")
+    locks = env.run / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    # opus1 has no waiter (simulating a >86,400s cooldown after inbox.py wait timed out);
+    # codex1 is a TAKES seat. Both are idle and have future StopFailure cooldown markers.
+    status(env, B["opus1"], "idle")
+    status(env, B["codex1"], "idle")
+    (locks / "down-opus1.json").write_text(json.dumps({"seat": "opus1", "error": "rate_limit", "until": future}))
+    (locks / "down-codex1.json").write_text(json.dumps({"seat": "codex1", "error": "rate_limit", "until": future}))
+
+    m_opus = inbox.post(env.run, "opus1", "orchestrator", "wait for opus cooldown")
+    m_codex = inbox.post(env.run, "codex1", "orchestrator", "wait for codex cooldown")
+
+    # minder.wake must NOT type into either cooling-down seat.
+    minder.wake(env.run)
+    assert typed(env) == []
+    assert inbox.state_of(env.run, "opus1", m_opus)["state"] == "queued"
+    assert inbox.state_of(env.run, "codex1", m_codex)["state"] == "queued"
+
+    # minder.next_wait schedules wakeup at the cooldown expiry rather than spinning at EVERY (60s).
+    wait_s = minder.next_wait(env.run, [], {}, started=False, nag_in=600.0, now=now)
+    assert 115.0 <= wait_s <= 125.0
+
+    # team send during cooldown keeps messages queued and does not type into either pane.
+    capsys.readouterr()
+    assert team(env, "send", "opus1", "manual ping opus", "--from", "orchestrator") == 0
+    out_opus = capsys.readouterr().out
+    assert "cooldown" in out_opus
+    assert team(env, "send", "codex1", "manual ping codex", "--from", "orchestrator") == 0
+    out_codex = capsys.readouterr().out
+    assert "cooldown" in out_codex
+    assert typed(env) == []
+    assert all(m["state"] == "queued" for m in inbox.listing(env.run, "opus1"))
+    assert all(m["state"] == "queued" for m in inbox.listing(env.run, "codex1"))
+
+    # Once cooldown expires, minder.wake delivers the queued messages.
+    past = (now - timedelta(seconds=5)).isoformat(timespec="seconds")
+    (locks / "down-opus1.json").write_text(json.dumps({"seat": "opus1", "error": "rate_limit", "until": past}))
+    (locks / "down-codex1.json").write_text(json.dumps({"seat": "codex1", "error": "rate_limit", "until": past}))
+    (env.state / "starts").write_text(f"{B['opus1']} {B['codex1']}\n")
+    minder.wake(env.run)
+    targets = {c[c.index("-b") + 1] for c in typed(env) if "-b" in c}
+    assert {B["opus1"], B["codex1"]} <= targets
+    assert inbox.state_of(env.run, "opus1", m_opus)["state"] == "delivered"
+    assert inbox.state_of(env.run, "codex1", m_codex)["state"] == "delivered"

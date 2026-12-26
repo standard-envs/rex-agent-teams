@@ -201,6 +201,8 @@ def requeue(run: Path, tab: str, mid: str, nudge: bool = True) -> None:
 
 def requeue_delivered(run: Path, tab: str) -> None:
     """Move messages that were delivered into a turn that ended on StopFailure back to queued."""
+    if not seat_dir(run, tab).is_dir():
+        return
     with locked(run, tab):
         for path, m in messages(run, tab):
             if m.get("state") == "delivered":
@@ -296,27 +298,55 @@ def _parse_until(value: Any) -> float | None:
     return dt.timestamp()
 
 
+def cooldown_until(run: Path, tab: str) -> float | None:
+    """Unix timestamp when a seat's StopFailure cooldown expires, or None."""
+    marker = down_file(run, tab)
+    if not marker.is_file():
+        return None
+    try:
+        data = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return None
+    return _parse_until(data.get("until") if isinstance(data, dict) else None)
+
+
+def in_cooldown(run: Path, tab: str, now_ts: float | None = None) -> bool:
+    """Whether the seat's StopFailure cooldown marker has a future expiry."""
+    until = cooldown_until(run, tab)
+    return until is not None and until > (time.time() if now_ts is None else now_ts)
+
+
 def _wait_cooldown(run: Path, tab: str, parent: int, me: int) -> bool:
     """Sleep in POLL steps until the seat's down marker is removed or its `until` expires.
+    An already-expired marker from an earlier StopFailure is treated as stale until refreshed
+    with a future `until` or the fallback cooldown elapses.
     Returns False if the parent exited or a newer waiter took over."""
     marker = down_file(run, tab)
-    fallback = time.time() + STOP_FAILURE_COOLDOWN
-    seen = False
+    started = time.time()
+    fallback = started + STOP_FAILURE_COOLDOWN
+    seen_fresh = False
+    seen_any = False
     while True:
         if os.getppid() != parent or not alive(parent):
             return False
         if waiter_pid(run, tab) != me:
             return False
+        now_ts = time.time()
         if marker.is_file():
-            seen = True
+            seen_any = True
             try:
                 data = json.loads(marker.read_text())
             except (OSError, ValueError):
                 data = {}
             until = _parse_until(data.get("until") if isinstance(data, dict) else None)
-            if time.time() >= (until if until is not None else fallback):
+            if until is not None and until > started:
+                seen_fresh = True
+            if seen_fresh and until is not None:
+                if now_ts >= until:
+                    return True
+            elif now_ts >= fallback:
                 return True
-        elif seen or time.time() >= fallback:
+        elif seen_any or now_ts >= fallback:
             return True
         time.sleep(POLL)
 

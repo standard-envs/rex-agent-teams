@@ -310,6 +310,8 @@ def wake(run: Path) -> None:
         return
     script = Path(__file__).resolve().parent / "team.py"
     for agent in roster.agents:
+        if inbox.in_cooldown(run, agent.tab):
+            continue
         queued = [m for _, m in inbox.messages(run, agent.tab) if m.get("state") == "queued"]
         if not queued or not (agent.harness in team.TAKES or term.unhooked(agent, run)):
             continue
@@ -524,7 +526,7 @@ def _held_files(run: Path) -> list[Path]:
     return list((run / team.WHEN_IDLE).glob("*/*.json"))
 
 
-def _has_queued_takes(run: Path) -> bool:
+def _has_queued_takes(run: Path, now_ts: float | None = None) -> bool:
     try:
         roster = team.run_roster(run)
         term = team.terminal(roster)
@@ -533,10 +535,31 @@ def _has_queued_takes(run: Path) -> bool:
     if not isinstance(term, team.Rex):
         return False
     return any(
-        any(m.get("state") == "queued" for _, m in inbox.messages(run, a.tab))
+        not inbox.in_cooldown(run, a.tab, now_ts)
+        and any(m.get("state") == "queued" for _, m in inbox.messages(run, a.tab))
         and (a.harness in team.TAKES or term.unhooked(a, run))
         for a in roster.agents
     )
+
+
+def _cooldown_deadlines(run: Path, now_ts: float) -> list[float]:
+    try:
+        roster = team.run_roster(run)
+        term = team.terminal(roster)
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return []
+    if not isinstance(term, team.Rex):
+        return []
+    out: list[float] = []
+    for a in roster.agents:
+        until = inbox.cooldown_until(run, a.tab)
+        if until is None or until <= now_ts:
+            continue
+        if any(m.get("state") == "queued" for _, m in inbox.messages(run, a.tab)) and (
+            a.harness in team.TAKES or term.unhooked(a, run)
+        ):
+            out.append(max(1.0, until - now_ts))
+    return out
 
 
 def _has_untold(run: Path, events: list[dict[str, Any]]) -> bool:
@@ -565,10 +588,12 @@ def next_wait(
     """Seconds the minder may sleep before its next clock check, computed fresh from the record;
     `waiting`: a counts line `report` could not send yet."""
     at = now or datetime.now(UTC)
+    now_ts = at.timestamp()
     deadlines: list[float] = [max(1.0, nag_in)]
     held = _held_files(run)
-    if waiting or held or _has_queued_takes(run) or _has_untold(run, events) or _has_running_hold(run, events):
+    if waiting or held or _has_queued_takes(run, now_ts) or _has_untold(run, events) or _has_running_hold(run, events):
         deadlines.append(float(EVERY))
+    deadlines.extend(_cooldown_deadlines(run, now_ts))
     if started:
         q_sec = board.quiet_min() * 60.0
         for t in tickets.values():
@@ -577,7 +602,6 @@ def next_wait(
             d = board.parse_ts(t["last"]["ts"])
             if d:
                 deadlines.append(max(1.0, q_sec - (at - d).total_seconds()))
-        now_ts = at.timestamp()
         for p in held:
             try:
                 age = now_ts - p.stat().st_mtime

@@ -2335,7 +2335,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
     if not path.is_dir():
         linked()
         raise Refused(f"{path} must be an unlocked linked worktree of {root}")
-    with using_directory(path, removing=True):
+    locked_path = path
+    with using_directory(locked_path, removing=True):
         # Re-verify board preconditions under the exclusive directory lock, then release the board lock
         # before clean checks and `git worktree remove` (118s lock freeze, 2026-12-26).
         state = read_state()
@@ -2343,6 +2344,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             print(f"{args.id}: its worktree was already removed")
             return 0
         t, o, first, path = state
+        if path != locked_path:
+            raise Refused(f"{args.id}: its worktree changed to {path}; retry `board worktree-rm {args.id}`")
         branch = "refs/heads/" + o["merged_branch"] if o else None
         if listing := path.is_dir() and git(path, "worktree", "list", "--porcelain", "-z"):
             root = Path(listing.split("\0", 1)[0].removeprefix("worktree "))
@@ -2366,14 +2369,17 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             raise Refused(f"Git refused to remove {path}; inspect it and keep the worktree")
     if os.path.lexists(path) or path in linked():
         raise BoardError(f"could not verify removal of {path}")
+    def record_gone(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        cur = tickets.get(t["id"])
+        if cur is None or (cur["reopens"], cur["worktree"]) != (t["reopens"], t["worktree"]):
+            return []
+        return [event(seat, "note", args.id, worktree_gone=True, text=f"removed {path} from disk and git worktree list")]
+
     try:
-        receipts = change(
-            run,
-            lambda _: [event(seat, "note", args.id, worktree_gone=True, text=f"removed {path} from disk and git worktree list")],
-        )
+        receipts = change(run, record_gone)
     except (BoardError, pg.PgError, OSError) as e:
         raise BoardError(f"{e}; check the board and retry worktree-rm {args.id} if the path is still recorded") from e
-    print(f"{args.id}: {receipts[0]['text']}")
+    print(f"{args.id}: {receipts[0]['text'] if receipts else f'removed {path} from disk and git worktree list'}")
     return 0
 
 
@@ -2654,6 +2660,9 @@ def cmd_reopen(run: Path, args: argparse.Namespace) -> int:
         if t["state"] in ("open", "taken"):
             raise Refused(f"{t['id']} is {t['state']}; nothing to reopen")
         owner_or_chief(seat, t, "reopen it")
+        if (wt := t.get("worktree")) and Path(wt).is_dir():
+            with using_directory(wt):
+                pass
         return [event(seat, "reopen", t["id"], text=why, cause=cause)]
 
     change(run, build)

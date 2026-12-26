@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import inbox
 import secrets_hidden
 import team
 import wake
@@ -92,6 +93,10 @@ def main() -> int:
     if seat:
         try:
             write_marker(run_dir, seat, read_payload())
+        except OSError:
+            pass
+        try:
+            inbox.requeue_delivered(run_dir, seat)
         except OSError:
             pass
     wake.nudge(run_dir, "minder", b"t")
