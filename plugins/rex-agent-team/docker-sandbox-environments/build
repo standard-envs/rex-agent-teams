@@ -23,9 +23,9 @@ git -C "$here/.." archive HEAD . ':!docker-sandbox-environments' | tar -x -C "$s
 origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
 # A GitHub SSH origin becomes https: a lane has Docker's GitHub token, not an SSH key.
 origin=$(sed -E -e 's#^(https?://)[^/@]*@#\1#' -e 's#^(ssh://)?git@github\.com[:/]#https://github.com/#' <<<"$origin")
+commit=$(git -C "$here/.." rev-parse HEAD)  # the one packed above, on the image too: ./lane upload reads it there
 if [[ -n $origin ]]; then
-    # The commit packed above and the plugin's folder in its repo: a lane says at its start when they are behind.
-    commit=$(git -C "$here/.." rev-parse HEAD)
+    # With the plugin's folder in its repo: a lane says at its start when they are behind.
     path=$(git -C "$here/.." rev-parse --show-prefix)
     jq --arg r "$origin" --arg c "$commit" --arg p "$path" '.plugin_repo = $r | .plugin_commit = $c | .plugin_path = $p' \
         "$here/lane.json" > "$stage/lane.json"
@@ -34,7 +34,7 @@ find "$stage" -name .DS_Store -delete
 
 tag=latest  # what ./lane upload sends, so a build for another processor (LANE_PLATFORM) takes a tag of its own
 [[ -z ${LANE_PLATFORM-} ]] || tag=${LANE_PLATFORM//\//-}
-docker build ${LANE_PLATFORM:+--platform "$LANE_PLATFORM"} --pull --progress=plain -f "$stage/lane.dockerfile" --target lane -t "$image:$tag" "$stage"
+docker build ${LANE_PLATFORM:+--platform "$LANE_PLATFORM"} --pull --progress=plain -f "$stage/lane.dockerfile" --target lane --label "plugin_commit=$commit" -t "$image:$tag" "$stage"
 if [[ "${1-}" == check ]]; then
     docker build ${LANE_PLATFORM:+--platform "$LANE_PLATFORM"} --progress=plain -f "$stage/lane.dockerfile" --target check --no-cache-filter check --output type=cacheonly "$stage"
 fi

@@ -3599,7 +3599,7 @@ def test_build_for_another_platform_keeps_its_own_tag(tmp_path, platform, tag):
     """./lane upload sends $image:latest, so a LANE_PLATFORM build never takes that tag; unset, both builds are as before."""
     here = tmp_path / "env"
     shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env", "saved", "*.log"))
-    env = fake(tmp_path, docker=f'echo "$*" >> {tmp_path}/docker', git="exec tar -cf - -T /dev/null")
+    env = fake(tmp_path, docker=f'echo "$*" >> {tmp_path}/docker', git='[[ $* != *"rev-parse HEAD" ]] || { echo abc123; exit; }; exec tar -cf - -T /dev/null')
     env |= {"TMPDIR": str(tmp_path)} | ({"LANE_PLATFORM": platform} if platform else {})
     run = subprocess.run([here / "build", "check"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
@@ -3607,7 +3607,8 @@ def test_build_for_another_platform_keeps_its_own_tag(tmp_path, platform, tag):
     assert ("./lane upload sends only lane:latest" in run.stdout) == bool(platform)
     built, checked = re.sub(r"\S*lane-build\.\w+", "STAGE", (tmp_path / "docker").read_text()).splitlines()
     flag = f"--platform {platform} " if platform else ""
-    assert built == f"build {flag}--pull --progress=plain -f STAGE/lane.dockerfile --target lane -t {tag} STAGE"
+    # the commit it packs: ./lane upload reads it back from the image
+    assert built == f"build {flag}--pull --progress=plain -f STAGE/lane.dockerfile --target lane --label plugin_commit=abc123 -t {tag} STAGE"
     assert checked == (f"build {flag}--progress=plain -f STAGE/lane.dockerfile --target check --no-cache-filter check "
                        "--output type=cacheonly STAGE")  # fmt: skip
 
@@ -4714,5 +4715,33 @@ def test_up_says_before_it_makes_a_lane_that_its_image_is_older_than_the_plugin_
     assert "create --name x" in did  # it refuses nothing
     said = [line for line in run.stderr.splitlines() if "newer commits" in line]
     sent = "2026-01-02" if own else "2026-01-01"  # the newest image each stand-in has
+    to = "LANE_HOST=box " if own else ""  # without it the upload goes to Docker's cloud
     assert said == [f"lane: the image was uploaded {sent}T00:00:00Z and the plugin here has {newer} newer commits;"
-                    " ./build && ./lane upload first gives x the newest"] * bool(newer)  # fmt: skip
+                    f" ./build && {to}./lane upload first gives x the newest"] * bool(newer)  # fmt: skip
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["cloud", "own machine"])
+@pytest.mark.parametrize("built, lacks", [(0, 2), (2, 0), (None, 0)], ids=["older build", "this build", "no commit on it"])
+def test_upload_says_when_its_image_was_built_before_the_newest_commits(tmp_path, own, built, lacks):
+    """The commits came before the upload, so its time, all that up sees, never shows that the image lacks them."""
+    plugin = tmp_path / "plugin"
+    lane = plugin / "docker-sandbox-environments"
+    lane.mkdir(parents=True)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    git = ["git", "-C", plugin, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True, env=env)
+    commits = []
+    for text in "abc":
+        (plugin / "README.md").write_text(text)
+        subprocess.run([*git, "add", "README.md"], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", text], check=True, env=env)
+        commits.append(subprocess.run([*git, "rev-parse", "HEAD"], check=True, env=env, capture_output=True, text=True).stdout.strip())
+    lane_in(lane)
+    label = "" if built is None else commits[built]  # an image from before ./build put its commit on it has none
+    docker = f"""case "$*" in *Architecture*) echo amd64 ;; *Created*) echo t ;; *plugin_commit*) echo "{label}" ;; save*) echo "the image" ;; esac"""
+    env = fake(lane, docker=docker, sbx=OWN_SBX, ssh=TO_BOX, uname="[[ $* == -m ]] && echo x86_64")
+    run = subprocess.run([lane / "lane", "upload"], env=env | {"LANE_HOST": "box" if own else ""}, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "template load" in (lane / "log").read_text()  # it refuses nothing
+    to = "LANE_HOST=box " if own else ""
+    assert run.stderr == f"lane: lane:latest was built without the plugin's {lacks} newest commits; ./build && {to}./lane upload sends them\n" * bool(lacks)
