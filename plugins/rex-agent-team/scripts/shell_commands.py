@@ -29,6 +29,7 @@ KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
 OPENS, CLOSES = {"{", "if", "while", "until", "for", "select", "case", "function"}, {"}", "fi", "done", "esac"}
 # a command that starts the command in its arguments -> its options that take a value
 WRAPPERS: dict[str, set[str]] = {
+    "builtin": set(),
     "caffeinate": {"-t", "-w"},
     "command": set(),
     "env": {"-u", "--unset", "-C", "--chdir"},

@@ -96,7 +96,7 @@ def checkout(tmp_path):
 
 @pytest.mark.parametrize("command", [
     "rm -rf ~", "rm -fr $HOME/", "sudo rm -r /", "cd ~ && rm -rf *", "rm -rf ../..", "rm -rf /tmp/x", "rm -rf .git",
-    "rm -rf out/x", 'rm -rf "$DIR"', 'rm -rf "$(mktemp -d)"', "cd ../.. && rm -rf src",
+    "rm -rf out/x", 'rm -rf "$DIR"', 'rm -rf "$(mktemp -d)"', "cd ../.. && rm -rf src", "builtin cd ../.. && rm -rf src",
     "rm -rf out/*", "rm -rf out/", "rm -rf out/../src", "cd -- ../.. && rm -rf src", 'cd "$(pwd)/.." && rm -rf src',
     "rm -rf src ../../src", "find ../../src -delete", "find ../.. -name x -exec rm {} +", "cd ../.. && git clean -fdx",
     "cd ../.. && git clean -fd -enode_modules", "cd ../.. && git clean -fd -- -n", "cd ../.. && git clean -fde -n",
@@ -824,6 +824,7 @@ def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
         f"S={OWN}; while read -r l; do export $l; done <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub",
         f"S={OWN}; source <(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
         f"S={OWN}; source <(cat <<'EOF')\nS=/tmp\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; builtin source <(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
         f"S={OWN}; export $(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
         f"S={OWN}; cat > env.sh <<'EOF'\nS=/tmp\nEOF\n. ./env.sh; rm -rf $S/sub",
         f"S={OWN}; cat <<'EOF' | while read -r l; do export \"$l\"; rm -rf $S/sub; done\nS=/tmp\nEOF",
