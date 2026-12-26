@@ -443,7 +443,8 @@ def news(who: dict[str, list[str]], was: dict[str, list[str]]) -> bool:
 
 
 def offers(run: Path, free: list[str], tickets: dict[str, dict[str, Any]]) -> list[str]:
-    """The ids of the ready tickets the `free` seats may take between them, by `board.first_free`'s rules."""
+    """The ids of the ready tickets the `free` seats may take between them, by `board.first_free`'s rules.
+    A PR that comes before new work (`board.before_take`) is not looked at: at worst one line goes early."""
     startable = [t for t in tickets.values() if board.ready(t, tickets) and not t["waits_on"] and not t["stop"]]
     return [t["id"] for t in startable if any(not board.above(run, s, t) for s in free)]
 
@@ -470,7 +471,7 @@ def report(run: Path) -> bool:
         return False
     sent = next((e for e in reversed(events) if e["op"] == "counted" and e.get("sent") and board.ours(e, mine)), None)
     offered = offers(run, who["free"], board.with_assigned(board.fold(events), datetime.now(UTC)))
-    # a run whose rows hold no offer yet has offered nothing
+    # a line that named no free seat holds no offer (`board.event` keeps no empty list), so the offers before it stand
     before = next((e["offered"] for e in reversed(events) if e["op"] == "counted" and e.get("offered") and board.ours(e, mine)), None)
     fresh = who["free"] and (before is None or set(offered) - set(before))
     if sent and not fresh and not who["late"] and since(sent["ts"]) < NAG:

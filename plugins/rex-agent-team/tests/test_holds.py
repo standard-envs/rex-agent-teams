@@ -2443,6 +2443,22 @@ def test_minder_report_sends_a_late_message_at_once_beside_offered_tickets(run, 
     assert minder.report(run) is False and len(sent) == 2 and "for agent3" in sent[1]
 
 
+def test_minder_report_keeps_the_offers_across_a_line_that_names_no_free_seat(run, lines):
+    sent, at = lines
+    assert b(run, "add", "one", "--class", "build", *ORCH) == 0
+    at.add("agent1")
+    minder.report(run)
+    at.clear()
+    message = run / "when-idle" / "agent3" / "1.json"
+    message.parent.mkdir(parents=True)
+    message.write_text("{}")
+    os.utime(message, (time.time() - minder.LATE, time.time() - minder.LATE))
+    assert minder.report(run) is False and offered(run) == [["T1"], None]  # the late message only
+    message.unlink()
+    at.update({"agent1", "agent2"})  # for T1 again, offered two lines ago
+    assert minder.report(run) is True and len(sent) == 2
+
+
 def test_minder_report_sends_a_free_seat_at_once_after_a_row_without_its_offer(run, lines):
     sent, at = lines
     assert b(run, "add", "one", "--class", "build", *ORCH) == 0
