@@ -119,7 +119,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
    user's words on the ticket as they came.
    A question for the user is a ticket of its own, `ASK-<topic>`, titled `QUESTION: <the question in plain words>`,
-   and the ticket that needs the answer is blocked on it. Say what changes for them. Use no ticket ids, commit ids
+   and the ticket that needs the answer is blocked on it. Start every `ASK-*` question with the exact yes/no or
+   (a)/(b) decision in sentence 1, after checking the repo's docs and code; do not re-ask standing rules per
+   sibling repo. Say what changes for them. Use no ticket ids, commit ids
    or words from our code. Never put `--human` on a work ticket whose title they have not seen.
    Before you ask, check that their earlier words do not answer it and that what it is about is still there. When the
    facts change, `board block <ASK id> "<the new question>" --human` replaces the question. Their answer closes it:
@@ -157,6 +159,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    When you hold or block a ticket whose commits are not on GitHub, order the `-held` push of the wind-down skill in
    the same turn. Put the hold on the Pick-up-here issue in that turn too. The lane's own save is a second copy,
    never the reason to skip it.
+   When a ticket with an open PR is dropped (`board drop`), immediately `board reassign` or `board block` it in
+   the same turn so an unowned open PR does not block subsequent assignments.
    When a seat you stopped has answered the mistake, check it and `board release` the seat, or give its ticket
    to another, in that same turn.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
@@ -183,7 +187,8 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
 - A command the hook refused is rewritten with a typed path and run again, not dropped.
 - What you told a seat to do is 'asked', to the user and on the board, until you have read its commit, its file or
-  its reply in this turn.
+  its reply in this turn. After Stop 2 approval, say `"approved to push"` (never `"pushing now"`) until a seat's
+  note or push result confirms it.
 - A seat's effort is `reasoning` in the run's `lineup.json`, never its rung: Opus on the XHIGH rung can run at high.
   When the user names an effort the roster does not have, say so and name the roster line to change.
 - A teammate's state (in review, merged, a time it saw) is copied from its report read in this turn, never from memory.
@@ -277,7 +282,11 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
   Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
   Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate
-  it. A 'truncated output' warning means that part is unread. Save each file's diff to `$HOME/.cache/<ID>/<n>.diff`
+  it. A 'truncated output' warning means that part is unread. Never pipe a diff read through `cut -c` or `head -c`,
+  and never claim a line range or full read when any slice returned a saved-output preview without opening and
+  reading the saved file; for long-line JSON or doc diffs, use `git diff --word-diff=plain` or `Read` with
+  `offset`/`limit`. Verify `board show <id>`'s recorded `board ran` SHA matches the proposed head (or `board norun`
+  is recorded) before approving. Save each file's diff to `$HOME/.cache/<ID>/<n>.diff`
   and read it with `sed -n` in slices of at most 200 lines. Name the line ranges you read in the approval ('read
   1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
   receipt is read whole the same way, never as one field printed by a one-liner. Require every open rule violation
@@ -310,6 +319,7 @@ nothing merges with one open: it is no follow-up PR for leftover findings.
 ## Review rounds
 
 Every valid finding is fixed in its own PR, one push per round, with no round limit and no follow-up PR. Whether a finding is valid, or answered instead, is decided by the three questions in `builder/review-findings` step 2; this section does not repeat them.
+A rebase invalidates a push hook's review receipt, so one `review.py --again` satisfies the hook even after an earlier single-review ruling.
 Record each round as it ends (the `report-cards` skill). A seat says a PR is ready only with
 `board ready <pr>`'s output pasted in; refuse one without it. When `review.py` fails with a provider rate
 limit (HTTP 429), switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
@@ -387,7 +397,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
    not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
    the approval, and only after the hook has failed on that push and you have read its log: never approve it in
-   advance. When the hook refuses the old local review after a rebase or a squash-merged parent, the answer is one
+   advance. Never approve `--no-verify` merely for waiting on a pre-push gate lock (waiting is not a hook failure),
+   and never use `--no-verify` on a release/publish tag push. When the hook refuses the old local review after a rebase or a squash-merged parent, the answer is one
    `review.py --again`, not `--no-verify`. A transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
    tested at its head first. When `board ready` says GitHub still blocks the merge with `approval: review_required`
    (the approval no seat can give): with the run's yes, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;

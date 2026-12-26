@@ -58,10 +58,12 @@ Each item here cost a seat a turn or more in an earlier run.
 - To wait for a page on a cloud lane, use one `lane-browser` call that waits on the element (Playwright's
   `waitFor`), never `sleep`. A page that says it is building or to reload may never redraw in the open tab. Wait on
   the status it reads or on a server log line, then load the page fresh.
-  To wait for an outside job (a paid run, a CI run), use `board bg <id> -- <a command that exits
-  when the job ends>`; give a `gh` watch `-i 60`: its default asks GitHub every 3 to 10 seconds, on the quota every
-  seat shares. Never poll a task's status (`manage_task status`). Say a timer is set only after the
-  call that set it.
+  To wait for an outside job (a paid run, a release or workflow run), use `board bg <id> -- <a command that exits
+  when the job ends>`; `board bg -- gh run watch -i 60` is for release/workflow runs only and never for a PR's
+  checks (`pr-queue` watches every open PR; `-i 60` avoids the default 3-to-10-second polling on the shared GitHub
+  quota). Never run `board bg -- sleep <N>` to time out a pre-push gate lock, and never run CPU-stress loops while
+  another seat's pre-push hook is running. Never poll a task's status (`manage_task status`). Say a timer is set
+  only after the call that set it.
 - A failed bounded run that costs money or touches a live system uses up its approval: keep its first failure and
   its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its
   first failure kept. Report the exact interpreter, revision and path each check ran.
@@ -82,6 +84,8 @@ Each item here cost a seat a turn or more in an earlier run.
   `mkdir -p $HOME/.cache/<ID>/t1`, then `rm -rf $HOME/.cache/<ID>/t1`.
 - Claude Code itself refuses a delete by pattern (`rm -f $O/*`, `rm -f *`) and drops the whole command: write
   over the old files, or give each run a new folder.
+- Write scratch scripts under `$HOME/.cache/<ID>/` with the `Write` tool and run them directly instead of
+  chained `cat <<'EOF'` and variable cleanup in one Bash command, which Claude Code's built-in safety check can deny.
 - To find an installed package's source, ask its interpreter (`.venv/bin/python -c 'import x; print(x.__file__)'`),
   never `find /`, and put the path on the ticket with `board note`.
 - Before writing a scratch database seed or probe script, inspect the ORM models or table schema (`\d <table>`)

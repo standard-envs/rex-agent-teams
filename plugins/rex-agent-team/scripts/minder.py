@@ -64,7 +64,11 @@ RED = ("FAILURE", "ERROR")
 # The line a seat's CLI ends its turn on when its model does not answer (captured live: Antigravity through a CLI
 # API proxy, "API error (attempt 8): Error 503 Service Unavailable: auth_unavailable"). It starts the line: a reply
 # that mentions an API error is no such line.
-MODEL_DOWN = re.compile(r"^\W*(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE)\b")
+MODEL_DOWN = re.compile(
+    r"^\W*(?:(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE"
+    r"|rate_limit_error|You've hit your limit)\b|Request rejected \(429\))",
+    re.IGNORECASE,
+)
 
 WROTE = "... on Comment { body bodyHTML authorAssociation author { __typename login } }"
 WORDS = (
@@ -369,22 +373,43 @@ def ready(run: Path) -> set[str]:
         return set()
 
 
+def _down_marker(run: Path, seat: str) -> str:
+    """Redacted failure detail from a seat's StopFailure marker, or "" when no marker exists."""
+    path = run / "locks" / f"down-{team.safe_name(seat)}.json"
+    if not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return "StopFailure"
+    if not isinstance(data, dict):
+        return "StopFailure"
+    detail = str(data.get("detail") or data.get("error") or "StopFailure").strip()
+    return secrets_hidden.hide(" ".join(detail.split())) or "StopFailure"
+
+
 def down(run: Path, started: bool = True) -> None:
-    """Record each seat whose last turn ended on a model error, once per change, and name a worker to
-    the lead once started; record it again when it answers. The orchestrator's own `down` always records
-    immediately (for Mac `downs.sql`). A busy pane, or one whose screen cannot be read, is left as it is."""
+    """Record each seat whose last turn ended on a model error (StopFailure marker or screen error),
+    once per change, and name a worker to the lead once started; record it again when both the marker
+    is gone and the screen no longer matches MODEL_DOWN. The orchestrator's own `down` always records
+    immediately (for Mac `downs.sql`). Without a marker, a busy pane or unreadable screen is left as it is."""
     roster = team.run_roster(run)
     term = team.terminal(roster)
     boss = next((a.tab for a in roster.agents if a.role == "orchestrator"), "orchestrator")
     mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
     events = [e for e in board.read_events(run)[0] if e["op"] in ("down", "up") and board.ours(e, mine)]
     for agent in roster.agents:
-        if team.pane_state(term, agent) in ("busy", "missing"):
-            continue
-        said = team.last_said(term, agent)
-        if said is None:
-            continue
-        seat, line = agent.tab, said if MODEL_DOWN.search(said) else ""
+        seat = agent.tab
+        marker = _down_marker(run, seat)
+        if marker:
+            line = marker
+        else:
+            if team.pane_state(term, agent) in ("busy", "missing"):
+                continue
+            said = team.last_said(term, agent)
+            if said is None:
+                continue
+            line = said if MODEL_DOWN.search(said) else ""
         was = [e["op"] for e in events if e.get("for_seat") == seat]
         if line and was[-1:] != ["down"]:
             if agent.role != "orchestrator" and seat != boss:

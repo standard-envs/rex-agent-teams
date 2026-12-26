@@ -325,7 +325,8 @@ def test_server_approval_runs_the_change_before_checking_readiness():
     ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit", "detached checkout", "/dev/null", "process id you saved",
                                "a variable the same line sets once", "mktemp -d -p $HOME/.cache/<ID>", "ask its interpreter", "Run it as a command of its own",
                                "type its name", "refuses a delete by pattern",
-                               "as a standalone command", "worktree created in an earlier run", "team send --log", "41 characters", "inner shell", "edited test files"]),
+                               "as a standalone command", "worktree created in an earlier run", "team send --log", "41 characters", "inner shell", "edited test files",
+                               "board bg -- gh run watch -i 60", "pr-queue", "board bg -- sleep", "CPU-stress", "Write` tool"]),
     ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition", "name the function that owns it",
                                 "then the repo's own docs", "say where you looked", "a difference from them is theirs to approve"]),
     ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board ready <pr> --without <bot>", "review the whole diff yourself", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions",
@@ -334,9 +335,14 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                        "local pre-push hook results from GitHub checks", "automated score from the stated pass rule", "Verify remote branches and PR state directly",
                                        "add no build ticket for it until they have said yes", "Write their words whole, with nothing added", "At their second correction of the same work",
                                        "replaces the question", "Put the hold on the Pick-up-here issue", "What you told a seat to do is 'asked'", "never its rung",
-                                       "A reading that a plan will rest on", "names no doc of the repo"]),
+                                       "A reading that a plan will rest on", "names no doc of the repo",
+                                       "cut -c", "saved-output preview", "--word-diff=plain", "recorded `board ran` SHA",
+                                       "pre-push gate lock", "release/publish tag", "sentence 1", "sibling repo", "approved to push",
+                                       "board drop", "review receipt"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
-                                 "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line"]),
+                                 "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line",
+                                 "multi-part review finding separately", "unhandled exception", "surviving mutation"]),
+    ("qa/live-qa", ["$HOME/.cache/lane-browser/$TEAM_SEAT/", "NOT CHECKED", "board handoff"]),
     ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back",
                             "worktree created in an earlier run", "lane-browser", "background databases in an uncut process list", "every mistake row of the run",
@@ -387,5 +393,8 @@ def test_lane_cleanup_protects_open_work():
     for path in ("sandbox.md", "docs/problems.md"):
         text = (lane / path).read_text()
         assert "board scratch-rm" in text and "dirty" in text and "merged" in text
+    sandbox = " ".join((lane / "sandbox.md").read_text().split())
+    for phrase in ("docker-ce", "dockerd", "/var/lib/docker", "iptables", "overlayfs", "$HOME/.cache/lane-browser/$TEAM_SEAT/"):
+        assert phrase in sandbox
     problems = (lane / "docs/problems.md").read_text()
     assert "df -Pk /" in problems and "failed write" in problems

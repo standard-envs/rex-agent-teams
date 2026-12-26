@@ -13,8 +13,9 @@ that, CI and the review bots on GitHub review each push.
 
 When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), or
 `review_commands` for the seat's CLI (`claude`, `codex`, ...), that command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
-the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own);
-`--base` only feeds the empty-diff check. Its output goes to the seat, and the note and exit codes
+the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own) and
+gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/main`) in its environment so it can diff the
+requested base. Its output goes to the seat, and the note and exit codes
 below are the same.
 
 The plugin's team hook refuses other headless agent CLIs in a team run; this script is the way
@@ -109,7 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if command:
             r = subprocess.run(
-                command, shell=True, stdin=subprocess.DEVNULL, cwd=wt, env=env, check=False
+                command,
+                shell=True,
+                stdin=subprocess.DEVNULL,
+                cwd=wt,
+                env={**env, "TEAM_REVIEW_BASE": args.base},
+                check=False,
             )
         else:
             r = subprocess.run(

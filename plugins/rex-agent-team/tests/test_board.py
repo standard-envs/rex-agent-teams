@@ -3381,3 +3381,81 @@ def test_review_skips_unavailable_or_exempt_proof(run, monkeypatch, capsys, case
     assert b(run, verb, "T1", "review", "--seat", seat, "--pr", "7") == int(case == "other" and verb == "put")
     assert "board ran" not in capsys.readouterr().err
     assert len(calls) == int(case == "unreadable")
+
+
+@pytest.mark.parametrize("in_scratch", [True, False], ids=["in-scratch", "outside-scratch"])
+@pytest.mark.parametrize("argv_tpl", [
+    ["--seat", "agent1", "worktree-rm", "T1"],
+    ["worktree-rm", "--seat", "agent1", "T1"],
+    ["worktree-rm", "T1", "--seat", "agent1"],
+    ["worktree-rm", "T1", "--seat", "orchestrator"],
+])
+def test_worktree_rm_diagnoses_standalone_clone_across_option_orders(
+    run, tmp_path, monkeypatch, capsys, in_scratch, argv_tpl
+):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    clone = (home / ".cache" / "T1" / "clone") if in_scratch else (tmp_path / "standalone")
+    clone.parent.mkdir(parents=True, exist_ok=True)
+    git(tmp_path, "init", "-q", "-b", "feature", str(clone))
+    (clone / "file").write_text("hi\n")
+    git(clone, "add", "file")
+    git(clone, "commit", "-qm", "change")
+    head = git(clone, "rev-parse", "HEAD").strip()
+    assert (clone / ".git").is_dir()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": head, "branch": "feature",
+    })
+    assert b(run, "add", "standalone work", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "cloned", "--worktree", str(clone), "--seat", "agent1") == 0
+    assert b(run, "ran", "T1", "--seat", "agent1", "--", "true") == 0
+    assert b(run, "put", "T1", "--pr", "10", "--seat", "agent1") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+
+    # Non-owner still gets the ownership refusal.
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    assert "only its owner or the orchestrator can remove" in capsys.readouterr().err
+
+    # Owner or orchestrator gets a clear standalone-clone diagnosis, naming board scratch-rm when under $HOME/.cache/<id>.
+    assert b(run, *argv_tpl) == 1
+    err = capsys.readouterr().err
+    assert "standalone clone" in err
+    assert ("board scratch-rm T1" in err) is in_scratch
+    assert clone.is_dir()
+
+
+def test_worktree_rm_releases_board_lock_during_removal_and_blocks_note_on_that_path(
+    run, cleanup_tree, monkeypatch, capsys
+):
+    tree = cleanup_tree
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "add", "other ticket", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    monkeypatch.setenv("BOARD_LOCK_WAIT", "0.2")
+
+    real_git = board.git
+    observed = {}
+
+    def spy_git(cwd, *args):
+        if args[:2] == ("worktree", "remove"):
+            # While git worktree remove runs, locked(run) must NOT be held so other tickets' notes succeed.
+            observed["other_note"] = b(run, "note", "T2", "concurrent note", "--seat", "agent4")
+            capsys.readouterr()
+            # Attaching the removing worktree via board note --worktree must be refused by the directory lock.
+            observed["attach_rc"] = b(run, "note", "T2", "attach removing tree", "--worktree", str(tree), "--seat", "agent4")
+            observed["attach_err"] = capsys.readouterr().err
+        return real_git(cwd, *args)
+
+    monkeypatch.setattr(board, "git", spy_git)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert observed["other_note"] == 0
+    assert observed["attach_rc"] == 1
+    assert "still in use" in observed["attach_err"]
+    assert not tree.exists()
+    assert tickets(run)["T1"]["worktree"] is None
+    assert tickets(run)["T2"]["worktree"] is None
+    assert any(e.get("text") == "concurrent note" for e in board.read_events(run)[0] if e["id"] == "T2")
