@@ -34,7 +34,7 @@ while HIGH seats sat idle, so both moved to HIGH.
 | --- | --- |
 | research | HIGH: research that needs judgment |
 | mechanical | LOW: simple lookups too |
-| trace | LOW: lookups and upkeep that open no PR; its seat needs only the `everyone/` skills |
+| trace | LOW: lookups and upkeep that open no PR, never a reading that a plan will rest on, which is research; its seat needs only the `everyone/` skills |
 | build | MEDIUM for a small settled spec, HIGH for a larger one |
 | hard | HIGH |
 | database | HIGH: SQL, migrations, triggers, locking, index and query-plan work |

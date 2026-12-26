@@ -172,11 +172,42 @@ def test_only_the_last_holder_or_the_orchestrator_changes_a_block_and_never_a_qu
     assert b(run, "block", "T1", f"{'long ' * 70}{key}", "--seat", "orchestrator") == 0  # kept whole in notes/
     assert not [p for p in run.rglob("*") if p.is_file() and key in p.read_text()]
     assert b(run, "block", "T1", "which one, a or b?", "--human", "--seat", "orchestrator") == 0
-    for state, end in (("waiting", ()), ("done", ("done", "T1", "--seat", "user"))):
-        assert not end or b(run, *end) == 0
-        for more in ([], ["--human"]):
-            assert b(run, "block", "T1", "another", *more, "--seat", "orchestrator") == 1
-        assert tickets(run)["T1"]["state"] == state
+    assert b(run, "block", "T1", "another", "--seat", "orchestrator") == 1  # --human replaces it: the next test
+    assert tickets(run)["T1"]["state"] == "waiting"
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    for more in ([], ["--human"]):
+        assert b(run, "block", "T1", "another", *more, "--seat", "orchestrator") == 1
+    assert tickets(run)["T1"]["state"] == "done"
+
+
+def test_the_orchestrator_replaces_a_waiting_question_and_done_closes_it_with_no_reopen(run, capsys):
+    b(run, "add", "QUESTION: a or b?", "--id", "ASK-x", "--seat", "orchestrator")
+    assert b(run, "block", "ASK-x", "a or b?", "--human", "--seat", "orchestrator") == 0
+    at, chief, ask = ["--run", str(run)], ["--seat", "orchestrator"], ["--human"]
+    for n, argv in enumerate((
+        [*at, *chief, "block", *ask, "ASK-x", "Q"],
+        [*chief, *at, "block", "ASK-x", "Q", *ask],
+        [*at, "block", *chief, *ask, "ASK-x", "Q"],
+        [*chief, "block", *ask, *at, "ASK-x", "Q"],
+        ["block", *at, *chief, *ask, "ASK-x", "Q"],
+        ["block", *ask, *chief, "ASK-x", "Q", *at],
+        ["block", "ASK-x", "Q", *ask, *chief, *at],
+        ["block", "ASK-x", "Q", *at, *chief, *ask],
+    )):
+        assert board.main([f"b or c, {n}?" if a == "Q" else a for a in argv]) == 0
+        t = tickets(run)["ASK-x"]
+        assert (t["state"], t["last"]["text"], t["reopens"]) == ("waiting", f"b or c, {n}?", 0)
+    capsys.readouterr()
+    assert b(run, "block", "ASK-x", "mine", "--human", "--seat", "agent1") == 1
+    assert "only the orchestrator or" in capsys.readouterr().err
+    assert b(run, "block", "ASK-x", "off the list", *chief) == 1
+    assert (tickets(run)["ASK-x"]["state"], tickets(run)["ASK-x"]["last"]["text"]) == ("waiting", "b or c, 7?")
+    key = "sk-ant-api03-" + "A" * 40
+    for text in (f"use {key}?", f"{'long ' * 70}{key}"):  # the second is kept whole in notes/
+        assert b(run, "block", "ASK-x", text, *ask, *chief) == 0
+    assert not [p for p in run.rglob("*") if p.is_file() and key in p.read_text()]
+    assert b(run, "done", "ASK-x", "c", *chief) == 0
+    assert (tickets(run)["ASK-x"]["state"], tickets(run)["ASK-x"]["reopens"]) == ("done", 0)
 
 
 def test_put_on_a_blocked_or_waiting_ticket_names_reopen_in_its_refusal(run, capsys):

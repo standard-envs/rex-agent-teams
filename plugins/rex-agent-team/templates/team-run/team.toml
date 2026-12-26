@@ -31,7 +31,7 @@ push_check = ""
 setup_check = ""
 
 [steps.research]
-does = "research that needs judgment: code, rows, logs and specs read in full, cited, with confidence and gaps (skills/research/research-brief)"
+does = "research that needs judgment: code, rows, logs and specs read in full, cited, with confidence and gaps; audits, inventories and maps that a plan rests on (skills/research/research-brief)"
 rung = "HIGH"
 tabs = []
 
@@ -41,7 +41,7 @@ rung = "LOW"
 tabs = []
 
 [steps.trace]
-does = "lookup and upkeep work that opens no PR: release traces, tracker reads and writes, board upkeep"
+does = "lookup and upkeep work that opens no PR and that no plan rests on: release traces, tracker reads and writes, board upkeep"
 rung = "LOW"
 tabs = []
 

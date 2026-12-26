@@ -318,11 +318,15 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
                                "a variable the same line sets once", "mktemp -d -p $HOME/.cache/<ID>", "ask its interpreter", "Run it as a command of its own",
                                "type its name", "refuses a delete by pattern",
                                "as a standalone command", "worktree created in an earlier run", "team send --log", "41 characters", "inner shell", "edited test files"]),
-    ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition", "name the function that owns it"]),
+    ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition", "name the function that owns it",
+                                "then the repo's own docs", "say where you looked", "a difference from them is theirs to approve"]),
     ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions",
                                        "takes it out of the PR", "read each point at its link", "titled `QUESTION: <the question in plain words>`", "Merge no migration PR", "write the order once",
                                        "carried-over open PRs", "reshapes production code to fit one eval", "UI-only workaround", "one shared helper or shared fixture at Stop 1",
-                                       "local pre-push hook results from GitHub checks", "automated score from the stated pass rule", "Verify remote branches and PR state directly"]),
+                                       "local pre-push hook results from GitHub checks", "automated score from the stated pass rule", "Verify remote branches and PR state directly",
+                                       "add no build ticket for it until they have said yes", "Write their words whole, with nothing added", "At their second correction of the same work",
+                                       "replaces the question", "Put the hold on the Pick-up-here issue", "What you told a seat to do is 'asked'", "never its rung",
+                                       "A reading that a plan will rest on", "names no doc of the repo"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line"]),
     ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
@@ -339,6 +343,12 @@ def test_seats_get_the_review_and_handoff_checks(skill, phrases):
         assert "goes in the same command" not in text  # a claim written before its result is there
     if skill == "builder/review-findings":
         assert "twenty minutes" not in text and "20 minutes" not in text
+
+
+@pytest.mark.parametrize("path", ["skills/orchestrator/orchestrator-loop/SKILL.md", "skills/orchestrator/plan-epic/SKILL.md", "templates/epic/00-README.md"])
+def test_a_changed_agreement_waits_for_the_users_yes(path):
+    text = " ".join((SCRIPTS.parent / path).read_text().split())
+    assert "A correction that changes what the user agreed to waits for their yes" in text
 
 
 @pytest.mark.parametrize("brief", ["rex-agent-team/templates/team-run", "rex-agent-team/templates/alert-triage", "rex-issue-lanes/templates/lanes"])

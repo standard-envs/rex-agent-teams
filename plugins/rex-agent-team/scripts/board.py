@@ -62,7 +62,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
   block   puts it back blocked, or waiting on the person with --human; WHY is required. A ticket in
           review can be blocked too, by the seat that put it there or a chief. On a blocked ticket a
-          new WHY replaces the old, and --human turns it into a question. With --human --keep,
+          new WHY replaces the old, and --human turns it into a question. On a ticket that waits on
+          the person, --human from a chief replaces the question. With --human --keep,
           a taken ticket stays taken: its seat works on through the question, which waits on the
           person until the ticket is put, dropped, blocked, done or reopened.
   done    closes a ticket (merged, or nothing left to do). reopen sends it back to open, with why,
@@ -2429,6 +2430,8 @@ def cmd_block(run: Path, args: argparse.Namespace) -> int:
                 )
         elif t["state"] in ("review", "blocked"):  # on a blocked one, the new reason replaces the old
             owner_or_chief(seat, t, "block it")
+        elif t["state"] == "waiting" and args.human:  # a new question for the person replaces the old
+            chief(seat, "changes a question")
         else:
             raise Refused(
                 f"{t['id']} is {t['state']}; only a taken, in-review, open or blocked ticket is blocked"
