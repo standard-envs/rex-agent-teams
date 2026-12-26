@@ -4,6 +4,7 @@ lock under concurrent takes; a view that fails writes nothing; epic import; work
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -1695,7 +1696,8 @@ def test_the_page_waits_to_reload_while_a_comment_is_being_written(prun, run):
     script = html[html.index("<script>") :]
     assert "function busy()" in script and "details.cm[open]" in script
     assert "document.activeElement" in script and "t.value.trim()" in script
-    assert script.index("if(busy())") < script.index("location.reload()")
+    # the copy it draws from is dropped when a comment was begun or sent while it was on its way
+    assert script.index("await fetch('/'") < script.index("n===posts&&!busy()") < script.index(".replaceWith(")
     assert f"const RELOAD={board.RELOAD_S * 1000}" in script
     assert "history.replaceState(null,'',location.pathname)" in script
     b(run, "add", "one", "--seat", "user")
@@ -2144,6 +2146,20 @@ def test_a_comment_is_refused_once_the_team_has_ended(run, monkeypatch):
     assert b(run, "left", "--resume", "--seat", "user") == 0
     board.add_comment(run, "user", "T1", "one more thing")
     assert len(saved) == 1
+
+
+def test_a_comment_reads_its_ticket_alone_and_not_under_the_lock(prun, monkeypatch):
+    real, asked = board.store.PgStore.event_lines, []
+
+    def read(self, ticket=None):
+        with self.lock_path().open("a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises while the comment holds it
+        asked.append(real(self, ticket))
+        return asked[-1]
+
+    monkeypatch.setattr(board.store.PgStore, "event_lines", read)
+    assert board.add_comment(prun, "user", "T1", "hi")["id"] == "T1"
+    assert [{json.loads(ln)["id"] for ln in lines} for lines in asked] == [{"T1"}]
 
 
 def test_left_end_closes_only_its_own_run(tmp_path, monkeypatch, capsys):

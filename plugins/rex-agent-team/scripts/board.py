@@ -244,10 +244,49 @@ ALERTS_JS = (
     f"const size=()=>{{if(li.length<={ALERTS_SHOWN})return;const y=al.scrollTop;"
     f"for(let i=0;i<3;i++){{const h=(li[{ALERTS_SHOWN - 1}].offsetTop+li[{ALERTS_SHOWN - 1}].offsetHeight)+'px';"
     "if(al.style.maxHeight===h)break;al.style.maxHeight=h}al.scrollTop=y};"
-    "size();addEventListener('resize',size);if(document.fonts)document.fonts.ready.then(size);"
+    "size();onresize=size;if(document.fonts)document.fonts.ready.then(size);"
     "try{const t=sessionStorage.getItem('board-al');if(t)al.scrollTop=+t}catch(e){}"
     "al.addEventListener('scroll',()=>{try{sessionStorage.setItem('board-al',String(al.scrollTop))}catch(e){}})}"
 )
+# A live page's script. A comment is posted without leaving the page: the server answers one line once
+# it is saved (the box is free again) and one once its seat is told. The page draws itself again from a
+# copy fetched behind it, which is dropped when a comment was begun or sent while it was on its way, so
+# a slow board never takes the text being written; one drawn by newer code is loaded whole.
+LIVE_JS = """
+let posts=0;
+function busy(){const a=document.activeElement;
+return [...document.querySelectorAll('textarea')].some(t=>t.value.trim()||t===a)
+||!!document.querySelector('details.cm[open],details.more[open],form[data-sending]')}
+async function tick(){
+if(!busy())try{const n=posts,r=await fetch('/',{cache:'no-store'}),html=await r.text();
+if(r.ok&&n===posts&&!busy()){const d=new DOMParser().parseFromString(html,'text/html');
+if(d.scripts[0].text!==document.scripts[0].text){
+try{sessionStorage.setItem('board-y',String(scrollY))}catch(e){}return location.reload()}
+document.querySelector('.wrap').replaceWith(d.querySelector('.wrap'));draw()}}catch(e){}
+setTimeout(tick,RELOAD)}
+document.addEventListener('submit',async ev=>{
+const f=ev.target,cm=f.closest('details.cm');if(!cm)return;
+ev.preventDefault();if(f.dataset.sending==='save')return;
+const box=f.elements.text,button=f.querySelector('button'),said=f.querySelector('.cm-said');
+const mine=String(++posts);let saved=false;
+const free=()=>{box.readOnly=button.disabled=false;button.textContent='Add comment'};
+const hear=m=>{said.textContent=m.said;
+if(m.saved){saved=true;box.value='';f.dataset.sending='tell';free();
+if(m.comments){for(const e of cm.querySelectorAll('summary,ol'))e.remove();
+f.insertAdjacentHTML('beforebegin',m.comments)}}};
+const body=new URLSearchParams(new FormData(f));
+f.dataset.post=mine;f.dataset.sending='save';box.readOnly=button.disabled=true;
+button.textContent='Saving...';said.textContent='';
+try{const r=await fetch('/comment',{method:'POST',headers:{Accept:'application/x-ndjson'},body});
+if(!r.ok)said.textContent=(await r.text()).trim();
+else{const rd=r.body.pipeThrough(new TextDecoderStream()).getReader();
+for(let got='',i;;){const {value,done}=await rd.read();if(done)break;got+=value;
+while((i=got.indexOf('\\n'))>=0){hear(JSON.parse(got.slice(0,i)));got=got.slice(i+1)}}}
+}catch(e){said.textContent=saved?'saved; the board did not say whether its seat was told'
+:'no answer from the board: open this ticket again to see whether it was saved'}
+if(!saved)free();if(f.dataset.post===mine)delete f.dataset.sending});
+setTimeout(tick,RELOAD);
+"""
 COMMENT_MAX = 2000  # characters in one comment
 TAKE_COMMENTS = 10  # take prints this many of a ticket's latest comments
 OP_TEXT = {
@@ -373,12 +412,12 @@ def parse_ts(ts: str) -> datetime | None:
         return None
 
 
-def read_events(run: Path) -> tuple[list[dict[str, Any]], int]:
-    """Every event in the run's store (tickets.jsonl, or the team's Postgres events), and how many
-    records could not be read."""
+def read_events(run: Path, tid: str | None = None) -> tuple[list[dict[str, Any]], int]:
+    """Every event in the run's store (tickets.jsonl, or the team's Postgres events), or only those of
+    ticket `tid`, and how many records could not be read."""
     events, bad, mine = [], 0, secrets_hidden.own()
     stored = [*mine, *(json.dumps(s, ensure_ascii=False)[1:-1] for s in mine)]  # as a JSON line spells them
-    for ln in store.store_for(run).event_lines():
+    for ln in store.store_for(run).event_lines(tid):
         if not ln.strip():
             continue
         try:
@@ -1683,13 +1722,14 @@ def pg_store(run: Path) -> store.PgStore:
 
 def add_comment(run: Path, seat: str, tid: str, text: str | None) -> dict[str, Any]:
     """Save `seat`'s comment on ticket `tid` and return the ticket. A comment changes no ticket's
-    state, so it is not an event; it takes the board lock only to refuse once the team has ended."""
+    state, so it is not an event; it takes the board lock only to refuse once the team has ended.
+    It reads that ticket's events alone, before the lock: the whole log took 4 s on a busy lane (2026-12-26)."""
     st = pg_store(run)
     body = clean_comment(text)
+    t = ticket(fold(read_events(run, tid)[0]), tid)
     with locked(run):
         if ended_marker(run).exists():
             raise BoardError("the team has ended (`board left --end` ran): the board takes no more comments")
-        t = ticket(fold(read_events(run)[0]), tid)
         st.append_comment(tid, seat, body)
     # a comment can be the run's first word (orchestrator_started): a listening minder or PR queue hears of it
     wake.nudge(run, "minder", b"b")
@@ -4510,6 +4550,8 @@ td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .cm-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px}
 .cm form{display:grid;gap:6px;margin-top:6px}
 .cm textarea{font:13px/1.4 var(--sans);color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px;resize:vertical;min-height:3.5em;width:100%;box-sizing:border-box}
+.cm-said{margin:0;color:var(--fg2)}
+.cm-said:empty{display:none}
 .cm button{justify-self:start;font:12px var(--mono);padding:3px 10px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--fg);cursor:pointer}
 """
 
@@ -4556,7 +4598,18 @@ def html_ticket(t: dict[str, Any], key: str, v: dict[str, Any]) -> str:
 
 def html_comments(t: dict[str, Any], v: dict[str, Any]) -> str:
     """A ticket's comments, folded, with the box that posts a new one to the board server."""
-    said = v["comments"].get(t["id"], [])
+    return (
+        f'<details class="cm">{html_said(v["comments"].get(t["id"], []))}'
+        '<form method="post" action="/comment">'
+        f'<input type="hidden" name="id" value="{esc(t["id"])}">'
+        f'<textarea name="text" maxlength="{COMMENT_MAX}" required rows="3"'
+        f' placeholder="Comment on {esc(t["id"])}; the seat on it is told"></textarea>'
+        '<button>Add comment</button><p class="cm-said" role="status"></p></form></details>'
+    )
+
+
+def html_said(said: list[dict[str, Any]]) -> str:
+    """One ticket's comments: the line that folds them, and the list."""
     n = len(said)
     summary = f"{n} comment" + ("s" if n != 1 else "") if n else "add a comment"
     items = "".join(
@@ -4564,15 +4617,7 @@ def html_comments(t: dict[str, Any], v: dict[str, Any]) -> str:
         f'<div class="cm-body">{esc(c["body"])}</div></li>'
         for c in said
     )
-    return (
-        f'<details class="cm"><summary>{summary}</summary>'
-        + (f"<ol>{items}</ol>" if items else "")
-        + '<form method="post" action="/comment">'
-        f'<input type="hidden" name="id" value="{esc(t["id"])}">'
-        f'<textarea name="text" maxlength="{COMMENT_MAX}" required rows="3"'
-        f' placeholder="Comment on {esc(t["id"])}; the seat on it is told"></textarea>'
-        "<button>Add comment</button></form></details>"
-    )
+    return f"<summary>{summary}</summary>" + (f"<ol>{items}</ol>" if items else "")
 
 
 def html_grades(card: dict[str, Any]) -> str:
@@ -4684,18 +4729,13 @@ def render_html(v: dict[str, Any]) -> str:
         f'<p class="notice" role="status">{esc(v["notice"])}</p>' if v.get("notice") else ""
     )
     if v.get("server"):
-        # reload unless a comment is being written or read, or a column's folded tickets are
-        # open; after a POST the page lands on the ticket (its #t-ID), and the outcome in the
-        # query is dropped so it is shown once
+        # drawn again unless a comment is being written or read, or a column's folded tickets are
+        # open; after a POST without the script the page lands on the ticket (its #t-ID), and the
+        # outcome in the query is dropped so it is shown once
         reload = (
             f"const RELOAD={RELOAD_S * 1000};\n"
-            "function busy(){const a=document.activeElement;"
-            "return [...document.querySelectorAll('textarea')].some(t=>t.value.trim()||t===a)"
-            "||!!document.querySelector('details.cm[open],details.more[open]')}\n"
-            "function tick(){if(busy())return setTimeout(tick,RELOAD);"
-            "try{sessionStorage.setItem('board-y',String(scrollY))}catch(e){}location.reload()}\n"
-            "if(location.search||location.hash)history.replaceState(null,'',location.pathname);\n"
-            "setTimeout(tick,RELOAD);"
+            "if(location.search||location.hash)history.replaceState(null,'',location.pathname);"
+            + LIVE_JS
         )
         # landing on a ticket opens its fold (if it is past a column's first 20) and its
         # comments, so the one just posted shows; the open list holds the reload (busy) until it
@@ -4729,12 +4769,14 @@ def render_html(v: dict[str, Any]) -> str:
 <section class="col"><h2>Activity</h2><ul class="feed">{feed}</ul></section>
 {html_alerts(v)}
 </div><script>
-{ALERTS_JS}
-{restore}
 const mins=s=>Math.max(0,Math.floor((Date.now()-Date.parse(s))/60000));
 const ago=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m':Math.floor(m/1440)+'d';
+function draw(){{
+{ALERTS_JS}
 document.querySelectorAll('[data-since]').forEach(e=>{{if(!isNaN(Date.parse(e.dataset.since)))e.textContent=ago(mins(e.dataset.since))}});
-document.querySelectorAll('[data-last]').forEach(e=>{{if(mins(e.dataset.last)>={quiet_min():g})e.hidden=false}});
+document.querySelectorAll('[data-last]').forEach(e=>{{if(mins(e.dataset.last)>={quiet_min():g})e.hidden=false}})}}
+draw();
+{restore}
 {reload}
 </script></body></html>
 """

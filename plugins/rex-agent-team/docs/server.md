@@ -134,11 +134,11 @@ The command shows the seats, the tickets carried over from earlier runs, what ea
 
 The board is at `http://<the server's tailnet name>:8897/`; `launch/server --dry-run` prints the exact URL. It is bound to the server's tailnet address only, so any device on your tailnet that can reach the server can read it, and nothing outside the tailnet can. It refuses a request that names any host other than its own address or tailnet name.
 
-Each page load is drawn fresh from the database and reloads every 10 seconds. It shows the tickets by state, each seat's ticket and how long it has been quiet, and the report cards (grades by seat and by model). `/board.md` serves the same content as markdown. In a terminal: `board.py show` and `board.py cards`.
+Each page load is drawn fresh from the database, and the page draws itself again every 10 seconds. It shows the tickets by state, each seat's ticket and how long it has been quiet, and the report cards (grades by seat and by model). `/board.md` serves the same content as markdown. In a terminal: `board.py show` and `board.py cards`.
 
 ### Comments
 
-Every ticket has a comments line (`add a comment`, or `N comments`). A comment is up to 2000 characters, line breaks kept. It is saved to the database, then sent with `team.py send` to one seat: the seat holding the ticket; for a ticket in review, the seat that put it there; otherwise the orchestrator. It arrives as one line:
+Every ticket has a comments line (`add a comment`, or `N comments`). A comment is up to 2000 characters, line breaks kept. It is saved to the database and shows in the list at once, so you can go on to the next ticket; then it is sent with `team.py send` to one seat: the seat holding the ticket; for a ticket in review, the seat that put it there; otherwise the orchestrator. It arrives as one line:
 
 ```
 [from user] The user commented on T12 (<title>): <the comment, cut at 300 characters> · all of it: board.py comments T12
