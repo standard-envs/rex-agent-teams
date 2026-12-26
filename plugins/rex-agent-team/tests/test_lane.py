@@ -4933,6 +4933,7 @@ def test_lane_rm_cancels_shutdown_when_save_fails_and_vm_is_kept(tmp_path, answe
             *) exit 2 ;;
         esac""",
         "board": """[[ $3 == left ]] || exit 2
+            if [[ $4 == --resume ]]; then rm -f "$2/ended"; exit 0; fi
             [[ -n $CLEAR ]] || { echo 'T67 taken'; exit 1; }
             if [[ $4 == --end ]]; then touch "$2/ended"; fi""",
     }.items():
@@ -4955,8 +4956,58 @@ def test_lane_rm_cancels_shutdown_when_save_fails_and_vm_is_kept(tmp_path, answe
     req = checks[0].split()[-1]
     assert any(line.endswith(f"--cancel {req}") for line in checks)
     assert not (run_dir / f"locks/shutdown-{req}").exists()
+    assert not (run_dir / "ended").exists()
     sent = (tmp_path / "sent").read_text().splitlines()
     assert any("send orchestrator Manual shutdown canceled; resume work. --from minder --when-idle" in line for line in sent)
+
+
+def test_wind_down_cancel_reopens_closed_board_and_waits_for_last_request(tmp_path, pg_dsn):
+    run = tmp_path / "runs/current"
+    run.mkdir(parents=True)
+    (run / "lineup.json").write_text("{}")
+    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn, "lock": str(run / "locks/board.lock")}))
+    plugin = tmp_path / "plugin"
+    (plugin / "bin").mkdir(parents=True)
+    (plugin / "bin/team").write_text(
+        "#!/bin/bash\n"
+        'case "$3" in\n'
+        '  roster) echo \'[{"tab":"orchestrator"},{"tab":"agent1"}]\' ;;\n'
+        '  send) echo "$*" >> "$HOME/sent" ;;\n'
+        '  *) exit 2 ;;\n'
+        "esac\n"
+    )
+    (plugin / "bin/team").chmod(0o755)
+    (plugin / "bin/board").symlink_to(HERE.parent / "bin/board")
+    env = fake(tmp_path, flock="") | {"TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(plugin)}
+
+    def sql(statement):
+        return subprocess.run(
+            ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", statement],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    sql("insert into runs (team, id, scratch) values ('x', 'current', 'a')")
+    (run / "locks/shutdown-reqA").mkdir(parents=True)
+    (run / "locks/shutdown-reqB").mkdir(parents=True)
+    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+
+    # Canceling reqA while reqB is still active logs reqA canceled but keeps board closed and sends no resume.
+    c1 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "reqA"], env=env, capture_output=True, text=True)
+    assert c1.returncode == 0, c1.stderr
+    assert not (run / "locks/shutdown-reqA").exists()
+    assert (run / "locks/shutdown-reqB").is_dir()
+    assert (run / "ended").is_file()
+    assert not (tmp_path / "sent").exists()
+    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'reqA'") == "1"
+
+    # Canceling the last active request (reqB) reopens the closed board and tells orchestrator to resume.
+    c2 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "reqB"], env=env, capture_output=True, text=True)
+    assert c2.returncode == 0, c2.stderr
+    assert not (run / "locks/shutdown-reqB").exists()
+    assert not (run / "ended").exists()
+    sent = (tmp_path / "sent").read_text().splitlines()
+    assert len(sent) == 1 and "send orchestrator Manual shutdown canceled; resume work. --from minder --when-idle" in sent[0]
+    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'reqB'") == "1"
 
 
 def test_activity_sql_suppresses_idle_poke_during_manual_shutdown_and_rearms_after_cancel(pg_cluster):

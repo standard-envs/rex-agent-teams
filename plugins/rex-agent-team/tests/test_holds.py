@@ -1691,7 +1691,7 @@ def test_the_checker_lets_the_second_reader_read_the_run_folder_and_the_tickets_
     tree = tmp_path / "wt"
     assert b(run, "note", "T1", "here", "--worktree", str(tree), "--seat", "agent2") == 0
     got = []
-    monkeypatch.setattr(checker, "found", lambda before, new, about, past, roots: got.append(roots) or [])
+    monkeypatch.setattr(checker, "found", lambda before, new, about, past, roots, run=None: got.append(roots) or [])
     second()
     assert got == [[run, tree.resolve()]]
 
@@ -1807,7 +1807,7 @@ def test_a_piece_that_failed_is_read_again_and_the_ones_before_it_are_not(run, s
     monkeypatch.setattr(checker, "PART", 100)
     read = []
 
-    def found(before, new, about, past, roots):
+    def found(before, new, about, past, roots, run=None):
         read.append(new.split()[2])
         if new.startswith("SAID: line 2") and read.count("2") == 1:
             raise board.BoardError("no answer")
@@ -3269,16 +3269,20 @@ def test_checker_backs_off_on_429_alerts_once_and_resumes_after_expiry(run, monk
         return subprocess.CompletedProcess(argv, reply["rc"], reply["stdout"], reply["stderr"])
 
     monkeypatch.setattr(checker.subprocess, "run", fake_run)
-    monkeypatch.setattr(checker.minder, "send", lambda r, seat, text, by="minder": alerts.append((seat, by, text)) or True)
+    monkeypatch.setattr(
+        checker.minder,
+        "send",
+        lambda r, seat, text, by="minder", when_idle=False: alerts.append((seat, by, text, when_idle)) or True,
+    )
 
-    # First call hits 429: sets cooldown (~2h5m), alerts lead once with secret redacted.
+    # First call hits 429: sets cooldown (~2h5m), alerts lead once with secret redacted and when_idle=True.
     checker.check(run, "agent2", "s1", session)
     cooldown = run / "locks" / "checker.cooldown"
     assert len(calls) == 1 and cooldown.is_file()
     until = float(cooldown.read_text().strip())
     assert 7400 < until - time.time() < 7600
     assert len(alerts) == 1
-    assert alerts[0][0] == "orchestrator" and alerts[0][1] == "checker"
+    assert alerts[0][0] == "orchestrator" and alerts[0][1] == "checker" and alerts[0][3] is True
     assert "429" in alerts[0][2] and secret not in alerts[0][2]
 
     # While cooling down, subsequent checks skip claude -p and send no second alert.
@@ -3306,3 +3310,48 @@ def test_checker_backs_off_on_429_alerts_once_and_resumes_after_expiry(run, monk
     with pytest.raises(board.BoardError):
         checker.check(run, "agent2", "s1", session)
     assert not cooldown.exists() and len(alerts) == 2
+
+
+def test_checker_cooldown_extends_max_deadline_holds_alert_when_idle_and_skips_stands(run, monkeypatch, tmp_path):
+    started(run)
+    monkeypatch.setattr(checker, "SETTLE", 0)
+    sent_argvs = []
+
+    def fake_send_run(argv, **kw):
+        sent_argvs.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(minder.subprocess, "run", fake_send_run)
+
+    # First cooldown alert passes --when-idle so a blocked lead pane holds it instead of dropping it.
+    checker.set_cooldown(run, 100, "first 429")
+    cooldown = run / "locks" / "checker.cooldown"
+    first_until = float(cooldown.read_text().strip())
+    assert len(sent_argvs) == 1 and "--when-idle" in sent_argvs[0]
+
+    # A concurrent 429 with a longer reset extends the stored deadline without sending a second alert.
+    checker.set_cooldown(run, 600, "longer 429")
+    extended_until = float(cooldown.read_text().strip())
+    assert extended_until > first_until + 400 and len(sent_argvs) == 1
+
+    # A concurrent 429 with a shorter reset keeps the longer deadline and sends no alert.
+    checker.set_cooldown(run, 50, "shorter 429")
+    assert float(cooldown.read_text().strip()) == extended_until and len(sent_argvs) == 1
+
+    # If another checker sets the cooldown while ask() is in flight, stands() is skipped and cursor does not advance.
+    cooldown.unlink()
+    session = tmp_path / "s.jsonl"
+    session.write_text(json.dumps(says("All tests pass.")[0]) + "\n")
+    model_calls = []
+
+    def fake_claude(argv, **kw):
+        model_calls.append(argv)
+        (run / "locks" / "checker.cooldown").write_text(f"{time.time() + 600:.0f}\n")
+        mistake = {"kind": "unverified", "what": "claimed pass", "quote": "All tests pass.", "fix": "run tests"}
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"structured_output": {"mistakes": [mistake]}}), "")
+
+    monkeypatch.setattr(checker.subprocess, "run", fake_claude)
+    checker.check(run, "agent2", "s1", session)
+    assert len(model_calls) == 1
+    events = board.read_events(run)[0]
+    assert not any(e["op"] == "check" for e in events)

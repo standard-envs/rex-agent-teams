@@ -16,8 +16,15 @@ send_request() {
     esac
     echo "$output"
 }
+human_seat() {
+    if [[ -n ${AGENT_TEAM_HUMAN:-} ]]; then
+        PYTHONPATH="$plugin/scripts" "$plugin/scripts/with-python" -c 'import human; print(human.seat())'
+    else
+        echo user
+    fi
+}
 main() {
-    local cancel=0 request="" plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id team receipts rc canceled
+    local cancel=0 request="" plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id team receipts rc canceled still_active d person
     local waiting=()
     while (($#)); do
         case $1 in
@@ -49,7 +56,18 @@ where not exists (
     where run_id = :'run' and event = 'shutdown-canceled' and detail = :'request'
 );
 SQL
+        still_active=0
+        for d in "$run/locks"/shutdown-*/; do
+            [[ -d $d ]] && still_active=1
+        done
         exec 8>&-
+        if ((still_active)); then
+            return 0
+        fi
+        if [[ -f $run/ended ]]; then
+            person=$(human_seat)
+            TEAM_SEAT="$person" "$plugin/bin/board" --run "$run" left --resume || return $?
+        fi
         rc=0
         "$plugin/bin/team" --run "$run" send orchestrator "Manual shutdown canceled; resume work." --from minder --when-idle || rc=$?
         case $rc in
@@ -104,10 +122,7 @@ SQL
     if [[ -f $run/ended ]]; then
         "$plugin/bin/board" --run "$run" left && [[ -f $run/ended ]] || return 10
     else
-        local person=user
-        if [[ -n ${AGENT_TEAM_HUMAN:-} ]]; then
-            person=$(PYTHONPATH="$plugin/scripts" "$plugin/scripts/with-python" -c 'import human; print(human.seat())')
-        fi
+        person=$(human_seat)
         TEAM_SEAT="$person" "$plugin/bin/board" --run "$run" left --end || return 10
     fi
 }

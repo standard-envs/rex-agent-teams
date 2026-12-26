@@ -166,10 +166,12 @@ def words(key: str, cwd: str) -> str:
     return "\n".join(out)
 
 
-def send(run: Path, seat: str, text: str, by: str = "minder") -> bool:
+def send(run: Path, seat: str, text: str, by: str = "minder", when_idle: bool = False) -> bool:
     """Message a seat; whether it went. One that was not seen to land went."""
     script = Path(__file__).resolve().parent / "team.py"
     argv = [sys.executable, str(script), "--run", str(run), "send", seat, "-", "--from", by]
+    if when_idle:
+        argv.append("--when-idle")
     r = subprocess.run(argv, input=text, capture_output=True, text=True, check=False)
     if r.returncode:
         complain(f"{seat}: {(r.stderr or r.stdout).strip()}")

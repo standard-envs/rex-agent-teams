@@ -115,14 +115,16 @@ def set_cooldown(run: Path, wait_sec: float, detail: str) -> None:
         except (OSError, ValueError):
             prev = 0.0
         if prev > now:
+            if until > prev:
+                path.write_text(f"{until:.0f}\n")
             return
         path.write_text(f"{until:.0f}\n")
     until_iso = datetime.fromtimestamp(until, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     note = hide(
         f"Checker paused until {until_iso} after provider HTTP 429 ({detail})."
-        " Transcript checking resumes automatically once the cooldown expires."
+        " Transcript checking resumes on later turns once the cooldown expires."
     )
-    minder.send(run, minder.lead(run), note, "checker")
+    minder.send(run, minder.lead(run), note, "checker", when_idle=True)
 # a file a call names: an absolute path, or one in the run folder's plans, ran or notes
 NAMED_FILE = re.compile(r"(?<![\w./-])(?:/|(?:plans|ran|notes)/)[^\s'\"`()<>,;]+")
 LABEL = {"told": "TOLD", "said": "SAID", "ran": "RAN", "got": "RESULT"}
@@ -272,12 +274,23 @@ def shows(quote: str, new: str) -> bool:
     return bool(quote.strip()) and " ".join(quote.split()) in " ".join(new.split())
 
 
+class _CoolingDown(Exception):
+    """Another checker started a cooldown between the first and second model calls."""
+
+
 def found(
-    before: str, new: str, ticket: str = "", past: list[str] | None = None, roots: list[Path] | None = None
+    before: str,
+    new: str,
+    ticket: str = "",
+    past: list[str] | None = None,
+    roots: list[Path] | None = None,
+    run: Path | None = None,
 ) -> list[dict[str, str]]:
     """The seat's mistakes in `new`, one of a kind, each with a quote that is really there."""
     out: dict[str, dict[str, str]] = {}
     said = [m for m in ask(prompt(before, new, ticket, past or [])) if shows(m["quote"], new)]
+    if said and run is not None and cooling_down(run):
+        raise _CoolingDown()
     for m in stands(before, new, said, ticket, roots):  # the spec that allows a call, the second reader sees too
         out.setdefault(m["kind"], m)
     return list(out.values())
@@ -332,9 +345,11 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
             if cooling_down(run):
                 return
             try:
-                calls = found(before, shown(part), about, past, roots)
+                calls = found(before, shown(part), about, past, roots, run=run)
             except RateLimited as e:
                 set_cooldown(run, e.wait_sec, str(e))
+                return
+            except _CoolingDown:
                 return
             got = []
             for m in calls:
