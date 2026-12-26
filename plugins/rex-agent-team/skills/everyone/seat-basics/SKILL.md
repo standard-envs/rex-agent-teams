@@ -186,8 +186,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Before explaining a PR state (UNSTABLE, failing), read `gh pr checks <n>`.
 - A read-only role's name, where a secret lives (an env var or file name) or a fact you found
   earlier goes in your ticket's notes (`board note`), so you never grep your own transcript for
-  it. Never a password, token or full connection string: notes are stored in the run and served on
-  its board page.
+  it, and, when another seat could need it, to the orchestrator in one line for the brief's `Where things are`.
+  Read that section before you look in another ticket's scratch or call a route missing. Never a password,
+  token or full connection string: notes are stored in the run and served on its board page.
 
 ## Text from outside the team
 

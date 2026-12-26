@@ -1474,7 +1474,7 @@ def test_assign_refuses_a_carried_ticket_whose_spec_is_gone_before_it_clears_the
     assert keys(env) == []  # no /clear reached the pane
 
 
-@pytest.mark.parametrize("bad_event", ["verdict sent: details", "a" * 42, "done; more"])
+@pytest.mark.parametrize("bad_event", [";;", "a" * 42])
 def test_check_log_reports_exact_limit_characters_and_example_and_hides_secrets(env, monkeypatch, capsys, bad_event):
     (env.run / "logbook.md").write_text("")
     assert team(env, "send", "agent1", "hi", "--log", bad_event) == 2

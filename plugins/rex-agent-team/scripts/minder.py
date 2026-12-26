@@ -17,7 +17,8 @@ last `counted` row did not (`news`: free seats with a ticket they may take, idle
 their rung and no ticket of their own in review, taken tickets gone quiet except the orchestrator's own,
 and messages held over ten minutes; 2026-12-09: 2h27m with no assignment),
 and every NAG seconds reminds it about servers still left running. A seat counts as busy from `team assign`
-on, and a line that names only idle seats or quiet tickets waits until NAG after the last one sent.
+on, and a line waits until NAG after the last one sent when it names no late message and no free seat that
+may take a ticket the last line with a free seat did not offer (`offers`).
 On turn end / StopFailure or every NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
 orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
 started (2026-12-15: a worker seat dead 45 minutes, the orchestrator 62).
@@ -52,8 +53,9 @@ import team
 import wake as wake_fifo
 
 EVERY = 60  # seconds between reads
-# seconds between messages about a server left running, and between counts that name only idle or quiet: 88 of the
-# orchestrator's 263 turns began with a line, and 57 of those led to no action (2026-12-24)
+# seconds between messages about a server left running, and between counts that offer no new ticket and name no late
+# message: 88 of the orchestrator's 263 turns began with a line, and 57 of those led to no action (2026-12-24); 143 of
+# its 173 wakes on a free seat's line led to none, most for tickets it kept back on purpose (2026-12-25)
 NAG = 600
 LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
@@ -440,11 +442,19 @@ def news(who: dict[str, list[str]], was: dict[str, list[str]]) -> bool:
     return any(set(v) - old[k] for k, v in who.items())
 
 
+def offers(run: Path, free: list[str], tickets: dict[str, dict[str, Any]]) -> list[str]:
+    """The ids of the ready tickets the `free` seats may take between them, by `board.first_free`'s rules.
+    A PR that comes before new work (`board.before_take`) is not looked at: at worst one line goes early."""
+    startable = [t for t in tickets.values() if board.ready(t, tickets) and not t["waits_on"] and not t["stop"]]
+    return [t["id"] for t in startable if any(not board.above(run, s, t) for s in free)]
+
+
 def report(run: Path) -> bool:
     """Send the counts line to the lead only when it has `news` since this run's last `counted` event:
     35 of a lead's 136 turns began with a line, often one that only lost names (2026-12-22). A line with
     none is recorded, while the lead pane is busy too, so a seat that works and goes idle again is news.
-    One with news that names no free seat and no late message waits until NAG after the last line sent.
+    One with news waits until NAG after the last line sent when it names no late message and its free
+    seats may take only tickets the last such line `offered`: a seat done with its work is no new offer.
     Silent before `orchestrator_started`. A line with news waits until the lead is idle. True while one
     waits to go: the lead's own turn-end nudge comes before its pane reads idle."""
     events = board.read_events(run)[0]
@@ -460,10 +470,14 @@ def report(run: Path) -> bool:
         record(run, "counted", line, named=who)
         return False
     sent = next((e for e in reversed(events) if e["op"] == "counted" and e.get("sent") and board.ours(e, mine)), None)
-    if sent and not who["free"] and not who["late"] and since(sent["ts"]) < NAG:
+    offered = offers(run, who["free"], board.with_assigned(board.fold(events), datetime.now(UTC)))
+    # a line that named no free seat holds no offer (`board.event` keeps no empty list), so the offers before it stand
+    before = next((e["offered"] for e in reversed(events) if e["op"] == "counted" and e.get("offered") and board.ours(e, mine)), None)
+    fresh = who["free"] and (before is None or set(offered) - set(before))
+    if sent and not fresh and not who["late"] and since(sent["ts"]) < NAG:
         return True
     if not lead_busy(run) and send(run, lead(run), f"Minder counts: {line}."):
-        record(run, "counted", line, named=who, sent=True)
+        record(run, "counted", line, named=who, offered=offered, sent=True)
         return False
     return True
 

@@ -87,7 +87,8 @@ ticket and its skills (skills/roles.toml). The seat takes the ticket itself. A r
 busy seat sends nothing.
 
 send --log EVENT also writes the message's logbook row, under the sender's name; a message that is
-not sent is not logged, and a row that could not be written stops the send.
+not sent is not logged, and a row that could not be written stops the send. A label that is too long or
+holds other signs is fitted, for log too, and send prints the one it logged (`fit_label`).
 
 log appends one row to RUN_DIR/logbook.md, `| mm-dd HH:MM | SEAT · PR N | EVENT | DETAIL |`, under
 a lock, so ten seats never write over each other and nobody opens the file in an editor.
@@ -1166,7 +1167,8 @@ def cmd_send(
     )
     check_line(sender, "sender")
     if args.log is not None:
-        args.log = secrets_hidden.hide(args.log)  # before it is held or logged
+        label = secrets_hidden.hide(args.log)  # before it is cut, held or logged
+        args.log = fit_label(label)
         check_log(Path(args.run), sender, args.log, " ".join(message.split()), args.pr)
     to_file = "\n" in message or len(message) > MAX_LINE
     if not to_file:
@@ -1263,6 +1265,8 @@ def cmd_send(
         except (OSError, pg.PgError) as e:
             raise Unlogged(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
+    if args.log is not None and args.log != label:
+        print(f"logged as: {args.log}")
     return UNSEEN if problem else 0
 
 
@@ -1452,6 +1456,26 @@ def cmd_peek(roster: Roster, args: argparse.Namespace) -> int:
     return 0
 
 
+def label_fits(event: str) -> bool:
+    return bool(LOG_EVENT.match(event.strip().replace(secrets_hidden.HIDDEN, "hidden")))
+
+
+def fit_label(event: str) -> str:
+    """`event`, its secrets hidden already, as a label LOG_EVENT takes: each run of other signs becomes a space,
+    and it ends at the last whole word that fits, a hidden mark being part of one word. As it came when it fits,
+    holds a line break or control character, or has nothing left: check_log refuses those. A refused label
+    stopped its message 17 times in one run (2026-12-25)."""
+    if label_fits(event) or "\n" in event or CONTROL.search(event):
+        return event
+    mark = re.escape(secrets_hidden.HIDDEN)
+    text = re.sub(rf"({mark})|(?:(?!{mark})[^\w .,-])+", lambda m: m[1] or " ", event)
+    text = re.sub(rf"^(?:(?!{mark})[^A-Za-z0-9])+", "", text)  # a label starts with a letter or digit
+    words = re.findall(rf"(?:{mark}|\S)+", text)
+    while words and not label_fits(" ".join(words)):
+        words.pop()
+    return " ".join(words) or event
+
+
 def check_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> None:
     """TeamError unless the row can be written to the run's logbook."""
     for what, value in (
@@ -1463,7 +1487,7 @@ def check_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> 
         if "\n" in value or not value.strip():
             raise TeamError(f"{what} must be one non-empty line")
         check_line(value, what)
-    if not LOG_EVENT.match(event.strip().replace(secrets_hidden.HIDDEN, "hidden")):
+    if not label_fits(event):
         raise TeamError(
             secrets_hidden.hide(
                 f"event {event!r} must be at most 41 characters using letters, digits, spaces, '.', ',', '_' or '-',"
@@ -1495,7 +1519,7 @@ def write_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> 
 
 
 def cmd_log(run: Path, args: argparse.Namespace) -> int:
-    row = (args.seat, secrets_hidden.hide(args.event), secrets_hidden.hide(args.detail), args.pr)
+    row = (args.seat, fit_label(secrets_hidden.hide(args.event)), secrets_hidden.hide(args.detail), args.pr)
     check_log(run, *row)
     print(write_log(run, *row))
     return 0
@@ -2016,7 +2040,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--log",
         metavar="EVENT",
-        help="also write it to the logbook, as a short event tag (<= 41 chars, letters/digits/spaces/.,_-, e.g. 'plan sent')",
+        help="also write it to the logbook, as a short event tag (<= 41 chars, letters/digits/spaces/.,_-, e.g. 'plan sent'); one too long or with other signs is fitted",
     )
     s.add_argument("--pr", help="with --log, the row's PR or spec number")
     a = command("assign", "clear a seat and give it a ticket it may take")

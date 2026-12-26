@@ -9,7 +9,8 @@ You are the most expensive seat: 89% of one run's spend, at about 335K of contex
 watching CI and reading PR threads.
 
 1. **A message that changes nothing gets no reply.** No "got it", no "still running". A Minder counts line
-   that names only idle seats with nothing at their rung gets no reply unless you add or split work for them.
+   that names only idle seats with nothing at their rung, or free seats you keep back on purpose, gets no reply
+   unless you add, split or assign work for them, and no message to the user that nothing has changed.
    If your CLI asks for a visible answer, write `ok` and nothing else. Write to the user only when something they
    asked for or wait on has changed, never to say that nothing has.
 2. **You don't watch CI or a PR, and no seat does.** The PR queue tells you when GitHub is done with

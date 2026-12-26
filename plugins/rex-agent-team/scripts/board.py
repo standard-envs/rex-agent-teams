@@ -2134,6 +2134,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         chief, o = seat in chiefs(), t["outcome"]
         mine = seat == t["owner"] and (not o or ours(o, store.store_for(run).run_id))
         may = f"the orchestrator runs `board worktree-rm {args.id}`"
+        if (mine or chief) and t["state"] != "done" and cleanup_due(t | {"state": "done"}):
+            raise Refused(f"{args.id} is not done: nothing removed. First: `board done {args.id}`")
         if not (mine or chief) or (o and not cleanup_due(t)):
             raise Refused(f"{args.id}: only its owner or the orchestrator can remove the registered tree after done and a merged outcome"
                           + ("" if mine or chief else f"; {may}"))

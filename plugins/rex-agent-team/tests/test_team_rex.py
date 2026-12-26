@@ -733,7 +733,7 @@ def test_send_log_sends_and_logs_under_the_senders_name(env, capsys):
 
 @pytest.mark.parametrize(
     "event,why",
-    [("plan sent", "refused"), ("done; rm", "bad event"), ("a | b", "bad event"), ("done", "no logbook"), ("done", "read only")],
+    [("plan sent", "refused"), ("done", "no logbook"), ("done", "read only")],
 )
 def test_send_log_does_both_or_neither(env, capsys, event, why):
     if why != "no logbook":
@@ -758,6 +758,73 @@ def test_a_log_label_may_hold_digits_dots_and_commas(env, label, last):
     (message,) = inbox.claim(env.run, "orchestrator")
     assert message["body"] == "[from opus1] slice is in"
     assert (env.run / "logbook.md").read_text().endswith(f"| opus1 | {label} | slice is in |\n")
+
+
+# every place `send` takes --log and --seat in: before the seat, between it and the text, and last
+LOG_ORDERS = [
+    lambda log, seat: [*seat, "send", *log, "orchestrator", "slice is in"],
+    lambda log, seat: [*seat, "send", "orchestrator", *log, "slice is in"],
+    lambda log, seat: [*seat, "send", "orchestrator", "slice is in", *log],
+    lambda log, seat: ["send", *seat, *log, "orchestrator", "slice is in"],
+    lambda log, seat: ["send", "orchestrator", *log, *seat, "slice is in"],
+    lambda log, seat: ["send", "orchestrator", "slice is in", *log, *seat],
+]
+FITTED = [
+    ("done; rm", "done rm"),
+    ("a | b", "a b"),
+    ("R2: threads answered", "R2 threads answered"),
+    ("[T4] pushed (again)", "T4 pushed again"),
+    ("rebased onto main, suite green and pushed again", "rebased onto main, suite green and pushed"),
+]
+
+
+@pytest.mark.parametrize("order", LOG_ORDERS)
+@pytest.mark.parametrize("label, fitted", FITTED)
+def test_a_log_label_is_fitted_and_the_message_still_goes(env, capsys, order, label, fitted):
+    (env.run / "logbook.md").write_text("")
+    status(env, B["orch"], "working")
+    assert team(env, *order(("--log", label), ("--seat", "opus1"))) == 0
+    (message,) = inbox.claim(env.run, "orchestrator")
+    assert message["body"] == "[from opus1] slice is in"
+    (row,) = (env.run / "logbook.md").read_text().splitlines()
+    assert row.endswith(f"| opus1 | {fitted} | slice is in |")
+    assert f"logged as: {fitted}\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("label, fitted", FITTED)
+@pytest.mark.parametrize("seat", [("--seat", "agent9"), ()])
+@pytest.mark.parametrize("first", [True, False])
+def test_team_log_fits_its_label_too(env, capsys, label, fitted, seat, first):
+    (env.run / "logbook.md").write_text("")
+    row = ("opus1", label, "slice is in")
+    assert team(env, *((*seat, "log", *row) if first else ("log", *row, *seat))) == 0
+    (kept,) = (env.run / "logbook.md").read_text().splitlines()
+    assert kept.endswith(f"| opus1 | {fitted} | slice is in |") and kept in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("label", ["", "  ", ";;", "plan\nsent", "a: b\nc", "done;\x1b[2J", "x" * 42])
+def test_a_log_label_with_nothing_to_fit_still_stops_the_message(env, label):
+    (env.run / "logbook.md").write_text("")
+    status(env, B["orch"], "working")
+    assert team(env, "send", "orchestrator", "hi", "--from", "opus1", "--log", label) != 0
+    assert team(env, "log", "opus1", label, "hi") != 0
+    assert inbox.claim(env.run, "orchestrator") == [] and (env.run / "logbook.md").read_text() == ""
+
+
+@pytest.mark.parametrize("lead, fitted", [
+    ("rebased, pushed and answered: key=", "rebased, pushed and answered key [secret hidden]"),  # kept whole
+    ("rebased, pushed, suite green; now with ", "rebased, pushed, suite green now with"),  # past the cut, dropped whole
+])  # fmt: skip
+def test_a_secret_a_cut_label_would_split_leaves_no_part_of_it(env, monkeypatch, lead, fitted):
+    (env.run / "logbook.md").write_text("")
+    status(env, B["orch"], "working")
+    secret = "1.secret.value.12345"
+    monkeypatch.setenv("TEST_TOKEN", secret)
+    label = f"{lead}{secret} today"
+    assert team(env, "send", "orchestrator", "hi", "--from", "opus1", "--log", label) == 0
+    assert team(env, "log", "opus1", label, "hi") == 0
+    rows = (env.run / "logbook.md").read_text()
+    assert rows.count(f"| {fitted} | hi |") == 2 and "1.s" not in rows and "12345" not in rows
 
 
 def test_a_secret_in_a_log_label_is_hidden(env, monkeypatch):

@@ -39,6 +39,10 @@ Before the first assignment:
   question goes to research (above). Only an action that needs the user's yes, or a sign-in or
   permission nobody here has, goes on the board with `board block <ticket> "<why>" --human`, and you
   work on something else.
+- Give `brief.md` a section `## Where things are`: how to read the production database and its logs (the host, the
+  role's name, the command, its limits), where saved run files are, and where the packages seats ask about are
+  installed. Names only, never a password or a token. Leave to read is the run's, not one seat's: name in the
+  section what needs its own yes. When a seat finds or lacks a route, put it there in the same turn.
 - When the run's `team.toml` sets `setup_check`, run that command once.
 - When `gh api repos/OWNER/NAME/branches/main/protection` (or the repo's rulesets) requires an approving review,
   ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready and the missing approval is all GitHub
@@ -87,9 +91,22 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 
    **At their second correction of the same work, stop the seats on it.** Go back to their words, and show one small
    thing they can open or read before more is planned or built. Another rule or round is not the answer.
+
+   When the product cannot run or do what the user has as it is, there are two ways: change the product so it
+   takes any case of that kind, or convert a copy of theirs. The pick is the user's. In the message that first
+   says it does not work, give both in plain sentences: what each leaves working, what the next case like it
+   costs, and your pick. Until they answer, seats may read and measure, and build nothing that only one way needs.
+   Packaging that leaves how it works alone (a pinned version, a base image) needs no question. A product change
+   that only one case would ever use is not a way: say so. (2026-12-24: four seats spent five and a half hours on
+   a converted copy; the user wanted their own launcher run.)
 2. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
-   question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
-   yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
+   question from the user is not a yes. A yes covers what it cannot happen without. When the user says to run or
+   launch something, a private upload, a build or a restart it needs is part of that yes: read their words in
+   `brief.md` first, do it, and say in one line what you did. It never covers a paid run, a publication, a deletion,
+   a restart of something they have open, or a change to how their thing works that they did not name. Ask a question once; send it again only when the
+   question itself has changed, and never add it to other messages. (2026-12-25: a launch the user had asked for
+   waited overnight on an upload they thought was done.) A ticket blocked `--human` stays the user's while its
+   question asks for a yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
    is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
    An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
    what it unblocks, and, from a cloud lane or a server, that the lane cannot reach the Mac.
@@ -105,7 +122,7 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Before you ask, check that their earlier words do not answer it and that what it is about is still there. When the
    facts change, `board block <ASK id> "<the new question>" --human` replaces the question. Their answer closes it:
    `board done <ASK id> "<their words>"`, with no `board reopen`.
-3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats or quiet tickets comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
+3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats, quiet tickets, or free seats that could take only tickets the last line with a free seat already offered comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
    On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
