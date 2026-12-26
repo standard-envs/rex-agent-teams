@@ -332,7 +332,8 @@ A `reviewing` notice comes after twenty minutes and `stalled` after an hour. Act
 once you or another reviewer has reviewed this head. Do not re-request a slow bot or wait for the next notice.
 If no bot finished, review the whole diff yourself. Address the findings, including points without threads.
 Once required checks pass and threads are resolved, run `board ready <pr> --without <bot>` for a slow,
-queued or stalled review bot. Use its login from reviews, comments or pending checks, even before it posts.
+queued or stalled review bot. Use its login from reviews or comments, or the app slug of a check run on this PR's head.
+Keep the same exclusion if the run finishes silently.
 Repeat the flag for each bot you skip on this head. Explicit exclusions leave the other merge checks in force.
 Re-run a stuck required check. Follow the repo's merge rules.
 

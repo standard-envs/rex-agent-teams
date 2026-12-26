@@ -1189,6 +1189,21 @@ def test_ready_without_accepts_a_pending_bot_before_it_posts(run, monkeypatch, c
     assert "not waited on: late-bot, no comment" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("conclusion", ["SUCCESS", "NEUTRAL", "SKIPPED"])
+def test_ready_without_still_recognizes_a_bot_after_its_check_finishes_silently(run, monkeypatch, capsys, conclusion):
+    """The orchestrator can repeat the seat's exclusion on the same head."""
+    queued = suite(None, None, runs=(check_run("QUEUED", None),))
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", [], suites=[queued], merge_state="UNSTABLE")
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    capsys.readouterr()
+    done = suite(None, conclusion, runs=(check_run(conclusion=conclusion),))
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], suites=[done])
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    assert "not waited on: review-bot, no comment" in capsys.readouterr().out
+    assert b(run, "ready", "7") == 1
+    assert "no review bot has reported on it" in capsys.readouterr().err
+
+
 def test_ready_without_a_pending_bot_keeps_other_blockers(run, monkeypatch, capsys):
     """An exclusion leaves other apps, threads and required checks in force."""
     pending = [suite(None, None, app=app, runs=(check_run("QUEUED", None),)) for app in ("late-bot", "next-bot")]
@@ -1199,12 +1214,15 @@ def test_ready_without_a_pending_bot_keeps_other_blockers(run, monkeypatch, caps
     assert "1 review thread open" in err and "checks pending" in err and "main is failure" in err
 
 
-@pytest.mark.parametrize("name", ["typo-bot", "no", "GitHub", "unknown"])
+@pytest.mark.parametrize("name", ["typo-bot", "no", "GitHub", "unknown", "other-pr", "empty", "unlisted"])
 def test_ready_without_needs_a_known_login_even_with_pending_checks(run, monkeypatch, capsys, name):
-    """A missing app and generic reasons supply no bot name."""
+    """A check must identify an app and belong to this PR."""
     pending = suite(None, None, app="late-bot", runs=(check_run("QUEUED", None), None))
     missing = pending | {"app": None}
-    ready_github(monkeypatch, [], "PENDING", "SUCCESS", [], suites=[pending, missing], merge_state="UNSTABLE")
+    other = suite(None, app="other-pr", prs=(8,), runs=(check_run(),))
+    empty = suite(None, app="empty")
+    unlisted = suite(None, app="unlisted", runs=(None,))
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", [], suites=[pending, missing, other, empty, unlisted], merge_state="UNSTABLE")
     assert b(run, "ready", "7", "--without", name) == 1
     assert f"--without {name}: not a known bot on PR 7 (known bots: late-bot)" in capsys.readouterr().err
 

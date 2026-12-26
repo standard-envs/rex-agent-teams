@@ -3416,6 +3416,11 @@ def clean_pass(
     return None
 
 
+def head_suites(pr: dict[str, Any]) -> list[dict[str, Any]]:
+    """The head commit's suites matched to this PR."""
+    return of_pr((pr.get("checkSuites") or {}).get("nodes") or [], pr["number"])
+
+
 def runs_of(suites: list[dict[str, Any]]) -> tuple[list[tuple[str, dict[str, Any]]], set[str]]:
     """Every check run of `suites` with its app's slug, and the apps whose run list is incomplete
     (more runs in one suite than one read returns). A run GitHub lists as null is {}: not read."""
@@ -3470,7 +3475,7 @@ def unreviewed(
     lists as null has no state: it is a reason (UNLISTED), and its bot is not taken to have declined."""
     head = pr["headRefOid"]
     number = pr["number"]
-    suites = of_pr((pr.get("checkSuites") or {}).get("nodes") or [], number)  # the head's own
+    suites = head_suites(pr)
     runs, cut = runs_of(suites)
     going = [
         (app, f"{app} {r['name']} is {str(r.get('status')).lower()}" if app and r else UNLISTED)
@@ -3669,8 +3674,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     refuse), whether every review bot finished at the head (`unreviewed`, from its reviews,
     comments and check runs), whether it conflicts with its base, its checks at the head, and the
     default branch's checks. Threads, reviews, comments and suites are read to their last page.
-    `--without BOT` skips a named bot from reviews, comments or pending checks, even before
-    it posts. Its open threads and required checks still count. Exit 1 when
+    `--without BOT` accepts a bot from reviews or comments, or an app with a check run on
+    this PR's head, even after that run ends. Open threads and required checks still count. Exit 1 when
     any of them says it is not ready, or the PR's ticket is held by the defect-class stop or by an
     unfinished regression audit."""
     repo = repo_of(args)
@@ -3695,21 +3700,23 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     # isRequired answers for the PR's base, so it speaks for main only when the PR merges into main
     stacked = p.get("baseRefName") != base.get("name")
     main_state = (rollup if stacked else required)(base.get("target"))
-    bots = {
-        a["login"]
-        for k in ("reviews", "comments")
-        for n in p[k]["nodes"]
-        if (a := n.get("author") or {}).get("__typename") == "Bot"
-    }
+    if args.without:
+        bots = {
+            a["login"]
+            for k in ("reviews", "comments")
+            for n in p[k]["nodes"]
+            if (a := n.get("author") or {}).get("__typename") == "Bot"
+        }
+        # READY_QUERY reads GraphQL Bot.login (github-actions), not REST user.login (github-actions[bot]).
+        runs, _ = runs_of(head_suites(p))
+        bots.update(app for app, check in runs if app and check)
+        unknown = sorted(set(args.without) - bots)
+        if unknown:
+            raise Refused(
+                f"--without {', '.join(unknown)}: not a known bot on PR {args.pr}"
+                f" (known bots: {', '.join(sorted(bots)) or 'none'})"
+            )
     pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
-    # READY_QUERY reads GraphQL Bot.login (github-actions), not REST user.login (github-actions[bot]).
-    bots.update(bot for reason in pending if (bot := pending_bot(reason)))
-    unknown = sorted(set(args.without) - bots)
-    if unknown:
-        raise Refused(
-            f"--without {', '.join(unknown)}: not a known bot on PR {args.pr}"
-            f" (known bots: {', '.join(sorted(bots)) or 'none'})"
-        )
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
     if args.without:
         pending = [w for w in pending if w != NO_REVIEWER and pending_bot(w) not in args.without]
