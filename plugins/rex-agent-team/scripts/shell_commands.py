@@ -43,6 +43,8 @@ WRAPPERS: dict[str, set[str]] = {
     "timeout": {"-k", "--kill-after", "-s", "--signal"},
     "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
 }
+# commands that can set a variable which only the text they are given names
+SETS_FROM_TEXT = {"source", ".", "eval", "export", "declare", "typeset", "local", "readonly"}
 WORD_ENDS = " \t\n;|&<>()"
 REDIRECT = re.compile(r"<<<|<<-?|&>>?|>>|[<>]&|<>|>\||[<>]")
 BACKTICKS = re.compile(r"`((?:\\.|[^`\\])*)`?", re.DOTALL)
@@ -63,11 +65,11 @@ def prefixed_commands(text: str) -> list[tuple[list[str], Scope, list[str], bool
 
 
 def without_data(text: str) -> str:
-    """`text` without the here-document bodies that are only data to the command they feed. In a line that
-    sources or evals anything, none is sure to be."""
+    """`text` without the here-document bodies that are only data to the command they feed. With one of
+    SETS_FROM_TEXT anywhere in it, none is sure to be."""
     reader = Reader(text, [], count())
     reader.commands(())
-    if any(program(w)[:1] in (["source"], ["."], ["eval"]) for w, _, _ in reader.out):
+    if any(SETS_FROM_TEXT & {*program(w)[:1]} for w, _, _ in reader.out):
         return text
     for start, stop in reversed(reader.data):
         text = text[:start] + text[stop:]
@@ -297,7 +299,7 @@ class Reader:
         raw = self.text[start : self.i]
         if m[0] in ("<<", "<<-") and raw:
             literal = any(q in raw for q in "'\"\\")
-            self.docs.append((target, literal, m[0] == "<<-", words, bool(scope)))
+            self.docs.append((target, literal, m[0] == "<<-", words))
         elif target and m[0] != "<<<" and not (m[0] in ("<&", ">&") and (target.isdigit() or target == "-")):
             # `<>` opens its file to write as well as read
             self.out.append(([">" if m[0] == "<>" else m[0].strip("&|")[0], target], scope, False))
@@ -307,7 +309,7 @@ class Reader:
     def bodies(self, scope: Scope) -> None:
         """Read past the here-document bodies that start here."""
         docs, self.docs = self.docs, []
-        for delimiter, literal, tabs, words, inside in docs:
+        for delimiter, literal, tabs, words in docs:
             lines: list[str] = []
             start = self.i
             while self.i < len(self.text):
@@ -323,5 +325,5 @@ class Reader:
                 body.commands((*scope, ~next(self.ids)))
             elif not literal:
                 body.quoted(scope, "")
-            elif not inside and (cmd := program(words)) and cmd[0] not in CLOSES:  # a loop may set what it reads
+            else:
                 self.data.append((start, self.i))

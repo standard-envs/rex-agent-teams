@@ -823,6 +823,9 @@ def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
         f"S={OWN}; source <(cat <<'EOF')\nS=/tmp\nEOF\nrm -rf $S/sub",
         f"S={OWN}; export $(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
         f"S={OWN}; cat > env.sh <<'EOF'\nS=/tmp\nEOF\n. ./env.sh; rm -rf $S/sub",
+        f"S={OWN}; cat <<'EOF' | while read -r l; do export \"$l\"; rm -rf $S/sub; done\nS=/tmp\nEOF",
+        f"S={OWN}; cat > env <<'EOF'\nS=/tmp\nEOF\nexport $(cat env); rm -rf $S/sub",
+        f"S={OWN}; cat > env <<'EOF'\nS=/tmp\nEOF\nwhile read -r l; do declare $l; done < env; rm -rf $S/sub",
     ):
         got = guard(bash(bad, wt), run)
         assert got and "deleting" in got["permissionDecisionReason"], bad
