@@ -54,4 +54,6 @@ verdict for every local-review finding (builder/review-findings, Local review).
 For each sentence you added or changed in a doc, guide, ADR, docstring or attestation that says what the code
 does, one line in the diff file: the sentence, then the file:line of every condition the code checks for it,
 read at this head. Cut a sentence you cannot source, or link to the one place that states the rule. A typo, a
-heading or a moved line needs none. For each new test, name the one edit to the code that turned it red.
+heading or a moved line needs none. For each new test, name only an edit to the code that you actually applied
+and observed failing the test's assertion in this session — never a predicted edit that was not run and never a
+setup, `NameError`, or `ReferenceError` failure that stopped the test before its assertion.

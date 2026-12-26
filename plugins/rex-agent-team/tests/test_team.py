@@ -1377,6 +1377,88 @@ def test_an_empty_agy_prompt_is_typed_into(env):
     assert not (env.run / ht.WHEN_IDLE).exists()
 
 
+AGY_SURVEY_SCREEN = (
+    "> earlier user prompt in scrollback\n"
+    "Assistant finished the task.\n"
+    "How's the CLI experience so far? Help us improve:\n"
+    "  [1] Good  [2] Fine  [3] Bad  [0] Skip\n"
+)
+
+
+def test_agy_survey_suppresses_scrollback_draft_and_quoted_survey_still_checks_prompt(env):
+    roster = ht.load_roster(env.run / "agents.json")
+    agent = roster.find("agent7")
+    term = ht.terminal(roster)
+    pane(env, agent.target, AGY_SURVEY_SCREEN)
+    assert ht.drafted(term, agent) == ""
+    # Survey quoted high in scrollback above a real draft box is ignored.
+    quoted = AGY_SURVEY_SCREEN + "\n".join(f"line {i}" for i in range(6)) + "\n" + AGY_BOX.format("real draft")
+    pane(env, agent.target, quoted)
+    assert ht.drafted(term, agent) == "real draft"
+    # Normal agy draft without survey still detects the draft.
+    pane(env, agent.target, AGY_BOX.format("still typing"))
+    assert ht.drafted(term, agent) == "still typing"
+
+
+@pytest.mark.parametrize("argv", [
+    ["--run", "R", "--seat", "agent1", "send", "agent7", "plan ready T1"],
+    ["send", "agent7", "plan ready T1", "--run", "R", "--seat", "agent1"],
+])
+def test_send_dismisses_agy_survey_before_typing(env, capsys, argv):
+    target = ht.load_roster(env.run / "agents.json").find("agent7").target
+    pane(env, target, AGY_SURVEY_SCREEN)
+
+    def clear_on_skip(_):
+        if any(k[-1] == "0" for k in keys(env)):
+            pane(env, target, AGY_BOX.format(""))
+
+    resolved = [str(env.run) if a == "R" else a for a in argv]
+    assert ht.main(resolved, sleep=clear_on_skip) == 0
+    sent_keys = [k[-1] for k in keys(env)]
+    assert sent_keys == ["0", "[from agent1] plan ready T1", "Enter"]
+    assert not (env.run / ht.WHEN_IDLE).exists()
+
+
+def test_send_holds_with_survey_reason_when_agy_survey_stays_open(env, capsys):
+    target = ht.load_roster(env.run / "agents.json").find("agent7").target
+    pane(env, target, AGY_SURVEY_SCREEN)
+    assert team(env, "send", "agent7", "plan ready T1") == 0
+    out = capsys.readouterr().out
+    assert "survey prompt open" in out and "has a draft" not in out
+    assert [k[-1] for k in keys(env)] == ["0"]
+    assert held_texts(env, "agent7") == ["plan ready T1"]
+    assert team(env, "send", "agent7", "plan ready T1", "--held") == 1
+    err = capsys.readouterr().err
+    assert "survey prompt open" in err and "draft" not in err
+
+
+def test_rex_deliver_dismisses_agy_survey_and_refuses_when_stuck(monkeypatch):
+    agent = ht.Agent({"tab_title": "agy1", "block": "block:0000-agy1", "command": "agy"}, transport="rex")
+    rex = ht.Rex()
+    screen = [AGY_SURVEY_SCREEN]
+    pressed, typed = [], []
+    monkeypatch.setattr(rex, "capture", lambda target, lines: screen[0])
+    monkeypatch.setattr(rex, "program_state", lambda target: None)
+    monkeypatch.setattr(rex, "press", lambda target, key: pressed.append(key) or True)
+    monkeypatch.setattr(
+        rex, "type_line",
+        lambda target, line, sleep: typed.append(line) or type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})(),
+    )
+    # Stuck survey refuses with survey prompt open without typing.
+    with pytest.raises(ht.Refused, match="survey prompt open"):
+        rex.deliver(agent, "[from orchestrator] hi", "idle", "orchestrator", lambda _: None)
+    assert pressed == ["0"] and typed == []
+    # Clearing survey on "0" proceeds to type the message.
+    pressed.clear()
+
+    def clear(_):
+        if pressed:
+            screen[0] = AGY_BOX.format("")
+
+    rex.deliver(agent, "[from orchestrator] hi", "idle", "orchestrator", clear)
+    assert pressed == ["0"] and typed == ["[from orchestrator] hi"]
+
+
 # Captured live: codex 0.177 (its prompt row between two rules), Grok Build 2.0 and pi 1.9.
 RULE = "─" * 40
 CODEX_BOX = "output\n" + RULE + "\n› {}\n" + RULE + "\n  GPT-6.3-Astra high · <repo> · Ready · Full Access\n  ? for shortcuts\n"

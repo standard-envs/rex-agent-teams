@@ -2351,7 +2351,8 @@ def test_ran_in_the_background_returns_at_once_then_records_the_run_and_tells_th
     started, real = [], subprocess.Popen
 
     def detached(argv, **kw):
-        assert kw["start_new_session"]
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
         line = argv[2].replace(str(SCRIPTS / "team.py"), str(stub))
         started.append(real(["bash", "-c", line], **kw))
         return started[-1]
@@ -2410,11 +2411,14 @@ def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run
     stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
     real = subprocess.Popen
 
-    class Foreground:  # runs the detached line now, with the send stubbed
-        def __init__(self, argv, **kw):
-            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"]).wait()
+    def foreground(argv, **kw):  # runs the detached line now, with the send stubbed
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        p.wait()
+        return p
 
-    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+    monkeypatch.setattr(board.subprocess, "Popen", foreground)
     capsys.readouterr()
     assert board.main([str(run) if w == BG_R else w.replace(BG_R, str(run)) for w in order]) == 0
     log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
@@ -2445,11 +2449,14 @@ def test_bg_shortens_a_long_command_in_its_message_and_never_cuts_a_key_in_half(
     stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
     real = subprocess.Popen
 
-    class Foreground:  # runs the detached line now, with the send stubbed
-        def __init__(self, argv, **kw):
-            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"]).wait()
+    def foreground(argv, **kw):  # runs the detached line now, with the send stubbed
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        p.wait()
+        return p
 
-    monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+    monkeypatch.setattr(board.subprocess, "Popen", foreground)
 
     def said(command):
         assert b(run, "--seat", "agent1", "bg", "T1", "--", command) == 0
@@ -2482,12 +2489,15 @@ def typed_tree(run, tmp_path, monkeypatch):
     (tmp_path / "team_stub.py").write_text("")
     real = subprocess.Popen
 
-    class Foreground:
-        def __init__(self, argv, **kw):
-            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(tmp_path / "team_stub.py"))], env=kw["env"]).wait()
+    def foreground(argv, **kw):
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(tmp_path / "team_stub.py"))], env=kw["env"])
+        p.wait()
+        return p
 
     def detach() -> None:
-        monkeypatch.setattr(board.subprocess, "Popen", Foreground)
+        monkeypatch.setattr(board.subprocess, "Popen", foreground)
 
     return wt, detach
 
@@ -3559,3 +3569,105 @@ def test_worktree_rm_does_not_clear_replacement_worktree_registered_during_remov
     assert not tree1.exists()
     assert tree2.is_dir()
     assert tickets(run)["T1"]["worktree"] == str(tree2.resolve())
+
+
+@pytest.mark.parametrize("order", [
+    ["--seat", "agent1", "ran", "T1", "--"],
+    ["ran", "T1", "--seat", "agent1", "--"],
+    ["--seat", "agent1", "bg", "T1", "--"],
+    ["bg", "T1", "--seat", "agent1", "--"],
+    ["bg", "T1", "--", "CMD", "--seat", "agent1"],
+    ["ran", "--bg", "T1", "--", "CMD", "--seat", "agent1"],
+])
+def test_ran_and_bg_strip_lane_trace_env_in_every_option_order(run, tmp_path, monkeypatch, order):
+    wt = tmp_path / "wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "one")
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    for k in ("SE_WORKFLOW_ID", "SE_WORKFLOW_LANE", "SE_WORKFLOW_RUN", "SE_WORKFLOW_SEAT"):
+        monkeypatch.setenv(k, f"val-{k}")
+    out = tmp_path / "env.txt"
+    cmd = (
+        f'printf "%s|%s|%s|%s|%s|%s\\n"'
+        f' "${{SE_WORKFLOW_ID-}}" "${{SE_WORKFLOW_LANE-}}" "${{SE_WORKFLOW_RUN-}}" "${{SE_WORKFLOW_SEAT-}}"'
+        f' "${{TEAM_RUN-}}" "${{TEAM_SEAT-}}" > {out};'
+        f' SE_WORKFLOW_LANE=custom sh -c \'printf "%s\\n" "$SE_WORKFLOW_LANE"\' >> {out}'
+    )
+    stub = tmp_path / "team_stub.py"
+    stub.write_text("")
+    real = subprocess.Popen
+
+    def foreground(argv, **kw):
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        p.wait()
+        return p
+
+    if "bg" in order or "--bg" in order:
+        monkeypatch.setattr(board.subprocess, "Popen", foreground)
+    argv = [cmd if w == "CMD" else w for w in order]
+    if "CMD" not in order:
+        argv.append(cmd)
+    assert b(run, *argv) == 0
+    lines = out.read_text().splitlines()
+    assert lines == [f"||||{run}|agent1", "custom"]
+    assert os.environ["SE_WORKFLOW_LANE"] == "val-SE_WORKFLOW_LANE"
+
+
+def test_bg_prints_pgid_and_warns_without_refusing_when_another_job_runs(run, tmp_path, monkeypatch, capsys):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    stub = tmp_path / "team_stub.py"
+    stub.write_text("")
+    real = subprocess.Popen
+    pids = []
+
+    def foreground(argv, **kw):
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        pids.append(p.pid)
+        p.wait()
+        return p
+
+    monkeypatch.setattr(board.subprocess, "Popen", foreground)
+    monkeypatch.setattr(board.holds, "running", lambda r, mine: False)
+    capsys.readouterr()
+    assert b(run, "bg", "T1", "--seat", "agent1", "--", "true") == 0
+    got = capsys.readouterr()
+    assert f"(pgid {pids[-1]})" in got.out
+    assert "already running" not in got.err
+
+    # another ticket running does not warn for T1
+    monkeypatch.setattr(board.holds, "running", lambda r, mine: "T2" in mine)
+    assert b(run, "bg", "T1", "--seat", "agent1", "--", "true") == 0
+    got = capsys.readouterr()
+    assert f"(pgid {pids[-1]})" in got.out and "already running" not in got.err
+
+    # another job running on T1 warns to stderr without refusing
+    monkeypatch.setattr(board.holds, "running", lambda r, mine: "T1" in mine)
+    assert b(run, "--seat", "agent1", "bg", "T1", "--", "true") == 0
+    got = capsys.readouterr()
+    assert f"(pgid {pids[-1]})" in got.out
+    assert "T1" in got.err and "already running" in got.err
+
+
+@pytest.mark.parametrize(("seat", "want", "not_want"), [
+    ("agent1", "First: `board put T1 --done` (or ask the orchestrator to run `board done T1`)", None),
+    ("orchestrator", "First: `board done T1`", "board put T1 --done"),
+])
+def test_worktree_rm_no_pr_unfinished_names_put_done_for_workers_and_done_for_chiefs(
+    run, no_pr_tree, seat, want, not_want, capsys
+):
+    assert b(run, "reopen", "T1", "not finished", "--seat", "orchestrator") == 0
+    for argv in (("--seat", seat, "worktree-rm", "T1"), ("worktree-rm", "T1", "--seat", seat)):
+        capsys.readouterr()
+        assert b(run, *argv) == 1
+        err = capsys.readouterr().err
+        assert want in err
+        if not_want:
+            assert not_want not in err

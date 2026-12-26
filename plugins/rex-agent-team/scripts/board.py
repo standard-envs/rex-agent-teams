@@ -1910,6 +1910,18 @@ def using_directory(path: str | Path, *, removing: bool = False) -> Iterator[int
         os.close(fd)  # the detached shell inherits a copy; an explicit LOCK_UN would release its lock too
 
 
+LANE_TRACE_ENV = ("SE_WORKFLOW_ID", "SE_WORKFLOW_LANE", "SE_WORKFLOW_RUN", "SE_WORKFLOW_SEAT")
+
+
+def child_env(run: Path, seat: str) -> dict[str, str]:
+    """Environment for `board ran` / `board bg` children: keeps TEAM_RUN and TEAM_SEAT while
+    stripping lane workflow-tracing variables so target-repo hooks and tests never inherit them."""
+    return {k: v for k, v in os.environ.items() if k not in LANE_TRACE_ENV} | {
+        "TEAM_RUN": str(run),
+        "TEAM_SEAT": seat,
+    }
+
+
 def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     """`ran ID COMMAND...`: run it in the ticket's worktree (a ticket with no PR: else its scratch) and
     record that it ran, and how it ended."""
@@ -1930,8 +1942,7 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
         head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
         dirty = git_ and bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
         try:  # pipefail: `tests | tail` failed when the tests did
-            child = {**os.environ, "TEAM_RUN": str(run), "TEAM_SEAT": seat}  # a `--run` lifted off the command still reaches it
-            code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,), env=child).returncode
+            code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,), env=child_env(run, seat)).returncode
         except OSError as e:
             raise BoardError(f"cannot run bash: {e.strerror}")
     text = f"ran `{' '.join(line.split())}`: exit {code}"
@@ -2134,6 +2145,11 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, 
     gets a message saying whether it passed, and the log, so it ends its turn instead of polling.
     `bg`, a worktree: `board bg`, the command run there as it is, with no `ran` record, its log
     RUN/ran/ID-bg-<UTC>.log, and the message names its exit code."""
+    if holds.running(run, {tid}):
+        print(
+            secrets_hidden.hide(f"{tid}: warning: another background job is already running for this ticket"),
+            file=sys.stderr,
+        )
     logs = run / "ran"
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")  # one log per launch, even two in a second
@@ -2155,18 +2171,18 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, 
         how = "how='passed, see scope in'; [[ $code == 0 ]] || how='did not pass, or was not recorded: the log says which —'"
     line = f"{cmd} >{shlex.quote(str(log))} 2>&1; code=$?; {how}; {shlex.join(send)} {said}"
     try:
-        subprocess.Popen(
+        proc = subprocess.Popen(
             ["bash", "-c", line],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
             pass_fds=(fd,),
-            env={**os.environ, "TEAM_RUN": str(run), "TEAM_SEAT": seat},
+            env=child_env(run, seat),
         )
     except OSError as e:
         raise BoardError(f"cannot run bash: {e.strerror}")
-    print(secrets_hidden.hide(f"{tid}: running in the background; log {log}. End your turn: a message says when it ends."))
+    print(secrets_hidden.hide(f"{tid}: running in the background (pgid {proc.pid}); log {log}. End your turn: a message says when it ends."))
     return 0
 
 
@@ -2268,7 +2284,12 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if not o and (t["state"] != "done" or t["pr"] or not t["worktree"]):  # no merge to compare with: see on_default below
             if not t["worktree"]:
                 raise Refused(f"{args.id} has no worktree on the board: nothing removed")
-            step = f"once PR {t['pr']} merges, the orchestrator runs `board outcome {args.id}`" if t["pr"] else f"`board done {args.id}`"
+            if t["pr"]:
+                step = f"once PR {t['pr']} merges, the orchestrator runs `board outcome {args.id}`"
+            elif chief:
+                step = f"`board done {args.id}`"
+            else:
+                step = f"`board put {args.id} --done` (or ask the orchestrator to run `board done {args.id}`)"
             raise Refused(f"{args.id} has no merged outcome or is not done: nothing removed. First: {step}")
         # The first registration since removal owns this checkout. A handoff keeps it,
         # while a new checkout on a reopened ticket can reuse the same path.
@@ -3487,9 +3508,9 @@ READY_QUERY = (  # one line: gh passes it as a field
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
     + suites_part(RUNS)
     + " } } }"
-    " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } body url }"
+    " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } body url submittedAt }"
     " pageInfo { hasNextPage endCursor } }"
-    " comments(first: 100, after: $comments) { nodes { author { login __typename } body }"
+    " comments(first: 100, after: $comments) { nodes { author { login __typename } body createdAt }"
     " pageInfo { hasNextPage endCursor } }"
     " reviewThreads(first: 100, after: $threads) { nodes { id isResolved }"
     " pageInfo { hasNextPage endCursor } } } } }"
@@ -3673,20 +3694,40 @@ def unreviewed(
     at_head: set[str] = set()
     last: dict[str, str | None] = {}  # bot -> the commit of its last review
     states: dict[str, dict[str, Any]] = {}
+    terminal_notice = f"<!-- coderabbit-review-terminal-notice:v1:{head} -->"
+    terminal_failure = "<!-- This is an auto-generated comment: failure by coderabbit.ai -->"
+    terminal_failed: dict[str, str] = {}  # bot -> createdAt of active terminal failure notice for head
+    head_reviews: dict[str, list[str]] = {}  # bot -> submittedAt of reviews on head
     for r in (pr.get("reviews") or {}).get("nodes") or []:
         a = r.get("author") or {}
         if a.get("__typename") == "Bot":
-            bots.add(a["login"])
-            last[a["login"]] = (r.get("commit") or {}).get("oid")
-            if last[a["login"]] == head:
-                at_head.add(a["login"])
+            login = a["login"]
+            bots.add(login)
+            last[login] = (r.get("commit") or {}).get("oid")
+            if last[login] == head:
+                at_head.add(login)
+                head_reviews.setdefault(login, []).append(str(r.get("submittedAt") or ""))
     for c in (pr.get("comments") or {}).get("nodes") or []:
         a = c.get("author") or {}
-        state = review_state(str(c.get("body") or "")) if a.get("__typename") == "Bot" else None
+        if a.get("__typename") != "Bot":
+            continue
+        login, body = a["login"], str(c.get("body") or "")
+        state = review_state(body)
         if state is not None:
-            bots.add(a["login"])
-            states[a["login"]] = state
+            bots.add(login)
+            states[login] = state
+        if terminal_notice in body and terminal_failure in body:
+            bots.add(login)
+            terminal_failed[login] = str(c.get("createdAt") or "")
+        elif login in terminal_failed:
+            created = str(c.get("createdAt") or "")
+            if not (created and terminal_failed[login]) or created >= terminal_failed[login]:
+                terminal_failed.pop(login, None)
+    for login, failed_at in list(terminal_failed.items()):
+        if any(not (sub and failed_at) or sub > failed_at for sub in head_reviews.get(login, ())):
+            terminal_failed.pop(login, None)
     why = [] if bots else [NO_REVIEWER]
+    terminal_declined: set[str] = set()
     for bot in sorted(bots):
         mine = [r for app, r in runs if app == bot]
         if bot in states:
@@ -3702,6 +3743,14 @@ def unreviewed(
                 declined[bot] = f"{', '.join(failed)} failed in its summary"
             elif open_ or not reviews:  # a state naming no review is no finished review
                 why.append(f"{bot} has not finished its {', '.join(open_ or ['review'])} at the head")
+        elif (
+            bot in terminal_failed
+            and bot not in cut
+            and all(mine)
+            and not any(r.get("status") == "COMPLETED" and r.get("conclusion") == "SUCCESS" for r in mine)
+        ):
+            declined[bot] = "review failed (terminal notice)"
+            terminal_declined.add(bot)
         else:  # check completed head runs even when the bot left a review (e.g. a thread reply) at head
             done = [r.get("conclusion") for r in mine if r.get("status") == "COMPLETED"]
             ended = (
@@ -3716,7 +3765,7 @@ def unreviewed(
                 gap = clean_pass(bot, last.get(bot), suites, earlier)
                 if gap:
                     why.append(f"{bot} has not reviewed the head: {gap}")
-    why += dict.fromkeys(line for _, line in going)  # one line for runs that share a name
+    why += dict.fromkeys(line for app, line in going if app not in terminal_declined or line == UNLISTED)  # one line for runs that share a name
     return why, declined
 
 

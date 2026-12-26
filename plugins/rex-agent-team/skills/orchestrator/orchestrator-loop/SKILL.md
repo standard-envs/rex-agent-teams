@@ -42,7 +42,10 @@ Before the first assignment:
 - Give `brief.md` a section `## Where things are`: how to read the production database and its logs (the host, the
   role's name, the command, its limits), where saved run files are, and where the packages seats ask about are
   installed. Names only, never a password or a token. Leave to read is the run's, not one seat's: name in the
-  section what needs its own yes. When a seat finds or lacks a route, put it there in the same turn.
+  section what needs its own yes. When a seat finds or lacks a route, put it there in the same turn. When a run
+  touches a nested or companion repository, record each repository's exact worktree root in `brief.md` before the
+  first assignment, and record any verified shared local full-stack or screenshot bootstrap script path in
+  `brief.md` once a seat proves it.
 - When the run's `team.toml` sets `setup_check`, run that command once.
 - When `gh api repos/OWNER/NAME/branches/main/protection` (or the repo's rulesets) requires an approving review,
   ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready and the missing approval is all GitHub
@@ -260,6 +263,9 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   minder's free seats work first, never a busy one.
 - Seats that sign in as one user share that user's limits (keys made an hour, runs at once). Name the account on
   each `qa` ticket, and give two checks that make keys different accounts or different hours.
+- Never tell a worker seat to run `board done`: workers close a ticket with `board put <id> --done` (or wait for
+  the orchestrator to run `board done <id>`). When reassigning a ticket with an existing worktree, tell the new
+  seat that the orchestrator removes that inherited worktree after merge.
 
 ## The two stops
 

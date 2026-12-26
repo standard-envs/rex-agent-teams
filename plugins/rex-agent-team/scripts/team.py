@@ -224,6 +224,8 @@ CLEAR_MENU = {
 EMPTY_AGY = re.compile(
     r"─{3,}\n\s*>\n\s*─{3,}(?:\n\s*(?:● |─{3,}|esc to cancel|\? for shortcuts)[^\n]*)*\Z"
 )
+# Antigravity's inline feedback survey replaces its input box; sending "0" dismisses it.
+AGY_SURVEY = re.compile(r"How's the CLI experience so far\?[^\n]*\n\s*\[1\][^\n]*\[0\]\s*Skip")
 # The prompt row of each harness's input box, and what is typed in it: text there is someone's draft
 # (captured live: codex 0.177 `› `, Grok Build 2.0 `│ ❯ … │`, Cursor's agent `→ `). Pi has no row
 # mark: its input is the rows between the last two rules.
@@ -487,6 +489,10 @@ class Tmux:
         """Press Enter; True when it went in. Only cmux refuses one, so `force` means nothing here."""
         return self.run("send-keys", "-t", target, "Enter").returncode == 0
 
+    def press(self, target: str, key: str) -> bool:
+        """Send a single keystroke without Enter."""
+        return self.run("send-keys", "-t", target, "-l", "--", key).returncode == 0
+
     def type_line(self, target: str, text: str, sleep: Callable[[float], None]) -> None:
         """Text, a pause, then Enter as its own call."""
         if self.run("send-keys", "-t", target, "-l", "--", text).returncode != 0:
@@ -565,6 +571,10 @@ class Cmux:
         """Press Enter; True when cmux took it. cmux refuses one into an open dialog unless forced."""
         flag = ["--force"] if force else []
         return self.run("send-key", *flag, "--surface", target, "enter").returncode == 0
+
+    def press(self, target: str, key: str) -> bool:
+        """Send a single keystroke into a prompt or inline widget without Enter."""
+        return self.run("send", "--surface", target, "--force", "--", key).returncode == 0
 
     def guard(self, agent: Agent) -> None:
         """Never type into the caller's own surface (a /clear there clears the sender)."""
@@ -731,6 +741,11 @@ class Tui(Tmux):
             bool(term) and self.run("terminal", term, "keys", "enter").returncode == 0
         )
 
+    def press(self, target: str, key: str) -> bool:
+        """Send a single keystroke without Enter."""
+        term = self.term(target)
+        return bool(term) and self.run("terminal", term, "write", "--text", key).returncode == 0
+
     def type_line(self, target: str, text: str, sleep: Callable[[float], None]) -> None:
         term = self.term(target)
         if not term:
@@ -809,6 +824,10 @@ class Rex:
         """Press Enter once. Rex has no dialog check, so `force` changes nothing."""
         return self.run("send-key", "-s", target, "-b", target, "enter").returncode == 0
 
+    def press(self, target: str, key: str) -> bool:
+        """Send a single keystroke without Enter."""
+        return self.run("send", "-s", target, "-b", target, "--", key).returncode == 0
+
     def guard(self, agent: Agent) -> None:
         """Never type into the caller's own block (a /clear there clears the sender)."""
         if self.caller() and agent.target == self.caller():
@@ -875,7 +894,7 @@ class Rex:
                 return self.unseen(agent, run, state, got, short, wait)
             # its turn ended before a hook took it, or it has no hooks, and only a typed line wakes it; not
             # into a draft, where the minder types it once the draft is gone
-            typable = pane_state(self, agent) == "idle" and not draft(self, agent)
+            typable = pane_state(self, agent) == "idle" and dismiss_survey(self, agent, sleep) and not draft(self, agent)
             if claude and not typable:
                 return self.unseen(agent, run, state, got, short, wait)
             if not typable or not inbox.withdraw(run, agent.tab, mid):
@@ -884,6 +903,10 @@ class Rex:
                 line = secrets_hidden.hide(f"{line} {UNHOOKED}")
             # a Claude's failed send is not queued again: its sender is told, and the minder keeps what it joined
             state, typed = "idle", "" if claude else mid
+        if state == "idle" and not dismiss_survey(self, agent, sleep):
+            if run is not None and typed:
+                inbox.requeue(run, agent.tab, typed)
+            raise Refused(f"{agent.tab}: survey prompt open")
         try:
             empty_input(self, agent)
             r = self.type_line(agent.target, line, sleep)
@@ -955,6 +978,25 @@ def after_typing(term: Cmux | Rex, agent: Agent, sleep: Callable[[float], None],
     return " (typed, started)", False
 
 
+def survey_open(term: Tmux | Cmux | Rex, agent: Agent, screen: list[str] | None = None) -> bool:
+    """Whether an Antigravity CLI inline feedback survey is shown in the bottom 6 nonblank lines."""
+    if agent.harness != "agy":
+        return False
+    if screen is None:
+        screen = nonblank(term.capture(agent.target, 60) or "")
+    return bool(AGY_SURVEY.search("\n".join(screen[-6:])))
+
+
+def dismiss_survey(term: Tmux | Cmux | Rex, agent: Agent, sleep: Callable[[float], None]) -> bool:
+    """Dismiss an open Antigravity CLI inline feedback survey with '0'; True when none remains."""
+    if not survey_open(term, agent):
+        return True
+    if not term.press(agent.target, "0"):
+        return False
+    sleep(float(os.environ.get("TEAM_PAUSE") or 1.0))
+    return not survey_open(term, agent)
+
+
 def draft(term: Tmux | Cmux | Rex, agent: Agent) -> bool:
     """Whether a seat's input box holds text someone is typing: a line typed there would join it."""
     return bool(drafted(term, agent))
@@ -968,6 +1010,8 @@ def drafted(term: Tmux | Cmux | Rex, agent: Agent) -> str:
     # the whole screen, bottom up: a draft of a few lines pushes its first row (pi: the box's upper rule)
     # past the last few lines, and anything older on the screen is above the input box
     screen = nonblank(term.capture(agent.target, 60) or "")
+    if harness == "agy" and survey_open(term, agent, screen):
+        return ""
     if harness == "pi":
         rules = [i for i, ln in enumerate(screen) if RULE.match(ln.strip())]
         return screen[rules[-2] + 1].strip() if len(rules) >= 2 and rules[-1] - rules[-2] > 1 else ""
@@ -1232,6 +1276,13 @@ def cmd_send(
             (isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex")
             or (isinstance(tmux, Rex) and tmux.takes(agent, run))
         )
+        if not (untyped or messaged) and state == "idle" and not dismiss_survey(tmux, agent, sleep):
+            if args.held:
+                raise Refused(f"{agent.tab}: survey prompt open")
+            row = {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr}
+            hold(run, row)
+            print(f"held: {agent.tab} has a survey prompt open; delivered when it is closed")
+            return 0
         if not (untyped or messaged) and state in ("idle", "busy") and draft(tmux, agent):
             if args.held:
                 raise Refused(f"{agent.tab}: its prompt holds a draft")

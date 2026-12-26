@@ -1240,6 +1240,108 @@ def test_ready_without_does_not_skip_that_bots_open_threads(run, monkeypatch, ca
     assert "1 review thread open" in err and "unfinished" not in err
 
 
+CR_BOT = {"login": "coderabbitai", "__typename": "Bot"}
+
+
+def cr_terminal_failure(oid: str = "abc123", created: str | None = None) -> dict:
+    body = (
+        f"<!-- coderabbit-review-terminal-notice:v1:{oid} -->\n"
+        "<!-- This is an auto-generated comment: failure by coderabbit.ai -->\n"
+        "Review failed due to an internal error."
+    )
+    node: dict = {"author": CR_BOT, "body": body}
+    if created is not None:
+        node["createdAt"] = created
+    return node
+
+
+@pytest.mark.parametrize("argv", [
+    ("--seat", "agent1", "ready", "7"),
+    ("ready", "7", "--seat", "agent1"),
+])
+def test_ready_auto_declines_coderabbit_terminal_failure_comment(run, monkeypatch, capsys, argv):
+    queued = [suite(None, None, app="coderabbitai", runs=[check_run("QUEUED", None, name="CodeRabbit")])]
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[], comments=[cr_terminal_failure("abc123", "2026-12-26T10:00:00Z")], suites=queued,
+    )
+    assert b(run, *argv) == 0
+    out, err = capsys.readouterr()
+    assert "no reviews pending (with exclusions)" in out
+    assert "did not review: coderabbitai: review failed (terminal notice)" in out
+    assert "queued" not in err
+    # Open threads and failing required checks still block ready.
+    ready_github(
+        monkeypatch, [False], "SUCCESS", "SUCCESS",
+        reviews=[], comments=[cr_terminal_failure("abc123")], suites=queued,
+    )
+    assert b(run, *argv) == 1
+    assert "1 review thread open" in capsys.readouterr().err
+    ready_github(
+        monkeypatch, [], "FAILURE", "SUCCESS",
+        reviews=[], comments=[cr_terminal_failure("abc123")], suites=queued,
+    )
+    assert b(run, *argv) == 1
+    assert "checks failure" in capsys.readouterr().err
+
+
+def test_ready_does_not_auto_decline_coderabbit_when_superseded_or_wrong_sha(run, monkeypatch, capsys):
+    queued = [suite(None, None, app="coderabbitai", runs=[check_run("QUEUED", None, name="CodeRabbit")])]
+    # Newer comment from coderabbitai supersedes the failure notice.
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[],
+        comments=[
+            cr_terminal_failure("abc123", "2026-12-26T10:00:00Z"),
+            {"author": CR_BOT, "body": "Actions performed: Review triggered.", "createdAt": "2026-12-26T10:05:00Z"},
+        ],
+        suites=queued,
+    )
+    assert b(run, "ready", "7") == 1
+    got = capsys.readouterr()
+    assert "coderabbitai CodeRabbit is queued" in got.err
+    assert "did not review" not in got.out
+    # Newer review from coderabbitai on head supersedes the failure notice.
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[{"author": CR_BOT, "commit": {"oid": "abc123"}, "submittedAt": "2026-12-26T10:05:00Z"}],
+        comments=[cr_terminal_failure("abc123", "2026-12-26T10:00:00Z")],
+        suites=queued,
+    )
+    assert b(run, "ready", "7") == 1
+    got = capsys.readouterr()
+    assert "coderabbitai CodeRabbit is queued" in got.err and "did not review" not in got.out
+    # Earlier review on head before the terminal failure does NOT supersede it.
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[{"author": CR_BOT, "commit": {"oid": "abc123"}, "submittedAt": "2026-12-26T09:55:00Z"}],
+        comments=[cr_terminal_failure("abc123", "2026-12-26T10:00:00Z")],
+        suites=queued,
+    )
+    assert b(run, "ready", "7") == 0
+    assert "did not review: coderabbitai: review failed (terminal notice)" in capsys.readouterr().out
+    # Failure notice for an older commit SHA does not apply to head.
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[{"author": CR_BOT, "commit": {"oid": "oldsha"}}],
+        comments=[cr_terminal_failure("oldsha", "2026-12-26T09:00:00Z")],
+        suites=queued,
+    )
+    assert b(run, "ready", "7") == 1
+    assert "coderabbitai CodeRabbit is queued" in capsys.readouterr().err
+    # Completed check run that succeeded on head is not declined.
+    passed_suite = [suite(None, "SUCCESS", app="coderabbitai", runs=[check_run("COMPLETED", "SUCCESS", name="CodeRabbit")])]
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[{"author": CR_BOT, "commit": {"oid": "abc123"}, "submittedAt": "2026-12-26T09:55:00Z"}],
+        comments=[cr_terminal_failure("abc123", "2026-12-26T10:00:00Z")],
+        suites=passed_suite,
+    )
+    assert b(run, "ready", "7") == 0
+    out = capsys.readouterr().out
+    assert "every review bot finished" in out and "did not review" not in out
+
+
 def test_reassigning_an_open_ticket_needs_what_take_needs(run, capsys):
     b(run, "add", "base", "--class", "build", "--seat", "orchestrator")
     b(run, "add", "on top", "--class", "build", "--needs", "T1", "--seat", "orchestrator")
@@ -1522,12 +1624,15 @@ def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_
     stub.write_text("")
     real = subprocess.Popen
 
-    class Foreground:  # runs the detached line now, with the send stubbed
-        def __init__(self, argv, **kw):
-            real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))]).wait()
+    def foreground(argv, **kw):  # runs the detached line now, with the send stubbed
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        p.wait()
+        return p
 
     with monkeypatch.context() as m:
-        m.setattr(board.subprocess, "Popen", Foreground)
+        m.setattr(board.subprocess, "Popen", foreground)
         assert b(run, *seated("bg", "T1", "--", "pwd > bg-made")) == 0  # bg makes it, and says so
         out = capsys.readouterr().out
         assert str(scratch) in out and '`board note T1 "<line>" --worktree <path>`' in out
