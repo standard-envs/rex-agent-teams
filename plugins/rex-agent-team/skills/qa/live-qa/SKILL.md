@@ -46,8 +46,14 @@ there is no code and no PR.
    rebuild) is marked done only when a result shows that state (a 'still updating' flag read back as
    false), not when the job it follows succeeded. A wait loop inside `lane-browser run-code` has a fixed maximum: a
    failed request never gets a status, and one loop waiting for every status hung for about 12 minutes.
-10. **Read a table before querying it.** Before the first query of a database table or a service's
-    internals, list its columns or read its schema once, and query only names it printed.
+   `lane-browser run-code` runs in an ESM context (`require` is undefined: use `await import(...)` or plain
+   Playwright/DOM APIs and write files from the shell), and browser checks use `lane-browser` rather than
+   importing `playwright-core` directly.
+10. **Read a table or log format before querying it.** Before the first query of a database table or a service's
+    internals, list its columns or read its schema once, and query only names it printed. Before a bounded
+    live log query, read the repo's logging middleware or formatter for the target route to confirm the exact
+    event name and fields, verify the UTC date window against `date -u`, and print sanitized stderr (never
+    only its byte count) on any non-zero exit.
 11. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
    stands, answer with `board answer N` and the spec line.
 12. **Write the result on the tracker issue yourself.**

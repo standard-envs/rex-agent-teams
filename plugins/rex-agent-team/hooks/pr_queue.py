@@ -382,7 +382,7 @@ def asked_again() -> Iterator[None]:
     """Say what a read failed on, and carry on: it is asked again at the next read."""
     try:
         yield
-    except (board.BoardError, pg.PgError, OSError) as e:
+    except (board.BoardError, board.Refused, pg.PgError, OSError) as e:
         minder.complain(f"pr_queue: {e}")
     except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
         minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
@@ -413,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
         reads = 0
         try:
             while run.is_dir():
+                if board.ended_marker(run).exists():
+                    break
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
                 first, seen, others = "", [], {}

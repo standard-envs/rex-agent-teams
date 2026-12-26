@@ -280,7 +280,8 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   it. A 'truncated output' warning means that part is unread. Save each file's diff to `$HOME/.cache/<ID>/<n>.diff`
   and read it with `sed -n` in slices of at most 200 lines. Name the line ranges you read in the approval ('read
   1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
-  receipt is read whole the same way, never as one field printed by a one-liner.
+  receipt is read whole the same way, never as one field printed by a one-liner. Require every open rule violation
+  in the local review receipt to be fixed or explicitly answered before Stop 2 approval.
   Refuse a diff that changes prose about code without `context-check`'s line for each sentence.
   When the repo's pre-push hook runs its whole test suite, clear one push or full suite at a time on a machine:
   approve the next as "approved, push when I say", and send the word when the one before it reports its push. A hook
@@ -310,7 +311,9 @@ nothing merges with one open: it is no follow-up PR for leftover findings.
 
 Every valid finding is fixed in its own PR, one push per round, with no round limit and no follow-up PR. Whether a finding is valid, or answered instead, is decided by the three questions in `builder/review-findings` step 2; this section does not repeat them.
 Record each round as it ends (the `report-cards` skill). A seat says a PR is ready only with
-`board ready <pr>`'s output pasted in; refuse one without it.
+`board ready <pr>`'s output pasted in; refuse one without it. When `review.py` fails with a provider rate
+limit (HTTP 429), switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
+instructing a seat to run a headless reviewer CLI directly (which `team_guard` refuses).
 
 **The PR queue tells you when GitHub is done.** `hooks/pr_queue.py`, started with the run, reads the repo's
 open PRs (`$TEAM_REPO`, else the run's repo), and those on the run's tickets in each other repo one of them has
@@ -369,7 +372,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    for docs only). Only you or the user can run `board norun`, on any ticket, taken or not: when a seat says nothing in
    its ticket can run, run it yourself, never hand the seat the command. Read `board ready`'s whole output; never pipe it through grep or tail.
    `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
-   the branch does not require (Aikido, a review bot's check) never holds a merge. When `board ready` prints
+   the branch does not require (Aikido, a review bot's check) never holds a merge. When `pr-queue` flags a PR
+   `stale` (including at GitHub's 300-file compare limit), require a rebase and re-test before merging. When `board ready` prints
    `review text with no thread`, read each point at its link and have it answered on the PR before the merge; no
    open thread does not mean no open finding.
 4. `gh pr merge` goes in its own Bash call, after `board ready` printed ready: the guard judges the whole line
@@ -389,7 +393,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    prohibits it with the approval given) is never merged with `--admin` on that ruling: ask about that rule. Before you
    recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
    it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
-5. In the same step: `team log`, `board done <ticket>`, the outcome (a merged PR on a ticket no seat took has none:
+5. In the same step: `team log`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
+   before closing it), the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
    At each merge, use `team send` to ask the creator to stop services, save needed output and run
    `board worktree-rm <ticket>` from the root checkout. `board show <ticket>` has the removal; ask for no message

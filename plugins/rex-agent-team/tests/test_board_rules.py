@@ -1670,3 +1670,54 @@ def test_only_verified_class_transfers_are_neutral(run, case, monkeypatch):
         import team_guard
         assert "builder/database-work/SKILL.md" in team_guard.held(run, "agent1", "fresh")
         assert "forced push" in team_guard.never("git push --force origin main", str(run))
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        ["/opt/lane/plugin/bin/team", "send", "orchestrator", "hi"],
+        ["team", "send", "orchestrator", "hi"],
+        ["board", "show"],
+        ["/opt/lane/plugin/bin/board", "left"],
+        ["scripts/board.py", "show"],
+        ["python3", "scripts/team.py", "send", "orchestrator", "hi"],
+        ["bash", "-lc", "board show"],
+        ["sh", "-c", "/opt/lane/plugin/bin/team send orchestrator hi"],
+        ["team send orchestrator hi"],
+    ],
+)
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        lambda r, c: ["--run", str(r), "--seat", "agent1", "bg", "T1", "--", *c],
+        lambda r, c: ["bg", "--run", str(r), "--seat", "agent1", "T1", "--", *c],
+        lambda r, c: ["--run", str(r), "bg", "T1", "--seat", "agent1", "--", *c],
+        lambda r, c: ["bg", "T1", "--", *c, "--run", str(r), "--seat", "agent1"],
+    ],
+)
+def test_bg_refuses_wrapping_board_or_team_across_option_orders(run, tmp_path, monkeypatch, capsys, cmd, arrange):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(board.subprocess, "Popen", lambda *a, **kw: pytest.fail("board bg launched refused command"))
+    b(run, "add", "work", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert board.main(arrange(run, cmd)) == 1
+    assert "run board and team commands directly, never through board bg" in capsys.readouterr().err
+    assert not (tmp_path / ".cache" / "T1").exists()
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        ["git", "push", "-u", "origin", "HEAD"],
+        ["pytest", "-k", "team"],
+        ["bash", "-c", "pytest -k board"],
+    ],
+)
+def test_bg_allows_normal_commands_mentioning_board_or_team_as_arguments(run, tmp_path, monkeypatch, cmd):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    launched = []
+    monkeypatch.setattr(board.subprocess, "Popen", lambda argv, **kw: launched.append(argv))
+    b(run, "add", "work", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "bg", "--seat", "agent1", "T1", "--", *cmd) == 0
+    assert len(launched) == 1

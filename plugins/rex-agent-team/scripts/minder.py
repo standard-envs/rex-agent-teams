@@ -411,7 +411,8 @@ def named(run: Path) -> dict[str, list[str]]:
         free, empty = [s for s in free if s in typable], [s for s in empty if s in typable]
     leads = {s for s, r in seats.items() if r.get("role") == "orchestrator"}  # who reads the line, not to be asked
     still = [t for t in tickets.values() if board.quiet(t, at) and t["seat"] not in leads]
-    quiet = [f"{t['id']} ({t['seat']})" for t in still if not holds.running(run, {t["id"]})]  # its job says when it ends
+    max_idle = board.quiet_min() * 60.0
+    quiet = [f"{t['id']} ({t['seat']})" for t in still if not holds.running(run, {t["id"]}, max_idle_sec=max_idle)]  # its job says when it ends
     late = sorted(
         {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
     )
@@ -451,14 +452,22 @@ def offers(run: Path, free: list[str], tickets: dict[str, dict[str, Any]]) -> li
     return [t["id"] for t in startable if any(not board.above(run, s, t) for s in free)]
 
 
+def shutting_down(run: Path) -> bool:
+    """Whether a manual shutdown request is active for `run`."""
+    locks = run / "locks"
+    return locks.is_dir() and any(p.is_dir() for p in locks.glob("shutdown-*"))
+
+
 def report(run: Path) -> bool:
     """Send the counts line to the lead only when it has `news` since this run's last `counted` event:
     35 of a lead's 136 turns began with a line, often one that only lost names (2026-12-22). A line with
     none is recorded, while the lead pane is busy too, so a seat that works and goes idle again is news.
     One with news waits until NAG after the last line sent when it names no late message and its free
     seats may take only tickets the last such line `offered`: a seat done with its work is no new offer.
-    Silent before `orchestrator_started`. A line with news waits until the lead is idle. True while one
+    Silent before `orchestrator_started` and during manual shutdown. A line with news waits until the lead is idle. True while one
     waits to go: the lead's own turn-end nudge comes before its pane reads idle."""
+    if shutting_down(run):
+        return False
     events = board.read_events(run)[0]
     if not board.orchestrator_started(run, events):
         return False
@@ -585,6 +594,8 @@ def main(argv: list[str] | None = None) -> int:
             first = True
             reasons: set[str] = set()
             while run.is_dir():
+                if board.ended_marker(run).exists():
+                    break
                 if rfd is not None:
                     reasons |= wake_fifo.drain(rfd)  # drain before reading so mid-pass wakes queue for the next select
                 due = time.monotonic() - nagged >= NAG
@@ -611,7 +622,7 @@ def main(argv: list[str] | None = None) -> int:
                     started = board.orchestrator_started(run, events)
                     nag_in = NAG - (time.monotonic() - nagged)
                     timeout = next_wait(run, events, tickets, started, nag_in, datetime.now(UTC), waiting)
-                except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
+                except (board.BoardError, board.Refused, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
                     complain(str(e))
                 first = False
                 if args.once:

@@ -12,6 +12,7 @@ import filecmp
 import os
 import re
 import subprocess
+import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -138,16 +139,23 @@ def left_running(worktree: str, seat: str | None, run: Path) -> list[str]:
     return out
 
 
-def running(run: Path, mine: set[str]) -> bool:
+def running(run: Path, mine: set[str], max_idle_sec: float | None = None) -> bool:
     """Whether a `board ran --bg` or `board bg` on one of `mine` still runs: a process still writes its log.
-    A job that ended with no `ran` recorded (refused, killed) holds nothing back."""
+    A job that ended with no `ran` recorded (refused, killed) holds nothing back. When `max_idle_sec` is positive,
+    a log whose mtime is at least that old no longer counts as active, so a hung job still surfaces."""
     jobs = None
     for log in (run / "ran").glob("*.log"):
         tid = log.stem.rpartition("-")[0]  # <id>-<stamp> (board ran --bg) or <id>-bg-<stamp> (board bg)
         if tid in mine or tid.removesuffix("-bg") in mine:
             jobs = jobs if jobs is not None else processes()
             if str(log) in jobs:
-                return True
+                if max_idle_sec is None or max_idle_sec <= 0:
+                    return True
+                try:
+                    if time.time() - log.stat().st_mtime < max_idle_sec:
+                        return True
+                except OSError:
+                    continue
     return False
 
 

@@ -872,3 +872,20 @@ def test_a_refused_read_of_the_first_repo_leaves_the_second_one_read(monkeypatch
     _, read, looked, sent, said = many(monkeypatch, tmp_path, [on("T2", 7, two)], {"o/second": [pr(7)]}, refused=("o/first",))
     assert read == ["o/first", ("o/second", [7])] and looked == [("o/second", 7)]
     assert len(sent) == 1 and said == ["pr_queue: o/first refused"]
+
+
+def test_pr_queue_exits_cleanly_on_ended_and_catches_refused(monkeypatch, tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "agents.json").write_text('{"run": "t", "agents": {"orchestrator": {"role": "orchestrator"}}}')
+    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    called = []
+    monkeypatch.setattr(pr_queue, "queue", lambda *a, **kw: called.append(a) or ({}, []))
+    assert pr_queue.main(["--run", str(run), "--repo", "o/r"]) == 0
+    assert called == []
+
+    said = []
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    with pr_queue.asked_again():
+        raise pr_queue.board.Refused("the team has ended")
+    assert said == ["pr_queue: the team has ended"]

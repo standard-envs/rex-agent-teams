@@ -17,19 +17,53 @@ send_request() {
     echo "$output"
 }
 main() {
-    local request=$1 plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id receipts
+    local cancel=0 request="" plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id team receipts rc
     local waiting=()
+    while (($#)); do
+        case $1 in
+            --cancel) cancel=1 ;;
+            *) [[ -z $request ]] || { echo "wind-down: unexpected argument: $1" >&2; return 2; }; request=$1 ;;
+        esac
+        shift
+    done
+    [[ $request =~ ^[A-Za-z0-9._-]+$ ]] || { echo "wind-down: missing or invalid request id" >&2; return 2; }
     # The same lineup.json as say_to_lead uses. A Postgres run has no agents.json.
     run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json)
     run=${run%%$'\n'*}
     run=${run%/*}
-    roster=$("$plugin/bin/team" --run "$run" roster --json)
-    seats=$(jq -er '.[].tab' <<<"$roster")
     dsn=$(jq -er .store "$run/store.json")
     id=$(jq -er .run "$run/store.json")
+    team=$(jq -er .team "$run/store.json")
     receipts=$run/locks/shutdown-$request
+    if ((cancel)); then
+        rm -rf -- "$receipts"
+        psql -Xq -v ON_ERROR_STOP=1 -d "$dsn" -v team="$team" -v run="$id" -v request="$request" <<'SQL'
+insert into logbook (team, run_id, seat, event, detail)
+select :'team', :'run', 'minder', 'shutdown-canceled', :'request'
+where not exists (
+    select 1 from logbook
+    where run_id = :'run' and event = 'shutdown-canceled' and detail = :'request'
+);
+SQL
+        rc=0
+        "$plugin/bin/team" --run "$run" send orchestrator "Manual shutdown canceled; resume work." --from minder --when-idle || rc=$?
+        case $rc in
+            0|3|4) return 0 ;;
+            *) return "$rc" ;;
+        esac
+    fi
+    roster=$("$plugin/bin/team" --run "$run" roster --json)
+    seats=$(jq -er '.[].tab' <<<"$roster")
     mkdir -p "$receipts"
-    printf -v message 'Manual shutdown requested. Stop taking or assigning work. Finish the current safe step. Commit and push only if already authorized and all checks and reviews allow it. Verify any push. Preserve blocked or unfinished work. Park each ticket you hold and use board handoff with branch, commit, local edits, tests, blockers and next step. Do not run lane-done. When safe to stop, run: %q log "$TEAM_SEAT" shutdown-ready %s' "$plugin/bin/team" "$request"
+    psql -Xq -v ON_ERROR_STOP=1 -d "$dsn" -v team="$team" -v run="$id" -v request="$request" <<'SQL'
+insert into logbook (team, run_id, seat, event, detail)
+select :'team', :'run', 'minder', 'shutdown-requested', :'request'
+where not exists (
+    select 1 from logbook
+    where run_id = :'run' and event = 'shutdown-requested' and detail = :'request'
+);
+SQL
+    printf -v message 'Manual shutdown requested. Stop taking or assigning work. Finish the current safe step. Commit and push only if already authorized and all checks and reviews allow it. Verify any push. Preserve blocked or unfinished work. For each unfinished ticket you hold, write board handoff with branch, commit, local edits, tests, blockers and next step, then run board drop or board block so no ticket stays taken. Do not run lane-done. When safe to stop, run: %q log "$TEAM_SEAT" shutdown-ready %s' "$plugin/bin/team" "$request"
     # A failed lead or a busy seat must not delay delivery to the others.
     while IFS= read -r seat; do
         send_request "$seat" </dev/null &

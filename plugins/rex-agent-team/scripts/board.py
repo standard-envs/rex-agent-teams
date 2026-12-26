@@ -210,6 +210,7 @@ import pg
 import rexcli
 import roles
 import secrets_hidden
+import shell_commands
 import store
 import team
 import wake
@@ -1947,6 +1948,30 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     return 0 if code == 0 else 1
 
 
+BG_DIRECT = {"board", "team", "board.py", "team.py"}
+
+
+def wraps_board_or_team(argv: list[str]) -> bool:
+    """Whether `board bg`'s command runs `board` or `team` (directly, via python, or inside a shell)."""
+    shell = argv[0] if len(argv) == 1 else shlex.join(argv)
+    for cmd, _ in shell_commands.simple_commands(shell):
+        name = Path(cmd[0]).name
+        if name in BG_DIRECT:
+            return True
+        if name == "with-python" or name.startswith("python"):
+            i = 1
+            while i < len(cmd) and cmd[i].startswith("-") and cmd[i] != "--":
+                if cmd[i] in ("-c", "-m"):
+                    i = len(cmd)
+                    break
+                i += 2 if cmd[i] in ("-W", "-X") else 1
+            if i < len(cmd) and cmd[i] == "--":
+                i += 1
+            if i < len(cmd) and Path(cmd[i]).name in ("board.py", "team.py"):
+                return True
+    return False
+
+
 def cmd_bg(run: Path, args: argparse.Namespace) -> int:
     """`bg ID COMMAND...`: run anything (a push, a review, tests) detached in the ticket's worktree or scratch,
     with no `ran` record; the seat gets a message with its exit code and log when it ends."""
@@ -1955,6 +1980,8 @@ def cmd_bg(run: Path, args: argparse.Namespace) -> int:
     argv = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not argv:
         raise BoardError("say what to run: board bg ID -- COMMAND...")
+    if wraps_board_or_team(argv):
+        raise Refused("run board and team commands directly, never through board bg")
     if not t["worktree"] and not run_dir(t) and TICKET_ID.match(t["id"]):
         make_scratch(t["id"])
     where_ = must_run_dir(t)

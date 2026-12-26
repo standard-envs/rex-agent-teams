@@ -1,7 +1,10 @@
 -- A carried board arrives with fresh copy times. As in downs.sql, count only this VM's newest run.
 -- A helper can write an event or comment in that run before its first team action.
 with current_rows as (
-    select tbl, copied, row->>'run_id' as run_id, row->'body' as body,
+    select tbl, key, copied, row->>'run_id' as run_id, row->'body' as body,
+           row->>'event' as log_event,
+           case when pg_input_is_valid(coalesce(row->>'n', key), 'bigint')
+                then coalesce(row->>'n', key)::bigint else 0 end as log_n,
            case tbl when 'messages' then row->'body'->>'utc'
                     when 'events' then row->'body'->>'ts'
                     when 'seats' then row->>'last_seen'
@@ -24,7 +27,10 @@ with current_rows as (
            max(array[copied, coalesce(source_time, 'infinity')]) filter (where active) as last_active,
            max(array[copied, coalesce(source_time, '-infinity')]) filter (where tbl = 'messages'
                and body->>'from' = 'minder' and body->>'text' like 'Nothing new has reached the board for%') as last_poke,
+           coalesce((select log_event = 'shutdown-requested' from timed
+               where tbl = 'logbook' and log_event in ('shutdown-requested', 'shutdown-canceled')
+               order by coalesce(source_time, copied) desc, log_n desc limit 1), false) as shutting_down,
            max(run_id) as run_id
     from timed
 )
-select started, last_active[1], coalesce(last_poke > last_active, false) as poked_after, run_id from activity;
+select started, last_active[1], coalesce(last_poke > last_active, false) or shutting_down as poked_after, run_id from activity;

@@ -3133,3 +3133,128 @@ def test_the_minder_leaves_a_claude_with_the_hooks_or_back_at_its_shell(run, cla
     assert minder.next_wait(run, [], {}, True, 600.0) == 600.0
     minder.wake(run)
     assert claude_seat["sent"] == [] and states(run) == ["queued"] * 3
+
+
+def test_minder_exits_cleanly_on_ended_and_catches_refused(run, monkeypatch, capsys):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+    monkeypatch.setattr(minder, "down", lambda r, **kw: None)
+    monkeypatch.setattr(minder, "wake", lambda r: None)
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, False))
+
+    # When run/ended exists, minder exits immediately without sending Minder counts.
+    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    assert minder.main(["--run", str(run)]) == 0
+    assert sent == []
+
+    # If board left --end closes the board mid-pass, board.Refused is caught rather than crashing minder.
+    (run / "ended").unlink()
+    monkeypatch.setattr(minder, "report", lambda r: (_ for _ in ()).throw(board.Refused("the team has ended")))
+    assert minder.main(["--run", str(run), "--once"]) == 0
+    assert "the team has ended" in capsys.readouterr().err
+
+
+def test_minder_report_stays_quiet_during_manual_shutdown(run, monkeypatch):
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append(text) or True)
+    monkeypatch.setattr(minder, "ready", lambda r: {"agent1", "agent2", "agent3"})
+    monkeypatch.setattr(minder, "lead_busy", lambda r: False)
+
+    lock = run / "locks" / "shutdown-abc123"
+    lock.mkdir(parents=True)
+    assert minder.report(run) is False
+    assert sent == []
+
+    # Removing the shutdown folder lets minder report counts again.
+    lock.rmdir()
+    assert minder.report(run) is False
+    assert len(sent) == 1 and sent[0].startswith("Minder counts:")
+
+
+def test_holds_running_and_minder_surface_hung_background_job_past_max_idle(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda r: set())
+    monkeypatch.setenv("BOARD_QUIET_MIN", "20")
+    started(run)
+    # Age T1's take event to 25 minutes ago so board.quiet(t, now) is True.
+    old_ts = (datetime.now(UTC) - timedelta(minutes=25)).isoformat()
+    path = run / "tickets.jsonl"
+    events = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    for e in events:
+        if e.get("id") == "T1":
+            e["ts"] = old_ts
+    path.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+
+    log = run / "ran" / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log.parent.mkdir()
+    log.write_text("running...\n")
+    monkeypatch.setattr(holds, "processes", lambda: f"bash -c sleep 30; : {log}")
+
+    # Fresh log: active job keeps T1 off the quiet line.
+    assert holds.running(run, {"T1"}, max_idle_sec=1200) is True
+    assert minder.named(run)["quiet"] == []
+
+    # Stale log (mtime 25 minutes ago): max_idle_sec=None still sees it running (team_stop unchanged),
+    # while max_idle_sec=1200 treats it as hung so minder flags T1 on the quiet line.
+    stale = time.time() - 1500
+    os.utime(log, (stale, stale))
+    assert holds.running(run, {"T1"}) is True
+    assert holds.running(run, {"T1"}, max_idle_sec=1200) is False
+    assert minder.named(run)["quiet"] == ["T1 (agent2)"]
+
+
+def test_checker_backs_off_on_429_alerts_once_and_resumes_after_expiry(run, monkeypatch, tmp_path):
+    started(run)
+    monkeypatch.setattr(checker, "SETTLE", 0)
+    session = tmp_path / "s.jsonl"
+    session.write_text(json.dumps(says("All tests pass.")[0]) + "\n")
+
+    calls, alerts = [], []
+    secret = "sk-ant-api03-" + "A" * 40
+    reply = {"stdout": "", "stderr": f"API Error: 429 rate_limit_error reset after 2h5m {secret}", "rc": 1}
+
+    def fake_run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, reply["rc"], reply["stdout"], reply["stderr"])
+
+    monkeypatch.setattr(checker.subprocess, "run", fake_run)
+    monkeypatch.setattr(checker.minder, "send", lambda r, seat, text, by="minder": alerts.append((seat, by, text)) or True)
+
+    # First call hits 429: sets cooldown (~2h5m), alerts lead once with secret redacted.
+    checker.check(run, "agent2", "s1", session)
+    cooldown = run / "locks" / "checker.cooldown"
+    assert len(calls) == 1 and cooldown.is_file()
+    until = float(cooldown.read_text().strip())
+    assert 7400 < until - time.time() < 7600
+    assert len(alerts) == 1
+    assert alerts[0][0] == "orchestrator" and alerts[0][1] == "checker"
+    assert "429" in alerts[0][2] and secret not in alerts[0][2]
+
+    # While cooling down, subsequent checks skip claude -p and send no second alert.
+    checker.check(run, "agent2", "s1", session)
+    assert len(calls) == 1 and len(alerts) == 1
+
+    # Once cooldown expires, checker clears the file and resumes checking normally.
+    cooldown.write_text(f"{time.time() - 5:.0f}\n")
+    reply.update(stdout='{"structured_output": {"mistakes": []}}', stderr="", rc=0)
+    checker.check(run, "agent2", "s1", session)
+    assert len(calls) == 2 and not cooldown.exists() and len(alerts) == 1
+
+    # 429 without a reset duration falls back to 600s.
+    with session.open("a") as f:
+        f.write(json.dumps(says("Done now.")[0]) + "\n")
+    reply.update(stdout='{"type":"result","is_error":true,"result":"429 rate_limit_error"}', stderr="", rc=1)
+    checker.check(run, "agent2", "s1", session)
+    assert cooldown.is_file()
+    until2 = float(cooldown.read_text().strip())
+    assert 550 < until2 - time.time() < 650 and len(alerts) == 2
+
+    # Non-429 transient error does not set cooldown or alert.
+    cooldown.unlink()
+    reply.update(stdout="", stderr="HTTP 502 bad gateway", rc=1)
+    with pytest.raises(board.BoardError):
+        checker.check(run, "agent2", "s1", session)
+    assert not cooldown.exists() and len(alerts) == 2
