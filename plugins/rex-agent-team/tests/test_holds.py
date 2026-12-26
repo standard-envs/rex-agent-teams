@@ -1982,6 +1982,84 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
     assert "held over 10 minutes for agent3" in minder.counts(run)
 
 
+def test_minder_records_held_lead_and_clears_without_self_addressing_late_counts(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: set())  # keep counts focused on late messages
+    monkeypatch.setattr(minder, "lead_busy", lambda run_: False)
+    sent = []
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
+    board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="go")])
+
+    def held_events():
+        return [e for e in board.read_events(run)[0] if e["op"] in ("held_lead", "held_lead_clear")]
+
+    # Boundary age just under LATE records nothing.
+    lead_file = run / team.WHEN_IDLE / "orchestrator" / "1.json"
+    lead_file.parent.mkdir(parents=True)
+    lead_file.write_text("{}")
+    just_under = time.time() - (minder.LATE - 5)
+    os.utime(lead_file, (just_under, just_under))
+    minder.held_lead(run)
+    assert held_events() == [] and minder.named(run)["late"] == []
+
+    # Past LATE: records one redacted held_lead event and excludes lead from self-addressed late counts.
+    monkeypatch.setenv("EXAMPLE_TOKEN", "draft or open prompt")
+    past_late = time.time() - minder.LATE
+    os.utime(lead_file, (past_late, past_late))
+    minder.held_lead(run)
+    minder.held_lead(run)  # idempotent while still held
+    got = held_events()
+    assert [(e["op"], e["by"], e.get("for_seat")) for e in got] == [("held_lead", "minder", "orchestrator")]
+    assert "[secret hidden]" in got[0]["text"] and "draft or open prompt" not in got[0]["text"]
+    assert "open Rex on orchestrator" in got[0]["text"]
+    assert minder.named(run)["late"] == [] and minder.counts(run) == ""
+    assert minder.report(run) is False and sent == []
+
+    # Worker held file past LATE still produces the existing late-message line to the lead.
+    worker_file = run / team.WHEN_IDLE / "agent3" / "1.json"
+    worker_file.parent.mkdir(parents=True)
+    worker_file.write_text("{}")
+    os.utime(worker_file, (past_late, past_late))
+    assert minder.named(run)["late"] == ["agent3"]
+    assert "messages held over 10 minutes for agent3" in minder.counts(run)
+    assert minder.report(run) is False
+    assert len(sent) == 1 and sent[0][0] == "orchestrator" and "messages held over 10 minutes for agent3" in sent[0][1]
+
+    # Removing the lead's held file records one held_lead_clear event even while the worker file remains.
+    lead_file.unlink()
+    minder.held_lead(run)
+    minder.held_lead(run)
+    assert [(e["op"], e.get("for_seat")) for e in held_events()] == [
+        ("held_lead", "orchestrator"),
+        ("held_lead_clear", "orchestrator"),
+    ]
+
+
+def test_minder_held_lead_and_named_sanitize_custom_lead_tab_name(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: set())
+    roster = json.loads((run / "agents.json").read_text())
+    roster["agents"]["lead tab"] = roster["agents"].pop("orchestrator") | {"tab_title": "lead tab"}
+    (run / "agents.json").write_text(json.dumps(roster))
+
+    held_path = team.hold(run, {"to": "lead tab", "from": "agent1", "text": "status"})
+    assert held_path.parent.name == team.safe_name("lead tab")
+    past_late = time.time() - minder.LATE
+    os.utime(held_path, (past_late, past_late))
+
+    minder.held_lead(run)
+    got = [e for e in board.read_events(run)[0] if e["op"] in ("held_lead", "held_lead_clear")]
+    assert [(e["op"], e["by"], e.get("for_seat")) for e in got] == [("held_lead", "minder", "lead tab")]
+    assert "open Rex on lead tab" in got[0]["text"]
+    assert minder.named(run)["late"] == []
+
+    held_path.unlink()
+    minder.held_lead(run)
+    got = [e for e in board.read_events(run)[0] if e["op"] in ("held_lead", "held_lead_clear")]
+    assert [(e["op"], e.get("for_seat")) for e in got] == [
+        ("held_lead", "lead tab"),
+        ("held_lead_clear", "lead tab"),
+    ]
+
+
 def test_the_minder_counts_a_seat_as_busy_from_its_assignment_on(run, monkeypatch, clock):
     monkeypatch.setattr(minder, "ready", lambda run_: {"agent1", "agent2", "agent3"})
     b(run, "add", "page copy", "--class", "build", *ORCH)

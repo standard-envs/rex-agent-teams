@@ -25,7 +25,11 @@ _path = Path(__file__).resolve().parents[2] / "rex-agent-team" / "tests" / "conf
 _spec = importlib.util.spec_from_file_location("agent_team_conftest", _path)
 _shared = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_shared)
-no_real_postgres, pg_cluster = _shared.no_real_postgres, _shared.pg_cluster
+no_real_postgres, no_inherited_lane_env, pg_cluster = (
+    _shared.no_real_postgres,
+    _shared.no_inherited_lane_env,
+    _shared.pg_cluster,
+)
 pg_dsn, pg_psql = _shared.pg_dsn, _shared.pg_psql
 
 FAKE_GH = """#!{python}

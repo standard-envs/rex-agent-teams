@@ -54,6 +54,14 @@ def no_inherited_team_cli():
 
 
 @pytest.fixture(autouse=True)
+def no_inherited_lane_env(monkeypatch):
+    """A cloud lane sets SE_WORKFLOW_LANE and TEAM_PLUGINS_ROOT for its seats: a test that wants
+    either sets it explicitly."""
+    monkeypatch.delenv("SE_WORKFLOW_LANE", raising=False)
+    monkeypatch.delenv("TEAM_PLUGINS_ROOT", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_real_github(monkeypatch):
     """`board take` asks GitHub about a seat's open PRs; in a test each one is clean unless the test
     says otherwise. Nor does a held seat message a real orchestrator."""

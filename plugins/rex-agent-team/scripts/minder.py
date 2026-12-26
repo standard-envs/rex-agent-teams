@@ -22,7 +22,9 @@ on, and a line waits until NAG after the last one sent when it names no late mes
 may take a ticket the last line with a free seat did not offer (`offers`).
 On turn end / StopFailure or every NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
 orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
-started (2026-12-15: a worker seat dead 45 minutes, the orchestrator 62).
+started (2026-12-15: a worker seat dead 45 minutes, the orchestrator 62). Messages held past LATE for the
+lead itself are recorded as `held_lead`/`held_lead_clear` for Mac `downs.sql` instead of queuing a
+self-addressed late alert behind the same blocked prompt.
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`unfinished`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
@@ -426,6 +428,37 @@ def down(run: Path, started: bool = True) -> None:
             record(run, "up", f"{seat}'s model answers again", for_seat=seat)
 
 
+def held_lead(run: Path) -> None:
+    """Record when messages held for the lead pass LATE, once per spell, and when none remain
+    (for Mac `downs.sql`). Like the lead's own `down`, this records even before `started`."""
+    boss = lead(run)
+    mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
+    events = [
+        e
+        for e in board.read_events(run)[0]
+        if e["op"] in ("held_lead", "held_lead_clear") and board.ours(e, mine) and e.get("for_seat") == boss
+    ]
+    was = [e["op"] for e in events]
+    now_ts = time.time()
+    held = list((run / team.WHEN_IDLE / team.safe_name(boss)).glob("*.json"))
+    late = False
+    for p in held:
+        try:
+            if now_ts - p.stat().st_mtime >= LATE:
+                late = True
+                break
+        except OSError:
+            continue
+    if late and was[-1:] != ["held_lead"]:
+        text = (
+            f"{boss} has messages held over {LATE // 60} minutes because a draft or open prompt blocks delivery; "
+            f"open Rex on {boss} and submit or clear its prompt"
+        )
+        record(run, "held_lead", text, for_seat=boss)
+    elif not held and was[-1:] == ["held_lead"]:
+        record(run, "held_lead_clear", f"{boss}'s held messages cleared", for_seat=boss)
+
+
 def named(run: Path) -> dict[str, list[str]]:
     """Who the orchestrator's line of counts names: free seats, idle seats, quiet tickets, seats with a late message."""
     events, seats = board.read_events(run)[0], board.roster(run)
@@ -438,12 +471,17 @@ def named(run: Path) -> dict[str, list[str]]:
     if free or empty:  # read the panes once, and only when a seat could be named
         typable = ready(run)
         free, empty = [s for s in free if s in typable], [s for s in empty if s in typable]
-    leads = {s for s, r in seats.items() if r.get("role") == "orchestrator"}  # who reads the line, not to be asked
+    leads = {s for s, r in seats.items() if r.get("role") == "orchestrator"} or {"orchestrator"}  # who reads the line, not to be asked
     still = [t for t in tickets.values() if board.quiet(t, at) and t["seat"] not in leads]
     max_idle = board.quiet_min() * 60.0
     quiet = [f"{t['id']} ({t['seat']})" for t in still if not holds.running(run, {t["id"]}, max_idle_sec=max_idle)]  # its job says when it ends
+    lead_dirs = {team.safe_name(s) for s in leads}
     late = sorted(
-        {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
+        {
+            p.parent.name
+            for p in (run / team.WHEN_IDLE).glob("*/*.json")
+            if p.parent.name not in lead_dirs and time.time() - p.stat().st_mtime >= LATE
+        }
     )
     return {"free": free, "idle": empty, "quiet": quiet, "late": late}
 
@@ -662,6 +700,7 @@ def main(argv: list[str] | None = None) -> int:
                             tell(run)
                             deliver(run)
                             wake(run)
+                        held_lead(run)
                         if due or woke or _has_running_hold(run, events):
                             nag(run, send_due=due, started=started)
                         waiting = report(run) if started else False

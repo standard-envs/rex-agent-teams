@@ -403,12 +403,17 @@ left() {  # <Docker's list of lanes> <vm id>: seconds until its TTL or Docker's 
         | min - now | floor' <<<"$1"
 }
 wrap() { say_to_lead "$1" "$wrapnote"; }
-say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the minder would; held if it is busy, which is what --when-idle asks
-    local r=0
+say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the minder would; 0 sent, 2 held, 1 failed
+    local r=0 out= first=
     # the newest run folder, found by the lineup.json launch/mac writes in every one (a run on Postgres has no agents.json)
-    dock exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
+    out=$(dock exec "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
         run=${run%%$'"'"'\n'"'"'*} && [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
-        exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2" || r=$?
+        exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2") || r=$?
+    [[ -z $out ]] || printf '%s\n' "$out"
+    first=${out%%$'\n'*}
+    if ((r == 0)) && [[ $first == held:* || $first == "held for "* ]]; then
+        return 2
+    fi
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
 cancel_wind_down() {  # <its ssh address> <request>: clear shutdown state and wake orchestrator when leaving the lane up
@@ -464,7 +469,7 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
 }
 follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
     local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped= mark=$here/sync/$1.$2.wrapped
-    local up=0 pid= have fifo block= line r downs at text downat
+    local up=0 pid= have fifo block= line r downs at text op downat wrc prc
     local activity started poked run= fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
@@ -531,9 +536,13 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             # A seat whose model keeps failing, as the lane's minder records it: a lane whose orchestrator is down may
             # still look busy, and nobody on it can say so (2026-12-15). tell puts the text in an AppleScript string.
             if downs=$(psql -XqAt -F $'\t' -v vm="$2" -v since="$downat" -d "$db" <"$here/sync/downs.sql"); then
-                while IFS=$'\t' read -r at text; do
+                while IFS=$'\t' read -r at text op; do
                     [[ -n $at ]] || continue
-                    tell "$1: ${text//[\"\\]/}. Sign that CLI in again on your proxy, or restart the seat"
+                    if [[ $op == held_lead ]]; then
+                        tell "$1: ${text//[\"\\]/}"
+                    else
+                        tell "$1: ${text//[\"\\]/}. Sign that CLI in again on your proxy, or restart the seat"
+                    fi
                     downat=$at
                 done <<<"$downs"
             fi
@@ -566,18 +575,26 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             [[ $state == running ]] || { why="is $state"; continue; }
             vms=$fresh
             secs=$(left "$vms" "$2") && ((secs <= 3600)) || continue
-            if [[ $started == f ]] || wrap "$2"; then
-                if [[ $started == f ]]; then
-                    wrapped=mac
-                    tell "$1 has $((secs / 60)) minutes left and was never started; ./lane rm $1 ends it"
-                else
-                    wrapped=team
-                    echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
-                fi
+            if [[ $started == f ]]; then
+                wrapped=mac
+                tell "$1 has $((secs / 60)) minutes left and was never started; ./lane rm $1 ends it"
                 echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
             else
-                wrapat=$(($(now) + 60))
-                echo "$(date) could not tell $1's orchestrator to wrap up: trying again in a minute"
+                wrc=0
+                wrap "$2" || wrc=$?
+                if ((wrc == 0)); then
+                    wrapped=team
+                    echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
+                    echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+                elif ((wrc == 2)); then
+                    wrapped=team
+                    echo "$(date) $1 has $((secs / 60)) minutes left: wrap-up message held (orchestrator's prompt holds a draft or open prompt)"
+                    tell "$1 has $((secs / 60)) minutes left, and the wrap-up message is held because its orchestrator's prompt holds a draft or open prompt; open Rex to submit or clear it"
+                    echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+                else
+                    wrapat=$(($(now) + 60))
+                    echo "$(date) could not tell $1's orchestrator to wrap up: trying again in a minute"
+                fi
             fi
         fi
         if ((SECONDS > ${LANE_IDLE:-1200})); then
@@ -590,11 +607,18 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             fi
             [[ $poked == f && $warned != "$last" ]] || continue
             echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
-            if poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on the user or a release, write the handoff and run lane-done (wind-down, step 7). If not, say on the board what each seat is doing, and get the stuck ones going."; then
+            prc=0
+            poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on the user or a release, write the handoff and run lane-done (wind-down, step 7). If not, say on the board what each seat is doing, and get the stuck ones going." || prc=$?
+            if ((prc == 0)); then
                 warned=$last  # remember the send even if the receipt cannot be written
                 # A held or unlogged send can outlive follow without a messages row.
                 echo "$last" >"$receipt" || echo "$(date) could not write $receipt"
                 tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Its orchestrator was poked"
+            elif ((prc == 2)); then
+                warned=$last
+                echo "$last" >"$receipt" || echo "$(date) could not write $receipt"
+                echo "$(date) $1's poke was held: its orchestrator's prompt holds a draft or open prompt"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Poke held: its orchestrator's prompt holds a draft or open prompt; open Rex to submit or clear it"
             else
                 echo "$(date) could not reach $1's orchestrator"
                 tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Its orchestrator could NOT be reached"
@@ -809,7 +833,13 @@ case "${1-}" in
         id "$2" >/dev/null
         sign_in "$2" "$3" || exit 1
         dock exec "$2" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$3"
-        say_to_lead "$2" "$3.json is in, for lane-browser" || echo "lane: could not tell $2's orchestrator that $3 is in" >&2 ;;
+        src=0
+        say_to_lead "$2" "$3.json is in, for lane-browser" || src=$?
+        if ((src == 2)); then
+            echo "lane: notice that $3 is in was held because $2's orchestrator's prompt holds a draft or open prompt" >&2
+        elif ((src != 0)); then
+            echo "lane: could not tell $2's orchestrator that $3 is in" >&2
+        fi ;;
     board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
     sync) [[ $# == 2 ]] || usage; sync "$2" ;;
     rtk) [[ $# == 2 ]] || usage; id "$2" >/dev/null; dock exec "$2" bash -lc lane-rtk ;;

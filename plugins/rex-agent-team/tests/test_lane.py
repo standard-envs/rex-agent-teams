@@ -671,7 +671,7 @@ def test_a_lane_that_cannot_be_copied_is_still_tried_after_ten_minutes(tmp_path)
 
 
 def quiet_lane(tmp, said_after, exec_exit=0, rounds=8, pack=None, then="[]", beats=0,
-               activity=("t|1|f|run",), restart=False, broken_marker=None, **more):
+               activity=("t|1|f|run",), restart=False, broken_marker=None, exec_out="", **more):
     """Follow a running lane that says lane-done on its Nth look (0: never),
     until Docker reports it deleted (or then); a command run in the lane exits exec_exit. With beats, each connection
     then says it is still there that many times, each 10 seconds after follow last looked at the record. Return what it
@@ -691,7 +691,7 @@ def quiet_lane(tmp, said_after, exec_exit=0, rounds=8, pack=None, then="[]", bea
         saving = f"cat {tmp}/tgz"
     env = fake(
         tmp,
-        sbx=f"[[ $* != *exec* ]] || {{ echo \"$*\" >> {execs}; exit {exec_exit}; }}; printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
+        sbx=f"[[ $* != *exec* ]] || {{ echo \"$*\" >> {execs}; printf '%s' {shlex.quote(exec_out)}; exit {exec_exit}; }}; printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > {rounds})) && echo '{then}' || echo '[{{\"id\": \"sbx_1\", \"status\": \"running\"}}]'",
         # Each connection sends one change and drops: a round. Saving the lane is the other bash -s.
         ssh=f'cat >/dev/null; case "$*" in *"bash -s stream") {stream} ;; *"bash -s") echo save >> {tmp}/saves; {saving} ;; esac',
         psql=f'q=$(cat); [[ $* != *"tbl="* ]] || echo 5; [[ $* != *"-F |"* ]] || {{ printf x >> {tmp}/looked; '
@@ -821,6 +821,18 @@ def test_a_poke_that_finds_no_orchestrator_says_so(tmp_path):
     assert "could NOT be reached" in told and "was poked" not in told
 
 
+@pytest.mark.parametrize("held_out", [
+    "held: orchestrator has a draft in its prompt; delivered when it is empty\n",
+    "held for orchestrator, blocked: sent once idle (/tmp/1.json)\n",
+])
+def test_a_poke_held_behind_a_draft_or_open_prompt_says_so_instead_of_poked(tmp_path, held_out):
+    out, told, ran, _ = quiet_lane(tmp_path, 0, rounds=2, exec_out=held_out)
+    assert ran.count("Nothing new has reached the board") == 1
+    assert "was poked" not in told
+    assert "Poke held: its orchestrator's prompt holds a draft or open prompt" in told
+    assert "poke was held" in out
+
+
 def test_a_quiet_lane_that_says_lane_done_late_is_still_ended(tmp_path):
     out, *_ = quiet_lane(tmp_path, 3)
     assert "x says it is finished" in out  # though saving it fails here
@@ -882,7 +894,7 @@ def test_sync_has_follow_tell_the_down_rows_its_first_copy_brings(tmp_path):
 
 
 def test_follow_tells_only_this_runs_seats_that_are_still_down(tmp_path, pg_cluster):
-    """A lane of a used name carries the last one's events; a seat that answered again is no news."""
+    """A lane of a used name carries the last one's events; a cleared down or held_lead row is no news."""
     def sql(dsn, text):
         return subprocess.run(["psql", "-XqAt", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-d", dsn, "-c", text],
                               check=True, capture_output=True, text=True).stdout.strip()  # fmt: skip
@@ -892,7 +904,16 @@ def test_follow_tells_only_this_runs_seats_that_are_still_down(tmp_path, pg_clus
     mac = pg_cluster.replace("/postgres?", f"/{name}?")
     subprocess.run(["psql", "-Xq", "-d", mac, "-f", HERE / "sync/setup.sql"], check=True, capture_output=True)
     runs = [("run-1", "2026-12-14T10:00:00+00:00"), ("run-2", "2026-12-15T10:00:00+00:00")]
-    downs = [(1, "run-1", "down", "agent3"), (2, "run-2", "down", "agent4"), (3, "run-2", "down", "agent5"), (4, "run-2", "up", "agent5")]
+    downs = [
+        (1, "run-1", "down", "agent3"),
+        (2, "run-1", "held_lead", "orchestrator"),
+        (3, "run-2", "down", "agent4"),
+        (4, "run-2", "down", "agent5"),
+        (5, "run-2", "up", "agent5"),
+        (6, "run-2", "held_lead", "orchestrator"),
+        (7, "run-2", "held_lead", "lead2"),
+        (8, "run-2", "held_lead_clear", "lead2"),
+    ]
     rows = [("runs", run, {"id": run, "started": at}) for run, at in runs] + [
         ("events", str(n), {"n": n, "run_id": run, "body": {"by": "minder", "op": op, "for_seat": seat, "text": f"{seat} {op}"}})
         for n, run, op, seat in downs
@@ -903,7 +924,37 @@ def test_follow_tells_only_this_runs_seats_that_are_still_down(tmp_path, pg_clus
         ["psql", "-XqAt", "-F", "\t", "-v", "vm=sbx_1", "-v", "since=2000-01-01 00:00:00+00", "-d", mac],
         stdin=(HERE / "sync/downs.sql").open(), check=True, capture_output=True, text=True,
     ).stdout  # fmt: skip
-    assert [ln.split("\t")[1] for ln in told.splitlines()] == ["agent4 down"]
+    assert [ln.split("\t")[1:] for ln in told.splitlines()] == [
+        ["agent4 down", "down"],
+        ["orchestrator held_lead", "held_lead"],
+    ]
+
+
+def test_follow_formats_held_lead_without_proxy_sign_in_suffix(tmp_path):
+    lane_in(tmp_path)
+    told, sbx_calls = tmp_path / "told", tmp_path / "sbx_calls"
+    (tmp_path / "downs").write_text(
+        "2999-01-01 00:00:00+00\torchestrator has messages held over 10 minutes; open Rex\theld_lead\n"
+        "2999-01-01 00:00:01+00\tagent4's model keeps failing: 503\tdown\n"
+    )
+    subprocess.run(
+        [tmp_path / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True,
+        env=fake(
+            tmp_path,
+            sbx=f"""printf x >> {sbx_calls}; c=$(<{sbx_calls}); ((${{#c}} > 4)) && echo '[]' || echo '[{{"id": "sbx_1", "status": "running"}}]'""",
+            ssh='cat >/dev/null; [[ $* != *"bash -s stream" ]] || printf "end\\t1\\t{}\\n"',
+            psql=f"""q=$(cat); for a in "$@"; do [[ $a != since=* ]] || since=${{a#since=}}; done; [[ $* != *"-F |"* ]] || echo 't|1|f|run'
+                [[ $q != *"'minder'"*"'down'"*"copied > :'since'"* ]] || while IFS=$'\\t' read -r at text op; do
+                    [[ $at > $since ]] && printf '%s\\t%s\\t%s\\n' "$at" "$text" "$op"; done < {tmp_path}/downs; true""",
+            osascript=f'echo "$2" >> {told}', rex="", pkill="", sleep="", createdb="",
+        ),
+    )  # fmt: skip
+    lines = told.read_text().splitlines()
+    [held_msg] = [ln for ln in lines if "messages held over 10 minutes" in ln]
+    [down_msg] = [ln for ln in lines if "model keeps failing" in ln]
+    assert "x: orchestrator has messages held over 10 minutes; open Rex" in held_msg
+    assert "Sign that CLI in again" not in held_msg
+    assert "x: agent4's model keeps failing: 503. Sign that CLI in again on your proxy, or restart the seat" in down_msg
 
 
 def test_a_finished_lane_that_could_not_be_saved_is_tried_again_and_told_once(tmp_path):
@@ -948,7 +999,7 @@ def test_removing_a_lane_saved_already_deletes_it_without_copying_it_again(tmp_p
     assert (tmp_path / "events").read_text().startswith("saved ")  # announced now, as the first try never got that far
 
 
-def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=240, refresh=None, omit_once=False):
+def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=240, refresh=None, omit_once=False, exec_out=""):
     """Follow a lane through four rounds, then Docker reports it deleted. Round 1: made 2 hours ago. Rounds 2 to 4: made
     23h30m ago. Its own expiry is expires minutes away. Without stream, the Mac cannot refresh its copy.
     The team starts in round start_on (0 for never). Return what was run in the lane and what follow printed."""
@@ -973,7 +1024,7 @@ def hour_left(tmp, marker=None, exec_exit=0, stream=True, start_on=1, expires=24
                 if ((n == 1)); then cat {tmp}/early
                 elif ((n == 2 && {int(omit_once)})); then echo '[]'
                 elif ((n <= 4)); then cat {tmp}/late; else echo '[]'; fi ;;
-            *exec*) echo "$*" >> {tmp}/execs; exit {exec_exit} ;;
+            *exec*) echo "$*" >> {tmp}/execs; printf '%s' {shlex.quote(exec_out)}; exit {exec_exit} ;;
         esac""",
         jq=f'exec {shutil.which("jq")} "${{@:1:$#-1}}" "def now: {int(now.timestamp())}; ${{!#}}"',
         psql=f'q=$(cat); [[ $* != *"-F |"* ]] || {{ {activity}; }}; true',
@@ -1049,6 +1100,13 @@ def test_a_note_that_could_not_be_sent_stops_nothing_and_is_not_marked_sent(tmp_
     assert "could not tell x's orchestrator to wrap up" in out
     assert "told its orchestrator" not in out
     assert "is deleted: no longer copying" in out
+
+
+def test_a_wrap_up_note_held_behind_a_draft_reports_held_once(tmp_path):
+    execs, out = hour_left(tmp_path, exec_out="held: orchestrator has a draft in its prompt\n")
+    assert execs.count("Wrap up now") == 1
+    assert "wrap-up message held" in out and "told its orchestrator to wrap up" not in out
+    assert "wrap-up message is held because its orchestrator's prompt holds a draft or open prompt" in (tmp_path / "told").read_text()
 
 
 def up(tmp, dotenv, *args, given=None, ssh="cat >/dev/null", sent="", size="8\\n16000", keys="echo '[[]]'", fails="", pgrep="", **more):
@@ -3766,7 +3824,7 @@ def test_up_starts_the_lane_when_dockers_keys_cannot_be_listed(tmp_path):
     assert "lane-start" in did
 
 
-def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]', owner=None):
+def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]', owner=None, send_out=""):
     """Run ./lane sign-in with auth-admin, auth-owner (`owner`, when given) and auth-member-a saved in local/; what it
     asked Docker for, and the run."""
     lane_in(tmp)
@@ -3776,9 +3834,16 @@ def sign_in(tmp, *args, lanes='[{"name": "x", "id": "sbx_1"}]', owner=None):
     if owner is not None:
         (tmp / "local" / "auth-owner.json").write_text(owner)
     log = tmp / "log"
-    env = fake(tmp, sbx=f"""/usr/bin/printf '\\n> %s\\n' "$*" >> {log}; case "$*" in *"ls --json"*) echo '{lanes}' ;; *"exec -i"*) cat >> {log} ;; esac""")
+    env = fake(tmp, sbx=f"""/usr/bin/printf '\\n> %s\\n' "$*" >> {log}; case "$*" in *"ls --json"*) echo '{lanes}' ;; *"exec -i"*) cat >> {log} ;; *"send orchestrator"*) printf '%s' {shlex.quote(send_out)} ;; esac""")
     run = subprocess.run([tmp / "lane", "sign-in", *args], check=False, env=env, capture_output=True, text=True)
     return (log.read_text() if log.exists() else ""), run
+
+
+def test_sign_in_reports_when_its_notice_to_the_lead_was_held(tmp_path):
+    _, run = sign_in(tmp_path, "x", "auth-owner", send_out="held: orchestrator has a draft in its prompt\n")
+    assert run.returncode == 0
+    assert "notice that auth-owner is in was held because x's orchestrator's prompt holds a draft or open prompt" in run.stderr
+    assert "could not tell" not in run.stderr
 
 
 @pytest.mark.parametrize("name", ["auth-owner", "auth-member-a"])  # one of the three, and any other auth-<name>
@@ -4256,6 +4321,7 @@ def test_up_hands_lane_rtk_to_the_lane_and_refuses_one_that_is_not_seat_names(tm
 
 
 def locked_checkout(tmp, *folders, **files):
+    files = {".gitignore": "node_modules/\n"} | files  # as a repo that installs pnpm packages has
     for folder in folders:
         files.setdefault(folder + "package.json", "{}")
         files[folder + "pnpm-lock.yaml"] = ""
@@ -4323,7 +4389,7 @@ def test_locked_package_cannot_pass_without_verification(tmp_path, version, fail
 def test_locked_package_respects_scripts_bun_and_tracked_files(tmp_path):
     repo, env = locked_checkout(tmp_path, "script/", "bun/", "link/", "lock/", "mixed/",
         **{"script/setup.sh": "touch ready script-ran", "bun/bun.lock": "", "mixed/bun.lock": "",
-           "mixed/package.json": '{"packageManager":"pnpm@10.1.0"}', ".gitignore": "ignored/"})
+           "mixed/package.json": '{"packageManager":"pnpm@10.1.0"}', ".gitignore": "ignored/\nnode_modules/\n"})
     for name in ("link/package.json", "lock/pnpm-lock.yaml"):
         path = repo / name
         path.unlink()
@@ -4335,6 +4401,18 @@ def test_locked_package_respects_scripts_bun_and_tracked_files(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (repo / "script/script-ran").exists() and (repo / "mixed/ready").exists()
     assert (tmp_path / "calls").read_text().count("install") == 1
+
+
+@pytest.mark.parametrize("example", ["example/", "an [example]/"])
+def test_a_standalone_pnpm_folder_whose_node_modules_git_would_list_is_left_alone(tmp_path, example):
+    repo, env = locked_checkout(tmp_path, "tool/", example, **{".gitignore": "/tool/node_modules/\n"})
+    for args in ((), ("--check",)):
+        result = lane_ready(repo, env, *args)
+        assert result.returncode == 0, result.stderr
+    assert (repo / "tool/ready").exists() and not (repo / example / "ready").exists()
+    assert example.rstrip("/") not in (tmp_path / "calls").read_text()
+    status = subprocess.run(["git", "-C", repo, "status", "--porcelain"], env=env, capture_output=True, text=True).stdout
+    assert status == "?? tool/ready\n"
 
 
 NPM_LOCK = '{"lockfileVersion": 3, "packages": {"": {}, "node_modules/zod": {"version": "4.0.0"}}}'
@@ -4655,7 +4733,7 @@ def test_secrets_go_to_the_machine_in_lane_host(tmp_path, own):
 # Another Mac over ssh: its Keychain opens for the connection that unlocked it (ssh -S) and stays locked to every other one,
 # and its sbx needs it to make a lane and for the keys.
 KEYCHAIN = {
-    "ssh": '[[ " $* " != *" -S "* ]] || export SHARED=1\n' + TO_BOX,
+    "ssh": '[[ " $* " != *" -S "* ]] || export SHARED=1\n' + TO_BOX + "cat >/dev/null\n",
     "security": """if [[ $1 == unlock-keychain ]]; then
     echo asked >> $HOME/asked; read -r typed; [[ $typed == right && -n ${SHARED-} ]] && touch $HOME/open
 elif [[ -z ${SHARED-} || ! -e $HOME/open ]]; then echo "security: User interaction is not allowed."; exit 36; fi""",
