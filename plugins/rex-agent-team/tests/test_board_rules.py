@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tomllib
+import types
 from pathlib import Path
 
 import pytest
@@ -1880,7 +1881,9 @@ def test_bg_refuses_wrapping_board_or_team_across_option_orders(run, tmp_path, m
 def test_bg_allows_normal_commands_mentioning_board_or_team_as_arguments(run, tmp_path, monkeypatch, cmd):
     monkeypatch.setenv("HOME", str(tmp_path))
     launched = []
-    monkeypatch.setattr(board.subprocess, "Popen", lambda argv, **kw: launched.append(argv))
+    monkeypatch.setattr(
+        board.subprocess, "Popen", lambda argv, **kw: launched.append(argv) or types.SimpleNamespace(pid=4242)
+    )
     b(run, "add", "work", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
     assert b(run, "bg", "--seat", "agent1", "T1", "--", *cmd) == 0

@@ -979,12 +979,18 @@ def after_typing(term: Cmux | Rex, agent: Agent, sleep: Callable[[float], None],
 
 
 def survey_open(term: Tmux | Cmux | Rex, agent: Agent, screen: list[str] | None = None) -> bool:
-    """Whether an Antigravity CLI inline feedback survey is shown in the bottom 6 nonblank lines."""
+    """Whether an Antigravity CLI inline feedback survey is shown in the bottom 6 nonblank lines,
+    with no prompt row below it (the live survey replaces agy's input box)."""
     if agent.harness != "agy":
         return False
     if screen is None:
         screen = nonblank(term.capture(agent.target, 60) or "")
-    return bool(AGY_SURVEY.search("\n".join(screen[-6:])))
+    tail = "\n".join(screen[-6:])
+    matches = list(AGY_SURVEY.finditer(tail))
+    if not matches:
+        return False
+    after = tail[matches[-1].end():].splitlines()
+    return not any(PROMPT_ROW.match(ln) for ln in after)
 
 
 def dismiss_survey(term: Tmux | Cmux | Rex, agent: Agent, sleep: Callable[[float], None]) -> bool:

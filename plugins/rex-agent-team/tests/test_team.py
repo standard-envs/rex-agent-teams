@@ -1395,6 +1395,15 @@ def test_agy_survey_suppresses_scrollback_draft_and_quoted_survey_still_checks_p
     quoted = AGY_SURVEY_SCREEN + "\n".join(f"line {i}" for i in range(6)) + "\n" + AGY_BOX.format("real draft")
     pane(env, agent.target, quoted)
     assert ht.drafted(term, agent) == "real draft"
+    # Survey quoted immediately above a real 4-line input box (all 6 lines in screen[-6:]) is also ignored
+    # so team send neither hides the draft nor types "0" into it.
+    adjacent_box = "─" * 40 + "\n > real draft\n" + "─" * 40 + "\n ? for shortcuts\n"
+    pane(env, agent.target, AGY_SURVEY_SCREEN + adjacent_box)
+    assert not ht.survey_open(term, agent)
+    assert ht.drafted(term, agent) == "real draft"
+    assert team(env, "send", "agent7", "plan ready T1") == 0
+    assert keys(env) == []
+    assert held_texts(env, "agent7") == ["plan ready T1"]
     # Normal agy draft without survey still detects the draft.
     pane(env, agent.target, AGY_BOX.format("still typing"))
     assert ht.drafted(term, agent) == "still typing"
