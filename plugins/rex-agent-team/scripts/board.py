@@ -1949,27 +1949,68 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
 
 
 BG_DIRECT = {"board", "team", "board.py", "team.py"}
+UV_GLOBAL_VALUED = {"--cache-dir", "--color", "--allow-insecure-host", "--directory", "--project", "--config-file"}
+UV_RUN_VALUED = UV_GLOBAL_VALUED | {
+    "-p", "--python", "-w", "--with", "-i", "--index-url", "-f", "--find-links", "-P", "--upgrade-package",
+    "-C", "--config-setting", "--extra", "--no-extra", "--group", "--no-group", "--only-group",
+    "--no-editable-package", "--env-file", "--with-editable", "--with-requirements", "--package",
+    "--python-platform", "--index", "--default-index", "--extra-index-url", "--index-strategy",
+    "--keyring-provider", "--upgrade-group", "--resolution", "--prerelease", "--prerelease-package",
+    "--fork-strategy", "--exclude-newer", "--exclude-newer-package", "--no-sources-package",
+    "--reinstall-package", "--link-mode", "--config-settings-package", "--no-build-isolation-package",
+    "--no-build-package", "--no-binary-package", "--refresh-package",
+}
+PYTHON_VALUED = {"-W", "-X", "--check-hash-based-pycs"}
+PYTHON_SHORT_VALUED = re.compile(r"^-[bBdEhiIOPqRsStuvVx]+[WX]$")
+PYTHON_SHORT_STOP = re.compile(r"^-[bBdEhiIOPqRsStuvVx]*([cm])$")
 
 
-def wraps_board_or_team(argv: list[str]) -> bool:
-    """Whether `board bg`'s command runs `board` or `team` (directly, via python, or inside a shell)."""
-    shell = argv[0] if len(argv) == 1 else shlex.join(argv)
+def _unwrap_uv_run(cmd: list[str]) -> list[str] | None:
+    """Return the inner command launched by `uv ... run ...`, or None."""
+    if not cmd or Path(cmd[0]).name != "uv":
+        return None
+    i = 1
+    while i < len(cmd) and cmd[i].startswith("-") and cmd[i] != "--":
+        i += 2 if cmd[i] in UV_GLOBAL_VALUED else 1
+    if i >= len(cmd) or cmd[i] != "run":
+        return None
+    i += 1
+    while i < len(cmd) and cmd[i].startswith("-") and cmd[i] != "--":
+        i += 2 if cmd[i] in UV_RUN_VALUED else 1
+    if i < len(cmd) and cmd[i] == "--":
+        i += 1
+    return cmd[i:] or None
+
+
+def _wraps_board_or_team_shell(shell: str) -> bool:
     for cmd, _ in shell_commands.simple_commands(shell):
+        if unwrapped := _unwrap_uv_run(cmd):
+            if _wraps_board_or_team_shell(shlex.join(unwrapped)):
+                return True
+            continue
         name = Path(cmd[0]).name
         if name in BG_DIRECT:
             return True
         if name == "with-python" or name.startswith("python"):
             i = 1
             while i < len(cmd) and cmd[i].startswith("-") and cmd[i] != "--":
-                if cmd[i] in ("-c", "-m"):
+                opt = cmd[i]
+                if m := PYTHON_SHORT_STOP.match(opt):
+                    if m.group(1) == "m" and i + 1 < len(cmd) and cmd[i + 1] in ("board", "team"):
+                        return True
                     i = len(cmd)
                     break
-                i += 2 if cmd[i] in ("-W", "-X") else 1
+                i += 2 if (opt in PYTHON_VALUED or PYTHON_SHORT_VALUED.match(opt)) else 1
             if i < len(cmd) and cmd[i] == "--":
                 i += 1
             if i < len(cmd) and Path(cmd[i]).name in ("board.py", "team.py"):
                 return True
     return False
+
+
+def wraps_board_or_team(argv: list[str]) -> bool:
+    """Whether `board bg`'s command runs `board` or `team` (directly, via uv run, python, or inside a shell)."""
+    return _wraps_board_or_team_shell(argv[0] if len(argv) == 1 else shlex.join(argv))
 
 
 def cmd_bg(run: Path, args: argparse.Namespace) -> int:
@@ -3161,6 +3202,16 @@ def ended_marker(run: Path) -> Path:
     return run / "ended"
 
 
+def clear_shutdown(run: Path) -> None:
+    """Clear active manual-shutdown locks and logbook state when a closed board is reopened."""
+    locks = run / "locks"
+    if locks.is_dir():
+        for p in locks.glob("shutdown-*"):
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+    store.store_for(run).clear_shutdowns()
+
+
 def cmd_left(run: Path, args: argparse.Namespace) -> int:
     """`left`: what stops the team from ending, and exit 1 while anything does. A record it cannot
     read may hold a ticket in flight, so any unreadable record refuses too. With --end, the check
@@ -3176,6 +3227,9 @@ def cmd_left(run: Path, args: argparse.Namespace) -> int:
     if args.resume:
         with locked(run):
             ended_marker(run).unlink(missing_ok=True)
+        clear_shutdown(run)
+        wake.nudge(run, "minder")
+        wake.nudge(run, "pr_queue")
         print("the board takes changes again")
         return 0
 

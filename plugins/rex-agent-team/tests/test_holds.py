@@ -3135,7 +3135,7 @@ def test_the_minder_leaves_a_claude_with_the_hooks_or_back_at_its_shell(run, cla
     assert claude_seat["sent"] == [] and states(run) == ["queued"] * 3
 
 
-def test_minder_exits_cleanly_on_ended_and_catches_refused(run, monkeypatch, capsys):
+def test_minder_pauses_on_ended_resumes_after_left_resume_and_catches_refused(run, monkeypatch, capsys):
     board.change(run, lambda _: [board.event("orchestrator", "started", board.NO_TICKET, text="first")])
     sent = []
     monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
@@ -3143,11 +3143,34 @@ def test_minder_exits_cleanly_on_ended_and_catches_refused(run, monkeypatch, cap
     monkeypatch.setattr(minder, "lead_busy", lambda r: False)
     monkeypatch.setattr(minder, "down", lambda r, **kw: None)
     monkeypatch.setattr(minder, "wake", lambda r: None)
-    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, False))
 
-    # When run/ended exists, minder exits immediately without sending Minder counts.
+    # While run/ended exists, minder pauses (sends nothing) and stays alive until board left --resume reopens it.
     (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    (run / "locks" / "shutdown-abc123").mkdir(parents=True)
+    waits = []
+    session_gone = [False]
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, session_gone[0]))
+
+    def fake_wait(rfd, timeout):
+        waits.append(timeout)
+        if len(waits) == 1:
+            assert sent == []
+            assert board.main(["--run", str(run), "--seat", "user", "left", "--resume"]) == 0
+            return {"resume"}
+        session_gone[0] = True
+        return set()
+
+    monkeypatch.setattr(minder.wake_fifo, "wait", fake_wait)
     assert minder.main(["--run", str(run)]) == 0
+    assert len(waits) == 2
+    assert not (run / "locks" / "shutdown-abc123").exists()
+    assert len(sent) == 1 and sent[0][1].startswith("Minder counts:")
+
+    # With --once and run/ended, minder exits immediately without sending.
+    sent.clear()
+    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    session_gone[0] = False
+    assert minder.main(["--run", str(run), "--once"]) == 0
     assert sent == []
 
     # If board left --end closes the board mid-pass, board.Refused is caught rather than crashing minder.
@@ -3155,6 +3178,31 @@ def test_minder_exits_cleanly_on_ended_and_catches_refused(run, monkeypatch, cap
     monkeypatch.setattr(minder, "report", lambda r: (_ for _ in ()).throw(board.Refused("the team has ended")))
     assert minder.main(["--run", str(run), "--once"]) == 0
     assert "the team has ended" in capsys.readouterr().err
+
+
+def test_checker_cooling_down_waits_for_cooldown_lock_before_unlinking(run):
+    import fcntl
+    import threading
+
+    (run / "locks").mkdir(exist_ok=True)
+    cooldown = run / "locks" / "checker.cooldown"
+    cooldown.write_text(f"{time.time() - 10:.0f}\n")
+    lock_path = run / "locks" / "checker.cooldown.lock"
+
+    result = []
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        t = threading.Thread(target=lambda: result.append(checker.cooling_down(run)))
+        t.start()
+        time.sleep(0.05)
+        # While a concurrent writer holds the lock and renews the cooldown, cooling_down must not unlink it.
+        assert t.is_alive(), "cooling_down did not wait on checker.cooldown.lock"
+        renewed = f"{time.time() + 600:.0f}\n"
+        cooldown.write_text(renewed)
+    t.join(timeout=2)
+    assert not t.is_alive()
+    assert result == [True]
+    assert cooldown.is_file() and cooldown.read_text() == renewed
 
 
 def test_minder_report_stays_quiet_during_manual_shutdown(run, monkeypatch):

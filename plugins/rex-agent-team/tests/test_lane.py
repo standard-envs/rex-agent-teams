@@ -3839,7 +3839,7 @@ def test_manual_acknowledgement_belongs_to_this_request_and_run(tmp_path, pg_dsn
     run = tmp_path / "runs/current"
     run.mkdir(parents=True)
     (run / "lineup.json").write_text("{}")
-    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn}))
+    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn, "lock": str(run / "locks/board.lock")}))
     env = fake(tmp_path, flock="", team="""echo '[{"tab":"agent1"}]'""", board="") | {
         "TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(tmp_path),
     }
@@ -4827,7 +4827,7 @@ def test_wind_down_requests_drop_or_block_logs_state_and_cancels_round_trip(tmp_
     run = tmp_path / "runs/current"
     run.mkdir(parents=True)
     (run / "lineup.json").write_text("{}")
-    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn}))
+    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn, "lock": str(run / "locks/board.lock")}))
     plugin = tmp_path / "plugin"
     (plugin / "bin").mkdir(parents=True)
     (plugin / "bin/team").write_text(
@@ -4880,6 +4880,28 @@ def test_wind_down_requests_drop_or_block_logs_state_and_cancels_round_trip(tmp_
     assert not (run / "locks/shutdown-req2").exists()
     assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'req2'") == "1"
 
+    # A request already canceled cannot be reactivated by a racing start invocation.
+    c3 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "req3"], env=env, capture_output=True, text=True)
+    assert c3.returncode == 0, c3.stderr
+    sent_before = (tmp_path / "sent").read_text().splitlines()
+    r3 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "req3"], env=env, capture_output=True, text=True)
+    assert r3.returncode != 0
+    assert not (run / "locks/shutdown-req3").exists()
+    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-requested' and detail = 'req3'") == "0"
+    assert (tmp_path / "sent").read_text().splitlines() == sent_before
+
+    # Reopening a closed board clears any remaining shutdown locks and logs shutdown-canceled in Postgres.
+    (run / "locks/shutdown-req4").mkdir(parents=True)
+    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    sql("insert into logbook (team, run_id, seat, event, detail) values ('x', 'current', 'minder', 'shutdown-requested', 'req4')")
+    reopen = subprocess.run(
+        [HERE.parent / "bin/board", "--run", str(run), "--seat", "user", "left", "--resume"],
+        env=env, capture_output=True, text=True,
+    )
+    assert reopen.returncode == 0, reopen.stderr
+    assert not (run / "ended").exists() and not (run / "locks/shutdown-req4").exists()
+    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'req4'") == "1"
+
 
 def test_lane_wind_down_cancels_when_operator_quits(tmp_path):
     deleted, _ = manual(tmp_path, "y\nq\n")
@@ -4889,6 +4911,50 @@ def test_lane_wind_down_cancels_when_operator_quits(tmp_path):
     req = checks[0].split()[-1]
     assert any(line.endswith(f"--cancel {req}") for line in checks)
     assert not (tmp_path / f"runs/this-run/locks/shutdown-{req}").exists()
+    sent = (tmp_path / "sent").read_text().splitlines()
+    assert any("send orchestrator Manual shutdown canceled; resume work. --from minder --when-idle" in line for line in sent)
+
+
+@pytest.mark.parametrize("answers,extra", [
+    ("y\nnow\nn\n", {}),
+    ("y\nn\n", {"CLEAR": "1", "ALL_READY": "1"}),
+], ids=["now then failed save kept", "ready then failed save kept"])
+def test_lane_rm_cancels_shutdown_when_save_fails_and_vm_is_kept(tmp_path, answers, extra):
+    run_dir = tmp_path / "runs" / "this-run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "lineup.json").write_text("{}")
+    (run_dir / "store.json").write_text(json.dumps({"run": "this-run", "store": "fake", "team": "x"}))
+    plugin = tmp_path / "custom plugin"
+    (plugin / "bin").mkdir(parents=True)
+    for name, body in {
+        "team": """case "$3" in
+            roster) echo '[{"tab":"lead"},{"tab":"worker"}]' ;;
+            send) echo "$*" >> "$HOME/sent" ;;
+            *) exit 2 ;;
+        esac""",
+        "board": """[[ $3 == left ]] || exit 2
+            [[ -n $CLEAR ]] || { echo 'T67 taken'; exit 1; }
+            if [[ $4 == --end ]]; then touch "$2/ended"; fi""",
+    }.items():
+        cmd = plugin / "bin" / name
+        cmd.write_text("#!/bin/bash\n" + body)
+        cmd.chmod(0o755)
+    ssh = """case "$*" in
+        *"bash -s -- "*)
+            echo "$*" >> "$HOME/checks"
+            while [[ $1 != bash ]]; do shift; done
+            exec "$@" ;;
+        *"bash -s") exit 1 ;;
+    esac
+    cat >/dev/null"""
+    deleted, _ = end(tmp_path, copy_of(GOOD), answers=answers, ssh=ssh, flock="", lane_env={
+        "TEAM_RUNS_ROOT": str(tmp_path / "runs"), "LANE_PLUGIN": str(plugin), **extra,
+    })
+    assert not deleted
+    checks = (tmp_path / "checks").read_text().splitlines()
+    req = checks[0].split()[-1]
+    assert any(line.endswith(f"--cancel {req}") for line in checks)
+    assert not (run_dir / f"locks/shutdown-{req}").exists()
     sent = (tmp_path / "sent").read_text().splitlines()
     assert any("send orchestrator Manual shutdown canceled; resume work. --from minder --when-idle" in line for line in sent)
 
@@ -4930,6 +4996,11 @@ def test_activity_sql_suppresses_idle_poke_during_manual_shutdown_and_rearms_aft
     put("logbook", "3", {"n": 3, "run_id": "run-2", "seat": "minder", "event": "shutdown-canceled", "detail": "req1", "ts": "2026-12-20T02:10:00+00:00"})
     assert query(mac).split("|")[2] == "f"
 
-    # A second shutdown request suppresses it again.
+    # Two concurrent shutdown requests: canceling one leaves the other active until it is also canceled.
     put("logbook", "4", {"n": 4, "run_id": "run-2", "seat": "minder", "event": "shutdown-requested", "detail": "req2", "ts": "2026-12-20T02:20:00+00:00"})
+    put("logbook", "5", {"n": 5, "run_id": "run-2", "seat": "minder", "event": "shutdown-requested", "detail": "req3", "ts": "2026-12-20T02:21:00+00:00"})
     assert query(mac).split("|")[2] == "t"
+    put("logbook", "6", {"n": 6, "run_id": "run-2", "seat": "minder", "event": "shutdown-canceled", "detail": "req3", "ts": "2026-12-20T02:22:00+00:00"})
+    assert query(mac).split("|")[2] == "t"
+    put("logbook", "7", {"n": 7, "run_id": "run-2", "seat": "minder", "event": "shutdown-canceled", "detail": "req2", "ts": "2026-12-20T02:23:00+00:00"})
+    assert query(mac).split("|")[2] == "f"

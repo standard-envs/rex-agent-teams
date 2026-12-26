@@ -413,28 +413,29 @@ def main(argv: list[str] | None = None) -> int:
         reads = 0
         try:
             while run.is_dir():
-                if board.ended_marker(run).exists():
-                    break
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
                 first, seen, others = "", [], {}
+                ended = board.ended_marker(run).exists()
                 with asked_again():
                     if board.live_reading(run)[1]:
                         break
-                    first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
-                    ref, prs = queue()
-                    seen = prs
-                    reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
-                    record(run, ref, prs, reads % OTHERS == 1)
-                    ping(run, prs)
-                with asked_again():
-                    others = elsewhere(run, first, seen) if first else {}
-                for repo, numbers in others.items():
-                    with asked_again():  # one repo GitHub refuses does not stop the others
-                        os.environ["GH_REPO"] = repo
-                        ref, prs = queue(numbers)
-                        record(run, ref, prs, False)
-                        ping(run, prs, True)
+                    if not ended:
+                        first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
+                        ref, prs = queue()
+                        seen = prs
+                        reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
+                        record(run, ref, prs, reads % OTHERS == 1)
+                        ping(run, prs)
+                if not ended:
+                    with asked_again():
+                        others = elsewhere(run, first, seen) if first else {}
+                    for repo, numbers in others.items():
+                        with asked_again():  # one repo GitHub refuses does not stop the others
+                            os.environ["GH_REPO"] = repo
+                            ref, prs = queue(numbers)
+                            record(run, ref, prs, False)
+                            ping(run, prs, True)
                 if args.once:
                     break
                 if rfd is None:

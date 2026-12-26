@@ -1681,6 +1681,13 @@ def test_only_verified_class_transfers_are_neutral(run, case, monkeypatch):
         ["/opt/lane/plugin/bin/board", "left"],
         ["scripts/board.py", "show"],
         ["python3", "scripts/team.py", "send", "orchestrator", "hi"],
+        ["python3", "--check-hash-based-pycs", "always", "scripts/board.py", "bg", "T1", "--", "echo", "hi"],
+        ["python3", "-uW", "ignore", "scripts/board.py", "show"],
+        ["python3", "-m", "board", "show"],
+        ["uv", "run", "python", "plugins/rex-agent-team/scripts/board.py", "bg", "T1", "--", "echo", "hi"],
+        ["uv", "run", "--python", "3.14", "--with", "pytest", "python3", "scripts/team.py", "send", "orchestrator", "hi"],
+        ["uv", "--directory", ".", "run", "--no-sync", "board", "show"],
+        ["uv", "run", "bash", "-c", "board show"],
         ["bash", "-lc", "board show"],
         ["sh", "-c", "/opt/lane/plugin/bin/team send orchestrator hi"],
         ["team send orchestrator hi"],
@@ -1711,6 +1718,9 @@ def test_bg_refuses_wrapping_board_or_team_across_option_orders(run, tmp_path, m
         ["git", "push", "-u", "origin", "HEAD"],
         ["pytest", "-k", "team"],
         ["bash", "-c", "pytest -k board"],
+        ["uv", "run", "--python", "3.14", "pytest", "-k", "board"],
+        ["uv", "run", "/tmp/my board/test"],
+        ["python3", "--check-hash-based-pycs", "always", "-m", "pytest", "-k", "team"],
     ],
 )
 def test_bg_allows_normal_commands_mentioning_board_or_team_as_arguments(run, tmp_path, monkeypatch, cmd):

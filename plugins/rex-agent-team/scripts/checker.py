@@ -85,22 +85,28 @@ def retry_after(detail: str) -> float | None:
 
 
 def cooling_down(run: Path) -> bool:
-    """Whether `checker.cooldown` is active; removes an expired cooldown file."""
+    """Whether `checker.cooldown` is active; removes an expired cooldown file under the cooldown lock."""
     path = run / "locks" / "checker.cooldown"
-    try:
-        until = float(path.read_text().strip())
-    except (OSError, ValueError):
+    if not path.exists():
         return False
-    if until > time.time():
-        return True
-    path.unlink(missing_ok=True)
-    return False
+    (run / "locks").mkdir(exist_ok=True)
+    with (run / "locks" / "checker.cooldown.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            until = float(path.read_text().strip())
+        except (OSError, ValueError):
+            return False
+        if until > time.time():
+            return True
+        path.unlink(missing_ok=True)
+        return False
 
 
 def set_cooldown(run: Path, wait_sec: float, detail: str) -> None:
     """Write `checker.cooldown` and send one redacted alert to the lead for this cooldown window."""
     now = time.time()
     until = now + wait_sec
+    (run / "locks").mkdir(exist_ok=True)
     path = run / "locks" / "checker.cooldown"
     with (run / "locks" / "checker.cooldown.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

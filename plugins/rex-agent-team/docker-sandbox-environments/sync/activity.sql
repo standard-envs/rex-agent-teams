@@ -3,6 +3,7 @@
 with current_rows as (
     select tbl, key, copied, row->>'run_id' as run_id, row->'body' as body,
            row->>'event' as log_event,
+           row->>'detail' as log_detail,
            case when pg_input_is_valid(coalesce(row->>'n', key), 'bigint')
                 then coalesce(row->>'n', key)::bigint else 0 end as log_n,
            case tbl when 'messages' then row->'body'->>'utc'
@@ -27,9 +28,15 @@ with current_rows as (
            max(array[copied, coalesce(source_time, 'infinity')]) filter (where active) as last_active,
            max(array[copied, coalesce(source_time, '-infinity')]) filter (where tbl = 'messages'
                and body->>'from' = 'minder' and body->>'text' like 'Nothing new has reached the board for%') as last_poke,
-           coalesce((select log_event = 'shutdown-requested' from timed
-               where tbl = 'logbook' and log_event in ('shutdown-requested', 'shutdown-canceled')
-               order by coalesce(source_time, copied) desc, log_n desc limit 1), false) as shutting_down,
+           exists (
+               select 1 from (
+                   select distinct on (log_detail) log_event
+                   from timed
+                   where tbl = 'logbook' and log_event in ('shutdown-requested', 'shutdown-canceled')
+                   order by log_detail, coalesce(source_time, copied) desc, log_n desc
+               ) latest
+               where log_event = 'shutdown-requested'
+           ) as shutting_down,
            max(run_id) as run_id
     from timed
 )

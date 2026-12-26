@@ -594,8 +594,6 @@ def main(argv: list[str] | None = None) -> int:
             first = True
             reasons: set[str] = set()
             while run.is_dir():
-                if board.ended_marker(run).exists():
-                    break
                 if rfd is not None:
                     reasons |= wake_fifo.drain(rfd)  # drain before reading so mid-pass wakes queue for the next select
                 due = time.monotonic() - nagged >= NAG
@@ -603,25 +601,26 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     if board.live_reading(run)[1]:
                         break
-                    events = board.read_events(run)[0]
-                    started = board.orchestrator_started(run, events)
-                    woke = bool(reasons)
-                    if due or woke:  # before waking a seat: a failing model is busy while retrying
-                        down(run, started=started)
-                    if first or woke or _held_files(run) or _has_queued_takes(run) or _has_untold(run, events):
-                        tell(run)
-                        deliver(run)
-                        wake(run)
-                    if due or woke or _has_running_hold(run, events):
-                        nag(run, send_due=due, started=started)
-                    waiting = report(run) if started else False
-                    if due:
-                        nagged = time.monotonic()
-                    events = board.read_events(run)[0]
-                    tickets = board.fold(events)
-                    started = board.orchestrator_started(run, events)
-                    nag_in = NAG - (time.monotonic() - nagged)
-                    timeout = next_wait(run, events, tickets, started, nag_in, datetime.now(UTC), waiting)
+                    if not board.ended_marker(run).exists():
+                        events = board.read_events(run)[0]
+                        started = board.orchestrator_started(run, events)
+                        woke = bool(reasons)
+                        if due or woke:  # before waking a seat: a failing model is busy while retrying
+                            down(run, started=started)
+                        if first or woke or _held_files(run) or _has_queued_takes(run) or _has_untold(run, events):
+                            tell(run)
+                            deliver(run)
+                            wake(run)
+                        if due or woke or _has_running_hold(run, events):
+                            nag(run, send_due=due, started=started)
+                        waiting = report(run) if started else False
+                        if due:
+                            nagged = time.monotonic()
+                        events = board.read_events(run)[0]
+                        tickets = board.fold(events)
+                        started = board.orchestrator_started(run, events)
+                        nag_in = NAG - (time.monotonic() - nagged)
+                        timeout = next_wait(run, events, tickets, started, nag_in, datetime.now(UTC), waiting)
                 except (board.BoardError, board.Refused, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
                     complain(str(e))
                 first = False

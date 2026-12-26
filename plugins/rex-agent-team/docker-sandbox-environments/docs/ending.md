@@ -28,7 +28,7 @@ The terminal lists missing acknowledgements and shows `board left`. Every ten se
 
 - Type **`now`** at either prompt to stop immediately and start the checked save. Use it if a seat is rate-limited, the team never started, or you are retrying a save. At the first prompt this skips sending messages.
 - Type **`q`** while waiting (or interrupt with Ctrl-C) to exit without starting the save. The Mac runs `sync/wind-down.sh --cancel` to remove the shutdown lock, log `shutdown-canceled`, and send `"Manual shutdown canceled; resume work."` to the orchestrator. The lane keeps billing while running, and its normal deadline and automatic shutdown still apply.
-- If the copy fails verification, answer **`n`** to “Delete anyway?” to keep the VM for recovery. `now` never skips verification.
+- If the copy fails verification, answer **`n`** to “Delete anyway?” to keep the VM for recovery; this also cancels any active manual shutdown request. `now` never skips verification. If the board was already closed, `board left --resume` reopens it, clears any remaining manual shutdown state, and wakes the watchers.
 
 The Mac supplies the shutdown script over SSH. It works with an existing image that has the team and board commands.
 

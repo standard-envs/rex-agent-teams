@@ -17,7 +17,7 @@ send_request() {
     echo "$output"
 }
 main() {
-    local cancel=0 request="" plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id team receipts rc
+    local cancel=0 request="" plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id team receipts rc canceled
     local waiting=()
     while (($#)); do
         case $1 in
@@ -35,6 +35,10 @@ main() {
     id=$(jq -er .run "$run/store.json")
     team=$(jq -er .team "$run/store.json")
     receipts=$run/locks/shutdown-$request
+    mkdir -p "$run/locks"
+    # Serialize start and cancel for this request id so a racing start cannot reactivate a canceled request.
+    exec 8>>"$run/locks/shutdown-$request.lock"
+    flock 8
     if ((cancel)); then
         rm -rf -- "$receipts"
         psql -Xq -v ON_ERROR_STOP=1 -d "$dsn" -v team="$team" -v run="$id" -v request="$request" <<'SQL'
@@ -45,12 +49,23 @@ where not exists (
     where run_id = :'run' and event = 'shutdown-canceled' and detail = :'request'
 );
 SQL
+        exec 8>&-
         rc=0
         "$plugin/bin/team" --run "$run" send orchestrator "Manual shutdown canceled; resume work." --from minder --when-idle || rc=$?
         case $rc in
             0|3|4) return 0 ;;
             *) return "$rc" ;;
         esac
+    fi
+    canceled=$(psql -XqAt -v ON_ERROR_STOP=1 -d "$dsn" -v run="$id" -v request="$request" <<'SQL'
+select 1 from logbook
+where run_id = :'run' and event = 'shutdown-canceled' and detail = :'request'
+limit 1;
+SQL
+    )
+    if [[ -n $canceled ]]; then
+        exec 8>&-
+        return 1
     fi
     roster=$("$plugin/bin/team" --run "$run" roster --json)
     seats=$(jq -er '.[].tab' <<<"$roster")
@@ -60,15 +75,16 @@ insert into logbook (team, run_id, seat, event, detail)
 select :'team', :'run', 'minder', 'shutdown-requested', :'request'
 where not exists (
     select 1 from logbook
-    where run_id = :'run' and event = 'shutdown-requested' and detail = :'request'
+    where run_id = :'run' and event in ('shutdown-requested', 'shutdown-canceled') and detail = :'request'
 );
 SQL
     printf -v message 'Manual shutdown requested. Stop taking or assigning work. Finish the current safe step. Commit and push only if already authorized and all checks and reviews allow it. Verify any push. Preserve blocked or unfinished work. For each unfinished ticket you hold, write board handoff with branch, commit, local edits, tests, blockers and next step, then run board drop or board block so no ticket stays taken. Do not run lane-done. When safe to stop, run: %q log "$TEAM_SEAT" shutdown-ready %s' "$plugin/bin/team" "$request"
     # A failed lead or a busy seat must not delay delivery to the others.
     while IFS= read -r seat; do
-        send_request "$seat" </dev/null &
+        send_request "$seat" </dev/null 8>&- &
     done <<<"$seats"
     wait
+    exec 8>&-
     ready=$(psql -XqAt -v ON_ERROR_STOP=1 -d "$dsn" -v run="$id" -v request="$request" <<'SQL'
 select distinct seat from logbook
 where run_id = :'run' and event = 'shutdown-ready' and detail = :'request';
@@ -82,6 +98,7 @@ SQL
         "$plugin/bin/board" --run "$run" left || true
         return 10
     fi
+    [[ -d $receipts ]] || return 1
     echo "Every seat acknowledged shutdown."
     # Close under the board lock. A lost SSH reply may leave it already closed.
     if [[ -f $run/ended ]]; then

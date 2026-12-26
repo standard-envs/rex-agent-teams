@@ -419,7 +419,8 @@ cancel_wind_down() {  # <its ssh address> <request>: clear shutdown state and wa
 wind_down() {  # <its ssh address>: delivery and an explicit acknowledgement are different things
     local host=$1 request answer rc started
     request=$(openssl rand -hex 16)
-    trap 'trap - INT TERM; cancel_wind_down "$host" "$request"; return 1' INT TERM
+    wind_request=$request
+    trap 'trap - INT TERM; cancel_wind_down "$host" "$request"; wind_request=; return 1' INT TERM
     while true; do
         rc=0
         ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$host" \
@@ -438,12 +439,13 @@ wind_down() {  # <its ssh address>: delivery and an explicit acknowledgement are
             fi
             trap - INT TERM
             cancel_wind_down "$host" "$request"
+            wind_request=
             return 1
         fi
         case $answer in
             now) trap - INT TERM; return 0 ;;
             "") ;;
-            *) trap - INT TERM; cancel_wind_down "$host" "$request"; return 1 ;;
+            *) trap - INT TERM; cancel_wind_down "$host" "$request"; wind_request=; return 1 ;;
         esac
     done
 }
@@ -826,6 +828,7 @@ case "${1-}" in
     rm)
         [[ $# == 2 ]] || usage
         vm=$(id "$2")
+        wind_request=
         read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
         case $yes in
             y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;
@@ -835,7 +838,10 @@ case "${1-}" in
         # Saving it wakes a stopped lane, so that comes after the question.
         if ! end "$2" "$vm"; then
             read -rp "Delete $2 anyway, and lose whatever was not saved? (y/N) " yes
-            [[ $yes == [yY]* ]] || exit 1
+            if [[ $yes != [yY]* ]]; then
+                [[ -z $wind_request ]] || cancel_wind_down "$(at "$2" "$vm")" "$wind_request"
+                exit 1
+            fi
             [[ $(id "$2") == "$vm" ]] || { echo "lane: $2 is gone, or is another lane now" >&2; exit 1; }
             dock rm "$2" --force
             revoke "$vm"
