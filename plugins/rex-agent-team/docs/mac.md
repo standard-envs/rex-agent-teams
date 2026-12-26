@@ -59,13 +59,13 @@ If you ran the team on files first, give its lineup a `store` and `launch/mac` s
 
 The board at `http://127.0.0.1:8897/` is bound to this Mac only, unless you change `board_bind` (and `board_port`) in `lineups/mac.json`. It answers only to its own names (`127.0.0.1`, `localhost`), so a website that points some other name at this Mac cannot read it.
 
-Each page load is drawn fresh from the database. The page reloads itself every 10 seconds, except while a comment box is open or holds text, or a column's `and N more` is open. `/board.md` serves the same content as markdown. In a terminal: `board.py show` and `board.py cards`; from a shell outside the team's tabs, add `--run <run folder>`.
+Each page load is drawn fresh from the database. The page draws itself again every 10 seconds, except while a comment box is open or holds text, or a column's `and N more` is open. `/board.md` serves the same content as markdown. In a terminal: `board.py show` and `board.py cards`; from a shell outside the team's tabs, add `--run <run folder>`.
 
 Every ticket has a comments line (`add a comment`, or `N comments`). Done and Not ready yet show their newest 20 cards; the rest are under `and N more` at the foot of the column. Open the line, write, and press **Add comment**:
 
 - The comment (up to 2000 characters, line breaks kept) is saved to the database first.
 - Then one seat gets it as a message: the seat holding the ticket; for a ticket in review, the seat that put it there; otherwise the orchestrator. It arrives as `[from user] The user commented on T12 (<title>): <the comment, cut at 300 characters> · all of it: board.py comments T12`. Set `AGENT_TEAM_HUMAN` to put your name there (see the README's [person setting](../README.md#the-person-running-the-team)).
-- The page comes back at that ticket and says who was messaged, or why not (`agent3 was not messaged: ...`). The comment stays saved either way.
+- The page stays where it is. The comment shows in the ticket's list as soon as it is saved, and the box is free for the next one. The line under the box then says who was messaged, or why not (`agent3 was not messaged: ...`). The comment stays saved either way.
 
 Seats see a ticket's last 10 comments when they take it, and `board.py comments T12` prints all of them (`--json` for the rows). From your own terminal, `board.py --run <run folder> --seat user comment T12 "<text>"` (`-` reads stdin) records one without messaging anyone; use your own seat if you set `AGENT_TEAM_HUMAN`.
 

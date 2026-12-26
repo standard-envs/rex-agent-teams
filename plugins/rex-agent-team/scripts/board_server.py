@@ -3,7 +3,7 @@
 the person's comments on its tickets.
   board_server.py --run RUN_DIR --bind IP --port N
 
-GET / is the board page (backlog, seats, report cards; it reloads itself every 10 s, and waits while
+GET / is the board page (backlog, seats, report cards; it draws itself again every 10 s, and waits while
 a comment is being written). For a Postgres run each ticket shows its comments and a box to add one.
 GET /board.md is the same board as markdown, GET /run names the run, this server's pid and its
 scripts' folder (so a starter can tell whether the port already serves this run), and POST /comment saves a comment. Other
@@ -20,7 +20,9 @@ REQUEST_TIMEOUT_S is dropped.
 
 A saved comment is sent as one line to the seat it concerns (the ticket's holder while taken, the
 seat that put it back while in review, else the orchestrator) with `team.py send ... --from <the person's seat>`
-($BOARD_TEAM_PY, default this folder's team.py). A failed send keeps the comment; either way the
+($BOARD_TEAM_PY, default this folder's team.py). A failed send keeps the comment. The page asks for
+NDJSON and stays where it is: it gets one line once the comment is saved, with the ticket's comments,
+and one once the seat was told, or why not. A post without the page's script waits for both, and the
 page comes back on the ticket, its comments open, with one line saying what happened. That line is
 signed with a key this process makes at start, so a link from anywhere else cannot put words on
 the page.
@@ -36,6 +38,7 @@ that something else holds. The started server is detached and logs to RUN_DIR/lo
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hmac
 import ipaddress
 import json
@@ -66,7 +69,9 @@ import team
 # names fit in the rest
 MAX_BODY = board.COMMENT_MAX * 12 + 1024
 DRAIN_MAX = 1 << 20  # a refused body up to this size is read first, so the reply is not reset away
-SEND_TIMEOUT_S = 30
+NDJSON = "application/x-ndjson"
+# seconds for one send: comments posted one after another wait for each other in the same seat's pane
+SEND_TIMEOUT_S = team.LOCK_WAIT + 30
 REQUEST_TIMEOUT_S = 30  # seconds a connection may sit idle or stall mid-request
 START_WAIT_S = 5.0
 
@@ -256,11 +261,16 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
             fields = urllib.parse.parse_qs(body, keep_blank_values=True)
             tid = (fields.get("id") or [""])[0]
             text = (fields.get("text") or [None])[0]
+            stays = NDJSON in (self.headers.get("Accept") or "")  # the page's script, which reads line by line
             try:
                 t = board.add_comment(run, human.seat(), tid, text)
             except (board.BoardError, pg.PgError, OSError) as e:
                 outcome = f"not saved on {tid}: {e}"
+                if stays:
+                    return self.reply(200, NDJSON, json.dumps({"saved": False, "said": outcome}) + "\n")
             else:
+                if stays:
+                    return self.saved(t, text or "")
                 outcome = f"comment saved on {tid}, {notify(run, t, text or '')}"
             where = (
                 "/?said=" + urllib.parse.quote(outcome) + "&sig=" + sign(outcome)
@@ -270,6 +280,24 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
             self.send_header("Location", where)
             self.send_header("Content-Length", "0")
             self.end_headers()
+
+        def saved(self, t: dict[str, Any], text: str) -> None:
+            """Answer the page once the comment is saved, and again once its seat is told."""
+            try:
+                now = board.html_said(board.pg_store(run).comments(t["id"]))
+            except (board.BoardError, pg.PgError, OSError):  # saved all the same: the page's next copy has it
+                now = ""
+            said = f"comment saved on {t['id']}"
+            self.close_connection = True  # the answer has no length: it ends with the connection
+            with contextlib.suppress(OSError):  # a page closed meanwhile: its seat is told all the same
+                self.send_response(200)
+                self.send_header("Content-Type", NDJSON)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(json.dumps({"saved": True, "said": said, "comments": now}).encode() + b"\n")
+            told = notify(run, t, text)
+            with contextlib.suppress(OSError):
+                self.wfile.write(json.dumps({"said": f"{said}, {told}"}).encode() + b"\n")
 
         def refuse(self, code: int, text: str) -> None:
             try:  # read what was sent first: closing on unread bytes resets the reply away

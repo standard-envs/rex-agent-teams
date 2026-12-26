@@ -219,6 +219,57 @@ def test_a_comment_is_saved_and_messages_the_holder(served, prun):
     assert argv[4] == "The user commented on T1 (first): hi there · all of it: board.py comments T1"
 
 
+# a send that waits until the test lets it go
+HELD_SEND = FAKE_SEND.replace("with open", """import time
+while not os.path.exists(os.environ["FAKE_SEND_GO"]):
+    time.sleep(0.01)
+with open""", 1)
+
+
+@pytest.fixture
+def held(prun, tmp_path, monkeypatch):
+    """Sends wait for this file."""
+    monkeypatch.setenv("FAKE_SEND_GO", str(tmp_path / "go"))
+    monkeypatch.setenv("BOARD_TEAM_PY", str(script(tmp_path / "team.py", HELD_SEND)))
+    yield tmp_path / "go"
+    (tmp_path / "go").touch()
+
+
+def from_the_page(url: str, fields: dict[str, str]):
+    """A comment as the page's script posts it; the answer is read line by line."""
+    req = urllib.request.Request(url + "/comment", data=urllib.parse.urlencode(fields).encode(), method="POST")
+    req.add_header("Origin", url)
+    req.add_header("Accept", board_server.NDJSON)
+    return urllib.request.urlopen(req, timeout=5)
+
+
+def test_the_page_hears_a_comment_is_saved_before_its_seat_is_told(served, prun, held):
+    with from_the_page(served, {"id": "T1", "text": "<b>hi"}) as answer:
+        first = json.loads(answer.readline())
+        assert first["saved"] and first["said"] == "comment saved on T1" and sends(prun) == []
+        assert "<summary>1 comment</summary>" in first["comments"] and "&lt;b&gt;hi" in first["comments"]
+        held.touch()
+        assert json.loads(answer.readline()) == {"said": "comment saved on T1, sent to agent3"}
+        assert answer.readline() == b""
+
+
+def test_a_page_closed_once_its_comment_is_saved_still_has_its_seat_told(served, prun, held):
+    with from_the_page(served, {"id": "T1", "text": "hi"}) as answer:
+        assert json.loads(answer.readline())["saved"]
+    held.touch()
+    until = time.monotonic() + 5
+    while not sends(prun) and time.monotonic() < until:
+        time.sleep(0.01)
+    assert [argv[3] for argv in sends(prun)] == ["agent3"]
+
+
+def test_the_page_hears_why_a_comment_was_not_saved(served, prun):
+    with from_the_page(served, {"id": "NOPE", "text": "hi"}) as answer:
+        (line,) = answer.read().splitlines()
+    assert json.loads(line)["saved"] is False and "no ticket 'NOPE'" in json.loads(line)["said"]
+    assert sends(prun) == []
+
+
 def test_a_long_comment_is_sent_whole(served, prun):
     post(served, {"id": "T1", "text": "x" * 400})
     (argv,) = sends(prun)

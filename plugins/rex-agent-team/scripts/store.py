@@ -78,7 +78,8 @@ class FileStore:
     def lock_path(self) -> Path:
         return self.run / "locks" / "board.lock"
 
-    def event_lines(self) -> list[str]:
+    def event_lines(self, ticket: str | None = None) -> list[str]:
+        """Every line of the log: a file has no way to read one `ticket`'s alone."""
         path = self.run / "tickets.jsonl"
         if not path.exists():
             return []
@@ -165,9 +166,14 @@ class PgStore:
     def lock_path(self) -> Path:
         return self.lock
 
-    def event_lines(self) -> list[str]:
-        """The team's events, every run's, each with the `run_id` it was recorded in."""
-        got = self._rows("select body, run_id from events where team = :'team' order by n")
+    def event_lines(self, ticket: str | None = None) -> list[str]:
+        """The team's events, every run's, each with the `run_id` it was recorded in: one ticket's when named,
+        found without an index (0.1 s over 23,000 events on a busy lane, 2026-12-26)."""
+        got = self._rows(
+            "select body, run_id from events where team = :'team' "
+            "and (:'ticket' = '' or body->>'id' = :'ticket') order by n",
+            ticket=ticket or "",
+        )
         return [json.dumps({**r["body"], "run_id": r["run_id"]}, ensure_ascii=False) for r in got]
 
     def append_events(self, events: list[dict[str, Any]]) -> None:
