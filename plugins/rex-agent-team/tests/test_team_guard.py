@@ -809,8 +809,11 @@ def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
     wt = str(checkout / ".worktrees" / "wt")
     quoted = f"S={OWN}; cat > $S/run.sh <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub"
     assert guard(bash(quoted, wt), run) is None
+    nested = f"S={OWN}; bash <<'OUTER'\ncat <<'INNER'\nS=/tmp\nINNER\nOUTER\nrm -rf $S/sub"
+    assert guard(bash(nested, wt), run) is None  # one inside a script that a shell reads
     for bad in (
         f"S={OWN}; S=/tmp; rm -rf $S/sub",
+        f"S={OWN}; bash <<'OUTER'\ncat <<'INNER'\nx\nINNER\nS=/tmp\nrm -rf $S/sub\nOUTER",
         f"S={OWN}; cat > $S/run.sh <<EOF\n$(S=/tmp)\nEOF\nrm -rf $S/sub",
         f"S={OWN}; bash <<'EOF'\nS=/tmp\nrm -rf $S/sub\nEOF",
         "S=; X=${S:=../../..} true; rm -rf sub/$S",  # := in front of a command sets S as well

@@ -320,7 +320,7 @@ def spot(word: str, at: Path) -> list[Path]:
     above, part, rest = Path(*path.parts[:i]).resolve(), path.parts[i], path.parts[i + 1 :]
     if Path.home().resolve().is_relative_to(above):
         return [above]
-    if (each := braces(word)) != [word]:
+    if (each := braces(word)) != [word]:  # the same as naming each folder, which may be in several worktrees
         return [p for b in each for p in spot(b, at)]
     if part[0] in "*?" or re.search(r"[\[{]|\*\*", part) or any(c in p for p in rest for c in "$*?[{"):
         return [above]

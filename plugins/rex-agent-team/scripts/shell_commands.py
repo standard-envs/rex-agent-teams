@@ -323,6 +323,7 @@ class Reader:
             body = Reader("\n".join(lines), self.out, self.ids, self.unknown)
             if reads_input(words):
                 body.commands((*scope, ~next(self.ids)))
+                self.data += [(start + a, start + b) for a, b in body.data]  # those inside the script itself
             elif not literal:
                 body.quoted(scope, "")
             else:
