@@ -58,6 +58,73 @@ SPEC = 6000  # characters of the ticket's spec the first reader gets: without it
 EFFORT = "medium"
 HUNG = 900  # seconds after which a reading, which takes up to three minutes, is stuck: the next check reads it again
 SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where the claims are
+COOLDOWN_DEFAULT = 600  # seconds to wait when HTTP 429 gives no reset duration: 196 consecutive 429s in 3.5h (2026-12-25)
+RATE_LIMIT = re.compile(r"\b(?:429|rate_limit_error|rate limit exceeded)\b", re.IGNORECASE)
+RESET_AFTER = re.compile(r"reset\s+after\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", re.IGNORECASE)
+
+
+class RateLimited(board.BoardError):
+    """The provider returned HTTP 429 / rate_limit_error."""
+
+    def __init__(self, message: str, wait_sec: float) -> None:
+        super().__init__(message)
+        self.wait_sec = wait_sec
+
+
+def retry_after(detail: str) -> float | None:
+    """Seconds until a 429 cooldown expires, or None when `detail` is not a rate-limit error."""
+    if not RATE_LIMIT.search(detail):
+        return None
+    m = RESET_AFTER.search(detail)
+    if m and any(m.groups()):
+        hours, mins, secs = (float(g or 0) for g in m.groups())
+        total = hours * 3600 + mins * 60 + secs
+        if total > 0:
+            return total
+    return float(COOLDOWN_DEFAULT)
+
+
+def cooling_down(run: Path) -> bool:
+    """Whether `checker.cooldown` is active; removes an expired cooldown file under the cooldown lock."""
+    path = run / "locks" / "checker.cooldown"
+    if not path.exists():
+        return False
+    (run / "locks").mkdir(exist_ok=True)
+    with (run / "locks" / "checker.cooldown.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            until = float(path.read_text().strip())
+        except (OSError, ValueError):
+            return False
+        if until > time.time():
+            return True
+        path.unlink(missing_ok=True)
+        return False
+
+
+def set_cooldown(run: Path, wait_sec: float, detail: str) -> None:
+    """Write `checker.cooldown` and send one redacted alert to the lead for this cooldown window."""
+    now = time.time()
+    until = now + wait_sec
+    (run / "locks").mkdir(exist_ok=True)
+    path = run / "locks" / "checker.cooldown"
+    with (run / "locks" / "checker.cooldown.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            prev = float(path.read_text().strip())
+        except (OSError, ValueError):
+            prev = 0.0
+        if prev > now:
+            if until > prev:
+                path.write_text(f"{until:.0f}\n")
+            return
+        path.write_text(f"{until:.0f}\n")
+    until_iso = datetime.fromtimestamp(until, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    note = hide(
+        f"Checker paused until {until_iso} after provider HTTP 429 ({detail})."
+        " Transcript checking resumes on later turns once the cooldown expires."
+    )
+    minder.send(run, minder.lead(run), note, "checker", when_idle=True)
 # a file a call names: an absolute path, or one in the run folder's plans, ran or notes
 NAMED_FILE = re.compile(r"(?<![\w./-])(?:/|(?:plans|ran|notes)/)[^\s'\"`()<>,;]+")
 LABEL = {"told": "TOLD", "said": "SAID", "ran": "RAN", "got": "RESULT"}
@@ -195,7 +262,11 @@ def answer(model: str, text: str, fields: dict[str, Any]) -> list[dict[str, Any]
             got = got[-1]
         return got["structured_output"]["mistakes"]
     except (ValueError, LookupError, TypeError):
-        raise board.BoardError(f"the checker got no answer: {(r.stderr or r.stdout).strip()[-400:]}")
+        raw = "\n".join(s for s in (r.stderr.strip(), r.stdout.strip()) if s)
+        detail = hide((r.stderr or r.stdout).strip())[-400:]
+        if (wait := retry_after(raw)) is not None:
+            raise RateLimited(f"the checker hit HTTP 429: {detail}", wait)
+        raise board.BoardError(f"the checker got no answer: {detail}")
 
 
 def shows(quote: str, new: str) -> bool:
@@ -203,12 +274,23 @@ def shows(quote: str, new: str) -> bool:
     return bool(quote.strip()) and " ".join(quote.split()) in " ".join(new.split())
 
 
+class _CoolingDown(Exception):
+    """Another checker started a cooldown between the first and second model calls."""
+
+
 def found(
-    before: str, new: str, ticket: str = "", past: list[str] | None = None, roots: list[Path] | None = None
+    before: str,
+    new: str,
+    ticket: str = "",
+    past: list[str] | None = None,
+    roots: list[Path] | None = None,
+    run: Path | None = None,
 ) -> list[dict[str, str]]:
     """The seat's mistakes in `new`, one of a kind, each with a quote that is really there."""
     out: dict[str, dict[str, str]] = {}
     said = [m for m in ask(prompt(before, new, ticket, past or [])) if shows(m["quote"], new)]
+    if said and run is not None and cooling_down(run):
+        raise _CoolingDown()
     for m in stands(before, new, said, ticket, roots):  # the spec that allows a call, the second reader sees too
         out.setdefault(m["kind"], m)
     return list(out.values())
@@ -221,8 +303,10 @@ def line(quote: Any) -> str:
 
 def check(run: Path, seat: str, session: str, path: Path) -> None:
     """Check what is new in a seat's session, one check of a seat at a time and one of a session waiting."""
-    time.sleep(SETTLE)
     (run / "locks").mkdir(exist_ok=True)
+    if cooling_down(run):
+        return
+    time.sleep(SETTLE)
     # One waits for its turn, and reads all that came by then, so any other of this session has nothing left to do. A
     # session too long to keep up with once had 997 waiting, in 11 GB of memory (2026-12-23).
     turn = f"check-{seat}-{hashlib.sha256(str(path).encode()).hexdigest()[:12]}.next"
@@ -258,8 +342,17 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
             if not any(what in ("said", "ran") for what, _ in part):
                 before = f"{before}\n{shown(part)}"  # the evidence for what the seat says next
                 continue
+            if cooling_down(run):
+                return
+            try:
+                calls = found(before, shown(part), about, past, roots, run=run)
+            except RateLimited as e:
+                set_cooldown(run, e.wait_sec, str(e))
+                return
+            except _CoolingDown:
+                return
             got = []
-            for m in found(before, shown(part), about, past, roots):
+            for m in calls:
                 if m["kind"] not in made and line(m["quote"]) not in lines:
                     got.append(m)
                     made.add(m["kind"])

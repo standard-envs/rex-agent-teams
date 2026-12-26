@@ -382,7 +382,7 @@ def asked_again() -> Iterator[None]:
     """Say what a read failed on, and carry on: it is asked again at the next read."""
     try:
         yield
-    except (board.BoardError, pg.PgError, OSError) as e:
+    except (board.BoardError, board.Refused, pg.PgError, OSError) as e:
         minder.complain(f"pr_queue: {e}")
     except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
         minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
@@ -416,23 +416,26 @@ def main(argv: list[str] | None = None) -> int:
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
                 first, seen, others = "", [], {}
+                ended = board.ended_marker(run).exists()
                 with asked_again():
                     if board.live_reading(run)[1]:
                         break
-                    first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
-                    ref, prs = queue()
-                    seen = prs
-                    reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
-                    record(run, ref, prs, reads % OTHERS == 1)
-                    ping(run, prs)
-                with asked_again():
-                    others = elsewhere(run, first, seen) if first else {}
-                for repo, numbers in others.items():
-                    with asked_again():  # one repo GitHub refuses does not stop the others
-                        os.environ["GH_REPO"] = repo
-                        ref, prs = queue(numbers)
-                        record(run, ref, prs, False)
-                        ping(run, prs, True)
+                    if not ended:
+                        first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
+                        ref, prs = queue()
+                        seen = prs
+                        reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
+                        record(run, ref, prs, reads % OTHERS == 1)
+                        ping(run, prs)
+                if not ended:
+                    with asked_again():
+                        others = elsewhere(run, first, seen) if first else {}
+                    for repo, numbers in others.items():
+                        with asked_again():  # one repo GitHub refuses does not stop the others
+                            os.environ["GH_REPO"] = repo
+                            ref, prs = queue(numbers)
+                            record(run, ref, prs, False)
+                            ping(run, prs, True)
                 if args.once:
                     break
                 if rfd is None:

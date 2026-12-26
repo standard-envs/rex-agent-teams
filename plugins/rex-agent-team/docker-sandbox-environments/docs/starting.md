@@ -145,7 +145,7 @@ Start with [`.env.example`](../.env.example), which lists every setting. For wha
 | File | What it does |
 |---|---|
 | `local/bin/lane-setup` | Runs in the freshly cloned repo, if `LANE_SETUP` is not set |
-| `local/bin/lane-review` | Reviews a ticket before its first push, if `LANE_REVIEW` is not set |
+| `local/bin/lane-review` | Reviews a ticket before its first push, if `LANE_REVIEW` is not set; custom wrappers should route by seat CLI or fall back cleanly on provider HTTP 429 |
 | `local/home/`, `local/etc/` | Copied over the image's own settings for each CLI |
 | `local/plugins/<name>/` | A plugin your repo's own rules call (a review or slop-check command), as its folder with `.claude-plugin/plugin.json` and `skills/`. Claude seats load it with `--plugin-dir`, and every other CLI reads its skills. Keep logins out, as for `home/` |
 | `local/sign-in` | Run on your Mac by `./lane up` with `auth-admin`, `auth-owner`, `auth-user` and each other `auth-<name>` saved in `local/` (lowercase letters, digits and hyphens after `auth-`; any other name is skipped), once for each lane: prints a fresh browser sign-in (a Playwright storage state) that goes in place of the saved `local/<name>.json`, or exits non-zero to send the saved one |

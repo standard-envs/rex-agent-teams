@@ -22,13 +22,13 @@ With an hour left before [the lane’s deadline](starting.md#how-long-it-lasts),
 ./lane rm <lane>
 ```
 
-Choose **`y`** to wind down. Your Mac contacts every seat in the live roster directly via `team send --when-idle`, including the orchestrator. Each seat gets the request even if delivery to another fails. It asks them to stop taking or assigning work, finish a safe step, push only authorized changes that passed review, verify any push and leave a ticket handoff. The request grants no new permission to push.
+Choose **`y`** to wind down. Your Mac contacts every seat in the live roster directly via `team send --when-idle`, including the orchestrator. Each seat gets the request even if delivery to another fails. It asks them to stop taking or assigning work, finish a safe step, push only authorized changes that passed review, verify any push, leave a ticket handoff, and run `board drop` or `board block` on unfinished tickets so `board left --end` can close the board. The request grants no new permission to push.
 
 The terminal lists missing acknowledgements and shows `board left`. Every ten seconds, or when you press Enter, the Mac checks again. The VM tracks delivery to each seat across SSH reconnects. It retries failed sends and waits for a reply from anyone who already received the request or may have received it. Each seat acknowledges with the `team log` command in its message. Only replies from this run for this request count. Once every seat acknowledges, `board left --end` checks for unfinished work and closes a clear board to changes under the same lock. The same five steps above then start automatically. If you keep the VM after a failed save or lost connection, use `board left --resume` before continuing work on a closed board.
 
 - Type **`now`** at either prompt to stop immediately and start the checked save. Use it if a seat is rate-limited, the team never started, or you are retrying a save. At the first prompt this skips sending messages.
-- Type **`q`** while waiting to exit without starting the save. Already sent requests still stand. The lane keeps billing while running, and its normal deadline and automatic shutdown still apply.
-- If the copy fails verification, answer **`n`** to “Delete anyway?” to keep the VM for recovery. `now` never skips verification.
+- Type **`q`** while waiting (or interrupt with Ctrl-C) to exit without starting the save. The Mac runs `sync/wind-down.sh --cancel` to remove the shutdown lock, log `shutdown-canceled`, and send `"Manual shutdown canceled; resume work."` to the orchestrator. The lane keeps billing while running, and its normal deadline and automatic shutdown still apply.
+- If the copy fails verification, answer **`n`** to “Delete anyway?” to keep the VM for recovery; this also cancels any active manual shutdown request and reopens the board if it was already closed (when no other shutdown request remains active). `now` never skips verification. If the cancel command could not reach the VM, `board left --resume` reopens the board, clears any remaining manual shutdown state, and wakes the watchers.
 
 The Mac supplies the shutdown script over SSH. It works with an existing image that has the team and board commands.
 

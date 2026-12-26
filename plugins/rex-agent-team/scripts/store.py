@@ -147,6 +147,9 @@ class FileStore:
         rows = [ln for ln in rows if not set(ln.replace("|", "").strip()) <= {"-", " "}]
         return rows[-n:] if n else rows
 
+    def clear_shutdowns(self) -> None:
+        pass
+
 
 class PgStore:
     """The team's Postgres database; the run folder is scratch."""
@@ -249,6 +252,17 @@ class PgStore:
             "insert into logbook (team, run_id, seat, event, detail, pr) "
             "values (:'team', :'run', :'seat', :'event', :'detail', nullif(:'pr', ''));",
             seat=seat, event=event, detail=detail, pr=pr or "",
+        )
+
+    def clear_shutdowns(self) -> None:
+        """Mark any active manual shutdown requests for this run as canceled in logbook."""
+        self._run(
+            "insert into logbook (team, run_id, seat, event, detail) "
+            "select :'team', :'run', 'minder', 'shutdown-canceled', detail from ("
+            "select distinct on (detail) detail, event from logbook "
+            "where run_id = :'run' and event in ('shutdown-requested', 'shutdown-canceled') "
+            "order by detail, ts desc, n desc"
+            ") latest where event = 'shutdown-requested';"
         )
 
     def log_rows(self, n: int) -> list[str]:

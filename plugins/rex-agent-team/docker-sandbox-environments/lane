@@ -411,29 +411,41 @@ say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the mi
         exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2" || r=$?
     ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
 }
+cancel_wind_down() {  # <its ssh address> <request>: clear shutdown state and wake orchestrator when leaving the lane up
+    ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1" \
+        bash -s -- --cancel "$2" <"$here/sync/wind-down.sh" ||
+        echo "lane: could not cancel shutdown request" >&2
+}
 wind_down() {  # <its ssh address>: delivery and an explicit acknowledgement are different things
-    local request answer rc started
+    local host=$1 request answer rc started
     request=$(openssl rand -hex 16)
+    wind_request=$request
+    trap 'trap - INT TERM; cancel_wind_down "$host" "$request"; wind_request=; return 1' INT TERM
     while true; do
         rc=0
-        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1" \
+        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$host" \
             bash -s -- "$request" <"$here/sync/wind-down.sh" || rc=$?
         case $rc in
-            0) return 0 ;;
+            0) trap - INT TERM; return 0 ;;
             10) ;;  # still waiting for replies or unfinished work
             *) echo "lane: could not check shutdown readiness" >&2 ;;
         esac
         started=$SECONDS
         if ! read -t 10 -rp "Checking again in 10s. Enter to refresh, now to stop and save, q to leave running: " answer; then
             # Bash 3 on the Mac returns 1 for both EOF and a timed-out read.
-            [[ -t 0 ]] && ((SECONDS - started >= 10)) || return 1
-            echo >&2
-            continue
+            if [[ -t 0 ]] && ((SECONDS - started >= 10)); then
+                echo >&2
+                continue
+            fi
+            trap - INT TERM
+            cancel_wind_down "$host" "$request"
+            wind_request=
+            return 1
         fi
         case $answer in
-            now) return 0 ;;
+            now) trap - INT TERM; return 0 ;;
             "") ;;
-            *) return 1 ;;
+            *) trap - INT TERM; cancel_wind_down "$host" "$request"; wind_request=; return 1 ;;
         esac
     done
 }
@@ -816,16 +828,20 @@ case "${1-}" in
     rm)
         [[ $# == 2 ]] || usage
         vm=$(id "$2")
+        wind_request=
         read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
         case $yes in
-            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;
+            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)
             now) ;;
             *) exit 1 ;;
         esac
         # Saving it wakes a stopped lane, so that comes after the question.
         if ! end "$2" "$vm"; then
             read -rp "Delete $2 anyway, and lose whatever was not saved? (y/N) " yes
-            [[ $yes == [yY]* ]] || exit 1
+            if [[ $yes != [yY]* ]]; then
+                [[ -z $wind_request ]] || cancel_wind_down "$(at "$2" "$vm")" "$wind_request"
+                exit 1
+            fi
             [[ $(id "$2") == "$vm" ]] || { echo "lane: $2 is gone, or is another lane now" >&2; exit 1; }
             dock rm "$2" --force
             revoke "$vm"

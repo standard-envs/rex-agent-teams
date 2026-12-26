@@ -9,9 +9,9 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 
 ## Manual shutdown of a cloud lane
 
-When the minder sends a manual shutdown request with a `shutdown-ready` command, the Mac is waiting for each seat separately. Stop assigning and taking tickets. Finish the current safe step, stop your background jobs and park any unfinished ticket. Follow existing approval and review rules. Verify any authorized push against the remote. Preserve blocked work and record the branch, commit, local edits, test results, blocker and next step in `board handoff`. An idle seat can acknowledge immediately.
+When the minder sends a manual shutdown request with a `shutdown-ready` command, the Mac is waiting for each seat separately. Stop assigning and taking tickets. Finish the current safe step and stop your background jobs. Follow existing approval and review rules. Verify any authorized push against the remote. Preserve blocked or unfinished work, record the branch, commit, local edits, test results, blocker and next step in `board handoff`, and run `board drop` or `board block` on any unfinished ticket so no ticket stays taken when `board left --end` closes the board. An idle seat can acknowledge immediately.
 
-Run the acknowledgement command from this request once you are safe to stop. Stay idle afterwards. The Mac handles the save and deletion, so the orchestrator skips `lane-done` for this shutdown.
+Run the acknowledgement command from this request once you are safe to stop. Stay idle afterwards. The Mac handles the save and deletion, so the orchestrator skips `lane-done` for this shutdown. If the operator cancels the shutdown, the minder clears the shutdown state and sends `"Manual shutdown canceled; resume work."` to the orchestrator.
 
 ## Each seat
 

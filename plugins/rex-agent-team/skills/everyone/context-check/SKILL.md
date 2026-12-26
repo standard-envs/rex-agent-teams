@@ -46,8 +46,10 @@ After a compaction, read the plan and the rulings before any code.
 **At Stop 2:** planned size and actual size, and the repo rules checked against the whole diff, one line
 per rule: the rule, then the file:line it touches or 'not touched'. Read it from `git diff origin/main...HEAD`
 through the last hunk of every changed file. Record the command, revision and result as each check
-finishes. Run a failing test alone on main and record that result before blaming the baseline. Run every check
-on the head you will push. Give a verdict for every local-review finding (builder/review-findings, Local review).
+finishes. Label any monkeypatched or simulated failure branch in a local real run as simulated (never "real"),
+and state any unmeasured case or missing baseline explicitly beside each claim. Run a failing test alone on
+main and record that result before blaming the baseline. Run every check on the head you will push. Give a
+verdict for every local-review finding (builder/review-findings, Local review).
 
 For each sentence you added or changed in a doc, guide, ADR, docstring or attestation that says what the code
 does, one line in the diff file: the sentence, then the file:line of every condition the code checks for it,

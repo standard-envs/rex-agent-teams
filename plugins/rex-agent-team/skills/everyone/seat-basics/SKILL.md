@@ -84,6 +84,8 @@ Each item here cost a seat a turn or more in an earlier run.
   over the old files, or give each run a new folder.
 - To find an installed package's source, ask its interpreter (`.venv/bin/python -c 'import x; print(x.__file__)'`),
   never `find /`, and put the path on the ticket with `board note`.
+- Before writing a scratch database seed or probe script, inspect the ORM models or table schema (`\d <table>`)
+  once for required columns and `NOT NULL` constraints instead of guessing.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
   services and save any needed output outside the tree. Before `board worktree-rm <ID>`, run
   `cd <root checkout>` as a standalone command (not inside `(cd ...)` and not chained with `| grep -c`, which
@@ -163,6 +165,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - Before an attestation, a 'RED' or 'pass' line, or a 'read in full': read or run it, look at the output, then
   record the claim in your next command, with no edit in between. A read sent to `/dev/null` or cut by your tool is
   not a read. A RED claim names the test run after the last edit to the test file.
+- Never bundle a doc or code attestation command into the same script or turn as the edit it attests: read the
+  final edited lines in a separate call first, then run the attestation.
 - `git stash` hides only uncommitted edits; your commits stay. To say a failure is on the base, run it in a
   detached checkout of `git merge-base HEAD origin/main`.
 - A rebase, amend, merge or formatter run is an edit: rerun the checks after it and name the head they ran on.

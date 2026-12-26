@@ -872,3 +872,44 @@ def test_a_refused_read_of_the_first_repo_leaves_the_second_one_read(monkeypatch
     _, read, looked, sent, said = many(monkeypatch, tmp_path, [on("T2", 7, two)], {"o/second": [pr(7)]}, refused=("o/first",))
     assert read == ["o/first", ("o/second", [7])] and looked == [("o/second", 7)]
     assert len(sent) == 1 and said == ["pr_queue: o/first refused"]
+
+
+def test_pr_queue_pauses_on_ended_resumes_after_left_resume_and_catches_refused(monkeypatch, tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "agents.json").write_text('{"run": "t", "agents": {"orchestrator": {"role": "orchestrator"}}}')
+    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    called = []
+    waits = []
+    session_gone = [False]
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda r: (None, session_gone[0]))
+    monkeypatch.setattr(pr_queue, "queue", lambda *a, **kw: called.append(a) or ("main", []))
+    monkeypatch.setattr(pr_queue, "record", lambda *a, **kw: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a, **kw: None)
+    monkeypatch.setattr(pr_queue, "elsewhere", lambda *a, **kw: {})
+
+    def fake_wait(rfd, timeout):
+        waits.append(timeout)
+        if len(waits) == 1:
+            assert called == []
+            assert pr_queue.board.main(["--run", str(run), "--seat", "user", "left", "--resume"]) == 0
+            return {"resume"}
+        session_gone[0] = True
+        return set()
+
+    monkeypatch.setattr(pr_queue.wake, "wait", fake_wait)
+    assert pr_queue.main(["--run", str(run), "--repo", "o/r"]) == 0
+    assert len(waits) == 2 and len(called) == 1
+
+    # With --once and run/ended, pr_queue exits cleanly without polling GitHub.
+    called.clear()
+    session_gone[0] = False
+    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    assert pr_queue.main(["--run", str(run), "--repo", "o/r", "--once"]) == 0
+    assert called == []
+
+    said = []
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    with pr_queue.asked_again():
+        raise pr_queue.board.Refused("the team has ended")
+    assert said == ["pr_queue: the team has ended"]
