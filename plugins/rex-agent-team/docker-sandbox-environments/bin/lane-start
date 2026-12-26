@@ -49,7 +49,7 @@ if [[ -z ${GH_REPO-} ]]; then
         printf 'export GH_REPO=%q\n' "${BASH_REMATCH[2]%.git}" >> "$HOME/.lane-env"
     fi
 fi
-# The plugin's own repo, for the wind-down's plugin PR: its folder is LANE_PLUGIN_CHECKOUT.
+# The plugin's own repo, for seats to read: its folder is LANE_PLUGIN_CHECKOUT.
 lane-plugin >> "$HOME/.lane-env"
 # Live tracing: connect before recording the workflow, and hand se its stand-in key on stdin only.
 se_connect() {  # [--cli <name>]: in a folder that is deleted after, as se writes a project file where it runs

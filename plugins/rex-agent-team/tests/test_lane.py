@@ -3661,7 +3661,7 @@ def test_lane_plugin_hands_seats_the_plugin_clone_or_says_why_not(tmp_path, clon
     else:
         assert run.stdout == ""
         assert run.stderr == ("lane-start: no clone of the plugin repo https://example.com/o/plugin.git: lane-repo: no GitHub"
-                              " access in this lane; the wind-down puts the plugin changes in its handoff\n")  # fmt: skip
+                              " access in this lane\n")  # fmt: skip
     start = (HERE / "bin/lane-start").read_text()
     assert start.index('lane-plugin >> "$HOME/.lane-env"') < start.index("exec /opt/lane/plugin/launch/mac")
 

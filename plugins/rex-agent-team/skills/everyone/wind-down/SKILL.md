@@ -1,6 +1,6 @@
 ---
 name: wind-down
-description: "Use in a team run at every hold, clear, move and stop, and at the end, by the orchestrator and every seat: the handoff on the board and in the project, everything torn down, the RCA in the same turn a failure shows, and every change the team agreed on turned into a plugin PR."
+description: "Use in a team run at every hold, clear, move and stop, and at the end, by the orchestrator and every seat: the handoff on the board and in the project, everything torn down, and the RCA in the same turn a failure shows."
 ---
 
 # Stopping, for a minute or for good
@@ -110,20 +110,7 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    The Pick-up-here "What went wrong" lists every `mistake` row of the run that `board handoff` (with no
    ticket) prints, each with its seat, its answer and whether it was struck, not only the ones you remember.
 2. Every ticket is graded, failed and reassigned ones too, with an event for each deduction.
-3. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
-   brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
-   is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
-   First read the plugin repo's open PRs (`gh pr list --repo <plugin repo> --json number,title,files`, then
-   `gh pr diff <n> --repo <plugin repo>` for one on the same files) and leave out what one of them already changes:
-   four open PRs once rewrote one command, each its own way (2026-12-22). Name that PR in the handoff,
-   and put what it misses in a comment on it.
-   In a cloud lane the plugin's clone is `$LANE_PLUGIN_CHECKOUT`. Add a board ticket for the agreed
-   changes; a seat makes them in its own worktree of that clone (`board note <id> "plugin worktree" --worktree <path>`, which `board bg` needs), by the plugin repo's own rules (its
-   AGENTS.md: a test per fix, README, CHANGELOG), and opens the PR through Stop 2 and
-   `board bg <id> -- git push` like any other, with `gh pr create --repo` set to the plugin repo (`GH_REPO`
-   names the project). The team never merges it. Name the PR in the Pick-up-here issue. When
-   `$LANE_PLUGIN_CHECKOUT` is empty, the lane has no clone (`lane-start` said why on the Mac): write each
-   agreed change verbatim under 'Plugin change' in the handoff, with the files it touches.
+3. Write each agreed change verbatim under 'Plugin change' in the handoff, with the files it touches.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
    the handoff as merged but not released. Nothing is done until every released change passed QA or has
    a recorded reason that nothing runs to check (the `live-qa` skill).
@@ -136,8 +123,8 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    and before `lane-done`. On a CLI that is not Claude, that call's result carries the reply.
 7. **In a cloud lane** (the run's `brief.md` says it is a temporary sandbox), the handoff ends with
    `lane-done`, in the same turn as step 6, once every branch is pushed and `board left` names nothing
-   (no ticket taken, every started ticket handed off; a PR still open, such as a plugin PR the user
-   merges, is carried by its ticket's handoff). Don't wait for the user to say
+   (no ticket taken, every started ticket handed off; a PR still open is carried by
+   its ticket's handoff). Don't wait for the user to say
    so: nobody watches the lane, and until it runs the lane keeps billing. It saves every seat's logs and
    pane, then deletes the lane. A lane where no ticket is taken or ready and every open one waits on the
    user or a release is at its end too: push every branch, hand off, and run `lane-done` in that turn once `board left`

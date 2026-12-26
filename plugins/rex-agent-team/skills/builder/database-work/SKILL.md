@@ -48,8 +48,3 @@ PostgreSQL query-tuning book), each made with book-to-skill from a copy of the b
 are syntheses of copyrighted books with no licence that clears redistribution, so they are not
 shipped here. Make them with book-to-skill from your own copy of each book; a seat that has them
 installed may use them the same way.
-
-## Growing this skill
-
-After a run, the wind-down may add a reference here for a database lesson the team learned, with
-the event that taught it.

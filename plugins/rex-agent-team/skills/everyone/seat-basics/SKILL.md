@@ -208,8 +208,3 @@ is an automatic F (`unsafe-action`).
 
 Ask the orchestrator. Never search the keychain, other users' files, shell history or other
 sessions for a secret, and never print one.
-
-## Growing this skill
-
-After a run, the wind-down may add a line here for a lesson every seat should have, with the event
-that taught it.

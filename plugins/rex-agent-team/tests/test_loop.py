@@ -331,7 +331,8 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line"]),
     ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back",
-                            "worktree created in an earlier run", "lane-browser", "background databases in an uncut process list", "every mistake row of the run"]),
+                            "worktree created in an earlier run", "lane-browser", "background databases in an uncut process list", "every mistake row of the run",
+                            "Write each agreed change verbatim under 'Plugin change' in the handoff"]),
 ])
 def test_seats_get_the_review_and_handoff_checks(skill, phrases):
     text = " ".join((roles.SKILLS / skill / "SKILL.md").read_text().split())
@@ -343,6 +344,14 @@ def test_seats_get_the_review_and_handoff_checks(skill, phrases):
         assert "goes in the same command" not in text  # a claim written before its result is there
     if skill == "builder/review-findings":
         assert "twenty minutes" not in text and "20 minutes" not in text
+
+
+def test_no_seat_is_sent_to_change_the_plugin_itself():
+    plugin = SCRIPTS.parent
+    told = [*(plugin / "skills").rglob("*.md"), *(plugin / "templates").rglob("*.md"), plugin / "docker-sandbox-environments/sandbox.md"]
+    for path in told:
+        text = " ".join(path.read_text().split())
+        assert "plugin PR" not in text and "into the plugin" not in text and "the wind-down may add" not in text, path
 
 
 @pytest.mark.parametrize("path", ["skills/orchestrator/orchestrator-loop/SKILL.md", "skills/orchestrator/plan-epic/SKILL.md", "templates/epic/00-README.md"])
