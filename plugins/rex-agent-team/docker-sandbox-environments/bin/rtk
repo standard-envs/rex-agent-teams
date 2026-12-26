@@ -26,9 +26,9 @@ case ${1-} in
         fi
         rc=0
         out=$("${LANE_ROOT-}/opt/rtk/rtk" "$@") || rc=$?
-        if ((rc == 0)) && [[ -n $out ]]; then
+        if [[ -n $out ]]; then  # `rewrite` exits 3 with one, and each CLI's hook answer names the command in its own way
             cmd=$out
-            [[ $1 != hook ]] || cmd=$(jq -r '[.. | objects | .command? | strings] | join("\n")' <<<"$out" 2>/dev/null) || cmd=$out
+            [[ $1 != hook ]] || cmd=$(jq -r '[.. | strings] | join("\n")' <<<"$out" 2>/dev/null) || cmd=$out
             if broken "$cmd"; then
                 [[ $1 == hook ]] && exit 0 || exit 1
             fi

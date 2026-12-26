@@ -813,6 +813,7 @@ def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
         f"S={OWN}; S=/tmp; rm -rf $S/sub",
         f"S={OWN}; cat > $S/run.sh <<EOF\n$(S=/tmp)\nEOF\nrm -rf $S/sub",
         f"S={OWN}; bash <<'EOF'\nS=/tmp\nrm -rf $S/sub\nEOF",
+        "S=; X=${S:=../../..} true; rm -rf sub/$S",  # := in front of a command sets S as well
     ):
         got = guard(bash(bad, wt), run)
         assert got and "deleting" in got["permissionDecisionReason"], bad
@@ -844,11 +845,21 @@ def test_search_tracks_double_dash_left_to_right(run, checkout, command, passes)
     ("grep -rn x $HOME/.cache/*", False),
     ("grep -rn x $HOME/.cache/?*", False),
     ("rg x $HOME/.cache/*", False),
+    ("grep -rn x {src,docs}", True),
+    ("grep -rn x {src,{docs,docker-a}}", True),
+    ("grep -rn x {src,.claude/worktrees}", False),
+    ("find {src,.claude/worktrees} -name x", False),
+    ("grep -rn x {src,{docs,.worktrees}}", False),
+    ("grep -rn x .[^.]*", False),
+    ("grep -rn x .[[:alpha:]]*", False),
+    ("grep -rn x ../code/ap*", False),  # another checkout, with worktrees of its own
+    ("grep -rn x ../code/ap*/src", True),
 ])
 def test_prefixed_globs_pass_when_they_cannot_widen_to_worktrees_or_whole_cache(run, checkout, tmp_path, monkeypatch, command, passes):
     monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / ".cache").mkdir(exist_ok=True)
-    (checkout / ".claude" / "worktrees").mkdir(parents=True, exist_ok=True)
+    for made in (tmp_path / ".cache/T-1", checkout / "docker-a", checkout / "docs", checkout / ".mise.d", checkout / ".claude/worktrees",
+                 tmp_path / "code/app/.worktrees", tmp_path / "code/app/src"):
+        made.mkdir(parents=True, exist_ok=True)
     assert (guard(bash(command, str(checkout)), run) is None) == passes
 
 
