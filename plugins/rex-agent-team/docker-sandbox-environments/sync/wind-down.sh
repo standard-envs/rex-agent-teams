@@ -24,7 +24,7 @@ human_seat() {
     fi
 }
 main() {
-    local cancel=0 request="" plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id team receipts rc canceled still_active d person
+    local cancel=0 request="" plugin=${LANE_PLUGIN:-/opt/lane/plugin} run roster seats seat ready message dsn id team receipts rc canceled still_active d person msg
     local waiting=()
     while (($#)); do
         case $1 in
@@ -43,8 +43,8 @@ main() {
     team=$(jq -er .team "$run/store.json")
     receipts=$run/locks/shutdown-$request
     mkdir -p "$run/locks"
-    # Serialize start and cancel for this request id so a racing start cannot reactivate a canceled request.
-    exec 8>>"$run/locks/shutdown-$request.lock"
+    # Serialize starts and cancels across the run so a racing start cannot overlap a cancel scan/resume or reactivate a canceled request.
+    exec 8>>"$run/locks/shutdown.lock"
     flock 8
     if ((cancel)); then
         rm -rf -- "$receipts"
@@ -56,18 +56,26 @@ where not exists (
     where run_id = :'run' and event = 'shutdown-canceled' and detail = :'request'
 );
 SQL
+        for msg in "$run/when-idle"/*/*.json; do
+            [[ -f $msg ]] || continue
+            if jq -e --arg req "shutdown-ready $request" \
+                '.from == "minder" and ((.text // "") | endswith($req))' "$msg" >/dev/null 2>&1; then
+                rm -f -- "$msg"
+            fi
+        done
         still_active=0
         for d in "$run/locks"/shutdown-*/; do
             [[ -d $d ]] && still_active=1
         done
-        exec 8>&-
         if ((still_active)); then
+            exec 8>&-
             return 0
         fi
         if [[ -f $run/ended ]]; then
             person=$(human_seat)
-            TEAM_SEAT="$person" "$plugin/bin/board" --run "$run" left --resume || return $?
+            TEAM_SEAT="$person" "$plugin/bin/board" --run "$run" left --resume || { rc=$?; exec 8>&-; return "$rc"; }
         fi
+        exec 8>&-
         rc=0
         "$plugin/bin/team" --run "$run" send orchestrator "Manual shutdown canceled; resume work." --from minder --when-idle || rc=$?
         case $rc in

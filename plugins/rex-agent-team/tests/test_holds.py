@@ -3355,3 +3355,34 @@ def test_checker_cooldown_extends_max_deadline_holds_alert_when_idle_and_skips_s
     assert len(model_calls) == 1
     events = board.read_events(run)[0]
     assert not any(e["op"] == "check" for e in events)
+
+
+def test_board_clear_shutdown_propagates_rmtree_error_and_withdraws_held_messages(run, monkeypatch):
+    shutdown_dir = run / "locks" / "shutdown-req1"
+    shutdown_dir.mkdir(parents=True)
+    held_dir = run / "when-idle" / "agent1"
+    held_dir.mkdir(parents=True)
+    held_shutdown = held_dir / "1.json"
+    held_other = held_dir / "2.json"
+    held_shutdown.write_text(json.dumps({"to": "agent1", "from": "minder", "text": "Manual shutdown requested. shutdown-ready req1"}) + "\n")
+    held_other.write_text(json.dumps({"to": "agent1", "from": "agent2", "text": "still needed"}) + "\n")
+
+    cleared = []
+    fake_store = type("S", (), {"clear_shutdowns": lambda self: cleared.append(True)})()
+    monkeypatch.setattr(board.store, "store_for", lambda r: fake_store)
+
+    # If removing a shutdown directory fails, do not record shutdown-canceled in the store.
+    locks = run / "locks"
+    locks.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError):
+            board.clear_shutdown(run)
+    finally:
+        locks.chmod(0o700)
+    assert cleared == [] and shutdown_dir.is_dir() and held_shutdown.is_file()
+
+    # Once removal succeeds, shutdown dirs and held shutdown messages are cleared while other held messages remain.
+    board.clear_shutdown(run)
+    assert cleared == [True]
+    assert not shutdown_dir.exists()
+    assert not held_shutdown.exists() and held_other.is_file()

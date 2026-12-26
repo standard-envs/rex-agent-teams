@@ -1998,6 +1998,7 @@ def _wraps_board_or_team_shell(shell: str) -> bool:
                 if m := PYTHON_SHORT_STOP.match(opt):
                     if m.group(1) == "m" and i + 1 < len(cmd) and cmd[i + 1] in ("board", "team"):
                         return True
+                    # -c runs inline Python; skip scanning arbitrary source to avoid false positives
                     i = len(cmd)
                     break
                 i += 2 if (opt in PYTHON_VALUED or PYTHON_SHORT_VALUED.match(opt)) else 1
@@ -3203,12 +3204,24 @@ def ended_marker(run: Path) -> Path:
 
 
 def clear_shutdown(run: Path) -> None:
-    """Clear active manual-shutdown locks and logbook state when a closed board is reopened."""
+    """Clear active manual-shutdown locks, held shutdown messages, and logbook state when a closed board is reopened."""
     locks = run / "locks"
     if locks.is_dir():
         for p in locks.glob("shutdown-*"):
             if p.is_dir():
-                shutil.rmtree(p, ignore_errors=True)
+                try:
+                    shutil.rmtree(p)
+                except FileNotFoundError:
+                    pass
+    when_idle = run / "when-idle"
+    if when_idle.is_dir():
+        for msg in when_idle.glob("*/*.json"):
+            try:
+                row = json.loads(msg.read_text())
+            except (OSError, ValueError):
+                continue
+            if row.get("from") == "minder" and "shutdown-ready " in str(row.get("text") or ""):
+                msg.unlink(missing_ok=True)
     store.store_for(run).clear_shutdowns()
 
 

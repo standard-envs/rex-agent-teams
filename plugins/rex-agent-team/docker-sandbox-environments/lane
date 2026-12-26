@@ -831,7 +831,7 @@ case "${1-}" in
         wind_request=
         read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
         case $yes in
-            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;
+            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)
             now) ;;
             *) exit 1 ;;
         esac

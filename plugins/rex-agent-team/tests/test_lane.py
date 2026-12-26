@@ -4962,6 +4962,9 @@ def test_lane_rm_cancels_shutdown_when_save_fails_and_vm_is_kept(tmp_path, answe
 
 
 def test_wind_down_cancel_reopens_closed_board_and_waits_for_last_request(tmp_path, pg_dsn):
+    import fcntl
+    import time
+
     run = tmp_path / "runs/current"
     run.mkdir(parents=True)
     (run / "lineup.json").write_text("{}")
@@ -4978,7 +4981,8 @@ def test_wind_down_cancel_reopens_closed_board_and_waits_for_last_request(tmp_pa
     )
     (plugin / "bin/team").chmod(0o755)
     (plugin / "bin/board").symlink_to(HERE.parent / "bin/board")
-    env = fake(tmp_path, flock="") | {"TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(plugin)}
+    real_flock = f'{sys.executable} -c "import fcntl, sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)" "$1"'
+    env = fake(tmp_path, flock=real_flock) | {"TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(plugin)}
 
     def sql(statement):
         return subprocess.run(
@@ -4988,23 +4992,41 @@ def test_wind_down_cancel_reopens_closed_board_and_waits_for_last_request(tmp_pa
 
     sql("insert into runs (team, id, scratch) values ('x', 'current', 'a')")
     (run / "locks/shutdown-reqA").mkdir(parents=True)
-    (run / "locks/shutdown-reqB").mkdir(parents=True)
     (run / "ended").write_text("2026-12-26T00:00:00Z\n")
+    held_dir = run / "when-idle/agent1"
+    held_dir.mkdir(parents=True)
+    held_a = held_dir / "1.json"
+    held_b = held_dir / "2.json"
+    held_other = held_dir / "3.json"
+    held_a.write_text(json.dumps({"to": "agent1", "from": "minder", "text": 'Manual shutdown requested. When safe to stop, run: /opt/lane/plugin/bin/team log "$TEAM_SEAT" shutdown-ready reqA'}) + "\n")
+    held_b.write_text(json.dumps({"to": "agent1", "from": "minder", "text": 'Manual shutdown requested. When safe to stop, run: /opt/lane/plugin/bin/team log "$TEAM_SEAT" shutdown-ready reqB'}) + "\n")
+    held_other.write_text(json.dumps({"to": "agent1", "from": "agent2", "text": "unrelated note"}) + "\n")
 
-    # Canceling reqA while reqB is still active logs reqA canceled but keeps board closed and sends no resume.
-    c1 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "reqA"], env=env, capture_output=True, text=True)
-    assert c1.returncode == 0, c1.stderr
+    # A concurrent start under another ID holding the run-wide shutdown.lock serializes with --cancel reqA:
+    # reqA waits for shutdown.lock, sees reqB created before release, withdraws only reqA's held message,
+    # keeps the board closed, and sends no resume.
+    with (run / "locks/shutdown.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        p = subprocess.Popen(["bash", HERE / "sync/wind-down.sh", "--cancel", "reqA"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        time.sleep(0.5)
+        assert p.poll() is None and (run / "locks/shutdown-reqA").is_dir(), "wind-down.sh --cancel did not wait on run-wide locks/shutdown.lock"
+        (run / "locks/shutdown-reqB").mkdir(parents=True)
+    _, err = p.communicate(timeout=5)
+    assert p.returncode == 0, err
     assert not (run / "locks/shutdown-reqA").exists()
     assert (run / "locks/shutdown-reqB").is_dir()
     assert (run / "ended").is_file()
+    assert not held_a.exists() and held_b.is_file() and held_other.is_file()
     assert not (tmp_path / "sent").exists()
     assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'reqA'") == "1"
 
-    # Canceling the last active request (reqB) reopens the closed board and tells orchestrator to resume.
+    # Canceling the last active request (reqB) withdraws reqB's held message, reopens the closed board,
+    # leaves unrelated held messages intact, and tells orchestrator to resume.
     c2 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "reqB"], env=env, capture_output=True, text=True)
     assert c2.returncode == 0, c2.stderr
     assert not (run / "locks/shutdown-reqB").exists()
     assert not (run / "ended").exists()
+    assert not held_b.exists() and held_other.is_file()
     sent = (tmp_path / "sent").read_text().splitlines()
     assert len(sent) == 1 and "send orchestrator Manual shutdown canceled; resume work. --from minder --when-idle" in sent[0]
     assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'reqB'") == "1"
