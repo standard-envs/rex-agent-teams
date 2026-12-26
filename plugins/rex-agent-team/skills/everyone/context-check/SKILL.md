@@ -16,7 +16,11 @@ separately. A plan without this gets no approval, and planning blind is a deduct
    finds before you plan, and build on it.
 2. **The rulings:** this run's, and the repo rules that apply to the files you'll touch.
 3. **The code:** everything that reads or writes what you're changing. Before you say a change alters no stored
-   figure, search every place that stores it.
+   figure, search every place that stores it. When your change must agree with a rule other code already has
+   (which rows count, how ids match, what a launch fills in, which text is hidden), name the function that
+   owns it, by file:line, and call it. When it cannot be called from there (another language, another
+   process), say why, and plan one test that runs both on the same cases. A rule nothing else has yet needs
+   neither.
 4. **What really happens now:** a log line or a read-only count. If you have no access, ask for the
    number.
 5. **What's undecided:** anything the user would see or choose, and every design question. Sort each:

@@ -27,6 +27,15 @@ images() {  # a machine's own sbx gives a repository and a tag, where the cloud 
     dock template ls --json | jq -r --arg i "$image" '.[] | .name // "\(.repository):\(.tag)" |
         select(test("^(" + $i + "(-[0-9]{8}-[0-9]{6})?|docker.io/library/" + $i + ":[0-9]{8}-[0-9]{6})$"))' | sort
 }
+newer() { git -C "$here/.." rev-list --count "$@" -- . 2>/dev/null || echo 0; }  # <range>: the plugin's commits here; no history: 0
+resend="./build && ${on:+LANE_HOST=$on }./lane upload"  # to where this command goes: without LANE_HOST, Docker's cloud
+stale() {  # <image>: say when it lacks commits made here before this upload, whose time is all that up sees
+    local commit lacks
+    commit=$(docker image inspect -f '{{index .Config.Labels "plugin_commit"}}' "$1" 2>/dev/null) || commit=
+    [[ -n $commit ]] || return 0  # built before ./build put it there
+    lacks=$(newer "$commit..HEAD")
+    ((lacks == 0)) || echo "lane: $1 was built without the plugin's $lacks newest commits; $resend sends them" >&2
+}
 # The lane in hand runs in Docker's cloud, or on the machine named in `on` (settings). There its id is <uuid>@<machine>, so
 # the id alone says where it is, and it is reached by its name, as a machine's own sbx takes no id: at
 # <lane>.<machine>.lane-host, through the ssh rule that upload writes (reach).
@@ -631,16 +640,17 @@ case "${1-}" in
     upload)
         # Docker keeps an image while a lane runs on it, so each upload has its own name and up takes the newest.
         new=$image-$(date -u +%Y%m%d-%H%M%S)
+        from=$image:latest
         if [[ -z $on ]]; then
+            stale "$from"
             tar=$(mktemp "${TMPDIR:-/tmp}/lane.XXXXXX")
             trap 'rm -f -- "$tar"' EXIT
-            docker save "$image:latest" -o "$tar"
+            docker save "$from" -o "$tar"
             dock template load "$tar" "$new" --cpus "${LANE_CPUS:-8}" --memory-mib "${LANE_MEMORY:-16384}"
         else
             arch=$(far -n "$on" uname -m)
             case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
             built() { docker image inspect -f '{{.Created}}' "$1" 2>/dev/null | sed 's/[.Z].*//'; }  # to the second; none: nothing
-            from=$image:latest
             if [[ $(docker image inspect -f '{{.Architecture}}' "$from" 2>/dev/null) != "$arch" ]]; then
                 # Another processor than this Mac's has an image of its own. ./build alone leaves that one as it was, and
                 # a lane then started without what the build was for (2026-12-24), so a missing or older one is built here.
@@ -654,6 +664,7 @@ case "${1-}" in
                     LANE_PLATFORM=linux/$arch "$here/build"
                 fi
             fi
+            stale "$from"
             echo "Sending $from, built $(built "$from") UTC, to $on"
             new=docker.io/library/$image:${new#"$image-"}  # what sbx there calls it
             reach
@@ -707,6 +718,12 @@ case "${1-}" in
         done
         from=$(images | tail -1)
         [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
+        # Said here, before there is a lane: an image from before the lane had its own line for this says nothing (2026-12-24).
+        if [[ $from =~ ([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})$ ]]; then
+            sent=$(printf '%s-%s-%sT%s:%s:%sZ' "${BASH_REMATCH[@]:1}")
+            since=$(newer --since="$sent" HEAD)
+            ((since == 0)) || echo "lane: the image was uploaded $sent and the plugin here has $since newer commits; $resend first gives $2 the newest" >&2
+        fi
         mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
         unlock
         lane=$2 ready=
