@@ -1785,7 +1785,9 @@ CALLED_OPEN = [re.compile(p) for p in (
 
 def unlisted_pr(run: Path, tid: str, text: str) -> None:
     """Say so when `text` calls a PR open that ticket `tid` does not have: the PR queue tells nobody of a review
-    on a PR no ticket has (four finished ones waited unseen in the run of 2026-12-24)."""
+    on a PR no ticket has (four finished ones waited unseen in the run of 2026-12-24). A sentence that names the
+    ticket's own PR too says how the two relate (`PR 12 open, base is #11`), so it is passed over: judged one PR at
+    a time, 35,787 notes of 30 runs got four more reminders, all wrong."""
     own = tickets_now(run)[tid]["pr"]
     for sentence in re.split(r"(?<=[.;!?])\s+", secrets_hidden.hide(text)):
         n = next((int(m[1]) for p in CALLED_OPEN if (m := p.search(sentence))), own)
