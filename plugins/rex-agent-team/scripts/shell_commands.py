@@ -147,8 +147,8 @@ class Reader:
         self.unknown = unknown  # what a command substitution reads as
         self.i = 0
         # here-documents whose bodies start at the next newline: delimiter, whether it was quoted,
-        # whether leading tabs go, the command they feed, and whether it is in a subshell or a substitution
-        self.docs: list[tuple[str, bool, bool, list[str], bool]] = []
+        # whether leading tabs go, and the command they feed
+        self.docs: list[tuple[str, bool, bool, list[str]]] = []
         self.data: list[tuple[int, int]] = []  # where the bodies stand that no shell reads: see without_data
 
     def at(self, s: str) -> bool:
