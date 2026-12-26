@@ -75,6 +75,18 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    the run will not act on is listed there too.
    When a seat had to run a setup command that `lane-ready` did not, add that exact command to the run's
    `brief.md` in the same turn, and add a ticket to put it in the repo's own setup.
+
+   **A spec the user wrote, or a plan they agreed to, is theirs.** When it takes more than one PR, add no build
+   ticket for it until they have said yes to the plan in their own words. Your Stop 1 approval is not that yes, and
+   an idle seat is no reason to start. Until then seats read, measure and prove. One settled PR they asked for needs
+   no second yes. This wins over the common-sense pick above. (2026-12-25: building began six minutes after the
+   user's spec came. Eight build tickets were started and two merged.)
+
+   **Write their words whole, with nothing added.** Your reading goes on a line of its own, marked as yours. A limit,
+   an exception or a difference from what they asked for, however small, is a question to them and never your ruling.
+
+   **At their second correction of the same work, stop the seats on it.** Go back to their words, and show one small
+   thing they can open or read before more is planned or built. Another rule or round is not the answer.
 2. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
    question from the user is not a yes. A ticket blocked `--human` stays the user's while its question asks for a
    yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
@@ -90,6 +102,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    A question for the user is a ticket of its own, `ASK-<topic>`, titled `QUESTION: <the question in plain words>`,
    and the ticket that needs the answer is blocked on it. Say what changes for them. Use no ticket ids, commit ids
    or words from our code. Never put `--human` on a work ticket whose title they have not seen.
+   Before you ask, check that their earlier words do not answer it and that what it is about is still there. When the
+   facts change, `board block <ASK id> "<the new question>" --human` replaces the question. Their answer closes it:
+   `board done <ASK id> "<their words>"`, with no `board reopen`.
 3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats or quiet tickets comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
@@ -121,7 +136,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    answer in a line. Without `--human` it is missing from the board's list of what waits on them. To change why a
    ticket is blocked, run `board block` again; do not reopen it for that.
    When you hold or block a ticket whose commits are not on GitHub, order the `-held` push of the wind-down skill in
-   the same turn. The lane's own save is a second copy, never the reason to skip it.
+   the same turn. Put the hold on the Pick-up-here issue in that turn too. The lane's own save is a second copy,
+   never the reason to skip it.
    When a seat you stopped has answered the mistake, check it and `board release` the seat, or give its ticket
    to another, in that same turn.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
@@ -147,6 +163,10 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - 'Read the whole diff' means every line range was read; otherwise name the ranges.
 - A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
 - A command the hook refused is rewritten with a typed path and run again, not dropped.
+- What you told a seat to do is 'asked', to the user and on the board, until you have read its commit, its file or
+  its reply in this turn.
+- A seat's effort is `reasoning` in the run's `lineup.json`, never its rung: Opus on the XHIGH rung can run at high.
+  When the user names an effort the roster does not have, say so and name the roster line to change.
 - A teammate's state (in review, merged, a time it saw) is copied from its report read in this turn, never from memory.
 - Before you tell the user what the seats are doing, run `team inbox orchestrator`: a `queued` row is a report you
   have not read, so read and answer it first.
@@ -200,7 +220,9 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 
 - A LOW or weak seat's ruling is numbered steps, each naming the file it changes.
 - Give spec paths as absolute paths.
-- A release trace, tracker read or other lookup that opens no PR gets `--class trace`.
+- A release trace, tracker read or other lookup that opens no PR gets `--class trace`. A reading that a plan will
+  rest on (an audit, an inventory, a map of how something works, a search for what a plan misses) is `research`,
+  whoever is free. Before you pass one of its findings on, open the code behind it.
 - Viewer privacy, permission pools, shared-reader visibility and races are `hard` class, whatever their size.
 - A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
@@ -226,7 +248,8 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
   masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
   rather than patching drift across review rounds. Name what will be checked after release, and ask the user now for any
-  sign-in, account or test data QA will need.
+  sign-in, account or test data QA will need. Refuse a plan whose "What I read" names no doc of the repo and does
+  not say where it looked.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
   diff. Check the recorded run scope, revision and edits against the proposed head. At that same head,
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
@@ -250,7 +273,7 @@ checking every 'invalid' local verdict against every site it names, never from t
 stop; a changed ruling says it replaces the last one.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
-designs around it.
+designs around it. A correction that changes what the user agreed to waits for their yes.
 
 At a second `board ruling <id> redesign` on one PR, narrow it yourself. The ruling names the part the findings are
 in and takes it out of the PR. A new rule, check or wording for the same part is one more patch. Keep in the PR the files with no open

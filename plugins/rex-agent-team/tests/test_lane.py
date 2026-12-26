@@ -4056,11 +4056,11 @@ def rtk_root(tmp):
     return root, run
 
 
-def rtk_hook(tmp, seat, lane_rtk, *args):
+def rtk_hook(tmp, seat, lane_rtk, *args, command="git status"):
     root, run = (tmp / "root", tmp / "run") if (tmp / "root").exists() else rtk_root(tmp)
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "LANE_ROOT": str(root), "TEAM_RUN": str(run), "TEAM_SEAT": seat}
     return subprocess.run([HERE / "bin" / "rtk", *args], env=env | ({"LANE_RTK": lane_rtk} if lane_rtk else {}),
-                          input='{"tool_input": {"command": "git status"}}', capture_output=True, text=True)
+                          input=json.dumps({"tool_input": {"command": command}}), capture_output=True, text=True)
 
 
 def rtk_calls(tmp):
@@ -4081,6 +4081,24 @@ def test_a_seat_lane_rtk_names_gets_rtk_with_a_record_of_its_own(tmp_path, seat,
     hook = rtk_hook(tmp_path, seat, lane_rtk, "hook", "codex")
     assert (hook.returncode, hook.stdout) == (0, "rewritten\n")
     assert rtk_calls(tmp_path) == [f"{tmp_path}/.local/share/rtk/seats/{seat}.db hook codex"]
+
+
+@pytest.mark.parametrize("command", ["pnpm exec eslint src", "cd web && npx eslint ."])
+def test_a_command_that_runs_eslint_is_left_as_typed(tmp_path, command):
+    hook = rtk_hook(tmp_path, "agent2", "true", "hook", "claude", command=command)
+    assert (hook.returncode, hook.stdout) == (0, "")
+    assert rtk_hook(tmp_path, "agent2", "true", "rewrite", "--", command).returncode == 1
+    assert rtk_hook(tmp_path, "agent2", "true", "rewrite", command).returncode == 1
+    assert rtk_calls(tmp_path) == []
+    assert rtk_hook(tmp_path, "agent2", "true", "hook", "claude").stdout == "rewritten\n"
+    assert rtk_hook(tmp_path, "agent2", "true", "rewrite", "--", "git status").returncode == 0
+
+
+def test_rtk_s_hook_reads_the_whole_call(tmp_path):
+    root, _ = rtk_root(tmp_path)
+    (root / "opt/rtk/rtk").write_text("#!/bin/bash\ncat\n")
+    assert json.loads(rtk_hook(tmp_path, "agent2", "true", "hook", "claude", command="echo 'a\\n%s' \"$x\"").stdout) == {
+        "tool_input": {"command": "echo 'a\\n%s' \"$x\""}}
 
 
 def test_the_command_rtk_rewrote_runs_in_rtk_whatever_the_seat(tmp_path):
@@ -4312,6 +4330,7 @@ NPM_LOCK = '{"lockfileVersion": 3, "packages": {"": {}, "node_modules/zod": {"ve
 
 
 def npm_checkout(tmp, npm="mkdir -p node_modules && touch node_modules/.package-lock.json", **files):
+    files = {".gitignore": "node_modules/\n"} | files  # as a repo that installs npm packages has
     repo, env = repo_for_the_hook(tmp, packages=files, npm=f'echo "$PWD $* auth=${{GH_TOKEN-}}" >> "$HOME/calls"; {npm}')
     subprocess.run(["git", "-C", repo, "config", "core.hooksPath", ".githooks"], check=True, env=env)
     return repo, env | {"GH_TOKEN": "opaque"}
@@ -4358,6 +4377,18 @@ def test_an_npm_folder_with_another_lockfile_a_setup_script_or_no_tracked_lockfi
     result = lane_ready(repo, env)
     assert result.returncode == 0, result.stderr
     assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize("example", ["example/", "an [example]/"])
+def test_an_npm_folder_whose_node_modules_git_would_list_is_left_alone(tmp_path, example):
+    lock = {"package.json": "{}", "package-lock.json": NPM_LOCK}
+    repo, env = npm_checkout(tmp_path, **{d + n: text for d in ("tool/", example) for n, text in lock.items()},
+                             **{".gitignore": "/tool/node_modules/\n"})  # fmt: skip
+    for args in ((), ("--check",)):
+        result = lane_ready(repo, env, *args)
+        assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text() == f"{(repo / 'tool').resolve()} ci --no-fund --no-audit auth=\n"
+    assert subprocess.run(["git", "-C", repo, "status", "--porcelain"], env=env, capture_output=True, text=True).stdout == ""
 
 
 def test_an_npm_folder_that_also_has_a_pnpm_lockfile_is_pnpms(tmp_path):

@@ -48,7 +48,7 @@ These come from the repo's `CLAUDE.md` (or `AGENTS.md`). They are listed once he
 
 - Every fix has a test that fails before it and passes after it. Never weaken an assertion.
 - Parity: what the change does for one case of a kind, it does for every case of that kind in the same PR, or the PR body names the case left out and why.
-- One purpose per PR. A lane that finds a spec wrong stops, says what it found, and corrects the spec file. It does not build around it.
+- One purpose per PR. A lane that finds a spec wrong stops, says what it found, and corrects the spec file. It does not build around it. A correction that changes what the user agreed to waits for their yes.
 - Performance work records baseline timings before the change and the same flow after it, under the same conditions.
 
 **Before the first push, and after merge**

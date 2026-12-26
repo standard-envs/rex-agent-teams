@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# rtk in a lane, for LANE_RTK (lane-rtk): the image's rtk at /opt/rtk/rtk, with three things added. Each seat keeps its
+# rtk in a lane, for LANE_RTK (lane-rtk): the image's rtk at /opt/rtk/rtk, with four things added. Each seat keeps its
 # own record of what rtk saved it, a seat LANE_RTK leaves out has its commands left as it typed them (its hook answers
 # nothing, and `rtk rewrite` exits 1 for Pi), and any rewrite that puts `rtk` (or `rtk proxy`) before a shell variable
-# assignment is dropped so the command runs untouched.
+# assignment is dropped so the command runs untouched. A call that names eslint is left as typed for every seat: rtk runs
+# whichever eslint is on PATH and reads its empty output as JSON.
 seat=${TEAM_SEAT-}
 export RTK_DB_PATH=${RTK_DB_PATH:-$HOME/.local/share/rtk/seats/${seat:-lane}.db} RTK_TELEMETRY_DISABLED=1
 on() {  # LANE_RTK is true or all, or names the seat by its tab (agent3) or its roster name (opus)
@@ -21,12 +22,13 @@ broken() {  # rtk puts itself (or `rtk proxy`) before `NAME=...`, failing with o
 }
 case ${1-} in
     hook | rewrite)
-        if ! on; then
-            [[ $1 == hook ]] && { cat >/dev/null; exit 0; }
-            exit 1
+        call=$*
+        [[ $1 != hook ]] || call=$(cat)
+        if ! on || [[ $call == *eslint* ]]; then
+            [[ $1 == hook ]] && exit 0 || exit 1
         fi
         rc=0
-        out=$("${LANE_ROOT-}/opt/rtk/rtk" "$@") || rc=$?
+        out=$("${LANE_ROOT-}/opt/rtk/rtk" "$@" <<<"$call") || rc=$?
         if [[ -n $out ]]; then  # `rewrite` exits 3 with one, and each CLI's hook answer names the command in its own way
             cmd=$out
             [[ $1 != hook ]] || cmd=$(jq -r '[.. | strings] | join("\n")' <<<"$out" 2>/dev/null) || cmd=$out

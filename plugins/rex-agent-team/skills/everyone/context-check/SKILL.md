@@ -14,7 +14,10 @@ separately. A plan without this gets no approval, and planning blind is a deduct
    names it: `*eng-42*`). On a ticket whose spec or ruling says offline or no remote access, list local
    refs instead (`git branch -a --list '*<ticket id>*'`) and say so in "What I read". Read any branch it
    finds before you plan, and build on it.
-2. **The rulings:** this run's, and the repo rules that apply to the files you'll touch.
+2. **The rulings, then the repo's own docs:** this run's rulings and the repo rules that apply to the files you'll
+   touch. Then, before the code, its architecture notes, decision records and runbooks for the area, found through
+   its index or docs graph when it has one. Name each note, what it decides for this ticket, and whether the code
+   agrees. When there is none, say where you looked.
 3. **The code:** everything that reads or writes what you're changing. Before you say a change alters no stored
    figure, search every place that stores it. When your change must agree with a rule other code already has
    (which rows count, how ids match, what a launch fills in, which text is hidden), name the function that
@@ -27,7 +30,8 @@ separately. A plan without this gets no approval, and planning blind is a deduct
    - **One the architecture already established answers** (the repo's ADRs, how the code already
      does the same thing): decide it by common sense along those patterns, and write it on the ticket
      (`board note <ticket> "decided: <question>; options; picked <x> because <why>"`) and on its
-     Linear issue as a comment when it has one, where the user can reverse it.
+     Linear issue as a comment when it has one, where the user can reverse it. Never one the user's own words
+     answer: a difference from them is theirs to approve.
    - **A vague ticket, or a design or architecture question the code does not settle:** neither guess
      nor ask the user. Write it as one research prompt (research-brief's
      `references/research-prompt/SKILL.md`) and send it to the orchestrator, which puts it on a
