@@ -62,6 +62,15 @@ def prefixed_commands(text: str) -> list[tuple[list[str], Scope, list[str], bool
     return list(followed(text, (), count(), "$()"))
 
 
+def without_data(text: str) -> str:
+    """`text` without the here-document bodies that are only data to the command they feed."""
+    reader = Reader(text, [], count())
+    reader.commands(())
+    for start, stop in reversed(reader.data):
+        text = text[:start] + text[stop:]
+    return text
+
+
 def followed(
     text: str, scope: Scope, ids: Iterator[int], unknown: str = "", typed: bool = True
 ) -> Iterator[tuple[list[str], Scope, list[str], bool]]:
@@ -135,6 +144,7 @@ class Reader:
         # here-documents whose bodies start at the next newline: delimiter, whether it was quoted,
         # whether leading tabs go, and the command they feed
         self.docs: list[tuple[str, bool, bool, list[str]]] = []
+        self.data: list[tuple[int, int]] = []  # where the bodies stand that no shell reads: see without_data
 
     def at(self, s: str) -> bool:
         return self.text.startswith(s, self.i)
@@ -296,6 +306,7 @@ class Reader:
         docs, self.docs = self.docs, []
         for delimiter, literal, tabs, words in docs:
             lines: list[str] = []
+            start = self.i
             while self.i < len(self.text):
                 stop = self.text.find("\n", self.i)
                 stop = stop if stop >= 0 else len(self.text)
@@ -309,3 +320,5 @@ class Reader:
                 body.commands((*scope, ~next(self.ids)))
             elif not literal:
                 body.quoted(scope, "")
+            elif (cmd := program(words)) and cmd[0] not in {"source", ".", *CLOSES}:  # a loop may set what it reads
+                self.data.append((start, self.i))

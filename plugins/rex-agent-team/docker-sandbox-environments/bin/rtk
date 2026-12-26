@@ -15,7 +15,7 @@ on() {  # LANE_RTK is true or all, or names the seat by its tab (agent3) or its 
     return 1
 }
 broken() {  # rtk puts itself (or `rtk proxy`) before `NAME=...`, failing with os error 2 and leaving `$NAME` empty
-    local re='(^|[[:space:]|;&(])rtk([[:space:]]+proxy)?[[:space:]]+[A-Za-z_][A-Za-z0-9_]*='
+    local re='(^|[[:space:]|;&(])rtk([[:space:]]+proxy)?[[:space:]]+[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?='
     [[ $1 =~ $re ]]
 }
 case ${1-} in

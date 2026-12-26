@@ -4094,6 +4094,8 @@ def test_the_command_rtk_rewrote_runs_in_rtk_whatever_the_seat(tmp_path):
 ], ids=["claude", "antigravity"])  # as rtk 1.4.0 answers each
 @pytest.mark.parametrize(("rewritten", "dropped"), [
     ("rtk P=/x; sed -n 1p $P/a", True),
+    ("rtk P+=/x git status", True),
+    ("rtk A[0]=/x git status", True),
     ("cd /repo && rtk proxy D=a V=b; cmp $D/x $V/x", True),
     ("rtk git status", False),
     ("FOO=1 rtk git status", False),

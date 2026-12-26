@@ -49,7 +49,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, prefixed_commands, simple_commands
+from shell_commands import Scope, prefixed_commands, simple_commands, without_data
 
 # calls.py names each CLI's subagent tool Agent; Codex's thread tools stay on with its subagents off
 SUBAGENT_TOOLS = {
@@ -144,14 +144,9 @@ def filled(word: str, known: dict[str, str]) -> str:
     return word if re.search(r"\s", word) else VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), word)
 
 
-def once(commands: list[tuple[list[str], Scope, list[str], bool]], name: str) -> bool:
-    """Whether `commands` sets `name` in one place only, as `name=value` (not `+=` or an element),
-    leaving out quoted here-document bodies."""
-    pat = re.compile(rf"^{re.escape(name)}(?:\[[^]]*\]|\+)?=")
-    sets = [b[: b.index("=") + 1] for _, _, before, _ in commands for b in before if pat.match(b)]
-    if any(re.search(rf"\$\{{{re.escape(name)}:?=", a) for w, _, before, _ in commands for a in (*w, *before)):
-        return False
-    return sets == [f"{name}="]
+def once(text: str, name: str) -> bool:
+    """Whether `text` sets the variable `name` in one place only, as `name=value` and no array."""
+    return re.findall(rf"(?<![\w$]){name}(?:\[[^]]*\]|\+|:)?=\(?", text) == [f"{name}="]
 
 
 def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
@@ -164,7 +159,7 @@ def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
     here: dict[Scope, Path] = {(): Path(cwd)}
     told: dict[Scope, str | None] = {(): ""}
     known: dict[Scope, dict[str, str]] = {(): {}}
-    commands = prefixed_commands(text)
+    commands, live = prefixed_commands(text), without_data(text)
     reset = {re.split(r"[=+\[]", a)[0] for w, *_ in commands if w and w[0] in SETTERS for a in w[1:]}
     for w, scope, before, sure in commands:
         for n in range(1, len(scope) + 1):  # a subshell starts where the shell around it is
@@ -176,7 +171,7 @@ def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
         if not w and sure and all(n >= 0 for n in scope) and all(ASSIGNED.match(b) for b in before):
             for name, _, value in (b.partition("=") for b in before):
                 value = filled(value, {"HOME": str(Path.home()), **known[scope]})
-                if name not in reset and once(commands, name) and not re.search(r"[\s$`\\]", value):
+                if name not in reset and once(live, name) and not re.search(r"[\s$`\\]", value):
                     known[scope][name] = value
         name = Path(w[0]).name if w else ""
         given = [b.partition("=")[2] for b in before if b.startswith("GH_REPO=")]
