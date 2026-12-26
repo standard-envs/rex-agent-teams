@@ -1722,14 +1722,15 @@ def pg_store(run: Path) -> store.PgStore:
 
 def add_comment(run: Path, seat: str, tid: str, text: str | None) -> dict[str, Any]:
     """Save `seat`'s comment on ticket `tid` and return the ticket. A comment changes no ticket's
-    state, so it is not an event; it takes the board lock only to refuse once the team has ended.
-    It reads that ticket's events alone, before the lock: the whole log took 4 s on a busy lane (2026-12-26)."""
+    state, so it is not an event; it takes the board lock to refuse once the team has ended, and to
+    return the ticket as it is when the comment is saved. It reads that ticket's events alone: the
+    whole log took 4 s on a busy lane (2026-12-26)."""
     st = pg_store(run)
     body = clean_comment(text)
-    t = ticket(fold(read_events(run, tid)[0]), tid)
     with locked(run):
         if ended_marker(run).exists():
             raise BoardError("the team has ended (`board left --end` ran): the board takes no more comments")
+        t = ticket(fold(read_events(run, tid)[0]), tid)
         st.append_comment(tid, seat, body)
     # a comment can be the run's first word (orchestrator_started): a listening minder or PR queue hears of it
     wake.nudge(run, "minder", b"b")

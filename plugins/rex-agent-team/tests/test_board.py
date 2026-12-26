@@ -4,7 +4,6 @@ lock under concurrent takes; a view that fails writes nothing; epic import; work
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -2148,12 +2147,24 @@ def test_a_comment_is_refused_once_the_team_has_ended(run, monkeypatch):
     assert len(saved) == 1
 
 
-def test_a_comment_reads_its_ticket_alone_and_not_under_the_lock(prun, monkeypatch):
+def test_a_comment_goes_to_the_seat_that_took_the_ticket_while_it_waited_for_the_lock(prun, monkeypatch):
+    real = board.locked
+
+    @contextlib.contextmanager
+    def after_a_take(run):
+        monkeypatch.setattr(board, "locked", real)
+        assert b(run, "take", "T1", "--seat", "agent1") == 0
+        with real(run):
+            yield
+
+    monkeypatch.setattr(board, "locked", after_a_take)
+    assert board.add_comment(prun, "user", "T1", "hi")["seat"] == "agent1"
+
+
+def test_a_comment_reads_its_ticket_alone(prun, monkeypatch):
     real, asked = board.store.PgStore.event_lines, []
 
     def read(self, ticket=None):
-        with self.lock_path().open("a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises while the comment holds it
         asked.append(real(self, ticket))
         return asked[-1]
 
