@@ -12,8 +12,8 @@ and nothing is decided by one:
   1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
      and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
      conflicts with its base, or a check failed, or every check has finished and every review bot has
-     reviewed the head. A bot still reviewing after ROUND makes it a `reviewing` row, which says to wait
-     (`board ready` waits for it too), and after STALL a `stalled` row, which says to restart it; a repo with no checks holds it up for NO_CHECKS. A PR
+     reviewed the head. A slow bot gives a `reviewing` row after ROUND and a `stalled` row after STALL.
+     Both can suggest skipping a review bot. A repo with no checks holds it up for NO_CHECKS. A PR
      with nothing left on it whose base branch has since changed files it changes too is a `stale` row, which
      says to rebase: its tests ran on the older base. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
@@ -175,22 +175,25 @@ def pushed_at(commit: dict[str, Any]) -> str:
     return max(made, key=minder.since) if made else commit["committedDate"]  # the longest ago
 
 
-def reviewers(going: list[str]) -> str:
-    """Who `going`, `unfinished`'s reasons, waits on."""
-    bots = sorted({w.split(" ")[0] for w in going if w not in (board.NO_REVIEWER, board.UNLISTED)})
-    if bots:
-        return f"{', '.join(bots)} still reviewing"
-    return board.UNLISTED if board.UNLISTED in going else "no review bot has reported"
-
-
-def stalled(pr: dict[str, Any], going: list[str], pushed: float) -> tuple[str, str]:
-    """The `stalled` row of a PR still waiting STALL after the push, on each check run (a build as much as a
-    review) and review bot `unfinished` names, as it names them."""
-    fix = (
-        "if one is stuck, re-run that check or re-request that bot's review; if a review bot cannot review and has"
-        f" commented on the PR, run `board ready {pr['number']} --without <bot>`, and otherwise ask the user"
-    )
-    return "stalled", f"{'; '.join(going)}, {int(pushed // 60)}m after the push: {fix}"
+def review_delay(pr: dict[str, Any], going: list[str], pushed: float, *, blocked: bool = False) -> tuple[str, str]:
+    """Name slow reviews and distinguish them from checks still blocking the merge."""
+    bots = sorted({bot for reason in going if (bot := board.pending_bot(reason))})
+    stalled = pushed >= STALL
+    who = "; ".join(going) + ("," if stalled else "")
+    if not stalled and bots and board.UNLISTED not in going:
+        who = f"{', '.join(bots)} still reviewing"
+    if blocked:
+        fix = "if a required check is stuck, re-run that check"
+    elif board.UNLISTED in going:
+        fix = "check the incomplete list on GitHub"
+    elif bots:
+        fix = (
+            "if no bot finished, review the whole diff yourself. Once required checks pass and threads are resolved,"
+            f" run `board ready {pr['number']} --without <bot>` now for the slow review bot"
+        )
+    else:
+        fix = "review the whole diff yourself and check which bots commented on the PR"
+    return ("stalled" if stalled else "reviewing"), f"{who} {int(pushed // 60)}m after the push: {fix}"
 
 
 def compare(base: str, head: str) -> dict[str, Any]:
@@ -250,16 +253,12 @@ def clear(pr: dict[str, Any], was: dict[str, Any] | None = None) -> tuple[str, s
         if pushed < STALL:
             return None
         going = [w for w in minder.unfinished(pr["number"], None) if w != board.NO_REVIEWER]
-        return stalled(pr, going, pushed) if going else None  # a review check the base requires, stuck
+        return review_delay(pr, going, pushed, blocked=True) if going else None
     if pr["mergeable"] == "UNKNOWN":
         return None
-    going = minder.unfinished(pr["number"], None)  # `board ready` waits on these however long ago the push was
-    if going and pushed < minder.ROUND:
-        return None
+    going = minder.unfinished(pr["number"], None)
     if going:
-        if pushed >= STALL:  # a new state: a new row, and the orchestrator is told once
-            return stalled(pr, going, pushed)
-        return "reviewing", f"{reviewers(going)} {int(pushed // 60)}m after the push: board ready waits for them; nothing to do yet"
+        return review_delay(pr, going, pushed) if pushed >= minder.ROUND else None
     if pushed < minder.ROUND:
         pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:

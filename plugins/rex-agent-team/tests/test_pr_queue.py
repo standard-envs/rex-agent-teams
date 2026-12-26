@@ -313,18 +313,21 @@ def reviewer(
 def test_a_review_still_running_long_after_the_push_is_reviewing_not_clean(monkeypatch):
     state, text = reviewer(monkeypatch, "IN_PROGRESS")
     assert state == "reviewing" and "github-actions still reviewing" in text
-    assert "board ready" not in text.replace("board ready waits", "")
+    assert "`board ready 7 --without <bot>`" in text and "review the whole diff" in text
+    assert "nothing to do yet" not in text
 
 
 def test_a_check_run_github_lists_as_null_is_waited_for_and_names_no_bot(monkeypatch):
     state, text = reviewer(monkeypatch, None)
     assert state == "reviewing" and text.startswith("GitHub has not finished listing the checks 30m after the push")
+    assert "--without" not in text
 
 
 def test_a_review_still_running_an_hour_after_the_push_is_stalled(monkeypatch):
     state, text = reviewer(monkeypatch, "IN_PROGRESS", pushed_ago=pr_queue.STALL + 60)
     assert state == "stalled" and "github-actions review is in_progress, 61m after the push" in text
-    assert "`board ready 7 --without <bot>`" in text and "re-request that bot's review" in text
+    assert "`board ready 7 --without <bot>`" in text and "review the whole diff" in text
+    assert "re-request" not in text and "ask the user" not in text
 
 
 def test_a_required_review_check_stuck_queued_is_stalled(monkeypatch):
@@ -332,6 +335,7 @@ def test_a_required_review_check_stuck_queued_is_stalled(monkeypatch):
     assert reviewer(monkeypatch, "QUEUED", rollup="PENDING", merge="BLOCKED") is None
     state, text = reviewer(monkeypatch, "QUEUED", pushed_ago=pr_queue.STALL + 60, rollup="PENDING", merge="BLOCKED")
     assert state == "stalled" and "github-actions review is queued, 61m after the push" in text
+    assert "re-run that check" in text and "--without" not in text
 
 
 def test_a_build_stuck_an_hour_is_named_as_the_build_not_a_review(monkeypatch):

@@ -1,6 +1,6 @@
 ---
 name: review-findings
-description: "Use in a team run when your PR opens, before its first finding, and at every review round: wait for every bot on the head, validate each finding against the code, name its defect class, close nits with a reply, fix every valid finding in one push, and stop for a redesign at the second finding of one class."
+description: "Use in a team run when your PR opens, before its first finding, and at every review round: act on the orchestrator's round, validate each finding against the code, name its defect class, close nits with a reply, fix every valid finding in one push, and stop for a redesign at the second finding of one class."
 ---
 
 # Handling a review round
@@ -9,13 +9,11 @@ In the run this skill came from, single tickets ran to nine and twelve review ro
 once per thread, committed every nit, and patched one defect class finding by finding while each
 patch opened the edge the next round found. This is the way a round goes instead.
 
-1. **Wait for the whole round.** Bots finish minutes apart. Push nothing and end your turn: the orchestrator sends
-   every thread in one message, once every bot has finished on your head. A failed check or a conflict is sent
-   as soon as GitHub shows it, with whatever threads are open by then: fix it and push, and the next message
-   brings the round on that push. A `reviewing` notice means wait. At an hour, `stalled` names what the
-   orchestrator should check. Neither ends the round. A round is the open threads and the points in the review's
-   own text, which have no thread. The orchestrator's message carries both. Answer a point without a thread in one
-   comment on the PR that names it.
+1. **End your turn after a push.** Act on the round the orchestrator sends, including a failed check or a
+   conflict. Handle the findings in hand even if a slow bot is still queued or running. On `reviewing` or
+   `stalled`, the orchestrator can skip a review bot under `orchestrator-loop`, "Review rounds" (2026-12-26).
+   Use the exclusions it names for this head when running `board ready`. Check the open threads and points
+   in the review's own text. Answer a point without a thread in one comment on the PR that names it.
 2. **Validate each finding** against the code and the app, not the bot's description. No finding is
    built or passed by default. Reproducing it with made-up input is not enough. Ask three things: does
    it apply to what we are building, does a real user, a real tool or an unattended run cause it, and is

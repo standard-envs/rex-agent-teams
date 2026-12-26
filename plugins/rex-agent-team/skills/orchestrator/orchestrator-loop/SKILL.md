@@ -312,7 +312,7 @@ Every valid finding is fixed in its own PR, one push per round, with no round li
 Record each round as it ends (the `report-cards` skill). A seat says a PR is ready only with
 `board ready <pr>`'s output pasted in; refuse one without it.
 
-**The PR queue tells you when GitHub is done.** `hooks/pr_queue.py`, started with the run, reads the repo's
+**The PR queue reports results and delays.** `hooks/pr_queue.py`, started with the run, reads the repo's
 open PRs (`$TEAM_REPO`, else the run's repo), and those on the run's tickets in each other repo one of them has
 an open PR in, once a minute, so start no listener of your own. It also reads at once when a seat attaches or moves a PR
 or you start the run. It sends nothing until the run has heard from you or a seat (your first message from
@@ -325,14 +325,18 @@ ten minutes old. A `stale` row means the PR is otherwise done but its
 base has since changed files it changes too: send it back to its seat to rebase, run the tests and push before
 you merge. A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up, and nor does one whose summary says its review
-failed: `board ready` lists both under 'did not review'. `--without <bot>` remains for a bot that only commented
-that it cannot review and has no active run.
-Explicit exclusions leave open threads and required checks in force.
-If every bot declined, review the whole diff yourself before merging. Follow the repo's merge rules.
-With no checks, allow five minutes for a review to start. A bot still reviewing after twenty minutes gives a `reviewing` line: wait. A check run
-(a build or a review) or bot still unfinished after an hour gives a `stalled` line that names each: if one is
-stuck, re-run that check or re-request that available bot's review once. Only a
-PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
+failed: `board ready` lists both under 'did not review'.
+
+**Slow review bots (2026-12-26).** Keep the team moving. With no checks, allow five minutes for a review to start.
+A `reviewing` notice comes after twenty minutes and `stalled` after an hour. Act on either notice, or earlier
+once you or another reviewer has reviewed this head. Do not re-request a slow bot or wait for the next notice.
+If no bot finished, review the whole diff yourself. Address the findings, including points without threads.
+Once required checks pass and threads are resolved, run `board ready <pr> --without <bot>` for a slow,
+queued or stalled review bot. Use its login from reviews, comments or pending checks, even before it posts.
+Repeat the flag for each bot you skip on this head. Explicit exclusions leave the other merge checks in force.
+Re-run a stuck required check. Follow the repo's merge rules.
+
+Only a PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
 

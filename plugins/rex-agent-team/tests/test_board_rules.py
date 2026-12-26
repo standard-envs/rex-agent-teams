@@ -1178,10 +1178,41 @@ def test_ready_without_repeats_and_says_when_a_bot_left_no_comment(run, monkeypa
     assert "not waited on: second-bot, no comment" in out
 
 
+@pytest.mark.parametrize("status,reviews", [("QUEUED", []), ("IN_PROGRESS", None)])
+def test_ready_without_accepts_a_pending_bot_before_it_posts(run, monkeypatch, capsys, status, reviews):
+    """The pending app can be the first reviewer or a second one."""
+    pending = suite(None, None, app="late-bot", runs=(check_run(status, None),))
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", reviews, suites=[pending], merge_state="UNSTABLE")
+    assert b(run, "ready", "7") == 1
+    assert f"late-bot review is {status.lower()}" in capsys.readouterr().err
+    assert b(run, "ready", "7", "--without", "late-bot") == 0
+    assert "not waited on: late-bot, no comment" in capsys.readouterr().out
+
+
+def test_ready_without_a_pending_bot_keeps_other_blockers(run, monkeypatch, capsys):
+    """An exclusion leaves other apps, threads and required checks in force."""
+    pending = [suite(None, None, app=app, runs=(check_run("QUEUED", None),)) for app in ("late-bot", "next-bot")]
+    ready_github(monkeypatch, [False], "PENDING", "FAILURE", [], suites=pending, merge_state="BLOCKED")
+    assert b(run, "ready", "7", "--without", "late-bot") == 1
+    err = capsys.readouterr().err
+    assert "next-bot review is queued" in err and "late-bot" not in err
+    assert "1 review thread open" in err and "checks pending" in err and "main is failure" in err
+
+
+@pytest.mark.parametrize("name", ["typo-bot", "no", "GitHub", "unknown"])
+def test_ready_without_needs_a_known_login_even_with_pending_checks(run, monkeypatch, capsys, name):
+    """A missing app and generic reasons supply no bot name."""
+    pending = suite(None, None, app="late-bot", runs=(check_run("QUEUED", None), None))
+    missing = pending | {"app": None}
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", [], suites=[pending, missing], merge_state="UNSTABLE")
+    assert b(run, "ready", "7", "--without", name) == 1
+    assert f"--without {name}: not a known bot on PR 7 (known bots: late-bot)" in capsys.readouterr().err
+
+
 def test_ready_refuses_a_without_that_names_no_bot_on_the_pr(run, monkeypatch, capsys):
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7", "--without", "typo-bot") == 1
-    assert "--without typo-bot: not a bot that reviewed or commented on PR 7 (those that did: review-bot)" in capsys.readouterr().err  # fmt: skip
+    assert "--without typo-bot: not a known bot on PR 7 (known bots: review-bot)" in capsys.readouterr().err  # fmt: skip
 
 
 def test_ready_without_does_not_skip_that_bots_open_threads(run, monkeypatch, capsys):
