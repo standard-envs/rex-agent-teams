@@ -329,6 +329,8 @@ OP_TEXT = {
     "pinged": "orchestrator told a PR is clear",
     "down": "a seat's model keeps failing",
     "up": "a seat's model answers again",
+    "held_lead": "orchestrator has held messages",
+    "held_lead_clear": "orchestrator's held messages cleared",
     "started": "orchestrator received its first message",
     "counted": "orchestrator told the seat counts",
 }

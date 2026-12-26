@@ -169,7 +169,7 @@ Name a lane after its board, in letters, digits and `-`: the name is the team's.
 
 `LANE_PLATFORM` builds the lane image for another processor, under a tag of its own that `./lane upload` sends only to a machine of yours with that processor, building it first when it is missing or older than your own (`LANE_HOST`, [lanes on your own machine](docker-sandbox-environments/docs/own-machine.md)): see [other processors](docker-sandbox-environments/README.md#other-processors). With another Mac in `LANE_HOST`, run `./secrets` and `./lane up` in a terminal: they ask for that Mac's login password, to open the Keychain where Docker keeps its sign-in and your keys ([on a Mac](docker-sandbox-environments/docs/own-machine.md#on-a-mac)).
 
-Your Mac [warns you about quiet lanes](docker-sandbox-environments/docs/starting.md#how-long-it-lasts) after `LANE_IDLE` seconds (default 1200). A started team gets one nudge per quiet spell and a wrap-up warning with an hour left. Before the team starts, the warnings go to you alone. The Mac keeps a receipt in `sync/` for each lane’s latest nudge.
+Your Mac [warns you about quiet lanes](docker-sandbox-environments/docs/starting.md#how-long-it-lasts) after `LANE_IDLE` seconds (default 1200). A started team gets one nudge per quiet spell and a wrap-up warning with an hour left; when the orchestrator's prompt holds a draft or open prompt and `team send` holds the nudge or wrap-up notice, `lane follow` reports it as held instead of claiming the orchestrator was poked. Before the team starts, the warnings go to you alone. The Mac keeps a receipt in `sync/` for each lane’s latest nudge.
 
 To stop a cloud lane yourself, run `./lane rm billing`. Choose `y` to ask every seat directly to hand off and drop or block unfinished tickets, and wait for acknowledgements; quitting cancels the shutdown and tells the orchestrator to resume. If a seat cannot reply, `now` stops the team and starts the same checked save. The save archives independent nested Git checkouts separately and respects each checkout’s ignore rules. [Manual shutdown](docker-sandbox-environments/docs/ending.md#ending-one-yourself) explains how to leave it running.
 
@@ -335,6 +335,8 @@ A PR that needs work and has no seat on it also comes before any new ticket.
 On a Postgres run a skill read is recorded without waiting for the board lock, so a busy board does not lose it. A run kept in files still takes the lock.
 
 A compaction re-arms the skill-read hold on a CLI whose session-start hook says the session was compacted (Claude Code): `team_start.py` records a `compacted` event, and only reads after it count. Codex, Antigravity, Grok and Pi report no compaction to the hook, so their seats are unchanged.
+
+When `team send` holds messages for the orchestrator past ten minutes because a draft or open prompt blocks delivery, `minder.py` records `held_lead` (and `held_lead_clear` once none remain) so Mac `downs.sql` surfaces a notification instead of queuing a self-addressed late alert behind the same prompt. Worker seats with messages held past ten minutes are still counted to the orchestrator as before.
 
 The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. What a script file does when a seat runs it is not read, and not refused. Only `rm -r`, `find` and `git clean` are read as deleting a folder. A board or a GitHub that cannot be read refuses nothing.
 

@@ -346,7 +346,10 @@ def test_server_approval_runs_the_change_before_checking_readiness():
     ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back",
                             "worktree created in an earlier run", "lane-browser", "background databases in an uncut process list", "every mistake row of the run",
-                            "Write each agreed change verbatim under 'Plugin change' in the handoff"]),
+                            "Write each agreed change verbatim under 'Plugin change' in the handoff",
+                            "not in parallel with another tool call that names the ticket id or path"]),
+    ("qa/live-qa", ["`lane-browser run-code` runs in Node", "page.evaluate", "Scroll lazy-loaded page sections into view or open their tab",
+                    "verified route or tab navigation path", "rather than guessing URLs"]),
 ])
 def test_seats_get_the_review_and_handoff_checks(skill, phrases):
     text = " ".join((roles.SKILLS / skill / "SKILL.md").read_text().split())

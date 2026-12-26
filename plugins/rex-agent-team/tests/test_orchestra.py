@@ -234,6 +234,13 @@ def test_a_claude_seat_loads_each_plugin_a_lane_put_in_TEAM_PLUGINS_ROOT_after_t
     assert orchestra.trust_flags("claude", []) == ["--plugin-dir", str(PLUGIN)]
 
 
+def test_cloud_lane_env_vars_are_isolated_by_default(tmp_path, monkeypatch):
+    assert "SE_WORKFLOW_LANE" not in os.environ and "TEAM_PLUGINS_ROOT" not in os.environ
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "billing")
+    monkeypatch.setenv("TEAM_PLUGINS_ROOT", str(tmp_path))
+    assert os.environ["SE_WORKFLOW_LANE"] == "billing" and os.environ["TEAM_PLUGINS_ROOT"] == str(tmp_path)
+
+
 def test_codex_trust_flags_also_keep_a_seat_off_the_shared_background_process():
     flags = orchestra.trust_flags("codex", ["/work"])
     assert "--dangerously-bypass-hook-trust" in flags

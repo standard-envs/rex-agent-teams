@@ -226,6 +226,7 @@ while IFS= read -r -d '' file; do
                     npm_ready "${file%package.json}"; } || bad "${file} is not installed as its package-lock.json says. Run lane-ready"
                 continue
             fi
+            git check-ignore -q -- "${file%package.json}node_modules/" || continue
             standalone "${file%package.json}" || continue ;;
         *) continue ;;
     esac

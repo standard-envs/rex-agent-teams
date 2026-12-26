@@ -48,9 +48,11 @@ there is no code and no PR.
    rebuild) is marked done only when a result shows that state (a 'still updating' flag read back as
    false), not when the job it follows succeeded. A wait loop inside `lane-browser run-code` has a fixed maximum: a
    failed request never gets a status, and one loop waiting for every status hung for about 12 minutes.
-   `lane-browser run-code` runs in an ESM context (`require` is undefined: use `await import(...)` or plain
-   Playwright/DOM APIs and write files from the shell), and browser checks use `lane-browser` rather than
-   importing `playwright-core` directly.
+   `lane-browser run-code` runs in Node's ESM context (`require` is undefined — use `await import(...)` or
+   plain Playwright/DOM APIs and write files from the shell — and `fetch` has no page origin or cookies, so
+   use `page.evaluate` for signed-in API reads), and browser checks use `lane-browser` rather than importing
+   `playwright-core` directly. Scroll lazy-loaded page sections into view or open their tab before waiting on
+   their content.
 10. **Read a table or log format before querying it.** Before the first query of a database table or a service's
     internals, list its columns or read its schema once, and query only names it printed. Before a bounded
     live log query, read the repo's logging middleware or formatter for the target route to confirm the exact
@@ -73,8 +75,9 @@ there is no code and no PR.
   `board add "QA: <release>" --class qa --needs <the build tickets in it, comma separated>`
   (a QA fix reuses the QA ticket it came from). It holds the release's deploy watch (`board bg`), and is an
   internal ticket for the same tracker issues, which stay open. **Once Deploy succeeds,** assign it with
-  each PR's acceptance criteria, the environment and what it needs; never before, when there is nothing to
-  check. QA runs per release, not per merge. Ask the user at once for anything missing.
+  each PR's acceptance criteria, the environment, the verified route or tab navigation path (or tell the
+  seat to check the app's routes and tabs before navigating, rather than guessing URLs) and what it needs;
+  never before, when there is nothing to check. QA runs per release, not per merge. Ask the user at once for anything missing.
 - **A server has no user's browser:** QA that needs one goes to a Mac seat.
 - **On pass,** the QA seat has closed the QA ticket (step 6); you close the tracker issue. **On failure,** block the QA ticket on the fix
   ticket, then reopen it and repeat QA after the fix releases.
