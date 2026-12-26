@@ -7,11 +7,10 @@ before it merges. Approving means all of these, in order:
 
 1. Validate: read the diff against the ticket's spec. Everything the spec asked is there, and
    nothing it did not ask for.
-2. Check: CI is green on the head commit, every review has finished on that commit, and no review
-   thread is open.
-3. Test: run the change for real, the way the spec says it is used (the trial, the command, the
-   page), and read the result yourself. A unit test passing is not this step. If it cannot be run
-   here, block the ticket and say why; don't approve it.
+2. Test the head commit. Use `board ran <id> <command>` to run the change for real as the spec describes
+   and read the result yourself. A unit test passing is not this step. If it cannot be run here, block the
+   ticket and say why.
+3. Run `board ready <pr>` on that commit. For a slow bot, follow `orchestrator-loop`, "Review rounds".
 4. Record it: `team log orchestrator "approved" "<PR>: <what you ran and what it showed>"`. All seats
    share one GitHub account, which cannot approve its own PR, so this logbook row is the approval.
 
@@ -25,12 +24,12 @@ the orchestrator merges each approved PR without asking. When a run sets `merge_
 orchestrator approves exactly the same way and then hands the approved PR to the user to merge.
 
 - Only an approved PR merges (above).
-- Squash-merge only, at the head commit every review finished on.
+- Squash-merge only, at the head commit that passed `board ready`.
 - Zero open review threads. A nit gets a one-line reply and is closed.
 - Review rounds follow the target repo's own rule (its `AGENTS.md` or `CLAUDE.md`). Where it has
   none, every valid finding is fixed in the same PR, however many rounds that takes, with no
   follow-up PRs.
-- Never merge while the PR's checks are failing or still running.
+- Never merge while required checks are failing or still running.
 - A merge does not ship. Merged PRs gather into a release (`orchestrator-loop`, "Releases"), and one release
   is followed to its outcome before the next is cut.
 

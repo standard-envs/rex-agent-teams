@@ -70,7 +70,7 @@ The red diamonds are the three places where work stops until the orchestrator sa
 
 - **The plan.** Has the agent read the right code, and is this one pull request or several?
 - **The diff.** Is it what was planned, and does it follow the repo's rules?
-- **The merge.** `board ready` checks that every reviewer has finished on the newest commit, every thread is answered and every check is green. The guard lets `gh pr merge` through only for a commit that passed it.
+- **The merge.** `board ready` checks the newest commit for pending reviews, open threads and required checks. The orchestrator can skip a slow review bot by login with `--without <bot>`. The guard lets `gh pr merge` through only for a commit that passed it.
 
 The teal row is the second AI. Each time the builder commits, pushes, opens its PR or ends its turn, the second AI reads what the builder said against what it ran, and warns it about each mistake, such as tests reported green that never ran. It never stops the work: the builder answers the warning on the board, and the same kind of mistake again goes to the orchestrator too.
 

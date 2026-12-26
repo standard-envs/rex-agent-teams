@@ -313,6 +313,14 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
     assert brief.count("pi mcp list") == brief.count("pi mcp list | grep tools:") == 1  # unfiltered, it prints a key
 
 
+def test_server_approval_runs_the_change_before_checking_readiness():
+    """The server checklist needs real-run evidence before the slow-bot override."""
+    guide = (roles.SKILLS / "server-b/references/merge-and-wrapup.md").read_text()
+    approval = guide.split("## Approving")[1].split("## Merging")[0]
+    assert approval.index("run the change for real") < approval.index("board ready")
+    assert "board ran" in approval
+
+
 @pytest.mark.parametrize("skill, phrases", [
     ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit", "detached checkout", "/dev/null", "process id you saved",
                                "a variable the same line sets once", "mktemp -d -p $HOME/.cache/<ID>", "ask its interpreter", "Run it as a command of its own",
@@ -320,14 +328,14 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
                                "as a standalone command", "worktree created in an earlier run", "team send --log", "41 characters", "inner shell", "edited test files"]),
     ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition", "name the function that owns it",
                                 "then the repo's own docs", "say where you looked", "a difference from them is theirs to approve"]),
-    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions",
+    ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board ready <pr> --without <bot>", "review the whole diff yourself", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions",
                                        "takes it out of the PR", "read each point at its link", "titled `QUESTION: <the question in plain words>`", "Merge no migration PR", "write the order once",
                                        "carried-over open PRs", "reshapes production code to fit one eval", "UI-only workaround", "one shared helper or shared fixture at Stop 1",
                                        "local pre-push hook results from GitHub checks", "automated score from the stated pass rule", "Verify remote branches and PR state directly",
                                        "add no build ticket for it until they have said yes", "Write their words whole, with nothing added", "At their second correction of the same work",
                                        "replaces the question", "Put the hold on the Pick-up-here issue", "What you told a seat to do is 'asked'", "never its rung",
                                        "A reading that a plan will rest on", "names no doc of the repo"]),
-    ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
+    ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line"]),
     ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back",

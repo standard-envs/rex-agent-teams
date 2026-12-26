@@ -69,11 +69,11 @@ Write `git diff --stat origin/main` and three lines on what changed to `{{run_di
 
 Before the first push, after the rebase onto the base and the search for private names, as the last step before the push, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents); a rebase does not call for another, except one `--again "<why>"` when the push hook refuses the old review after a rebase or a squash-merged parent. Then carry the PR through its review rounds yourself, by `{{plugin}}/skills/builder/review-findings/SKILL.md`:
 
-- After a push, end your turn. A message brings the round once GitHub is done with your head. It can come while a bot that never reviewed is still listed, and none comes after it for that head. Then `PR status <n>` and `PR threads <n> --out <file>`.
+- After a push, end your turn. Act on the round the orchestrator sends, even if it skips a slow bot. Then `PR status <n>` and `PR threads <n> --out <file>`.
 - Check every finding against the code before you agree or disagree. Record each valid one's defect class (`board finding <id>` lists those used so far: pick by number, or add one with `--new`), and fix them all in one push. A nit gets a one-line reply and is closed, with no commit.
 - At the second finding of one class, stop patching: the board refuses more until the orchestrator rules a redesign, which lands in this PR. There is no round limit and no follow-up PR for leftover findings.
 - Answer every thread and resolve it (`PR apply <n> <plan.json>`). A reply carries no attribution line.
-- Ready means `board ready <n>` says ready: checks green on the head and on `main`, every review bot finished on the head, no unresolved threads. Paste its output into your ready message. When it refuses on checks, run it again once they have finished; when it refuses on a bot alone, or because no review bot has reported, tell the orchestrator.
+- Ready means `board ready <n>` says ready: checks green on the head and on `main`, no unresolved threads. Pass `--without <bot>` for each bot the orchestrator skips on this head. Paste its output into your ready message. When it refuses on checks, run it again once they have finished; when it refuses on a bot alone, or because no review bot has reported, tell the orchestrator.
 
 Start no subagents, agent teams, workflows or headless agents; the plugin's hook refuses them. Read the skills `board take` names for your issue, by their paths.
 

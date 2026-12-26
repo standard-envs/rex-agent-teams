@@ -1178,10 +1178,59 @@ def test_ready_without_repeats_and_says_when_a_bot_left_no_comment(run, monkeypa
     assert "not waited on: second-bot, no comment" in out
 
 
+@pytest.mark.parametrize("status,reviews", [("QUEUED", []), ("IN_PROGRESS", None)])
+def test_ready_without_accepts_a_pending_bot_before_it_posts(run, monkeypatch, capsys, status, reviews):
+    """The pending app can be the first reviewer or a second one."""
+    pending = suite(None, None, app="late-bot", runs=(check_run(status, None),))
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", reviews, suites=[pending], merge_state="UNSTABLE")
+    assert b(run, "ready", "7") == 1
+    assert f"late-bot review is {status.lower()}" in capsys.readouterr().err
+    assert b(run, "ready", "7", "--without", "late-bot") == 0
+    assert "not waited on: late-bot, no comment" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("conclusion", ["SUCCESS", "NEUTRAL", "SKIPPED"])
+def test_ready_without_still_recognizes_a_bot_after_its_check_finishes_silently(run, monkeypatch, capsys, conclusion):
+    """The orchestrator can repeat the seat's exclusion on the same head."""
+    queued = suite(None, None, runs=(check_run("QUEUED", None),))
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", [], suites=[queued], merge_state="UNSTABLE")
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    capsys.readouterr()
+    done = suite(None, conclusion, runs=(check_run(conclusion=conclusion),))
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], suites=[done])
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    assert "not waited on: review-bot, no comment" in capsys.readouterr().out
+    assert b(run, "ready", "7") == 1
+    assert "no review bot has reported on it" in capsys.readouterr().err
+
+
+def test_ready_without_a_pending_bot_keeps_other_blockers(run, monkeypatch, capsys):
+    """An exclusion leaves other apps, threads and required checks in force."""
+    pending = [suite(None, None, app=app, runs=(check_run("QUEUED", None),)) for app in ("late-bot", "next-bot")]
+    ready_github(monkeypatch, [False], "PENDING", "FAILURE", [], suites=pending, merge_state="BLOCKED")
+    assert b(run, "ready", "7", "--without", "late-bot") == 1
+    err = capsys.readouterr().err
+    assert "next-bot review is queued" in err and "late-bot" not in err
+    assert "1 review thread open" in err and "checks pending" in err and "main is failure" in err
+
+
+@pytest.mark.parametrize("name", ["typo-bot", "no", "GitHub", "unknown", "other-pr", "empty", "unlisted"])
+def test_ready_without_needs_a_known_login_even_with_pending_checks(run, monkeypatch, capsys, name):
+    """A check must identify an app and belong to this PR."""
+    pending = suite(None, None, app="late-bot", runs=(check_run("QUEUED", None), None))
+    missing = pending | {"app": None}
+    other = suite(None, app="other-pr", prs=(8,), runs=(check_run(),))
+    empty = suite(None, app="empty")
+    unlisted = suite(None, app="unlisted", runs=(None,))
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", [], suites=[pending, missing, other, empty, unlisted], merge_state="UNSTABLE")
+    assert b(run, "ready", "7", "--without", name) == 1
+    assert f"--without {name}: not a known bot on PR 7 (known bots: late-bot)" in capsys.readouterr().err
+
+
 def test_ready_refuses_a_without_that_names_no_bot_on_the_pr(run, monkeypatch, capsys):
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7", "--without", "typo-bot") == 1
-    assert "--without typo-bot: not a bot that reviewed or commented on PR 7 (those that did: review-bot)" in capsys.readouterr().err  # fmt: skip
+    assert "--without typo-bot: not a known bot on PR 7 (known bots: review-bot)" in capsys.readouterr().err  # fmt: skip
 
 
 def test_ready_without_does_not_skip_that_bots_open_threads(run, monkeypatch, capsys):
