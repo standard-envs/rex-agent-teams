@@ -76,7 +76,9 @@ An idle or blocked one gets the line typed (`rex send`, then `rex send-key enter
 what wakes it. Over rex and cmux, when an idle seat still shows the typed line in its box after the
 wait, send presses Enter once more and reads it again. Nothing is sent or cleared into the caller's own block ($REX_BLOCK). A message with a newline,
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
-instead, because a newline would submit early. Every send is appended to RUN_DIR/messages.jsonl.
+instead, because a newline would submit early. A claude seat's inbox takes such a message whole, with
+the file named after it, up to 4,000 characters (INLINE); what is typed is always the pointer. Every
+send is appended to RUN_DIR/messages.jsonl.
 
 --seat NAME, before or after the verb, names the sender for send and assign as --from does (--from
 wins); the other verbs take it and it changes nothing there.
@@ -244,6 +246,11 @@ NO_DRAFT = {
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
 LOCK_WAIT = 60  # seconds to wait for another sender to finish in the same pane
 MAX_LINE = 600  # a longer message goes to a file
+# A Claude seat on Rex still gets one up to this long whole: in the run of 2026-12-24, 366 model calls did nothing
+# but open message files, and 755 of its 764 were shorter. Its hooks hand over 9,000 characters at a time.
+INLINE = 4000
+# Claude Code takes a Stop hook whose error text holds one of these for a missing script, and wakes nobody.
+NOT_WOKEN = ("No such file", "can't open")
 
 ASSIGNMENT_KEY = (
     "round",
@@ -845,14 +852,15 @@ class Rex:
         sender: str,
         sleep: Callable[[float], None],
         run: Path | None = None,
+        whole: str | None = None,
     ) -> tuple[str, bool]:
         """A Claude seat, or a busy one whose hooks take the inbox, gets an inbox message; anything
-        else, an idle Claude without the hooks too, gets the line typed. Returns the note for the output
-        line, and whether it shows a problem."""
+        else, an idle Claude without the hooks too, gets the line typed. `whole` is the text a Claude's inbox
+        gets in place of a pointer line. Returns the note for the output line, and whether it shows a problem."""
         wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
         claude, typed = agent.harness == "claude", ""
         if run is not None and (claude or (state == "busy" and self.takes(agent, run))):
-            mid = inbox.post(run, agent.tab, sender, line if claude else secrets_hidden.hide(line))
+            mid = inbox.post(run, agent.tab, sender, (whole or line) if claude else secrets_hidden.hide(line))
             sleep(wait)
             msg = inbox.state_of(run, agent.tab, mid) or {}
             got, short = str(msg.get("state") or "unknown"), mid[:8]
@@ -1175,7 +1183,7 @@ def cmd_send(
         check_line(f"[from {sender}] {message}", "message")
     message = secrets_hidden.hide(message)
     to_file = to_file or len(message) > MAX_LINE  # a mask can be longer than the secret
-    run, file = Path(args.run), None
+    run, file, whole = Path(args.run), None, None
     if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
         tmux.guard(agent)
     rex = isinstance(tmux, Rex)
@@ -1240,12 +1248,14 @@ def cmd_send(
                 line = f"[from {sender}] Message in {file.resolve()}; read it in full."
                 check_line(line, "pointer line")
                 file.write_text(message + "\n")
+                if len(message) <= INLINE and not CONTROL.search(message) and not any(w in message for w in NOT_WOKEN):
+                    whole = f"[from {sender}] {message}\n(also in {file.resolve()})"
             else:
                 line = f"[from {sender}] {message}"
         except OSError as e:
             raise TeamError(f"{agent.tab}: cannot write the message file: {e.strerror}")
         if isinstance(tmux, Rex):
-            note, problem = tmux.deliver(agent, line, state, sender, sleep, run=run)
+            note, problem = tmux.deliver(agent, line, state, sender, sleep, run=run, whole=whole)
         else:
             note, problem = tmux.deliver(agent, line, state, sender, sleep)
 

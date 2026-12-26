@@ -42,7 +42,7 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
    with its state. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down. A worktree stays until its PR merges, since its gitignored run output
    stays with it. After merge the creator confirms the tree is clean and output is no longer needed,
-   runs `board worktree-rm <ID>` from the root checkout and sends its receipt to the lead; on a ticket
+   runs `board worktree-rm <ID>` from the root checkout; on a ticket
    that changed hands or a worktree created in an earlier run, ask the orchestrator to run `board worktree-rm`. This
    deletes ignored files too. On refusal, keep the tree and report the path and reason.
    Use `board scratch-rm <ID>` for finished scratch. Before it, list the whole folder uncut and check your handoffs
@@ -73,8 +73,9 @@ detail, but it is deleted with the lane, so the handoff never points at it in pl
 
 ## The orchestrator
 
-At merge, get the creator's removal receipt before reassignment. Check `git worktree list` against
-the board at wind-down. Record any retained path, why it stays and who owns it in the handoff.
+At merge, the board records the creator's removal of the tree: look there (`board show <ID>`) before
+reassignment. Check `git worktree list` against the board at wind-down. Record any retained path, why it stays
+and who owns it in the handoff.
 At every merge, hold and stop, reconcile `board handoff` and `board left` with the project description
 and issue comments. Use the tracker tools to update superseded decisions, owners and unverified work.
 Redact secrets before writing and read back every saved update, including your own. Keep outstanding

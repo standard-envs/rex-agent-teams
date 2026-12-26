@@ -1145,7 +1145,7 @@
         ]
       },
       {
-        "what": "Multiline or oversized text uses a file and a pointer. After delivery the sender appends a message record. A logging failure can follow a successful send.",
+        "what": "Multiline or oversized text uses a file and a pointer. A Claude seat's Rex inbox gets the text itself up to 4,000 characters, with the file named after it. After delivery the sender appends a message record. A logging failure can follow a successful send.",
         "source": [
           "plugins/rex-agent-team/scripts/team.py:1111-1114",
           "plugins/rex-agent-team/scripts/team.py:1166-1204"

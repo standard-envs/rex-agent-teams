@@ -1,6 +1,6 @@
 """team.py over Rex, the parts test_team_rex.py leaves out: a long message goes to a file and its
-pointer is sent, a closed or refusing block gets nothing (and never a stray Enter), clear refuses a
-busy seat, a cursor seat's input is emptied first, the roster's targets and its refusals, one seat's
+pointer is sent (a Claude seat gets the text too), a closed or refusing block gets nothing (and never
+a stray Enter), clear refuses a busy seat, a cursor seat's input is emptied first, the roster's targets and its refusals, one seat's
 inbox, discover's refusals and options, and the logbook. Driven through a fake `rex` first on PATH."""
 
 from __future__ import annotations
@@ -19,9 +19,9 @@ import inbox  # noqa: E402
 import team as ht  # noqa: E402
 
 # Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for a block in
-# `missing`); program_status serves status/<block>; send exits 1 for a block in `refuses`;
-# send-key enter on a block in `starts` makes its screen busy; ls and session inspect serve
-# ls.json and inspect.json.
+# `missing`); program_status serves status/<block>; process shows a running claude; send exits 1 for
+# a block in `refuses`; send-key enter on a block in `starts` makes its screen and status busy; ls and
+# session inspect serve ls.json and inspect.json.
 FAKE_REX = r"""#!{python}
 import json, os, sys
 from pathlib import Path
@@ -50,6 +50,8 @@ if cmd == "capture":
 elif cmd == "block" and argv[1] == "call" and "program_status" in argv:
     p = state / "status" / block()
     print(json.dumps({"records": [{"state": p.read_text().strip()}] if p.exists() else []}))
+elif cmd == "block" and argv[1] == "call" and "process" in argv:  # its Claude runs
+    print(json.dumps({"child": {"pid": 1}, "foreground": {"pid": 50, "name": "claude"}}))
 elif cmd == "send":
     if block() in listed("refuses"):
         sys.stderr.write("Error: the block is not accepting input\n")
@@ -57,6 +59,7 @@ elif cmd == "send":
 elif cmd == "send-key":
     if block() in listed("starts") and "enter" in argv:
         (state / "screens" / (block() + ".txt")).write_text(os.environ["FAKE_REX_BUSY"])
+        (state / "status" / block()).write_text("working")
 elif cmd == "ls":
     sys.stdout.write((state / "ls.json").read_text())
 elif cmd == "session" and argv[1] == "inspect":
@@ -135,13 +138,75 @@ def test_a_long_message_goes_to_a_file_and_its_pointer_is_typed(env, capsys):
     assert log["text"] == "line one\nline two"
 
 
-def test_a_long_message_to_a_claude_seat_is_an_inbox_pointer(env, capsys):
+@pytest.mark.parametrize("text", ["x" * (ht.MAX_LINE + 1), "x" * ht.INLINE, "line one\nline two"])
+def test_a_long_message_to_a_claude_seat_arrives_whole_and_names_its_file(env, text):
     (env.state / "status" / B["opus1"]).write_text("working")
-    assert team(env, "send", "opus1", "x" * (ht.MAX_LINE + 1)) == 0
+    assert team(env, "send", "opus1", text) == 0
+    (msg,) = (env.run / "msgs").iterdir()
+    (queued,) = inbox.claim(env.run, "opus1")
+    assert queued["body"] == f"[from orchestrator] {text}\n(also in {msg.resolve()})"
+    assert inbox.render([queued]).endswith(f"(also in {msg.resolve()})")  # the hook hands over its last line
+    assert msg.read_text() == text + "\n" and typed(env) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x" * (ht.INLINE + 1),
+        "red:\ncat: a.py: No such file or directory",
+        "red:\npython3: can't open file 'a.py'",
+        "red:\n\x1b[31mfailed",
+    ],
+)
+def test_a_message_its_hooks_could_lose_stays_a_pointer_for_a_claude_seat(env, text):
+    (env.state / "status" / B["opus1"]).write_text("working")
+    assert team(env, "send", "opus1", text) == 0
     (msg,) = (env.run / "msgs").iterdir()
     (queued,) = inbox.listing(env.run, "opus1")
     assert queued["body"] == f"[from orchestrator] Message in {msg.resolve()}; read it in full."
-    assert typed(env) == []
+    assert msg.read_text() == text + "\n"
+
+
+def test_a_secret_in_a_message_handed_over_whole_is_hidden_in_the_inbox_and_the_file(env):
+    (env.state / "status" / B["opus1"]).write_text("working")
+    key = "ghp_" + "a1B2" * 9
+    assert team(env, "send", "opus1", f"use this\n{key}\nthen push") == 0
+    (msg,) = (env.run / "msgs").iterdir()
+    (queued,) = inbox.listing(env.run, "opus1")
+    assert "use this\n[secret hidden]\nthen push" in queued["body"]
+    assert msg.read_text() == "use this\n[secret hidden]\nthen push\n"
+    assert key not in (env.run / "messages.jsonl").read_text()
+
+
+def test_an_idle_claude_without_the_hooks_is_typed_the_pointer_of_a_long_message(env):
+    (env.state / "status" / B["opus1"]).write_text("idle")
+    listed(env, "starts", B["opus1"])
+    assert team(env, "send", "opus1", "line one\nline two") == 0
+    (msg,) = (env.run / "msgs").iterdir()
+    line, enter = [c[-1] for c in typed(env)]
+    assert line.startswith(f"[from orchestrator] Message in {msg.resolve()}; read it in full.")
+    assert "\n" not in line and "line one" not in line and enter == "enter"
+
+
+LONG = "line one\nline two"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("send", "--from", "agent2", "opus1", LONG),
+        ("send", "opus1", "--from", "agent2", LONG),
+        ("send", "opus1", LONG, "--from", "agent2"),
+        ("--seat", "agent2", "send", "opus1", LONG),
+        ("send", "--seat", "agent2", "opus1", LONG),
+        ("send", "opus1", LONG, "--seat", "agent2"),
+    ],
+)
+def test_a_whole_message_names_its_sender_wherever_the_option_stands(env, argv):
+    (env.state / "status" / B["opus1"]).write_text("working")
+    assert team(env, *argv) == 0
+    (queued,) = inbox.listing(env.run, "opus1")
+    assert queued["body"].startswith(f"[from agent2] {LONG}\n(also in ")
 
 
 def test_a_closed_block_gets_nothing(env, capsys):

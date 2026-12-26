@@ -36,8 +36,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - No push before the orchestrator's Stop 2 "approved".
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
   runs the hook: before it, run only the tests, linter and type checks of the files you changed, and the repo's
-  docs or contract check when it takes under a minute. Run the hook's checks by hand only when the
-  hook cannot run in this checkout, and say so.
+  docs or contract check when it takes under a minute. A test file that names a function, route, command, table
+  or file you changed is one of them (`git grep -l <name>`), and so are the repo's generated inventories and
+  lists. Run the hook's checks by hand only when the hook cannot run in this checkout, and say so.
 - When a push stops only on tests of files your diff does not touch, run each of them alone three times on the same
   head. If all pass, start the same push again at once and tell the orchestrator in one line; the Stop 2 approval
   still holds and `--no-verify` is not needed. A second stop on the same test, a failure alone, or a test your diff
@@ -86,8 +87,8 @@ Each item here cost a seat a turn or more in an earlier run.
   `cd <root checkout>` as a standalone command (not inside `(cd ...)` and not chained with `| grep -c`, which
   exits 1 on 0 matches), then run `board worktree-rm <ID>` for the clean tree you created; on a ticket that
   changed hands or a worktree created in an earlier run, ask the orchestrator to run `board worktree-rm`. It deletes
-  ignored files too. Send the lead its receipt or the path and reason you kept it. Never force removal or delete a
-  handed-over tree. A done ticket with no PR gets
+  ignored files too. The board records the removal, so send nothing; when you kept the tree, send the lead its
+  path and the reason. Never force removal or delete a handed-over tree. A done ticket with no PR gets
   `board worktree-rm <ID>` too. Run it directly, never through `board bg`, which itself holds the tree.
 - `pkill -f <pattern>` also matches the shell that runs it and kills it (exit 144): bracket the pattern's first
   character, as in `pkill -f '[v]ite --port 3090'`. Run it as a command of its own: the bracket does not help when
@@ -95,6 +96,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - Every seat runs as the same user, so a CLI's name (`codex`, `claude`, `agy`) matches your teammates' sessions.
   Signal only a process id you saved when you started it, and check it is yours before every signal, the second
   one too.
+- Start a server on a port nothing listens on: the start script checks first and stops when the port is taken.
+  Cleanup never stops whatever holds the port.
 - Always name the ticket: `board take <ID>`; a bare `take` grabs the first ready ticket.
 - A design question or a vague ticket goes to research (the context-check skill, step 5). A question
   the architecture already established answers: take the common-sense pick along those patterns,
@@ -122,6 +125,8 @@ Each item here cost a seat a turn or more in an earlier run.
   limits'): use `rg`, or a short bound.
 - With `set -o pipefail`, `| head` that closes early exits 141: read a file with `sed -n` or `head` on the file, or
   take the first command's exit with `${PIPESTATUS[0]}`.
+- The login shell behind `ssh <host>` can be zsh too: `====` and a file pattern that matches nothing each stop the
+  command. Send anything longer than one plain command as `ssh <host> bash -s <<'EOF'`.
 - Read paginated APIs to the end: a readiness query that read the first 50 review threads missed the
   open ones after them.
 
