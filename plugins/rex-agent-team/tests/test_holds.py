@@ -3386,3 +3386,253 @@ def test_board_clear_shutdown_propagates_rmtree_error_and_withdraws_held_message
     assert cleared == [True]
     assert not shutdown_dir.exists()
     assert not held_shutdown.exists() and held_other.is_file()
+
+
+def test_stop_failure_records_redacted_marker_with_parsed_cooldown_and_fallbacks(run, monkeypatch):
+    import team_stop_failure
+
+    at = datetime(2026, 12, 26, 8, 50, 50, tzinfo=UTC)
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return at
+
+    monkeypatch.setattr(team_stop_failure, "datetime", Pinned)
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    secret = "sk-ant-api03-1234567890abcdefghij1234567890"
+
+    # Parses reset duration and redacts secrets from stdin payload.
+    payload = {
+        "error": "rate_limit",
+        "error_details": f"API Error: Request rejected (429) key {secret} (reset after 1h2m3s)",
+        "last_assistant_message": "API Error: Request rejected (429)",
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert team_stop_failure.main() == 0
+    marker_path = run / "locks" / "down-agent1.json"
+    marker = json.loads(marker_path.read_text())
+    assert marker["seat"] == "agent1"
+    assert marker["error"] == "rate_limit"
+    assert secret not in marker["detail"] and secrets_hidden.HIDDEN in marker["detail"]
+    assert datetime.fromisoformat(marker["at"]) == at
+    assert datetime.fromisoformat(marker["until"]) == at + timedelta(seconds=3723)
+
+    # Fallback cooldowns when no `reset after` duration is given.
+    for err, expected_s in [
+        ("rate_limit", 600),
+        ("billing_error", 600),
+        ("authentication_failed", 600),
+        ("server_error", 60),
+    ]:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"error": err, "last_assistant_message": "failed"})))
+        assert team_stop_failure.main() == 0
+        got = json.loads(marker_path.read_text())
+        assert datetime.fromisoformat(got["until"]) == at + timedelta(seconds=expected_s), err
+
+
+def test_normal_stop_clears_down_marker_before_nudging_minder(run, monkeypatch):
+    marker_path = run / "locks" / "down-agent2.json"
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    marker_path.write_text(json.dumps({"seat": "agent2", "error": "rate_limit", "detail": "429"}))
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "Stop", "stop_hook_active": True})))
+    monkeypatch.setattr(team_stop, "check", lambda *a: None)
+    seen = []
+    monkeypatch.setattr(team_stop.wake, "nudge", lambda r, name, msg: seen.append((name, marker_path.exists())))
+    assert team_stop.main() == 0
+    assert seen == [("minder", False)]
+    assert not marker_path.exists()
+
+
+def test_inbox_wait_requeues_delivered_and_honors_cooldown_on_stop_failure(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_TRANSPORT", "rex")
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+
+    # 1. requeue_delivered moves delivered messages back to queued and strips delivered_at.
+    mid = inbox.post(run, "agent2", "orchestrator", "finish PR 1")
+    assert len(inbox.claim(run, "agent2")) == 1
+    assert inbox.state_of(run, "agent2", mid)["state"] == "delivered"
+    assert "delivered_at" in inbox.state_of(run, "agent2", mid)
+    inbox.requeue_delivered(run, "agent2")
+    requeued = inbox.state_of(run, "agent2", mid)
+    assert requeued["state"] == "queued" and "delivered_at" not in requeued
+
+    # 2. StopFailure requeues delivered message and sleeps until `until` expires, then delivers it (exit 2).
+    assert len(inbox.claim(run, "agent2")) == 1
+    now_ts = [1000.0]
+    slept = []
+    monkeypatch.setattr(inbox, "POLL", 5.0)
+    monkeypatch.setattr(inbox.time, "time", lambda: now_ts[0])
+
+    def fake_sleep(dt):
+        slept.append(dt)
+        now_ts[0] += dt
+
+    monkeypatch.setattr(inbox.time, "sleep", fake_sleep)
+    marker = run / "locks" / "down-agent2.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(1015.0, UTC).isoformat()}))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "StopFailure"})))
+    capsys.readouterr()
+    assert inbox.cmd_wait() == 2
+    assert slept == [5.0, 5.0, 5.0]
+    assert "finish PR 1" in capsys.readouterr().err
+    assert inbox.state_of(run, "agent2", mid)["state"] == "delivered"
+
+    # 3. Removing the down marker mid-cooldown ends cooldown immediately on the next POLL step.
+    slept.clear()
+    now_ts[0] = 2000.0
+    marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(2600.0, UTC).isoformat()}))
+
+    def unlink_on_first_sleep(dt):
+        slept.append(dt)
+        now_ts[0] += dt
+        marker.unlink(missing_ok=True)
+
+    monkeypatch.setattr(inbox.time, "sleep", unlink_on_first_sleep)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "StopFailure"})))
+    capsys.readouterr()
+    assert inbox.cmd_wait() == 2
+    assert slept == [5.0]
+    assert "finish PR 1" in capsys.readouterr().err
+
+    # 4. Absent marker falls back to 60s and exits 0 if a newer waiter takes over during cooldown.
+    slept.clear()
+    now_ts[0] = 3000.0
+
+    def takeover_on_second_sleep(dt):
+        slept.append(dt)
+        now_ts[0] += dt
+        if len(slept) == 2:
+            inbox.waiter_file(run, "agent2").write_text("999999 Stop\n")
+            monkeypatch.setattr(inbox, "alive", lambda pid: True)
+
+    monkeypatch.setattr(inbox.time, "sleep", takeover_on_second_sleep)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "StopFailure"})))
+    assert inbox.cmd_wait() == 0
+    assert slept == [5.0, 5.0]
+    assert inbox.state_of(run, "agent2", mid)["state"] == "queued"
+
+
+def test_minder_down_detects_claude_429_case_insensitively_and_down_markers(run, monkeypatch):
+    # Case-insensitive matching for Claude 429 and limit messages, still anchored at line start.
+    for sample in (
+        "API Error: Request rejected (429) (reset after 26h9m40s)",
+        "Request rejected (429)",
+        "rate_limit_error: too many requests",
+        "You've hit your limit · resets 5pm",
+    ):
+        assert minder.MODEL_DOWN.search(sample), sample
+    assert not minder.MODEL_DOWN.search("Fixed the API error handling; rate_limit_error is retried.")
+
+    orch = type("A", (), {"tab": "orchestrator", "role": "orchestrator", "harness": "claude"})()
+    w1 = type("A", (), {"tab": "agent1", "role": "agent", "harness": "claude"})()
+    screens = {"orchestrator": "ok", "agent1": "ok"}
+    states_pane = {"orchestrator": "busy", "agent1": "idle"}
+    sent = []
+    monkeypatch.setattr(minder.team, "run_roster", lambda r: type("R", (), {"agents": [orch, w1]})())
+    monkeypatch.setattr(minder.team, "terminal", lambda roster: None)
+    monkeypatch.setattr(minder.team, "pane_state", lambda term, a: states_pane[a.tab])
+    monkeypatch.setattr(minder.team, "last_said", lambda term, a: screens[a.tab])
+    monkeypatch.setattr(minder, "send", lambda r, seat, text, by="minder": sent.append((seat, text)) or True)
+
+    secret = "sk-ant-api03-1234567890abcdefghij1234567890"
+    locks = run / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    orch_marker = locks / "down-orchestrator.json"
+    w1_marker = locks / "down-agent1.json"
+    orch_marker.write_text(json.dumps({"seat": "orchestrator", "error": "rate_limit", "detail": f"429 {secret}"}))
+    w1_marker.write_text(json.dumps({"seat": "agent1", "error": "rate_limit", "detail": f"429 {secret}"}))
+
+    # Pre-start: orchestrator down records immediately (even when pane looks busy), worker waits for started.
+    minder.down(run, started=False)
+    downs = [(e["op"], e.get("for_seat"), e["text"]) for e in board.read_events(run)[0] if e["op"] in ("down", "up")]
+    assert [(op, seat) for op, seat, _ in downs] == [("down", "orchestrator")]
+    assert secret not in downs[0][2] and secrets_hidden.HIDDEN in downs[0][2]
+    assert sent == []
+
+    # Started: worker down notifies lead (redacted) and records down.
+    minder.down(run, started=True)
+    downs = [(e["op"], e.get("for_seat"), e["text"]) for e in board.read_events(run)[0] if e["op"] in ("down", "up")]
+    assert [(op, seat) for op, seat, _ in downs] == [("down", "orchestrator"), ("down", "agent1")]
+    assert len(sent) == 1 and sent[0][0] == "orchestrator" and secret not in sent[0][1]
+
+    # Unlinking marker while screen still shows 429 must NOT emit `up`.
+    screens["agent1"] = "API Error: Request rejected (429)"
+    w1_marker.unlink()
+    minder.down(run, started=True)
+    downs = [(e["op"], e.get("for_seat")) for e in board.read_events(run)[0] if e["op"] in ("down", "up")]
+    assert downs == [("down", "orchestrator"), ("down", "agent1")]
+
+    # Once both marker is gone and screen clears, `up` is recorded.
+    screens["agent1"] = "ok"
+    minder.down(run, started=True)
+    downs = [(e["op"], e.get("for_seat")) for e in board.read_events(run)[0] if e["op"] in ("down", "up")]
+    assert downs == [("down", "orchestrator"), ("down", "agent1"), ("up", "agent1")]
+
+
+def test_stop_failure_requeues_delivered_messages_for_non_claude_seats(run, monkeypatch):
+    import team_stop_failure
+
+    mid = inbox.post(run, "agent1", "orchestrator", "retry after cooldown")
+    # Grok/Cursor deliver via inbox.take() (no inbox.py wait hook).
+    taken = inbox.take(run, "agent1")
+    assert [m["id"] for m in taken] == [mid]
+    assert inbox.state_of(run, "agent1", mid)["state"] == "delivered"
+
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"error": "rate_limit", "error_details": "429"})))
+    assert team_stop_failure.main() == 0
+    msg = inbox.state_of(run, "agent1", mid)
+    assert msg["state"] == "queued" and "delivered_at" not in msg
+
+
+def test_inbox_wait_ignores_stale_expired_down_marker_until_refreshed(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_TRANSPORT", "rex")
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+
+    mid = inbox.post(run, "agent2", "orchestrator", "wait for refreshed cooldown")
+    assert len(inbox.claim(run, "agent2")) == 1
+    marker = run / "locks" / "down-agent2.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    # Expired marker left on disk from an earlier StopFailure before team_stop_failure.py refreshes it.
+    marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(900.0, UTC).isoformat()}))
+
+    now_ts = [1000.0]
+    slept = []
+    monkeypatch.setattr(inbox, "POLL", 5.0)
+    monkeypatch.setattr(inbox.time, "time", lambda: now_ts[0])
+
+    def refresh_on_first_sleep(dt):
+        slept.append(dt)
+        now_ts[0] += dt
+        if len(slept) == 1:
+            marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(1020.0, UTC).isoformat()}))
+
+    monkeypatch.setattr(inbox.time, "sleep", refresh_on_first_sleep)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "StopFailure"})))
+    capsys.readouterr()
+    assert inbox.cmd_wait() == 2
+    assert slept == [5.0, 5.0, 5.0, 5.0]
+    assert "wait for refreshed cooldown" in capsys.readouterr().err
+
+    # If the stale expired marker is never refreshed, wait out the full 60s fallback.
+    slept.clear()
+    now_ts[0] = 2000.0
+    marker.write_text(json.dumps({"seat": "agent2", "until": datetime.fromtimestamp(1500.0, UTC).isoformat()}))
+
+    def advance_only(dt):
+        slept.append(dt)
+        now_ts[0] += dt
+
+    monkeypatch.setattr(inbox.time, "sleep", advance_only)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "StopFailure"})))
+    capsys.readouterr()
+    assert inbox.cmd_wait() == 2
+    assert sum(slept) == inbox.STOP_FAILURE_COOLDOWN

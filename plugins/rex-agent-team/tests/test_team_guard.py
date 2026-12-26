@@ -643,6 +643,35 @@ def test_a_review_command_is_run_once_per_ticket_and_again_with_a_reason(
     ]
 
 
+@pytest.mark.parametrize("order, expected", [
+    (["--run", "{run}", "--seat", "agent1", "--base", "fork-base", "T1"], "fork-base"),
+    (["--run", "{run}", "--seat", "agent1", "T1", "--base", "fork-base"], "fork-base"),
+    (["T1", "--base", "fork-base", "--run", "{run}", "--seat", "agent1"], "fork-base"),
+    (["--base", "fork-base", "T1", "--seat", "agent1", "--run", "{run}"], "fork-base"),
+    (["--run", "{run}", "--seat", "agent1", "T1"], "origin/main"),
+    (["T1", "--run", "{run}", "--seat", "agent1"], "origin/main"),
+])
+def test_review_command_receives_team_review_base_across_option_orders(
+    run, tmp_path, monkeypatch, order, expected
+):
+    toml = 'review_command = "printf %s \\"$TEAM_REVIEW_BASE\\" > seen-base"\n'
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)
+    subprocess.run(["git", "-C", str(repo), "branch", "fork-base", "main"], check=True)
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", "main"], check=True)
+    argv = [a.format(run=run) for a in order]
+    assert review.main(argv) == 0
+    assert (repo / "seen-base").read_text() == expected
+
+
+def test_review_commands_per_cli_also_receives_team_review_base(run, tmp_path, monkeypatch):
+    toml = '[review_commands]\ncodex = "printf %s \\"$TEAM_REVIEW_BASE\\" > seen-codex-base"\n'
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)
+    subprocess.run(["git", "-C", str(repo), "branch", "fork-base", "main"], check=True)
+    monkeypatch.setattr(board, "roster", lambda r: {"agent1": {"command": "/opt/bin/codex --yolo"}})
+    assert review.main(["T1", "--base", "fork-base", "--run", str(run), "--seat", "agent1"]) == 0
+    assert (repo / "seen-codex-base").read_text() == "fork-base"
+
+
 @pytest.mark.parametrize(
     "toml", ['review_command = ""\n', 'review_command = "   "\n', "review_command = 3\n", "merge_by = 'user'\n"]
 )

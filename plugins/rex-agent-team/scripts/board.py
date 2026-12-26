@@ -1233,6 +1233,10 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
                 f"needs names tickets not on the board: {', '.join(missing)}"
             )
         parent = on_board(args.followup_of, tickets)
+        w = where(args)
+        if (wt := w.get("worktree")) and Path(wt).is_dir():
+            with using_directory(wt):
+                pass
         return [
             event(
                 seat,
@@ -1244,7 +1248,7 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
                 followup_of=parent,
                 **spec,
                 **{"class": cls},
-                **where(args),
+                **w,
             )
         ]
 
@@ -1814,6 +1818,9 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
+        if (wt := fields.get("worktree")) and Path(wt).is_dir():
+            with using_directory(wt):
+                pass
         note = event(seat, "note", args.id, text=text, **fields)
         if args.cls:
             chief(seat, "set a ticket's class")
@@ -2206,6 +2213,8 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
     root = here = Path.cwd()
     if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
         raise Refused("clear inherited Git directory and index overrides before cleanup")
+    if not run.is_dir():
+        raise BoardError(f"run folder {run} is missing; start the run first")
 
     def linked() -> dict[Path, dict[str, str]]:
         # NULs keep even a path with a newline from introducing another record.
@@ -2218,19 +2227,37 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             raise Refused("run worktree-rm from the root checkout")
         return {Path(row["worktree"]): row for row in rows[1:]}
 
-    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        nonlocal root
-        events, bad = read_events(run)
-        if bad:
-            raise Refused("cannot clean up on an unreadable board")
+    def check_board(
+        events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path] | None:
         t = ticket(tickets, args.id)
         if not t["worktree"] and any(str(e["id"]) == t["id"] and e.get("worktree_gone") for e in events):
-            return []  # asked for again
+            return None  # asked for again
         # the orchestrator may remove a merged tree whose creator is gone, or from an earlier run, under every check
         # below: none could while a lane ran out of disk (2026-12-19)
         chief, o = seat in chiefs(), t["outcome"]
         mine = seat == t["owner"] and (not o or ours(o, store.store_for(run).run_id))
         may = f"the orchestrator runs `board worktree-rm {args.id}`"
+        if (
+            (mine or chief)
+            and o
+            and merged_pr(t)
+            and t["worktree"]
+            and o.get("merged_tree") == t["worktree"]
+            and o.get("for_seat") == t["owner"]
+            and o.get("attempt") == t["reopens"]
+            and not o.get("tree_identity")
+            and (Path(t["worktree"]) / ".git").is_dir()
+        ):
+            wt = Path(t["worktree"]).resolve()
+            hint = (
+                f"; remove it with `board scratch-rm {args.id}`"
+                if wt.is_relative_to(scratch_dir(t["id"]).resolve())
+                else ""
+            )
+            raise Refused(
+                f"{args.id}: {t['worktree']} is a standalone clone, not a linked git worktree{hint}"
+            )
         if (mine or chief) and t["state"] != "done" and cleanup_due(t | {"state": "done"}):
             raise Refused(f"{args.id} is not done: nothing removed. First: `board done {args.id}`")
         if not (mine or chief) or (o and not cleanup_due(t)):
@@ -2256,47 +2283,103 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         path = Path(t["worktree"])
         if here.is_relative_to(path):
             raise Refused(f"run worktree-rm from the root checkout, not from inside {path}")
+        for other in tickets.values():
+            if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
+                raise Refused(f"{other['id']} still uses {path}")
+        return t, o, first, path
+
+    def read_state() -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path] | None:
+        with locked(run):
+            if ended_marker(run).exists():
+                raise Refused("the team has ended (`board left --end` ran): the board takes no more changes")
+            events, bad = read_events(run)
+            if bad:
+                raise Refused("cannot clean up on an unreadable board")
+            return check_board(events, fold(events))
+
+    state = read_state()
+    if state is None:
+        print(f"{args.id}: its worktree was already removed")
+        return 0
+    t, o, first, path = state
+
+    if not os.path.lexists(path):
+        # A full store can lose the receipt after Git succeeds. A retry verifies both absences
+        # and the branch we kept (with no PR, that this run registered the tree, so it was on this machine)
+        # before clearing the board path, without another deletion.
+        def finish(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+            events, bad = read_events(run)
+            if bad:
+                raise Refused("cannot clean up on an unreadable board")
+            checked = check_board(events, tickets)
+            if checked is None:
+                return []
+            _, o2, first2, path2 = checked
+            branch2 = "refs/heads/" + o2["merged_branch"] if o2 else None
+            trees = linked()
+            if trees.get(path2) is None and not os.path.lexists(path2) and (
+                git(root, "rev-parse", "--verify", branch2) == o2["head"]
+                if o2
+                else first2 and ours(first2, store.store_for(run).run_id)
+            ):
+                return [event(seat, "note", args.id, worktree_gone=True, text=f"verified {path2} already removed from disk and git worktree list")]
+            raise Refused(f"{path2} must be an unlocked linked worktree of {root}")
+
+        try:
+            receipts = change(run, finish)
+        except (BoardError, pg.PgError, OSError) as e:
+            raise BoardError(f"{e}; check the board and retry worktree-rm {args.id} if the path is still recorded") from e
+        print(f"{args.id}: {receipts[0]['text'] if receipts else 'its worktree was already removed'}")
+        return 0
+
+    if not path.is_dir():
+        linked()
+        raise Refused(f"{path} must be an unlocked linked worktree of {root}")
+    locked_path = path
+    with using_directory(locked_path, removing=True):
+        # Re-verify board preconditions under the exclusive directory lock, then release the board lock
+        # before clean checks and `git worktree remove` (118s lock freeze, 2026-12-26).
+        state = read_state()
+        if state is None:
+            print(f"{args.id}: its worktree was already removed")
+            return 0
+        t, o, first, path = state
+        if path != locked_path:
+            raise Refused(f"{args.id}: its worktree changed to {path}; retry `board worktree-rm {args.id}`")
+        branch = "refs/heads/" + o["merged_branch"] if o else None
         if listing := path.is_dir() and git(path, "worktree", "list", "--porcelain", "-z"):
             root = Path(listing.split("\0", 1)[0].removeprefix("worktree "))
         trees = linked()
         row = trees.get(path)
-        branch = "refs/heads/" + o["merged_branch"] if o else None
-        # A full store can lose the receipt after Git succeeds. A retry verifies both absences
-        # and the branch we kept (with no PR, that this run registered the tree, so it was on this machine)
-        # before clearing the board path, without another deletion.
-        if row is None and not os.path.lexists(path) and (
-            git(root, "rev-parse", "--verify", branch) == o["head"] if o else first and ours(first, store.store_for(run).run_id)
-        ):
-            return [event(seat, "note", args.id, worktree_gone=True, text=f"verified {path} already removed from disk and git worktree list")]
         if not row or path.resolve() != path or not path.is_dir() or "locked" in row or "prunable" in row:
             raise Refused(f"{path} must be an unlocked linked worktree of {root}")
         if run.resolve().is_relative_to(path) or any(p != path and p.is_relative_to(path) for p in trees):
             raise Refused(f"{path} contains the run or another worktree")
-        for other in tickets.values():
-            if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
-                raise Refused(f"{other['id']} still uses {path}")
-        with using_directory(path, removing=True):
-            # any seat's server keeps the tree: one from an earlier owner, or an earlier run
-            if holds.left_running(str(path), None, run):
-                raise Refused(f"stop the servers in {path} first")
-            if not o and not on_default(root, row["HEAD"]):
-                raise Refused(f"keep {path}: its commit {row['HEAD'][:10]} is not on the remote's default branch")
-            if (o and (row.get("HEAD") != o["head"] or row.get("branch") != branch or worktree_identity(path) != o["tree_identity"])
-                    or git(path, "rev-parse", "--show-toplevel") != str(path)
-                    or git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") != ""
-                    or linked().get(path) != row):
-                raise Refused(f"keep {path}: expected a clean checkout" + (f" of PR {t['pr']} at {o['head']}" if o else ""))
-            if git(root, "worktree", "remove", "--", str(path)) is None:
-                raise Refused(f"Git refused to remove {path}; inspect it and keep the worktree")
-        if os.path.lexists(path) or path in linked():
-            raise BoardError(f"could not verify removal of {path}")
+        # any seat's server keeps the tree: one from an earlier owner, or an earlier run
+        if holds.left_running(str(path), None, run):
+            raise Refused(f"stop the servers in {path} first")
+        if not o and not on_default(root, row["HEAD"]):
+            raise Refused(f"keep {path}: its commit {row['HEAD'][:10]} is not on the remote's default branch")
+        if (o and (row.get("HEAD") != o["head"] or row.get("branch") != branch or worktree_identity(path) != o["tree_identity"])
+                or git(path, "rev-parse", "--show-toplevel") != str(path)
+                or git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") != ""
+                or linked().get(path) != row):
+            raise Refused(f"keep {path}: expected a clean checkout" + (f" of PR {t['pr']} at {o['head']}" if o else ""))
+        if git(root, "worktree", "remove", "--", str(path)) is None:
+            raise Refused(f"Git refused to remove {path}; inspect it and keep the worktree")
+    if os.path.lexists(path) or path in linked():
+        raise BoardError(f"could not verify removal of {path}")
+    def record_gone(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        cur = tickets.get(t["id"])
+        if cur is None or (cur["reopens"], cur["worktree"]) != (t["reopens"], t["worktree"]):
+            return []
         return [event(seat, "note", args.id, worktree_gone=True, text=f"removed {path} from disk and git worktree list")]
 
     try:
-        receipts = change(run, build)
+        receipts = change(run, record_gone)
     except (BoardError, pg.PgError, OSError) as e:
         raise BoardError(f"{e}; check the board and retry worktree-rm {args.id} if the path is still recorded") from e
-    print(f"{args.id}: {receipts[0]['text'] if receipts else 'its worktree was already removed'}")
+    print(f"{args.id}: {receipts[0]['text'] if receipts else f'removed {path} from disk and git worktree list'}")
     return 0
 
 
@@ -2577,6 +2660,9 @@ def cmd_reopen(run: Path, args: argparse.Namespace) -> int:
         if t["state"] in ("open", "taken"):
             raise Refused(f"{t['id']} is {t['state']}; nothing to reopen")
         owner_or_chief(seat, t, "reopen it")
+        if (wt := t.get("worktree")) and Path(wt).is_dir():
+            with using_directory(wt):
+                pass
         return [event(seat, "reopen", t["id"], text=why, cause=cause)]
 
     change(run, build)

@@ -3381,3 +3381,181 @@ def test_review_skips_unavailable_or_exempt_proof(run, monkeypatch, capsys, case
     assert b(run, verb, "T1", "review", "--seat", seat, "--pr", "7") == int(case == "other" and verb == "put")
     assert "board ran" not in capsys.readouterr().err
     assert len(calls) == int(case == "unreadable")
+
+
+@pytest.mark.parametrize("in_scratch", [True, False], ids=["in-scratch", "outside-scratch"])
+@pytest.mark.parametrize("argv_tpl", [
+    ["--seat", "agent1", "worktree-rm", "T1"],
+    ["worktree-rm", "--seat", "agent1", "T1"],
+    ["worktree-rm", "T1", "--seat", "agent1"],
+    ["worktree-rm", "T1", "--seat", "orchestrator"],
+])
+def test_worktree_rm_diagnoses_standalone_clone_across_option_orders(
+    run, tmp_path, monkeypatch, capsys, in_scratch, argv_tpl
+):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    clone = (home / ".cache" / "T1" / "clone") if in_scratch else (tmp_path / "standalone")
+    clone.parent.mkdir(parents=True, exist_ok=True)
+    git(tmp_path, "init", "-q", "-b", "feature", str(clone))
+    (clone / "file").write_text("hi\n")
+    git(clone, "add", "file")
+    git(clone, "commit", "-qm", "change")
+    head = git(clone, "rev-parse", "HEAD").strip()
+    assert (clone / ".git").is_dir()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": head, "branch": "feature",
+    })
+    assert b(run, "add", "standalone work", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "cloned", "--worktree", str(clone), "--seat", "agent1") == 0
+    assert b(run, "ran", "T1", "--seat", "agent1", "--", "true") == 0
+    assert b(run, "put", "T1", "--pr", "10", "--seat", "agent1") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+
+    # Non-owner still gets the ownership refusal.
+    assert b(run, "worktree-rm", "T1", "--seat", "agent4") == 1
+    assert "only its owner or the orchestrator can remove" in capsys.readouterr().err
+
+    # Owner or orchestrator gets a clear standalone-clone diagnosis, naming board scratch-rm when under $HOME/.cache/<id>.
+    assert b(run, *argv_tpl) == 1
+    err = capsys.readouterr().err
+    assert "standalone clone" in err
+    assert ("board scratch-rm T1" in err) is in_scratch
+    assert clone.is_dir()
+
+
+def test_worktree_rm_releases_board_lock_during_removal_and_blocks_note_on_that_path(
+    run, cleanup_tree, monkeypatch, capsys
+):
+    tree = cleanup_tree
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "add", "other ticket", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    monkeypatch.setenv("BOARD_LOCK_WAIT", "0.2")
+
+    real_git = board.git
+    observed = {}
+
+    def spy_git(cwd, *args):
+        if args[:2] == ("worktree", "remove"):
+            # While git worktree remove runs, locked(run) must NOT be held so other tickets' notes succeed.
+            observed["other_note"] = b(run, "note", "T2", "concurrent note", "--seat", "agent4")
+            capsys.readouterr()
+            # Attaching the removing worktree via board note --worktree must be refused by the directory lock.
+            observed["attach_rc"] = b(run, "note", "T2", "attach removing tree", "--worktree", str(tree), "--seat", "agent4")
+            observed["attach_err"] = capsys.readouterr().err
+        return real_git(cwd, *args)
+
+    monkeypatch.setattr(board, "git", spy_git)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert observed["other_note"] == 0
+    assert observed["attach_rc"] == 1
+    assert "still in use" in observed["attach_err"]
+    assert not tree.exists()
+    assert tickets(run)["T1"]["worktree"] is None
+    assert tickets(run)["T2"]["worktree"] is None
+    assert any(e.get("text") == "concurrent note" for e in board.read_events(run)[0] if e["id"] == "T2")
+
+
+def test_worktree_rm_blocks_reopen_during_removal_and_allows_reopen_during_shared_lock(
+    run, cleanup_tree, monkeypatch, capsys
+):
+    tree = cleanup_tree
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+
+    # A shared directory lock (board bg / board ran) must NOT block board reopen.
+    with board.using_directory(tree, removing=False):
+        assert b(run, "reopen", "T1", "edit", "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["state"] == "open"
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "10", "--seat", "agent1") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+
+    # While worktree-rm holds the exclusive directory lock, board reopen must be refused.
+    real_git = board.git
+    observed = {}
+
+    def spy_git(cwd, *args):
+        if args[:2] == ("worktree", "remove"):
+            capsys.readouterr()
+            observed["reopen_rc"] = b(run, "reopen", "T1", "late reopen", "--seat", "orchestrator")
+            observed["reopen_err"] = capsys.readouterr().err
+        return real_git(cwd, *args)
+
+    monkeypatch.setattr(board, "git", spy_git)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert observed["reopen_rc"] == 1
+    assert "still in use" in observed["reopen_err"]
+    assert tickets(run)["T1"]["state"] == "done"
+    assert tickets(run)["T1"]["worktree"] is None
+    assert not tree.exists()
+
+
+def test_worktree_rm_refuses_if_worktree_switches_before_post_lock_check(
+    run, tmp_path, monkeypatch, capsys
+):
+    remote, repo = tmp_path / "remote.git", tmp_path / "repo"
+    tree1, tree2 = tmp_path / "wt1", tmp_path / "wt2"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    (repo / "file").write_text("base\n")
+    git(repo, "add", "file")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "remote", "add", "origin", str(remote))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    git(repo, "worktree", "add", "-qb", "b1", str(tree1))
+    git(repo, "worktree", "add", "-qb", "b2", str(tree2))
+    monkeypatch.chdir(repo)
+    assert b(run, "add", "no pr work", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "wt1", "--worktree", str(tree1), "--seat", "agent1") == 0
+    assert b(run, "done", "T1", "--seat", "user") == 0
+
+    real_using = board.using_directory
+    switched = []
+
+    @contextlib.contextmanager
+    def spy_using(path, *, removing=False):
+        with real_using(path, removing=removing) as fd:
+            if removing and not switched:
+                switched.append(True)
+                assert b(run, "note", "T1", "switch to wt2", "--worktree", str(tree2), "--seat", "agent1") == 0
+            yield fd
+
+    monkeypatch.setattr(board, "using_directory", spy_using)
+    capsys.readouterr()
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 1
+    assert "changed to" in capsys.readouterr().err
+    assert tree1.is_dir() and tree2.is_dir()
+    assert tickets(run)["T1"]["worktree"] == str(tree2.resolve())
+
+
+def test_worktree_rm_does_not_clear_replacement_worktree_registered_during_removal(
+    run, cleanup_tree, tmp_path, monkeypatch
+):
+    tree1 = cleanup_tree
+    repo = tmp_path / "repo"
+    tree2 = tmp_path / "wt2"
+    git(repo, "worktree", "add", "-qb", "feature2", str(tree2))
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+
+    real_git = board.git
+
+    def spy_git(cwd, *args):
+        if args[:2] == ("worktree", "remove"):
+            assert b(run, "note", "T1", "new tree", "--worktree", str(tree2), "--seat", "orchestrator") == 0
+        return real_git(cwd, *args)
+
+    monkeypatch.setattr(board, "git", spy_git)
+    assert b(run, "worktree-rm", "T1", "--seat", "agent1") == 0
+    assert not tree1.exists()
+    assert tree2.is_dir()
+    assert tickets(run)["T1"]["worktree"] == str(tree2.resolve())

@@ -64,7 +64,11 @@ RED = ("FAILURE", "ERROR")
 # The line a seat's CLI ends its turn on when its model does not answer (captured live: Antigravity through a CLI
 # API proxy, "API error (attempt 8): Error 503 Service Unavailable: auth_unavailable"). It starts the line: a reply
 # that mentions an API error is no such line.
-MODEL_DOWN = re.compile(r"^\W*(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE)\b")
+MODEL_DOWN = re.compile(
+    r"^\W*(?:(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE"
+    r"|rate_limit_error|You've hit your limit)\b|Request rejected \(429\))",
+    re.IGNORECASE,
+)
 
 WROTE = "... on Comment { body bodyHTML authorAssociation author { __typename login } }"
 WORDS = (
@@ -306,6 +310,8 @@ def wake(run: Path) -> None:
         return
     script = Path(__file__).resolve().parent / "team.py"
     for agent in roster.agents:
+        if inbox.in_cooldown(run, agent.tab):
+            continue
         queued = [m for _, m in inbox.messages(run, agent.tab) if m.get("state") == "queued"]
         if not queued or not (agent.harness in team.TAKES or term.unhooked(agent, run)):
             continue
@@ -369,22 +375,43 @@ def ready(run: Path) -> set[str]:
         return set()
 
 
+def _down_marker(run: Path, seat: str) -> str:
+    """Redacted failure detail from a seat's StopFailure marker, or "" when no marker exists."""
+    path = run / "locks" / f"down-{team.safe_name(seat)}.json"
+    if not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return "StopFailure"
+    if not isinstance(data, dict):
+        return "StopFailure"
+    detail = str(data.get("detail") or data.get("error") or "StopFailure").strip()
+    return secrets_hidden.hide(" ".join(detail.split())) or "StopFailure"
+
+
 def down(run: Path, started: bool = True) -> None:
-    """Record each seat whose last turn ended on a model error, once per change, and name a worker to
-    the lead once started; record it again when it answers. The orchestrator's own `down` always records
-    immediately (for Mac `downs.sql`). A busy pane, or one whose screen cannot be read, is left as it is."""
+    """Record each seat whose last turn ended on a model error (StopFailure marker or screen error),
+    once per change, and name a worker to the lead once started; record it again when both the marker
+    is gone and the screen no longer matches MODEL_DOWN. The orchestrator's own `down` always records
+    immediately (for Mac `downs.sql`). Without a marker, a busy pane or unreadable screen is left as it is."""
     roster = team.run_roster(run)
     term = team.terminal(roster)
     boss = next((a.tab for a in roster.agents if a.role == "orchestrator"), "orchestrator")
     mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
     events = [e for e in board.read_events(run)[0] if e["op"] in ("down", "up") and board.ours(e, mine)]
     for agent in roster.agents:
-        if team.pane_state(term, agent) in ("busy", "missing"):
-            continue
-        said = team.last_said(term, agent)
-        if said is None:
-            continue
-        seat, line = agent.tab, said if MODEL_DOWN.search(said) else ""
+        seat = agent.tab
+        marker = _down_marker(run, seat)
+        if marker:
+            line = marker
+        else:
+            if team.pane_state(term, agent) in ("busy", "missing"):
+                continue
+            said = team.last_said(term, agent)
+            if said is None:
+                continue
+            line = said if MODEL_DOWN.search(said) else ""
         was = [e["op"] for e in events if e.get("for_seat") == seat]
         if line and was[-1:] != ["down"]:
             if agent.role != "orchestrator" and seat != boss:
@@ -499,7 +526,7 @@ def _held_files(run: Path) -> list[Path]:
     return list((run / team.WHEN_IDLE).glob("*/*.json"))
 
 
-def _has_queued_takes(run: Path) -> bool:
+def _has_queued_takes(run: Path, now_ts: float | None = None) -> bool:
     try:
         roster = team.run_roster(run)
         term = team.terminal(roster)
@@ -508,10 +535,31 @@ def _has_queued_takes(run: Path) -> bool:
     if not isinstance(term, team.Rex):
         return False
     return any(
-        any(m.get("state") == "queued" for _, m in inbox.messages(run, a.tab))
+        not inbox.in_cooldown(run, a.tab, now_ts)
+        and any(m.get("state") == "queued" for _, m in inbox.messages(run, a.tab))
         and (a.harness in team.TAKES or term.unhooked(a, run))
         for a in roster.agents
     )
+
+
+def _cooldown_deadlines(run: Path, now_ts: float) -> list[float]:
+    try:
+        roster = team.run_roster(run)
+        term = team.terminal(roster)
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return []
+    if not isinstance(term, team.Rex):
+        return []
+    out: list[float] = []
+    for a in roster.agents:
+        until = inbox.cooldown_until(run, a.tab)
+        if until is None or until <= now_ts:
+            continue
+        if any(m.get("state") == "queued" for _, m in inbox.messages(run, a.tab)) and (
+            a.harness in team.TAKES or term.unhooked(a, run)
+        ):
+            out.append(max(1.0, until - now_ts))
+    return out
 
 
 def _has_untold(run: Path, events: list[dict[str, Any]]) -> bool:
@@ -540,10 +588,12 @@ def next_wait(
     """Seconds the minder may sleep before its next clock check, computed fresh from the record;
     `waiting`: a counts line `report` could not send yet."""
     at = now or datetime.now(UTC)
+    now_ts = at.timestamp()
     deadlines: list[float] = [max(1.0, nag_in)]
     held = _held_files(run)
-    if waiting or held or _has_queued_takes(run) or _has_untold(run, events) or _has_running_hold(run, events):
+    if waiting or held or _has_queued_takes(run, now_ts) or _has_untold(run, events) or _has_running_hold(run, events):
         deadlines.append(float(EVERY))
+    deadlines.extend(_cooldown_deadlines(run, now_ts))
     if started:
         q_sec = board.quiet_min() * 60.0
         for t in tickets.values():
@@ -552,7 +602,6 @@ def next_wait(
             d = board.parse_ts(t["last"]["ts"])
             if d:
                 deadlines.append(max(1.0, q_sec - (at - d).total_seconds()))
-        now_ts = at.timestamp()
         for p in held:
             try:
                 age = now_ts - p.stat().st_mtime

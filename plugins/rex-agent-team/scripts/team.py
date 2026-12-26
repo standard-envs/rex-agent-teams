@@ -859,7 +859,7 @@ class Rex:
         gets in place of a pointer line. Returns the note for the output line, and whether it shows a problem."""
         wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
         claude, typed = agent.harness == "claude", ""
-        if run is not None and (claude or (state == "busy" and self.takes(agent, run))):
+        if run is not None and (claude or (self.takes(agent, run) and (state == "busy" or inbox.in_cooldown(run, agent.tab)))):
             mid = inbox.post(run, agent.tab, sender, (whole or line) if claude else secrets_hidden.hide(line))
             sleep(wait)
             msg = inbox.state_of(run, agent.tab, mid) or {}
@@ -869,6 +869,8 @@ class Rex:
             if got == "failed":
                 why = msg.get("failure_reason") or "no reason given"
                 raise Refused(f"{agent.tab}: message {short} failed: {why}")
+            if inbox.in_cooldown(run, agent.tab):
+                return self.unseen(agent, run, state, got, short, wait)
             if claude and (state != "idle" or not self.unhooked(agent, run)):
                 return self.unseen(agent, run, state, got, short, wait)
             # its turn ended before a hook took it, or it has no hooks, and only a typed line wakes it; not
@@ -899,6 +901,8 @@ class Rex:
     @staticmethod
     def unseen(agent: Agent, run: Path, state: str, got: str, short: str, wait: float) -> tuple[str, bool]:
         """The note for a Claude seat's message still queued after the wait."""
+        if inbox.in_cooldown(run, agent.tab):
+            return f" (message {short}, {got}: seat is in StopFailure cooldown)", False
         if state in ("busy", "blocked"):
             return f" (message {short}, {got}: it takes it at its next step)", False
         why = (

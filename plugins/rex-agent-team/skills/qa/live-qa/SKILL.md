@@ -13,7 +13,8 @@ there is no code and no PR.
 1. **Access first.** Open the page signed in, before anything else. Use the user's open browser: your
    own tab, theirs left alone, yours closed at the end, one seat at a time. In a cloud lane every seat
    has its own `lane-browser`, so seats do not take turns; only a timed measurement another seat's load
-   would skew takes turns, and the ticket says so. If it isn't signed in,
+   would skew takes turns, and the ticket says so. `lane-browser` writes snapshot YAML files and output under
+   `$HOME/.cache/lane-browser/$TEAM_SEAT/` — read them there and never run `find /`. If it isn't signed in,
    block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
    that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
    is missing, or a page the ticket needs refuses it, block that part `--human` once and check the rest.
@@ -25,7 +26,8 @@ there is no code and no PR.
 3. **Check the released app.** Merged, green and mocked are not QA.
 4. **Before you name a cause,** list every source you counted from and any you didn't.
 5. **Write it on the ticket and in the project:** the release, what you did, what happened, what you
-   couldn't check. Before a verdict, list every screenshot you took and open each one, or name the unopened ones on
+   couldn't check. Every spec item marked `NOT CHECKED` or `FAIL` in `plans/<QA>.md` must also appear in the
+   tracker comment, `board handoff`, and orchestrator message. Before a verdict, list every screenshot you took and open each one, or name the unopened ones on
    the ticket. Record the console verdict and the visible-content verdict separately. A failed console
    criterion keeps the ticket open until it is fixed and rechecked on a released head, even when the page renders.
 6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open; a missing

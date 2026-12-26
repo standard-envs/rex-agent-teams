@@ -52,6 +52,8 @@ import wake
 STATES = ("queued", "delivered", "read", "failed")
 POLL = float(os.environ.get("TEAM_INBOX_POLL") or 0.5)
 MAX_CONTEXT = 9000  # Claude Code caps hook context at 10,000 characters
+# Fallback cooldown when StopFailure fires without a marker file (2026-12-26).
+STOP_FAILURE_COOLDOWN = 60.0
 
 
 def safe_name(tab: str) -> str:
@@ -197,6 +199,19 @@ def requeue(run: Path, tab: str, mid: str, nudge: bool = True) -> None:
         wake.nudge(run, "minder", b"m")
 
 
+def requeue_delivered(run: Path, tab: str) -> None:
+    """Move messages that were delivered into a turn that ended on StopFailure back to queued."""
+    if not seat_dir(run, tab).is_dir():
+        return
+    with locked(run, tab):
+        for path, m in messages(run, tab):
+            if m.get("state") == "delivered":
+                m["state"] = "queued"
+                m.pop("delivered_at", None)
+                m.pop("typed", None)
+                write(path, m)
+
+
 def mark_read(run: Path, tab: str) -> None:
     with locked(run, tab):
         for path, m in messages(run, tab):
@@ -262,6 +277,80 @@ def hook_input() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def down_file(run: Path, tab: str) -> Path:
+    return run / "locks" / f"down-{safe_name(tab)}.json"
+
+
+def _parse_until(value: Any) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
+
+
+def cooldown_until(run: Path, tab: str) -> float | None:
+    """Unix timestamp when a seat's StopFailure cooldown expires, or None."""
+    marker = down_file(run, tab)
+    if not marker.is_file():
+        return None
+    try:
+        data = json.loads(marker.read_text())
+    except (OSError, ValueError):
+        return None
+    return _parse_until(data.get("until") if isinstance(data, dict) else None)
+
+
+def in_cooldown(run: Path, tab: str, now_ts: float | None = None) -> bool:
+    """Whether the seat's StopFailure cooldown marker has a future expiry."""
+    until = cooldown_until(run, tab)
+    return until is not None and until > (time.time() if now_ts is None else now_ts)
+
+
+def _wait_cooldown(run: Path, tab: str, parent: int, me: int) -> bool:
+    """Sleep in POLL steps until the seat's down marker is removed or its `until` expires.
+    An already-expired marker from an earlier StopFailure is treated as stale until refreshed
+    with a future `until` or the fallback cooldown elapses.
+    Returns False if the parent exited or a newer waiter took over."""
+    marker = down_file(run, tab)
+    started = time.time()
+    fallback = started + STOP_FAILURE_COOLDOWN
+    seen_fresh = False
+    seen_any = False
+    while True:
+        if os.getppid() != parent or not alive(parent):
+            return False
+        if waiter_pid(run, tab) != me:
+            return False
+        now_ts = time.time()
+        if marker.is_file():
+            seen_any = True
+            try:
+                data = json.loads(marker.read_text())
+            except (OSError, ValueError):
+                data = {}
+            until = _parse_until(data.get("until") if isinstance(data, dict) else None)
+            if until is not None and until > started:
+                seen_fresh = True
+            if seen_fresh and until is not None:
+                if now_ts >= until:
+                    return True
+            elif now_ts >= fallback:
+                return True
+        elif seen_any or now_ts >= fallback:
+            return True
+        time.sleep(POLL)
+
+
 def cmd_wait() -> int:
     payload = hook_input()
     here = seat()
@@ -270,10 +359,17 @@ def cmd_wait() -> int:
     run, tab = here
     (run / "inbox").mkdir(parents=True, exist_ok=True)
     me = os.getpid()  # the older wait sees this pid in the file and exits; no recorded pid is signalled
-    waiter_file(run, tab).write_text(f"{me} {payload.get('hook_event_name') or ''}\n")
+    event_name = payload.get("hook_event_name") or ""
+    waiter_file(run, tab).write_text(f"{me} {event_name}\n")
     parent = os.getppid()
-    mark_read(run, tab)  # a turn has ended since the last delivery
+    stop_failure = event_name == "StopFailure"
+    if stop_failure:
+        requeue_delivered(run, tab)  # turn failed before the seat could act on it; keep it queued
+    else:
+        mark_read(run, tab)  # a turn has ended since the last delivery
     try:
+        if stop_failure and not _wait_cooldown(run, tab, parent, me):
+            return 0
         while True:
             if os.getppid() != parent or not alive(parent):
                 return 0  # its Claude has gone

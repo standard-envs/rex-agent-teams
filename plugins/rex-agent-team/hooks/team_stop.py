@@ -133,6 +133,7 @@ def main() -> int:
     told = [said] if said else []
     if todo:
         told.append(keep_going_text(todo))
+    (Path(run) / "locks" / f"down-{team.safe_name(seat)}.json").unlink(missing_ok=True)
     wake.nudge(Path(run), "minder", b"t")  # the minder sends what waits for this seat's turn to end
     return calls.keep_going(call, "\n\n".join(told)) if told else 0
 
