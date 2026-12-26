@@ -58,6 +58,7 @@ Before the first assignment:
   `git fetch $HOME/.lane-unpushed/<repo>/commits.bundle refs/heads/<branch>:refs/heads/<branch>-held`, then have its
   seat start from that branch. Never ask the user to restore it, and never rebuild it before you have looked there.
 - Read the carried board with `board show` and `board left`.
+- Reassign or block carried-over open PRs before assigning new tickets so `board take` does not refuse new assignments.
 - Run `ssh <host> 'command -v <tool> || mise which <tool>'` on each host in `$HOME/.lane-hosts` for the tools
   the brief's checks need. Put every missing tool on the board with `board note`; never search a host's whole disk.
 - Pass `--repo OWNER/NAME` to `board ready` and `board outcome` when `GH_REPO` is unset or the worktree is not
@@ -167,6 +168,11 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   `board show` listing no ticket blocked on the user and none open.
 - The user's guess about a state (lost, broken, already done) is a lead. Check it before you write it on a ticket or
   act on it.
+- Distinguish local pre-push hook results from GitHub checks: a passing local hook is not a GitHub check pass.
+- Distinguish an automated score from the stated pass rule (for example, per-worker evidence): do not call a run
+  passed until every required pass criterion is met.
+- Verify remote branches and PR state directly in this turn before reporting them as confirmed, instead of
+  relaying a seat's report as your own check.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -215,7 +221,11 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
   `max_pr_lines` is split first; it counts changed lines outside tests and lockfiles, not files, so a
-  plan that touches many files is split too). Name what will be checked after release, and ask the user now for any
+  plan that touches many files is split too). Never approve a change that alters a user's task or eval
+  behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
+  a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
+  masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
+  rather than patching drift across review rounds. Name what will be checked after release, and ask the user now for any
   sign-in, account or test data QA will need.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
   diff. Check the recorded run scope, revision and edits against the proposed head. At that same head,

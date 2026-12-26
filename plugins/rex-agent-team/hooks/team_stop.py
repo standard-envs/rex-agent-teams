@@ -4,8 +4,8 @@
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
 for. A seat on any CLI but Claude Code is kept going to read the messages queued in its inbox, the
 orchestrator too. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
-a ticket in review still runs, or it has not answered a mistake. Open review threads alone
-are said once per count. A held seat may always stop. A PR's needs, and a server in the ticket's folder,
+a ticket in review still runs, or it has not answered a mistake. Open review threads alone or a
+base conflict alone are said once per state. A held seat may always stop. A PR's needs, and a server in the ticket's folder,
 wait while a `board bg` or `board ran --bg` the seat started for its ticket still runs.
 """
 
@@ -100,8 +100,6 @@ def unfinished(run: Path, seat: str) -> str | None:
             continue
         needs = board.pr_checked(run, t) if t["pr"] and board.unmerged(t) else None
         last = run / "locks" / f"threads-{team.safe_name(seat)}-{team.safe_name(t['id'])}-{t['pr']}"  # two repos can share a PR number
-        if "open review thread" not in (needs or ""):
-            last.unlink(missing_ok=True)
         mine = [e for e in events if str(e["id"]) == t["id"]]
         # the orchestrator's last word on it, by place: two of its events can be equal to the second
         at = next((i for i in range(len(mine) - 1, -1, -1) if mine[i].get("by") == "orchestrator" and mine[i]["op"] != "assign"), None)
@@ -112,13 +110,16 @@ def unfinished(run: Path, seat: str) -> str | None:
             needs = None
         elif needs and lead == "ruling":  # leave its threads; a redesign is still the seat's
             needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
-        only_threads = bool(needs and re.fullmatch(r"\d+ open review threads?", needs))
-        if only_threads and last.is_file() and last.read_text() == needs:
-            needs = None  # it was told, and waits for the round: said 23 times in one run (2026-12-22)
+        once_only = bool(needs and (re.fullmatch(r"\d+ open review threads?", needs) or needs == "a conflict with its base"))
+        key = f"{t['state']}:{needs}"
+        if once_only and last.is_file() and last.read_text() == key:
+            needs = None  # it was told, and waits for the round or its rebase/test run (2026-12-22, 2026-12-25)
+        else:
+            last.unlink(missing_ok=True)
         if needs and not running(run, {t["id"]}):  # the seat's own job on it may be what fixes it
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
-            if only_threads:
-                said[last] = needs
+            if once_only:
+                said[last] = key
         where_ = board.run_dir(t) if t["state"] == "review" else None  # where `board bg` started it
         up = holds.left_running(where_, seat, run) if where_ else []
         if up and not running(run, {t["id"]}):  # its own `board bg` job may be what uses it
@@ -170,7 +171,12 @@ def keep_going_text(todo: str) -> str:
             f"{said} Answer them when the orchestrator sends the round (builder/review-findings step 1); "
             "if it has sent it, do it now."
         )
-    return f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop."
+    hint = (
+        " Run slow tests or pushes via `board bg <id> -- <command>` so this hook sees the active job."
+        if any(item.startswith("PR ") for item in todo.split("; "))
+        else ""
+    )
+    return f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop.{hint}"
 
 
 if __name__ == "__main__":

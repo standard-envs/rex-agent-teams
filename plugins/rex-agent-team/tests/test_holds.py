@@ -2105,6 +2105,27 @@ def test_open_threads_are_said_once_per_count_and_anything_else_every_time(run, 
     assert says(None) is None and says(two) == f"PR 7 (T1) has {two}"
 
 
+def test_a_base_conflict_is_said_once_per_state_and_reminds_to_use_board_bg(run, monkeypatch):
+    started(run, pr=7)
+
+    def says(needs):
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: needs)
+        return team_stop.unfinished(run, "agent2")
+
+    conflict = "a conflict with its base"
+    assert [says(conflict), says(conflict)] == [f"PR 7 (T1) has {conflict}", None]
+    assert says(None) is None and says(conflict) == f"PR 7 (T1) has {conflict}"  # cleared then returned
+    assert says(conflict) is None
+    both = f"2 open review threads, {conflict}"
+    assert says(both) == f"PR 7 (T1) has {both}"
+    assert [says(conflict), says(conflict)] == [f"PR 7 (T1) has {conflict}", None]  # threads resolved -> conflict once
+    failing = f"{conflict}, failing checks"
+    assert says(failing) == says(failing) == f"PR 7 (T1) has {failing}"
+    assert "board bg <id> -- <command>" in team_stop.keep_going_text(f"PR 7 (T1) has {conflict}")
+    assert "board bg" not in team_stop.keep_going_text("mistake 1 has no answer (bad)")
+    assert "board bg" not in team_stop.keep_going_text("PR 7 (T1) has 2 open review threads")
+
+
 def test_two_repos_prs_of_one_number_are_each_said(run, monkeypatch):
     started(run, pr=7)
     started(run, n=2, pr=7)  # another repo's

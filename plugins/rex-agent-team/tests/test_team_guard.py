@@ -96,7 +96,7 @@ def checkout(tmp_path):
 
 @pytest.mark.parametrize("command", [
     "rm -rf ~", "rm -fr $HOME/", "sudo rm -r /", "cd ~ && rm -rf *", "rm -rf ../..", "rm -rf /tmp/x", "rm -rf .git",
-    "rm -rf out/x", 'rm -rf "$DIR"', 'rm -rf "$(mktemp -d)"', "cd ../.. && rm -rf src",
+    "rm -rf out/x", 'rm -rf "$DIR"', 'rm -rf "$(mktemp -d)"', "cd ../.. && rm -rf src", "builtin cd ../.. && rm -rf src",
     "rm -rf out/*", "rm -rf out/", "rm -rf out/../src", "cd -- ../.. && rm -rf src", 'cd "$(pwd)/.." && rm -rf src',
     "rm -rf src ../../src", "find ../../src -delete", "find ../.. -name x -exec rm {} +", "cd ../.. && git clean -fdx",
     "cd ../.. && git clean -fd -enode_modules", "cd ../.. && git clean -fd -- -n", "cd ../.. && git clean -fde -n",
@@ -802,6 +802,90 @@ def test_a_variables_value_passes_the_other_checks_too(run, command):
 def test_a_search_is_judged_by_what_it_reads(run, checkout, command, passes):
     at = checkout / "src" if "dirname" in command else checkout
     assert (guard(bash(command, str(at)), run) is None) == passes
+
+
+def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    wt = str(checkout / ".worktrees" / "wt")
+    quoted = f"S={OWN}; cat > $S/run.sh <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub"
+    assert guard(bash(quoted, wt), run) is None
+    nested = f"S={OWN}; bash <<'OUTER'\ncat <<'INNER'\nS=/tmp\nINNER\nOUTER\nrm -rf $S/sub"
+    assert guard(bash(nested, wt), run) is None  # one inside a script that a shell reads
+    after = "for f in $S/*; do printf '%s\\n' \"$f\"; done; export CI=1; read -r x < $S/run.sh; rm -rf $S/sub"
+    assert guard(bash(quoted.replace("rm -rf $S/sub", after), wt), run) is None  # these name what they set
+    for bad in (
+        f"S={OWN}; S=/tmp; rm -rf $S/sub",
+        f"S={OWN}; bash <<'OUTER'\ncat <<'INNER'\nx\nINNER\nS=/tmp\nrm -rf $S/sub\nOUTER",
+        f"S={OWN}; cat > $S/run.sh <<EOF\n$(S=/tmp)\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; bash <<'EOF'\nS=/tmp\nrm -rf $S/sub\nEOF",
+        "S=; X=${S:=../../..} true; rm -rf sub/$S",  # := in front of a command sets S as well
+        "S=(../../src); rm -rf ./$S",  # an array: $S is its first item
+        f"S={OWN}; ((S=5)); rm -rf $S/sub",
+        f"S={OWN}; trap 'S=/tmp' DEBUG; rm -rf $S/sub",
+        f"S={OWN}; source /dev/stdin <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; while read -r l; do export $l; done <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; source <(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
+        f"S={OWN}; source <(cat <<'EOF')\nS=/tmp\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; while IFS== read -r n v; do printf -v $n %s $v; done <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; builtin source <(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
+        f"S={OWN}; export $(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
+        f"S={OWN}; cat > env.sh <<'EOF'\nS=/tmp\nEOF\n. ./env.sh; rm -rf $S/sub",
+        f"S={OWN}; cat <<'EOF' | while read -r l; do export \"$l\"; rm -rf $S/sub; done\nS=/tmp\nEOF",
+        f"S={OWN}; cat > env <<'EOF'\nS=/tmp\nEOF\nexport $(cat env); rm -rf $S/sub",
+        f"S={OWN}; cat > env <<'EOF'\nS=/tmp\nEOF\nwhile read -r l; do declare $l; done < env; rm -rf $S/sub",
+    ):
+        got = guard(bash(bad, wt), run)
+        assert got and "deleting" in got["permissionDecisionReason"], bad
+
+
+@pytest.mark.parametrize(("command", "passes"), [
+    ("grep -rnE -- '--wait|healthcheck' $h", True),
+    ("grep -rnE -- '--wait|healthcheck' src", True),
+    ("grep -rn foo .", False),
+    ("grep -rn -- '--wait|healthcheck' .", False),
+    ("grep -rn -- '--wait|healthcheck'", False),
+    ("grep -rn -- -e /", False),
+    ("rg -- --files /", False),
+])
+def test_search_tracks_double_dash_left_to_right(run, checkout, command, passes):
+    assert (guard(bash(command, str(checkout)), run) is None) == passes
+
+
+@pytest.mark.parametrize(("command", "passes"), [
+    ("grep -rn x docker*", True),
+    ("grep -rn x .mise*", True),
+    ("grep -rn x $HOME/.cache/T-*", True),
+    ("rg x $HOME/.cache/T-*", True),
+    ("grep -rn x *", False),
+    ("grep -rn x .*", False),
+    ("grep -rn x .work*", False),
+    ("grep -rn x .worktrees*", False),
+    ("grep -rn x .claude*", False),
+    ("grep -rn x $HOME/.cache/*", False),
+    ("grep -rn x $HOME/.cache/?*", False),
+    ("rg x $HOME/.cache/*", False),
+    ("grep -rn x {src,docs}", True),
+    ("grep -rn x {src,{docs,docker-a}}", True),
+    ("grep -rn x {src,.claude/worktrees}", False),
+    ("find {src,.claude/worktrees} -name x", False),
+    ("grep -rn x {src,{docs,.worktrees}}", False),
+    ("grep -rn x .[^.]*", False),
+    ("grep -rn x .[[:alpha:]]*", False),
+    ("grep -rn x ../code/ap*", False),  # another checkout, with worktrees of its own
+    ("grep -rn x ../code/ap*/src", True),
+    ("grep -rn x .worktrees/t-1*", True),  # one worktree
+    ("grep -rn x .worktrees/t-*", False),  # two
+    ("grep -rn x .worktrees/t-*/src", False),
+    ("find .worktrees/t-* -name x", False),
+    ("grep -rn x .claude/worktrees/t-*", False),
+])
+def test_prefixed_globs_pass_when_they_cannot_widen_to_worktrees_or_whole_cache(run, checkout, tmp_path, monkeypatch, command, passes):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for made in (tmp_path / ".cache/T-1", checkout / "docker-a", checkout / "docs", checkout / ".mise.d", checkout / ".claude/worktrees",
+                 tmp_path / "code/app/.worktrees", tmp_path / "code/app/src",
+                 *(checkout / at / t for at in (".worktrees", ".claude/worktrees") for t in ("t-1", "t-2"))):
+        made.mkdir(parents=True, exist_ok=True)
+    assert (guard(bash(command, str(checkout)), run) is None) == passes
 
 
 def test_an_excluded_folder_name_does_not_leave_out_the_other_place_for_worktrees(run, checkout):

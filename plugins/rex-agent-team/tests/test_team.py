@@ -1472,3 +1472,33 @@ def test_assign_refuses_a_carried_ticket_whose_spec_is_gone_before_it_clears_the
     assert team(env, "assign", "agent2", "T1") == 1
     assert "its spec/worktree is gone" in capsys.readouterr().err
     assert keys(env) == []  # no /clear reached the pane
+
+
+@pytest.mark.parametrize("bad_event", ["verdict sent: details", "a" * 42, "done; more"])
+def test_check_log_reports_exact_limit_characters_and_example_and_hides_secrets(env, monkeypatch, capsys, bad_event):
+    (env.run / "logbook.md").write_text("")
+    assert team(env, "send", "agent1", "hi", "--log", bad_event) == 2
+    err = capsys.readouterr().err
+    assert "at most 41 characters" in err and "'.', ',', '_' or '-'" in err and "'plan sent'" in err
+    monkeypatch.setenv("TEST_TOKEN", "secret-val-1234567890")
+    with pytest.raises(ht.TeamError) as exc:
+        ht.check_log(env.run, "agent1", "bad: secret-val-1234567890", "detail", None)
+    assert "secret-val-1234567890" not in str(exc.value) and "[secret hidden]" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--run", "R", "--seat", "agent2", "send", "agent1", "hi", "--log", "a" * 41],
+        ["send", "--run", "R", "--seat", "agent2", "--log", "plan sent", "agent1", "hi"],
+        ["send", "agent1", "hi", "--log", "plan sent", "--run", "R", "--seat", "agent2"],
+        ["--run", "R", "log", "agent2", "plan sent", "all good"],
+        ["log", "agent2", "plan sent", "all good", "--run", "R"],
+    ],
+)
+def test_log_and_send_log_accept_every_option_order(env, argv):
+    (env.run / "logbook.md").write_text("")
+    resolved = [str(env.run) if a == "R" else a for a in argv]
+    assert ht.main(resolved, sleep=lambda s: None) == 0
+    rows = (env.run / "logbook.md").read_text()
+    assert "| agent2 |" in rows

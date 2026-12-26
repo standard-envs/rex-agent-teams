@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import glob
 import io
 import os
 import re
@@ -48,7 +49,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, prefixed_commands, simple_commands
+from shell_commands import SETTERS, Scope, prefixed_commands, simple_commands, without_data
 
 # calls.py names each CLI's subagent tool Agent; Codex's thread tools stay on with its subagents off
 SUBAGENT_TOOLS = {
@@ -132,9 +133,6 @@ def located(text: str, cwd: str) -> Iterator[tuple[list[str], Path]]:
 
 VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
 ASSIGNED = re.compile(r"[A-Za-z_]\w*=")
-# commands that set the variables they name, besides a plain assignment
-SETTERS = {"for", "select", "read", "unset", "export", "declare", "typeset", "local", "readonly", "mapfile", "readarray",
-           "printf", "getopts"}  # fmt: skip
 
 
 def filled(word: str, known: dict[str, str]) -> str:
@@ -145,7 +143,7 @@ def filled(word: str, known: dict[str, str]) -> str:
 
 def once(text: str, name: str) -> bool:
     """Whether `text` sets the variable `name` in one place only, as `name=value` and no array."""
-    return re.findall(rf"(?<![\w$]){name}(?:\[[^]]*\]|\+)?=\(?", text) == [f"{name}="]
+    return re.findall(rf"(?<![\w$]){name}(?:\[[^]]*\]|\+|:)?=\(?", text) == [f"{name}="]
 
 
 def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
@@ -158,7 +156,7 @@ def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
     here: dict[Scope, Path] = {(): Path(cwd)}
     told: dict[Scope, str | None] = {(): ""}
     known: dict[Scope, dict[str, str]] = {(): {}}
-    commands = prefixed_commands(text)
+    commands, live = prefixed_commands(text), without_data(text)
     reset = {re.split(r"[=+\[]", a)[0] for w, *_ in commands if w and w[0] in SETTERS for a in w[1:]}
     for w, scope, before, sure in commands:
         for n in range(1, len(scope) + 1):  # a subshell starts where the shell around it is
@@ -170,7 +168,7 @@ def placed(text: str, cwd: str) -> Iterator[tuple[list[str], Path, str | None]]:
         if not w and sure and all(n >= 0 for n in scope) and all(ASSIGNED.match(b) for b in before):
             for name, _, value in (b.partition("=") for b in before):
                 value = filled(value, {"HOME": str(Path.home()), **known[scope]})
-                if name not in reset and once(text, name) and not re.search(r"[\s$`\\]", value):
+                if name not in reset and once(live, name) and not re.search(r"[\s$`\\]", value):
                     known[scope][name] = value
         name = Path(w[0]).name if w else ""
         given = [b.partition("=")[2] for b in before if b.startswith("GH_REPO=")]
@@ -297,33 +295,71 @@ def in_worktree(path: Path) -> bool:
     return mark is not None and mark.is_file() and real != mark
 
 
-def spot(word: str, at: Path) -> Path:
-    """The folder a search of `word` in `at` takes in: with a glob (`*`, `?`, `[`, `{`) in it, the
-    folder above its first globbed part, all of which the shell may fill it in with. From a variable
-    on, it is not known."""
+TREES = (".worktrees", ".claude/worktrees")  # where a checkout keeps its worktrees
+
+
+def braces(word: str) -> list[str]:
+    """`word` with each `{a,b}` in it written out, as the shell does before it looks at any file."""
+    if not (m := re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", word)):
+        return [word]
+    return [b for part in m[1].split(",") for b in braces(word[: m.start()] + part + word[m.end() :])]
+
+
+def spot(word: str, at: Path) -> list[Path]:
+    """The folders a search of `word` in `at` takes in. Each of `{a,b}`, and a part such as `docker*`, is what the
+    shell fills it in with. Of any other glob, one in the home folder or above, or one that takes in a worktree
+    folder or several worktrees, it is the folder above, all of which it may take in. From a variable on, it is not
+    known. The quotes are gone by here, so a glob in quotes counts as one."""
     path = place(word, at)
-    for i, part in enumerate(path.parts):
-        if "$" in part:
-            return path
-        if any(c in part for c in "*?[{"):
-            return Path(*path.parts[:i]).resolve()
-    return path
+    i = next((i for i, part in enumerate(path.parts) if any(c in part for c in "$*?[{")), None)
+    if i is None or "$" in path.parts[i]:
+        return [path]
+    above, part, rest = Path(*path.parts[:i]).resolve(), path.parts[i], path.parts[i + 1 :]
+    if Path.home().resolve().is_relative_to(above):
+        return [above]
+    if (each := braces(word)) != [word]:  # the same as naming each folder, which may be in several worktrees
+        return [p for b in each for p in spot(b, at)]
+    if part[0] in "*?" or re.search(r"[\[{]|\*\*", part) or any(c in p for p in rest for c in "$*?[{"):
+        return [above]
+    named = glob.glob(part, root_dir=above)
+    several = len(named) > 1 and any(above.match(d) for d in TREES)
+    return [above] if several or {".worktrees", ".claude"} & {*named} else [above.joinpath(n, *rest) for n in named]
 
 
 def searched(w: list[str], at: Path) -> list[Path]:
     """The folders a command searches all of."""
     name, args = Path(w[0]).name, w[1:]
     if name == "find":
-        return [] if "-maxdepth" in args else [spot(a, at) for a in starts(args) if a]  # "": a `$(...)`
+        return [] if "-maxdepth" in args else [p for a in starts(args) if a for p in spot(a, at)]  # "": a `$(...)`
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
     if name == "fd":
         return fd_searched(args, at)
     given, valued = SEARCH_OPTIONS.get(name, (PATTERN, VALUED))
-    words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in (*given, *valued)]
-    if not {*given, "--files"} & set(args):
+    takes = (*given, *valued)
+    words, i, ended, has_pattern = [], 0, False, False
+    while i < len(args):
+        a = args[i]
+        if ended or a == "-" or not a.startswith("-"):
+            words.append(a)
+        elif a == "--":
+            ended = True
+        elif a.startswith("--"):
+            opt = a.partition("=")[0]
+            has_pattern = has_pattern or opt in given or opt == "--files"
+            if "=" not in a and opt in takes:
+                i += 1
+        else:
+            for k, c in enumerate(a[1:], 2):
+                opt = f"-{c}"
+                has_pattern = has_pattern or opt in given
+                if opt in takes:
+                    i += 0 if a[k:] else 1
+                    break
+        i += 1
+    if not has_pattern:
         words = words[1:]  # the first is what it looks for
-    return [p for a in words if a and (p := spot(a, at)).exists()] if words else [at]
+    return [p for a in words if a for p in spot(a, at) if p.exists()] if words else [at]
 
 
 def fd_searched(args: list[str], at: Path) -> list[Path]:
@@ -359,10 +395,10 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
                     break
         i += 1
     if bases:
-        at = spot(bases[-1], at)
+        at = next(iter(spot(bases[-1], at)), at)
     if paths:
-        return [spot(p, at) for p in paths]
-    return [p for a in words[1:] if a and (p := spot(a, at)).exists()] if words[1:] else [at]
+        return [p for a in paths for p in spot(a, at)]
+    return [p for a in words[1:] if a for p in spot(a, at) if p.exists()] if words[1:] else [at]
 
 
 def left_out(args: list[str]) -> set[str]:
@@ -379,8 +415,7 @@ def too_wide(path: Path, copies: bool, out: Iterable[str] = ()) -> bool:
     home, path = Path.home().resolve(), path.resolve()
     if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
         return True
-    trees = (".worktrees", ".claude/worktrees")
-    return copies and any(((path / d).is_dir() and not {*out} & {*Path(d).parts}) or path.match(d) for d in trees)
+    return copies and any(((path / d).is_dir() and not {*out} & {*Path(d).parts}) or path.match(d) for d in TREES)
 
 
 DELETABLE = "Only a git worktree or a ticket's scratch, $HOME/.cache/<ticket id> or inside it, may be deleted."

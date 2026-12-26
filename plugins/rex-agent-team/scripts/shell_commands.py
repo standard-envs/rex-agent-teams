@@ -29,6 +29,7 @@ KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
 OPENS, CLOSES = {"{", "if", "while", "until", "for", "select", "case", "function"}, {"}", "fi", "done", "esac"}
 # a command that starts the command in its arguments -> its options that take a value
 WRAPPERS: dict[str, set[str]] = {
+    "builtin": set(),
     "caffeinate": {"-t", "-w"},
     "command": set(),
     "env": {"-u", "--unset", "-C", "--chdir"},
@@ -43,6 +44,9 @@ WRAPPERS: dict[str, set[str]] = {
     "timeout": {"-k", "--kill-after", "-s", "--signal"},
     "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
 }
+# commands that set the variables they name, besides a plain assignment
+SETTERS = {"for", "select", "read", "unset", "export", "declare", "typeset", "local", "readonly", "mapfile", "readarray",
+           "printf", "getopts"}  # fmt: skip
 WORD_ENDS = " \t\n;|&<>()"
 REDIRECT = re.compile(r"<<<|<<-?|&>>?|>>|[<>]&|<>|>\||[<>]")
 BACKTICKS = re.compile(r"`((?:\\.|[^`\\])*)`?", re.DOTALL)
@@ -60,6 +64,27 @@ def prefixed_commands(text: str) -> list[tuple[list[str], Scope, list[str], bool
     """simple_commands with the words each dropped (its assignments, wrappers and keywords) and whether it
     surely runs, and a line of assignments alone as a command of no words. A substitution reads as `$()`."""
     return list(followed(text, (), count(), "$()"))
+
+
+def without_data(text: str) -> str:
+    """`text` without the here-document bodies that are only data to the command they feed. With a command
+    in it that sets_unnamed, none is sure to be: a body may hold the name and the value."""
+    reader = Reader(text, [], count(), "$()")
+    reader.commands(())
+    if any(sets_unnamed(program(w)) for w, _, _ in reader.out):
+        return text
+    for start, stop in reversed(reader.data):
+        text = text[:start] + text[stop:]
+    return text
+
+
+def sets_unnamed(cmd: list[str]) -> bool:
+    """Whether `cmd` may set a variable the line does not name: it runs text from elsewhere, or the name it
+    sets is itself a variable or a substitution."""
+    name, args = (cmd or [""])[0], cmd[1:]
+    if name in ("for", "select") or (name == "printf" and not any(a.startswith("-v") for a in args[:1])):
+        return False  # a loop's variable is always written out, and printf sets one only with -v
+    return name in ("source", ".", "eval") or (name in SETTERS and any("$" in a for a in args))
 
 
 def followed(
@@ -135,6 +160,7 @@ class Reader:
         # here-documents whose bodies start at the next newline: delimiter, whether it was quoted,
         # whether leading tabs go, and the command they feed
         self.docs: list[tuple[str, bool, bool, list[str]]] = []
+        self.data: list[tuple[int, int]] = []  # where the bodies stand that no shell reads: see without_data
 
     def at(self, s: str) -> bool:
         return self.text.startswith(s, self.i)
@@ -296,6 +322,7 @@ class Reader:
         docs, self.docs = self.docs, []
         for delimiter, literal, tabs, words in docs:
             lines: list[str] = []
+            start = self.i
             while self.i < len(self.text):
                 stop = self.text.find("\n", self.i)
                 stop = stop if stop >= 0 else len(self.text)
@@ -307,5 +334,8 @@ class Reader:
             body = Reader("\n".join(lines), self.out, self.ids, self.unknown)
             if reads_input(words):
                 body.commands((*scope, ~next(self.ids)))
+                self.data += [(start + a, start + b) for a, b in body.data]  # those inside the script itself
             elif not literal:
                 body.quoted(scope, "")
+            else:
+                self.data.append((start, self.i))

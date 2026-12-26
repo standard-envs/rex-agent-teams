@@ -1464,7 +1464,12 @@ def check_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> 
             raise TeamError(f"{what} must be one non-empty line")
         check_line(value, what)
     if not LOG_EVENT.match(event.strip().replace(secrets_hidden.HIDDEN, "hidden")):
-        raise TeamError(f"event {event!r} must be a short word or phrase")
+        raise TeamError(
+            secrets_hidden.hide(
+                f"event {event!r} must be at most 41 characters using letters, digits, spaces, '.', ',', '_' or '-',"
+                " starting with a letter or digit (for example 'plan sent')"
+            )
+        )
     path = run / "logbook.md"
     if not store.store_for(run).pg and not path.is_file():
         raise TeamError(f"{path} is missing; create the run with init or team first")
@@ -2008,7 +2013,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="a held message, sent by the minder: refused, not held again, at a typed pane with an open prompt or a busy pi seat (a claude seat over rex or relay-less cmux still gets it)",
     )
-    s.add_argument("--log", metavar="EVENT", help="also write it to the logbook, as this event")
+    s.add_argument(
+        "--log",
+        metavar="EVENT",
+        help="also write it to the logbook, as a short event tag (<= 41 chars, letters/digits/spaces/.,_-, e.g. 'plan sent')",
+    )
     s.add_argument("--pr", help="with --log, the row's PR or spec number")
     a = command("assign", "clear a seat and give it a ticket it may take")
     a.add_argument("tab")

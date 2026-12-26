@@ -66,6 +66,7 @@ Each item here cost a seat a turn or more in an earlier run.
 - A result that ends `[full output: rtk recall <id>]` was shortened: run that command before you say a file was read
   or a linter's error is unknown.
 - When `team send` prints `queued`, say "queued" in your reply, never "sent" or "delivered".
+- `team send --log` takes a short 2–4 word event tag (at most 41 characters, no colons or semicolons, for example `plan sent`), never a full status sentence.
 - Scratch goes under `$HOME/.cache/<ID>/`, the board id in its exact case, and is deleted with
   `board scratch-rm <ID>`. A login a check needs goes into the scratch through that CLI's own config-home
   variable (its `--help` names it), never into `$HOME/.config`. A temporary fixture, config or script a
@@ -81,8 +82,10 @@ Each item here cost a seat a turn or more in an earlier run.
 - To find an installed package's source, ask its interpreter (`.venv/bin/python -c 'import x; print(x.__file__)'`),
   never `find /`, and put the path on the ticket with `board note`.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
-  services and save any needed output outside the tree. From the root checkout run `board worktree-rm <ID>`
-  for the clean tree you created; on a ticket that changed hands, ask the orchestrator to run it. It deletes
+  services and save any needed output outside the tree. Before `board worktree-rm <ID>`, run
+  `cd <root checkout>` as a standalone command (not inside `(cd ...)` and not chained with `| grep -c`, which
+  exits 1 on 0 matches), then run `board worktree-rm <ID>` for the clean tree you created; on a ticket that
+  changed hands or a worktree created in an earlier run, ask the orchestrator to run `board worktree-rm`. It deletes
   ignored files too. Send the lead its receipt or the path and reason you kept it. Never force removal or delete a
   handed-over tree. A done ticket with no PR gets
   `board worktree-rm <ID>` too. Run it directly, never through `board bg`, which itself holds the tree.
@@ -171,6 +174,10 @@ Each item here cost a seat a turn or more in an earlier run.
 - A tool's 'truncated output' warning means you have not read it. Read the saved file or the rest in
   slices before writing 'read', 'all', 'none' or a cause.
 - Join a check to the commit with `&&`, never `;`.
+- Under `board ran` or any nested `bash -c` pipeline piped to `head` or `tail`, put `set -o pipefail` inside the
+  inner shell so a script error is never masked as exit 0.
+- Before claiming `mypy` passed on all changed Python files, run `mypy` on edited test files too, or explicitly
+  name the subset checked.
 - Before an edit changes a function, flag, file layout or rule, `rg --hidden` for every caller and every doc
   that names it (a hook's `.agents/hooks.json` is one), and update or check each one in the same PR.
 - A grep cut by `head`/`tail`, or truncated output, proves nothing about what was cut: rerun it uncut
