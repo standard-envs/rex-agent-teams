@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The minder no longer calls a ticket quiet while that ticket's own `board bg` or `board ran --bg` job still runs, such as a push waiting for its turn.
+- Skills: a finding that a test would pass on wrong code is settled by breaking the code and running the test, and "invalid" answers the failure the finding describes. The orchestrator sends its reading of a finding as something to try, and changes `team.toml` in the same call as a ruling that changes a setting. A seat loads a page that says to reload afresh, in place of waiting in the open tab.
 - A team no longer opens a PR on this plugin at wind-down. It writes the changes it agreed on in its handoff, under 'Plugin change', and you decide what becomes a PR. A lane's GitHub sign-in needs no push access to the plugin's repo. Needs `./build && ./lane upload`.
 - The minder's line about a free seat waits up to ten minutes when that seat could take only tickets the last such line already offered, so tickets kept back on purpose no longer wake the orchestrator each time a seat ends its work. A ticket not offered before and a late message still go at once.
 - `team send --log` and `team log` fit a label that is too long or holds other signs, and the message still goes: other signs become spaces, the label ends at the last whole word that fits, and the one that was logged is printed. It used to stop the message.
