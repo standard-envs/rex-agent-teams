@@ -91,7 +91,7 @@ gh auth login
 Rights the account needs:
 
 - Write access to `LANE_REPO`, to push branches and open PRs there.
-- Push access to this plugin's own repo, the one `./build` records, so the wind-down can open its PR with the changes the team agreed on ([Plugin changes](starting.md#while-it-runs)). A lane without it still starts, and puts those changes in its handoff.
+- Read access to this plugin's own repo, the one `./build` records ([Plugin changes](starting.md#while-it-runs)). A lane without it still starts.
 - The token needs the `repo` scope, which `gh auth login` grants by default. A repo whose PRs change `.github/workflows` may also need `workflow` (unverified).
 
 **Check:**

@@ -77,7 +77,7 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 
 **The setup check:** the orchestrator runs it once before any seat pushes. It names each CLI whose seats have no tracker tools (`lane-mcp --check`, on a lane with an MCP gateway) and what the repo's pre-push hook still lacks (`lane-ready --check`), and fails if either finds a gap.
 
-**Plugin changes:** the lane clones this plugin's own repo, the one `./build` recorded ([Plugin repo](../README.md)), and at wind-down the team opens the run's agreed plugin changes there as a PR for you to merge. The lane's GitHub sign-in needs push access to that repo. A clone that fails is named (`lane-start: no clone of the plugin repo ...`), the lane still starts, and the changes go in the handoff instead.
+**Plugin changes:** the lane clones this plugin's own repo, the one `./build` recorded ([Plugin repo](../README.md)), so a seat can see whether a fault in the plugin is fixed already. At wind-down the team writes the run's agreed plugin changes in its handoff, under 'Plugin change', and opens no PR for them. A clone that fails is named (`lane-start: no clone of the plugin repo ...`), and the lane still starts.
 
 ## How long it lasts
 
