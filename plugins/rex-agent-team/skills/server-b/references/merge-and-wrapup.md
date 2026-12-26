@@ -7,10 +7,10 @@ before it merges. Approving means all of these, in order:
 
 1. Validate: read the diff against the ticket's spec. Everything the spec asked is there, and
    nothing it did not ask for.
-2. Run `board ready` on the head commit. For a slow bot, follow `orchestrator-loop`, "Review rounds".
-3. Test: run the change for real, the way the spec says it is used (the trial, the command, the
-   page), and read the result yourself. A unit test passing is not this step. If it cannot be run
-   here, block the ticket and say why; don't approve it.
+2. Test the head commit. Use `board ran <id> <command>` to run the change for real as the spec describes
+   and read the result yourself. A unit test passing is not this step. If it cannot be run here, block the
+   ticket and say why.
+3. Run `board ready <pr>` on that commit. For a slow bot, follow `orchestrator-loop`, "Review rounds".
 4. Record it: `team log orchestrator "approved" "<PR>: <what you ran and what it showed>"`. All seats
    share one GitHub account, which cannot approve its own PR, so this logbook row is the approval.
 

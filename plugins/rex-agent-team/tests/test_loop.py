@@ -313,6 +313,14 @@ def test_generated_brief_registers_the_checkout_and_asks_for_scope_at_stop_two(t
     assert brief.count("pi mcp list") == brief.count("pi mcp list | grep tools:") == 1  # unfiltered, it prints a key
 
 
+def test_server_approval_runs_the_change_before_checking_readiness():
+    """The server checklist needs real-run evidence before the slow-bot override."""
+    guide = (roles.SKILLS / "server-b/references/merge-and-wrapup.md").read_text()
+    approval = guide.split("## Approving")[1].split("## Merging")[0]
+    assert approval.index("run the change for real") < approval.index("board ready")
+    assert "board ran" in approval
+
+
 @pytest.mark.parametrize("skill, phrases", [
     ("everyone/seat-basics", ["scratch", "tested head", "comments", "commit messages", "rendered body", "rateLimit", "detached checkout", "/dev/null", "process id you saved",
                                "a variable the same line sets once", "mktemp -d -p $HOME/.cache/<ID>", "ask its interpreter", "Run it as a command of its own",

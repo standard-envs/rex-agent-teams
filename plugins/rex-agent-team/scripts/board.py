@@ -3702,6 +3702,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         if (a := n.get("author") or {}).get("__typename") == "Bot"
     }
     pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
+    # READY_QUERY reads GraphQL Bot.login (github-actions), not REST user.login (github-actions[bot]).
     bots.update(bot for reason in pending if (bot := pending_bot(reason)))
     unknown = sorted(set(args.without) - bots)
     if unknown:
