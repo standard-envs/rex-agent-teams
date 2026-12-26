@@ -3481,7 +3481,7 @@ def suites_part(fields: str = "") -> str:
     """A commit's check suites: one per workflow run of an app, one in all for an app with no
     workflows; `fields` adds to each suite."""
     return (
-        " checkSuites(first: 100, after: $suites) { nodes { conclusion app { slug }"
+        " checkSuites(first: 100, after: $suites) { nodes { conclusion updatedAt app { slug }"
         " matchingPullRequests(first: 100) { nodes { number } }"
         " workflowRun { workflow { databaseId } }" + fields + " } pageInfo { hasNextPage endCursor } }"
     )
@@ -3489,7 +3489,7 @@ def suites_part(fields: str = "") -> str:
 
 SUITES = suites_part()
 # a suite's check runs: the state each run reports itself (an app with no run has a suite, no runs)
-RUNS = " checkRuns(first: 100) { nodes { name status conclusion title } pageInfo { hasNextPage } }"
+RUNS = " checkRuns(first: 100) { nodes { name status conclusion title startedAt } pageInfo { hasNextPage } }"
 SUITES_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $oid: GitObjectID!, $suites: String) {"
     " repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit {"
@@ -3726,6 +3726,18 @@ def unreviewed(
     for login, failed_at in list(terminal_failed.items()):
         if any(not (sub and failed_at) or sub > failed_at for sub in head_reviews.get(login, ())):
             terminal_failed.pop(login, None)
+    for s in suites:
+        app = (s.get("app") or {}).get("slug") or ""
+        failed_at = terminal_failed.get(app)
+        if not failed_at:
+            continue
+        updated = str(s.get("updatedAt") or "")
+        s_runs = (s.get("checkRuns") or {}).get("nodes") or []
+        if any(
+            r and r.get("status") != "COMPLETED" and (str(r.get("startedAt") or "") > failed_at or updated > failed_at)
+            for r in s_runs
+        ):
+            terminal_failed.pop(app, None)
     why = [] if bots else [NO_REVIEWER]
     terminal_declined: set[str] = set()
     for bot in sorted(bots):

@@ -459,6 +459,7 @@ def suite(
     prs: tuple[int, ...] = (7,),
     runs: tuple[dict, ...] = (),
     more_runs: bool = False,
+    updated: str | None = None,
 ) -> dict:
     """A check suite as READY_QUERY reads it: one workflow run of an app, or the app's own single
     suite when `workflow` is None, matched to the PRs `prs`, with its check runs `runs` (and
@@ -466,6 +467,8 @@ def suite(
     run = {"workflow": {"databaseId": workflow}} if workflow else None
     matched = {"nodes": [{"number": n} for n in prs]}
     got = {"conclusion": conclusion, "app": {"slug": app}, "matchingPullRequests": matched, "workflowRun": run}  # fmt: skip
+    if updated is not None:
+        got["updatedAt"] = updated
     if runs or more_runs:
         got["checkRuns"] = {"nodes": list(runs), "pageInfo": {"hasNextPage": more_runs}}
     return got
@@ -476,9 +479,13 @@ def check_run(
     conclusion: str | None = "SUCCESS",
     title: str | None = None,
     name: str = "review",
+    started: str | None = None,
 ) -> dict:
     """A check run as READY_QUERY reads it: its own state, and the title its app gives it."""
-    return {"name": name, "status": status, "conclusion": conclusion, "title": title}
+    got = {"name": name, "status": status, "conclusion": conclusion, "title": title}
+    if started is not None:
+        got["startedAt"] = started
+    return got
 
 
 def ready_github(
@@ -1341,6 +1348,31 @@ def test_ready_does_not_auto_decline_coderabbit_when_superseded_or_wrong_sha(run
     assert b(run, "ready", "7") == 0
     out = capsys.readouterr().out
     assert "every review bot finished" in out and "did not review" not in out
+    # Same-head retry started after the failure notice (IN_PROGRESS or QUEUED) clears the terminal decline.
+    in_progress_retry = [suite(None, None, app="coderabbitai", updated="2026-12-26T10:05:00Z", runs=[check_run("IN_PROGRESS", None, name="CodeRabbit", started="2026-12-26T10:05:00Z")])]
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[], comments=[cr_terminal_failure("abc123", "2026-12-26T10:00:00Z")], suites=in_progress_retry,
+    )
+    assert b(run, "ready", "7") == 1
+    got = capsys.readouterr()
+    assert "coderabbitai CodeRabbit is in_progress" in got.err and "did not review" not in got.out
+    queued_retry = [suite(None, None, app="coderabbitai", updated="2026-12-26T10:05:00Z", runs=[check_run("QUEUED", None, name="CodeRabbit")])]
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[], comments=[cr_terminal_failure("abc123", "2026-12-26T10:00:00Z")], suites=queued_retry,
+    )
+    assert b(run, "ready", "7") == 1
+    got = capsys.readouterr()
+    assert "coderabbitai CodeRabbit is queued" in got.err and "did not review" not in got.out
+    # Stuck check run from before the failure notice still auto-declines.
+    stuck_before = [suite(None, None, app="coderabbitai", updated="2026-12-26T09:59:00Z", runs=[check_run("QUEUED", None, name="CodeRabbit", started="2026-12-26T09:59:00Z")])]
+    ready_github(
+        monkeypatch, [], "SUCCESS", "SUCCESS",
+        reviews=[], comments=[cr_terminal_failure("abc123", "2026-12-26T10:00:00Z")], suites=stuck_before,
+    )
+    assert b(run, "ready", "7") == 0
+    assert "did not review: coderabbitai: review failed (terminal notice)" in capsys.readouterr().out
 
 
 def test_reassigning_an_open_ticket_needs_what_take_needs(run, capsys):
