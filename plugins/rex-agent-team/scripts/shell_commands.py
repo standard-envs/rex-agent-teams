@@ -44,8 +44,9 @@ WRAPPERS: dict[str, set[str]] = {
     "timeout": {"-k", "--kill-after", "-s", "--signal"},
     "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
 }
-# commands that can set a variable which only the text they are given names
-SETS_FROM_TEXT = {"source", ".", "eval", "export", "declare", "typeset", "local", "readonly"}
+# commands that set the variables they name, besides a plain assignment
+SETTERS = {"for", "select", "read", "unset", "export", "declare", "typeset", "local", "readonly", "mapfile", "readarray",
+           "printf", "getopts"}  # fmt: skip
 WORD_ENDS = " \t\n;|&<>()"
 REDIRECT = re.compile(r"<<<|<<-?|&>>?|>>|[<>]&|<>|>\||[<>]")
 BACKTICKS = re.compile(r"`((?:\\.|[^`\\])*)`?", re.DOTALL)
@@ -66,15 +67,24 @@ def prefixed_commands(text: str) -> list[tuple[list[str], Scope, list[str], bool
 
 
 def without_data(text: str) -> str:
-    """`text` without the here-document bodies that are only data to the command they feed. With one of
-    SETS_FROM_TEXT anywhere in it, none is sure to be."""
-    reader = Reader(text, [], count())
+    """`text` without the here-document bodies that are only data to the command they feed. With a command
+    in it that sets_unnamed, none is sure to be: a body may hold the name and the value."""
+    reader = Reader(text, [], count(), "$()")
     reader.commands(())
-    if any(SETS_FROM_TEXT & {*program(w)[:1]} for w, _, _ in reader.out):
+    if any(sets_unnamed(program(w)) for w, _, _ in reader.out):
         return text
     for start, stop in reversed(reader.data):
         text = text[:start] + text[stop:]
     return text
+
+
+def sets_unnamed(cmd: list[str]) -> bool:
+    """Whether `cmd` may set a variable the line does not name: it runs text from elsewhere, or the name it
+    sets is itself a variable or a substitution."""
+    name, args = (cmd or [""])[0], cmd[1:]
+    if name in ("for", "select") or (name == "printf" and not any(a.startswith("-v") for a in args[:1])):
+        return False  # a loop's variable is always written out, and printf sets one only with -v
+    return name in ("source", ".", "eval") or (name in SETTERS and any("$" in a for a in args))
 
 
 def followed(

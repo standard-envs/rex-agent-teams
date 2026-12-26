@@ -811,6 +811,8 @@ def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
     assert guard(bash(quoted, wt), run) is None
     nested = f"S={OWN}; bash <<'OUTER'\ncat <<'INNER'\nS=/tmp\nINNER\nOUTER\nrm -rf $S/sub"
     assert guard(bash(nested, wt), run) is None  # one inside a script that a shell reads
+    after = "for f in $S/*; do printf '%s\\n' \"$f\"; done; export CI=1; read -r x < $S/run.sh; rm -rf $S/sub"
+    assert guard(bash(quoted.replace("rm -rf $S/sub", after), wt), run) is None  # these name what they set
     for bad in (
         f"S={OWN}; S=/tmp; rm -rf $S/sub",
         f"S={OWN}; bash <<'OUTER'\ncat <<'INNER'\nx\nINNER\nS=/tmp\nrm -rf $S/sub\nOUTER",
@@ -824,6 +826,7 @@ def test_once_ignores_assignments_inside_quoted_heredocs_only(run, checkout):
         f"S={OWN}; while read -r l; do export $l; done <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub",
         f"S={OWN}; source <(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
         f"S={OWN}; source <(cat <<'EOF')\nS=/tmp\nEOF\nrm -rf $S/sub",
+        f"S={OWN}; while IFS== read -r n v; do printf -v $n %s $v; done <<'EOF'\nS=/tmp\nEOF\nrm -rf $S/sub",
         f"S={OWN}; builtin source <(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
         f"S={OWN}; export $(cat <<'EOF'\nS=/tmp\nEOF\n); rm -rf $S/sub",
         f"S={OWN}; cat > env.sh <<'EOF'\nS=/tmp\nEOF\n. ./env.sh; rm -rf $S/sub",

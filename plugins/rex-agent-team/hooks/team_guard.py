@@ -49,7 +49,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, prefixed_commands, simple_commands, without_data
+from shell_commands import SETTERS, Scope, prefixed_commands, simple_commands, without_data
 
 # calls.py names each CLI's subagent tool Agent; Codex's thread tools stay on with its subagents off
 SUBAGENT_TOOLS = {
@@ -133,9 +133,6 @@ def located(text: str, cwd: str) -> Iterator[tuple[list[str], Path]]:
 
 VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
 ASSIGNED = re.compile(r"[A-Za-z_]\w*=")
-# commands that set the variables they name, besides a plain assignment
-SETTERS = {"for", "select", "read", "unset", "export", "declare", "typeset", "local", "readonly", "mapfile", "readarray",
-           "printf", "getopts"}  # fmt: skip
 
 
 def filled(word: str, known: dict[str, str]) -> str:
