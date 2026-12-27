@@ -10,7 +10,7 @@ The command line wins over `.env`, also when it is empty: `LANE_HOST= ./lane up 
 
 ## Which lane, and who is in it
 
-Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses the staged manifest for size, access and MCP. The Docker host, runtime, image, proxy and workflow instructions on this page apply to Docker lanes.
+Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses the staged manifest for size, access and MCP. Docker host, runtime, image, proxy and workflow instructions apply to Docker lanes. Both modes validate `LANE_IMAGE`, `LANE_RUNTIME` and `LANE_HOST` before selecting the provider.
 
 | Setting | What it does | Not set |
 |---|---|---|

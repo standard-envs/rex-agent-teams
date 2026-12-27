@@ -1302,26 +1302,90 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
                 "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
                 "sandbox build "*) test -f "$3/se.toml" ;;
                 "sandbox exec "*) cat >> "$HOME/exec-input" ;;
-                "sandbox rm "*) exit "${REMOVE_STATUS:-0}" ;;
+                "sandbox rm "*) [[ ! -f $HOME/after ]] || mv "$HOME/after" "$HOME/rows"; exit "${REMOVE_STATUS:-0}" ;;
                 *) exit 2 ;;
             esac""",
         sbx='echo "sbx $*" >> "$HOME/log"; echo "[]"',
         docker='echo "docker $*" >> "$HOME/log"; exit 1',
         rex='echo "rex $*" >> "$HOME/log"',
         ssh="""echo "ssh $*" >> "$HOME/log"; cat >/dev/null
+            if [[ -n $DB_STARTING && $* == *psql* ]]; then exit 2; fi
             if [[ $* == *"bash -s stream" ]]; then
                 sed -i.bak s/running/stopped/ "$HOME/rows"
-                printf 'notes\\tx-2/lane-done\\t{"team":"x-2","key":"lane-done","value":"true"}\\nend\\t1\\t{}\\n'
+                printf 'notes\\tx-2/lane-done\\t{"team":"x-2","key":"lane-done","value":"true","ts":"2026-12-22T12:31:00Z"}\\nend\\t1\\t{}\\n\\n'
                 printf 'notes\\tx-2/status\\t{"team":"x-2","key":"status","value":"finished"}\\nend\\t2\\t{}\\n'
             fi""",
         psql="""echo "psql $*" >> "$HOME/log"; q=$(cat)
             if [[ $* == *mac.sql* ]]; then echo "$q" >> "$HOME/blocks"
-            elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo done; fi""",
-        pkill="", pgrep="", sleep="", osascript="", createdb="",
+            elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo 2026-12-22T12:31:00Z; fi""",
+        pkill="", sleep="", createdb="",
+        osascript='echo "$*" >> "$HOME/notices"',
+        pgrep='[[ -z $DB_STARTING ]]',
+        nohup='echo "$LANE_CLOUD $*" >&"$FOLLOW_FD"',
     )
-    run = subprocess.run([tmp / "lane", *args], input=answer, text=True, capture_output=True, check=False,
-                         env=env | {"LANE_CLOUD": "se", "TMPDIR": str(tmp)} | settings)
+    read, write = os.pipe()
+    with os.fdopen(read) as started:
+        with os.fdopen(write, "w"):
+            env.update(LANE_CLOUD="se", TMPDIR=str(tmp), FOLLOW_FD=str(write))
+            run = subprocess.run([tmp / "lane", *args], input=answer, text=True, capture_output=True,
+                                 check=False, pass_fds=(write,), env=env | settings)
+        (tmp / "started").write_text(started.read())
     return run, (tmp / "log").read_text().splitlines() if (tmp / "log").exists() else []
+
+
+def test_service_up_starts_follow_before_guest_database_is_ready(tmp_path):
+    """The SSH endpoint can be ready while lane-start is still setting up Postgres."""
+    run, calls = service_lane(tmp_path, "up", "x", "owner/project", DB_STARTING="1")
+    assert run.returncode == 0, run.stderr
+    assert any(c.startswith("ssh ") and "psql" in c for c in calls)
+    assert (tmp_path / "started").read_text().startswith(f"se {tmp_path}/lane follow x-2 {SANDBOX} ")
+    assert any(c.startswith("ssh -fN ") and c.endswith(f"{SANDBOX}.sandbox") for c in calls)
+    assert "first copy" in run.stderr and "Board of x-2:" in run.stdout
+
+
+@pytest.mark.parametrize("command", ["sync", "up"])
+def test_service_failed_copy_keeps_explicit_sync_and_stopped_launch_unsuccessful(tmp_path, command):
+    """Defer the first copy only for a new sandbox still listed as running."""
+    if command == "up":
+        (tmp_path / "next").write_text(json.dumps([{"name": "x-2", "sandbox_id": SANDBOX, "state": "stopped"}]))
+    run, calls = service_lane(tmp_path, command, "x-2", DB_STARTING="1", LANE_REPO="owner/repo")
+    assert run.returncode != 0 and "could not copy" in run.stderr
+    assert not (tmp_path / "started").read_text()
+    assert not any(c.startswith("ssh -fN ") for c in calls)
+
+
+def test_service_follow_reports_the_handoff_once(tmp_path):
+    """Tell the Mac to check completion even if the guest never sends its signal."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX)
+    assert run.returncode == 0, run.stderr
+    notices = (tmp_path / "notices").read_text()
+    assert notices.count("x-2 reported completion") == 1
+    assert "se sandbox ls" in notices and "billing" in notices
+    assert sum("sync/mac.sql" in call for call in calls) == 2
+
+
+@pytest.mark.parametrize("after", ["running", "stopped", "saving", "", "ambiguous"])
+def test_service_failed_rm_cancels_shutdown_on_the_same_running_sandbox(tmp_path, after):
+    """Undo a wind-down after failed removal without waking a stopped sandbox."""
+    row = {"sandbox_id": SANDBOX, "name": "x-2", "state": "running"}
+    if after == "ambiguous":
+        other = row | {"sandbox_id": "b212c780-3521-4ec3-890a-e203ed600081"}
+        (tmp_path / "next").write_text(json.dumps([other, row]))
+    else:
+        (tmp_path / "after").write_text(json.dumps([row | {"state": after}] if after else []))
+    run, calls = service_lane(tmp_path, "rm", "x-2", answer="y\n", REMOVE_STATUS="7")
+    assert run.returncode == (1 if after == "ambiguous" else 7)
+    remote = [call for call in calls if call.startswith("ssh ")]
+    request = remote[0].split()[-1]
+    assert ("se sandbox rm --force x-2" in calls) == (after != "ambiguous")
+    if after in ("running", "ambiguous"):
+        assert len(remote) == 2
+        assert remote[1].endswith(f"{SANDBOX}.sandbox bash -s -- --cancel {request}")
+        if after == "running":
+            assert calls.index(remote[1]) > calls.index("se sandbox rm --force x-2")
+    else:
+        assert len(remote) == 1
+    assert not any(c.startswith(("sbx ", "rex ", "psql ")) for c in calls)
 
 
 def test_service_up_uses_returned_name_and_requested_repo(tmp_path):
