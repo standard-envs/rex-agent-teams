@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 from operations import trial_models
 
 HERE = Path(__file__).resolve().parent
@@ -92,7 +93,10 @@ def start(env, dest):
         image_id = docker("image", "inspect", "--format", "{{.Id}}", grader).decode().strip()
         (dest / "grader-image-id.txt").write_text(image_id + "\n")
         (dest / "grader-image.txt").write_text(grader + "\n")
-    paths = REHEARSE["validate"](ENV)
+    # Kept until the services and the first snapshot have the files.
+    folder = tempfile.TemporaryDirectory()
+    paths = REHEARSE["validate"](ENV, Path(folder.name))
+    env.start_files = {path.name: path for path in paths}
     lane = env.lane.id
     seed = Path(env.config["inputs"])
     state = json.loads((seed / "initial-state.json").read_bytes())
@@ -168,7 +172,7 @@ def start(env, dest):
         "-ec",
         "cd /workspace; git config user.name 'Local replay'; git config user.email lane@example.test",
     )
-    docker(
+    started = docker(
         "exec",
         "-i",
         "-u",
@@ -176,9 +180,16 @@ def start(env, dest):
         lane,
         "python3",
         "-",
-        json.dumps({s["name"]: s["model"] for s in env.team_seats}),
+        json.dumps(
+            {s["name"]: {k: s.get(k, "") for k in ("cli", "model", "reasoning")} for s in env.team_seats}
+        ),
         data=(HERE / "lineup.py").read_bytes(),
     )
+    # A picked agent is known from here on by the CLI and model name its command starts.
+    for name, names in json.loads(started).items():
+        for row in (*env.team_seats, *env.team_group["members"]):
+            if row["name"] == name:
+                row.update(names)
     trial_models(env, env.config["review"], dest)
     docker(
         "exec",
@@ -241,6 +252,7 @@ def start(env, dest):
     from world_archive import capture
 
     capture(env, dest, "initial")
+    folder.cleanup()
     if not env.preflight:
         with (dest / "observe.log").open("xb") as log:
             # The pipe carries wakeups only. The journal remains the source of truth.

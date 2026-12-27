@@ -13,6 +13,7 @@ from runtime_world import digest as sha
 from receipts import publish, startup_samples, stop_observer, stop_rule, wait_for_signoff
 from probes import watch as watch_probes
 from advance import schedule
+from lineup import started_effort
 
 
 def completion_query(lineup):
@@ -22,13 +23,23 @@ def completion_query(lineup):
     return f"""PGHOST=/tmp PGPORT=5433 psql rex_agent_team -XAt -v ON_ERROR_STOP=1 -c "select count(*) from notes where team='{lineup}' and key='lane-done' and value='true' and by='orchestrator'" """
 
 
-def launch_records(seats):
-    """Record the supervisor launch boundary. A launch alone proves no generation."""
+def launch_records(seats, roster):
+    """Record the supervisor launch boundary. A launch alone proves no generation.
+
+    An agent that starts with no effort has none in its record."""
     started = datetime.now(timezone.utc).isoformat()
-    return {
-        seat["name"]: dict(cli=seat["cli"], model=seat["model"], launch_utc=started)
-        for seat in seats
-    }
+    records = {}
+    for seat in seats:
+        name = seat["name"]
+        records[name] = dict(
+            role="orchestrator" if name == "orchestrator" else "agent",
+            cli=seat["cli"],
+            model=seat["model"],
+            launch_utc=started,
+        )
+        if effort := started_effort(roster[name]):
+            records[name]["reasoning"] = effort
+    return records
 
 
 def successful_generation(call, launches):
@@ -214,6 +225,10 @@ async def archive_hub(environment, logs, launches):
     # Never infer catalog registration, hook execution or a clean CLI exit from
     # a wrapper's startup marker or an untrusted signoff in the participant DB.
     (hub / "lifecycle.json").write_text(json.dumps({"seats": launches}))
+    # Rex agents write to each other through their plugin. An empty list here would say nobody did.
+    messages = hub / "messages.json"
+    if messages.is_file() and messages.read_text().strip() == "[]":
+        messages.unlink()
     for filename in (
         "lifecycle.json",
         "model_calls.json",

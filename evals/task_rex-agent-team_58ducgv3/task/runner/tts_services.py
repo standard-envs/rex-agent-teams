@@ -166,7 +166,7 @@ class TeamAgent(BaseAgent):
         completion_query(environment.native_lineup)
         if not self.control_only:
             environment.opening_recipients = list(targets)
-            environment.native_launches = launch_records(environment.team_seats)
+            environment.native_launches = launch_records(environment.team_seats, by_name)
         if environment.preflight:
             from pipeline import verify
 

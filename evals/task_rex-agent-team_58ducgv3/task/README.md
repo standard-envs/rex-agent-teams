@@ -15,7 +15,7 @@ Everything the trial starts from is in `environment/initial_state/`, each file w
 | File | What it is |
 | --- | --- |
 | `board.json` | The Linear project: tickets, comments, states and links |
-| `history.pack.*`, `shallow` | The Git history with every open pull request's branch, joined on first launch |
+| `history.pack.*`, `shallow` | The Git history with every open pull request's branch, joined for each run outside this folder |
 | `initial-state.json` | The starting commit and the open pull requests |
 | `application.dump` | The app's Postgres database, with owners and grants |
 | `manifest.json` | The run and commit these came from |

@@ -285,7 +285,7 @@ def capture(environment, folder, phase):
     save("gateway.json", [*service_cmd, "python", "-I", "-c", GATE])
     if phase == "initial":
         for name in ("history.pack", "shallow", "initial-state.json"):
-            shutil.copyfile(seed / name, dest / name)
+            shutil.copyfile(environment.start_files[name], dest / name)
         if attachment := state.get("attachment"):
             name = attachment["bytes_file"]
             if Path(name).name != name or not name.endswith(".bundle"):
