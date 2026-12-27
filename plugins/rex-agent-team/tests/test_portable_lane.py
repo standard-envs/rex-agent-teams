@@ -93,7 +93,7 @@ case "$*" in
     "tag "*) touch $HOME/has-overlay ;;
     "build "*)
         mkdir -p $HOME/overlay-ctx
-        tee $HOME/overlay-stdin | tar -xf - -C $HOME/overlay-ctx
+        tee $HOME/overlay-stdin | tar -xzf - -C $HOME/overlay-ctx
         touch $HOME/has-overlay ;;
     "load"*) cat >/dev/null; touch $HOME/loaded ;;
     "save "*) echo "saved-image" ;;
@@ -159,8 +159,8 @@ def test_build_lane_image_workflow_skips_latest_on_stale_main_rerun(tmp_path, ma
     runner_tmp.mkdir()
     env = fake(
         tmp_path,
-        curl=f'printf \'{{"object":{{"sha":"{head_sha}"}}}}\'',
-        docker=f'printf "%s\\n" "$*" >> {tmp_path}/docker-calls; [[ $1 != login ]] || cat >/dev/null',
+        curl=f'echo "curl $*" >> {tmp_path}/events; printf \'{{"object":{{"sha":"{head_sha}"}}}}\'',
+        docker=f'echo "docker $*" >> {tmp_path}/events; [[ $1 != login ]] || cat >/dev/null',
     ) | {
         "GITHUB_REPOSITORY": "standard-envs/rex-agent-teams",
         "GITHUB_SHA": built_sha,
@@ -172,13 +172,23 @@ def test_build_lane_image_workflow_skips_latest_on_stale_main_rerun(tmp_path, ma
     }
     res = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=10)
     assert res.returncode == 0, res.stderr
-    calls = (tmp_path / "docker-calls").read_text()
-    [create_line] = [line for line in calls.splitlines() if line.startswith("buildx imagetools create ")]
-    assert "-t ghcr.io/standard-envs/rex-agent-teams:sha-deadbeef1234" in create_line
+    events = (tmp_path / "events").read_text().splitlines()
+    login_idx = next(i for i, e in enumerate(events) if e.startswith("docker login "))
+    sha_idx = next(
+        i for i, e in enumerate(events)
+        if e.startswith("docker buildx imagetools create ") and "-t ghcr.io/standard-envs/rex-agent-teams:sha-deadbeef1234" in e
+    )
+    curl_idx = next(i for i, e in enumerate(events) if e.startswith("curl ") and "git/ref/heads/main" in e)
+    assert login_idx < sha_idx < curl_idx, f"must check heads/main immediately before :latest promotion, not before login/sha push: {events}"
+    latest_creates = [
+        (i, e) for i, e in enumerate(events)
+        if e.startswith("docker buildx imagetools create ") and ":latest" in e
+    ]
     if main_matches:
-        assert "-t ghcr.io/standard-envs/rex-agent-teams:latest" in create_line
+        assert len(latest_creates) == 1 and latest_creates[0][0] > curl_idx, events
+        assert "ghcr.io/standard-envs/rex-agent-teams:sha-deadbeef1234" in latest_creates[0][1]
     else:
-        assert ":latest" not in create_line, f"stale rerun moved :latest backwards: {create_line}"
+        assert latest_creates == [], f"stale rerun moved :latest backwards: {events}"
         assert "Skipping :latest" in res.stdout or "Skipped updating `:latest`" in summary.read_text()
 
 
@@ -306,6 +316,23 @@ stage="${{@: -1}}"
     dirty = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
     assert dirty.returncode == 2
     assert "sandbox.md" in dirty.stderr
+    assert not (tmp_path / "docker").exists()
+    subprocess.run(["git", "-C", str(here), "checkout", "--", "sandbox.md"], check=True)
+
+    # 4. A modified or untracked file in the archived plugin tree (outside docker-sandbox-environments/) also fails --push.
+    plugin_readme = here.parent / "README.md"
+    plugin_readme.write_text("# dirty plugin edit\n")
+    dirty_plugin = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+    assert dirty_plugin.returncode == 2
+    assert "README.md" in dirty_plugin.stderr
+    assert not (tmp_path / "docker").exists()
+    subprocess.run(["git", "-C", str(here.parent), "checkout", "--", "README.md"], check=True)
+
+    stray_skill = here.parent / "untracked-skill.md"
+    stray_skill.write_text("draft\n")
+    untracked_plugin = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+    assert untracked_plugin.returncode == 2
+    assert "untracked-skill.md" in untracked_plugin.stderr
     assert not (tmp_path / "docker").exists()
 
 
@@ -858,6 +885,26 @@ def test_lane_mcp_relay_refuses_non_localhost_plain_http_with_key():
     assert "https://" in run.stderr
 
 
+@pytest.mark.parametrize(
+    ("url", "port_arg"),
+    [
+        ("http://127.0.0.1:0/api/mcp", None),
+        ("https://mcp.example.test:0/api/mcp", None),
+        ("https://mcp.example.test:70000/api/mcp", None),
+        ("https://mcp.example.test:notaport/api/mcp", None),
+        ("https://mcp.example.test/api/mcp", "70000"),
+        ("https://mcp.example.test/api/mcp", "-1"),
+        ("https://mcp.example.test/api/mcp", "notaport"),
+    ],
+)
+def test_lane_mcp_relay_rejects_invalid_upstream_and_listen_ports(url, port_arg):
+    args = [sys.executable, str(HERE / "bin/lane-mcp-relay"), url, port_arg or str(free_port())]
+    run = subprocess.run(args, input="secret-key\n", capture_output=True, text=True, timeout=5)
+    assert run.returncode == 2, f"expected exit 2 for {url} / {port_arg}, got {run.returncode}: {run.stderr}"
+    assert "Traceback" not in run.stderr
+    assert "port" in run.stderr.lower()
+
+
 def test_lane_mcp_relay_handles_204_keepalive_chunked_post_and_header_splitting():
     """Bodyless 204 responses omit chunked framing on keep-alive connections, chunked POST bodies decode cleanly, and CR/LF headers cannot split responses."""
     seen: list[dict[str, object]] = []
@@ -875,8 +922,19 @@ def test_lane_mcp_relay_handles_204_keepalive_chunked_post_and_header_splitting(
             self.end_headers()
 
         def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(length)
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                chunks: list[bytes] = []
+                while True:
+                    size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
+                    if size == 0:
+                        self.rfile.readline()
+                        break
+                    chunks.append(self.rfile.read(size))
+                    self.rfile.readline()
+                body = b"".join(chunks)
+            else:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
             seen.append({"method": "POST", "path": self.path, "body": body.decode()})
             payload = b'{"ok":true}'
             # Write raw response with a malicious CR/LF injected inside a header value to test response-splitting defense.
@@ -976,6 +1034,20 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
             return
 
         def do_GET(self) -> None:
+            if self.path.endswith("/close"):
+                # Close-delimited SSE (Connection: close, no Content-Length/Transfer-Encoding):
+                # HTTPConnection.getresponse() detaches conn.sock (sets it to None) so the response owns the socket.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(b"data: close-one\n\n")
+                self.wfile.flush()
+                time.sleep(0.55)
+                self.wfile.write(b"data: close-two\n\n")
+                self.wfile.flush()
+                self.close_connection = True
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Transfer-Encoding", "chunked")
@@ -1000,14 +1072,19 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
     relay_port = server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-        conn.request("GET", "/mcp")
-        resp = conn.getresponse()
-        body = resp.read().decode()
-        assert resp.status == 200
-        assert "data: one" in body and "data: two" in body
-        assert "502 Bad Gateway" not in body
-        conn.close()
+        for sse_path, expected in (
+            ("/mcp", ("data: one", "data: two")),
+            ("/mcp/close", ("data: close-one", "data: close-two")),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+            conn.request("GET", sse_path)
+            resp = conn.getresponse()
+            body = resp.read().decode()
+            assert resp.status == 200
+            for marker in expected:
+                assert marker in body, f"missing {marker!r} from {sse_path}: {body!r}"
+            assert "502 Bad Gateway" not in body
+            conn.close()
 
         # Abrupt upstream disconnect mid-stream must never write a late HTTP/1.1 502 into the stream.
         with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
@@ -1121,6 +1198,110 @@ def test_lane_mcp_relay_blocks_path_traversal_and_closes_on_truncated_content_le
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+        upstream.shutdown()
+        upstream.server_close()
+
+
+def test_lane_mcp_relay_streams_request_bodies_and_times_out_stalled_clients():
+    """Request bodies stream incrementally to upstream without full-body buffering, and stalled client reads hit a deadline."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_stream_mod", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    first_part_received = threading.Event()
+    received_bodies: list[bytes] = []
+
+    class StreamUpstream(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+                parts: list[bytes] = []
+                while True:
+                    size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
+                    if size == 0:
+                        self.rfile.readline()
+                        break
+                    data = self.rfile.read(size)
+                    self.rfile.readline()
+                    parts.append(data)
+                    first_part_received.set()
+                body = b"".join(parts)
+            else:
+                total = int(self.headers["Content-Length"])
+                part1 = self.rfile.read(10)
+                first_part_received.set()
+                part2 = self.rfile.read(total - len(part1))
+                body = part1 + part2
+            received_bodies.append(body)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StreamUpstream)
+    up_port = upstream.server_address[1]
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    server = mod.make_server(
+        f"http://127.0.0.1:{up_port}/api/mcp",
+        0,
+        "tok",
+        connect_timeout=5.0,
+        request_timeout=0.35,
+    )
+    relay_port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # 1. Fixed Content-Length POST streams first 10 bytes to upstream BEFORE client sends the final 10 bytes.
+        first_part_received.clear()
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
+            sock.sendall(
+                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 20\r\nConnection: close\r\n\r\n0123456789"
+            )
+            assert first_part_received.wait(timeout=1.5), "relay buffered Content-Length POST instead of streaming incrementally"
+            sock.sendall(b"abcdefghij")
+            raw = b""
+            while chunk := sock.recv(4096):
+                raw += chunk
+        assert b"HTTP/1.1 200 " in raw and raw.endswith(b"0123456789abcdefghij")
+        assert received_bodies[-1] == b"0123456789abcdefghij"
+
+        # 2. Chunked POST streams chunk 1 to upstream BEFORE client sends chunk 2.
+        first_part_received.clear()
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
+            sock.sendall(
+                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                b"a\r\nchunk-one!\r\n"
+            )
+            assert first_part_received.wait(timeout=1.5), "relay buffered chunked POST instead of streaming incrementally"
+            sock.sendall(b"a\r\nchunk-two!\r\n0\r\n\r\n")
+            raw = b""
+            while chunk := sock.recv(4096):
+                raw += chunk
+        assert b"HTTP/1.1 200 " in raw and raw.endswith(b"chunk-one!chunk-two!")
+        assert received_bodies[-1] == b"chunk-one!chunk-two!"
+
+        # 3. Stalled client request body hits request_timeout and returns 408 instead of hanging the thread forever.
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=2) as sock:
+            sock.settimeout(2.0)
+            sock.sendall(
+                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\nConnection: close\r\n\r\npartial"
+            )
+            raw = b""
+            while chunk := sock.recv(4096):
+                raw += chunk
+        assert raw.startswith(b"HTTP/1.1 408 "), f"expected 408 Request Timeout for stalled client, got {raw!r}"
+    finally:
+        server.shutdown()
+        server.server_close()
         upstream.shutdown()
         upstream.server_close()
 

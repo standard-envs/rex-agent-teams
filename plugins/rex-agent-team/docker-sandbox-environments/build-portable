@@ -35,8 +35,12 @@ if ((push && run_check)); then
 fi
 
 inputs=(home bin etc lane.json sandbox.md check sync/carry-in.sql lane.dockerfile portable-base.dockerfile)
+plugin_spec=(. ':!docker-sandbox-environments')
 if ((push)); then
-    dirty=$(git -C "$here" status --porcelain --untracked-files=all -- "${inputs[@]}")
+    dirty=$(
+        git -C "$here" status --porcelain --untracked-files=all -- "${inputs[@]}"
+        git -C "$here/.." status --porcelain --untracked-files=all -- "${plugin_spec[@]}"
+    )
     if [[ -n $dirty ]]; then
         echo "build-portable: refusing --push with uncommitted or untracked image inputs; commit or stash them first:" >&2
         printf '%s\n' "$dirty" >&2
@@ -62,7 +66,7 @@ if ((with_local)); then
     [[ ! -d $here/local/plugins ]] || cp -R "$here/local/plugins/." "$stage/plugins/"
 fi
 mkdir "$stage/plugin"
-git -C "$here/.." archive HEAD . ':!docker-sandbox-environments' | tar -x -C "$stage/plugin"
+git -C "$here/.." archive HEAD "${plugin_spec[@]}" | tar -x -C "$stage/plugin"
 origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
 origin=$(sed -E -e 's#^(https?://)[^/@]*@#\1#' -e 's#^(ssh://)?git@github\.com[:/]#https://github.com/#' <<<"$origin")
 commit=$(git -C "$here/.." rev-parse HEAD)

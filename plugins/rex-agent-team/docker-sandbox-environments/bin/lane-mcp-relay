@@ -18,10 +18,14 @@ import re
 import signal
 import ssl
 import sys
+import time
 import urllib.parse
 
 CONNECT_TIMEOUT = 300.0
+REQUEST_TIMEOUT = 60.0
+STREAM_CHUNK_SIZE = 16384
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
+_HEX_RE = re.compile(rb"^[0-9A-Fa-f]+$")
 
 HOP_BY_HOP = frozenset({
     "connection",
@@ -53,15 +57,43 @@ def _clean_header_value(value: str) -> str:
     return value.replace("\r", "").replace("\n", "")
 
 
-def _validate_upstream(url: str, token: str) -> urllib.parse.SplitResult:
+class _ClientReadTimeout(Exception):
+    pass
+
+
+def _validate_upstream(url: str, token: str) -> tuple[urllib.parse.SplitResult, int]:
     parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        print(f"lane-mcp-relay: invalid upstream port in URL: {url}", file=sys.stderr)
+        raise SystemExit(2)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         print(f"lane-mcp-relay: invalid upstream URL: {url}", file=sys.stderr)
+        raise SystemExit(2)
+    if port is None:
+        up_port = 443 if parts.scheme == "https" else 80
+    elif 1 <= port <= 65535:
+        up_port = port
+    else:
+        print(f"lane-mcp-relay: invalid upstream port {port} in URL: {url}", file=sys.stderr)
         raise SystemExit(2)
     if token and parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1"):
         print("lane-mcp-relay: refusing to send Bearer key over plain http:// (use https://, or localhost only)", file=sys.stderr)
         raise SystemExit(2)
-    return parts
+    return parts, up_port
+
+
+def _parse_listen_port(raw: str) -> int:
+    try:
+        port = int(raw)
+    except ValueError:
+        print(f"lane-mcp-relay: invalid listen port: {raw}", file=sys.stderr)
+        raise SystemExit(2)
+    if not (0 <= port <= 65535):
+        print(f"lane-mcp-relay: invalid listen port: {port}", file=sys.stderr)
+        raise SystemExit(2)
+    return port
 
 
 def _has_control_chars(value: str) -> bool:
@@ -112,15 +144,22 @@ def make_server(
     port: int,
     token: str,
     connect_timeout: float = CONNECT_TIMEOUT,
+    request_timeout: float = REQUEST_TIMEOUT,
 ) -> http.server.ThreadingHTTPServer:
-    upstream = _validate_upstream(upstream_url, token)
+    if not (0 <= port <= 65535):
+        print(f"lane-mcp-relay: invalid listen port: {port}", file=sys.stderr)
+        raise SystemExit(2)
+    upstream, up_port = _validate_upstream(upstream_url, token)
     host = upstream.hostname
     assert host is not None
-    up_port = upstream.port or (443 if upstream.scheme == "https" else 80)
+    default_port = 443 if upstream.scheme == "https" else 80
+    host_fmt = f"[{host}]" if ":" in host else host
+    host_header = host_fmt if up_port == default_port else f"{host_fmt}:{up_port}"
     ssl_ctx = ssl.create_default_context() if upstream.scheme == "https" else None
 
     class RelayHandler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = request_timeout
 
         def log_message(self, format: str, *args: object) -> None:
             return
@@ -137,62 +176,111 @@ def make_server(
             except OSError:
                 self.close_connection = True
 
-        def _read_request_body(self) -> bytes | None:
-            te = (self.headers.get("Transfer-Encoding") or "").lower()
-            if "chunked" in te:
-                chunks: list[bytes] = []
-                while True:
-                    line = self.rfile.readline()
-                    if not line:
-                        raise ValueError("incomplete chunked request")
-                    size_hex = line.split(b";", 1)[0].strip()
-                    size = int(size_hex, 16)
-                    if size < 0:
-                        raise ValueError("negative chunk size")
-                    if size == 0:
-                        while True:
-                            trailer = self.rfile.readline()
-                            if not trailer or trailer in (b"\r\n", b"\n"):
-                                break
-                        return b"".join(chunks)
-                    data = self.rfile.read(size)
-                    if len(data) != size:
-                        raise ValueError("truncated chunk body")
-                    crlf = self.rfile.readline()
-                    if crlf not in (b"\r\n", b"\n"):
-                        raise ValueError("missing chunk CRLF")
-                    chunks.append(data)
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None:
-                return None
-            length = int(raw_len.strip())
-            if length < 0:
-                raise ValueError("negative Content-Length")
-            data = self.rfile.read(length)
-            if len(data) != length:
-                raise ValueError("truncated request body")
-            return data
+        def _parse_request_framing(self) -> tuple[bool, int | None]:
+            te_headers = self.headers.get_all("Transfer-Encoding") or []
+            cl_headers = self.headers.get_all("Content-Length") or []
+            if te_headers:
+                if cl_headers:
+                    raise ValueError("Transfer-Encoding and Content-Length cannot both be set")
+                encodings = [tok.strip().lower() for h in te_headers for tok in h.split(",") if tok.strip()]
+                if encodings != ["chunked"]:
+                    raise ValueError("unsupported Transfer-Encoding")
+                return True, None
+            if not cl_headers:
+                return False, None
+            if len(cl_headers) > 1:
+                raise ValueError("multiple Content-Length headers")
+            cl_val = cl_headers[0].strip()
+            if not (cl_val.isascii() and cl_val.isdigit()):
+                raise ValueError("invalid Content-Length")
+            return False, int(cl_val)
+
+        def _stream_request_body(
+            self,
+            conn: http.client.HTTPConnection,
+            is_chunked: bool,
+            content_length: int | None,
+        ) -> None:
+            if not is_chunked and not content_length:
+                return
+            deadline = time.monotonic() + request_timeout
+
+            def set_read_deadline() -> None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _ClientReadTimeout("request body timed out")
+                self.connection.settimeout(remaining)
+
+            def read_client_line(limit: int) -> bytes:
+                set_read_deadline()
+                try:
+                    return self.rfile.readline(limit)
+                except TimeoutError as exc:
+                    raise _ClientReadTimeout("request body timed out") from exc
+
+            def read_client_bytes(count: int) -> bytes:
+                set_read_deadline()
+                try:
+                    return self.rfile.read1(count)
+                except TimeoutError as exc:
+                    raise _ClientReadTimeout("request body timed out") from exc
+
+            try:
+                if is_chunked:
+                    while True:
+                        line = read_client_line(4096)
+                        if not line or not line.endswith(b"\n"):
+                            raise ValueError("incomplete chunked request")
+                        size_hex = line.split(b";", 1)[0].strip()
+                        if not _HEX_RE.fullmatch(size_hex):
+                            raise ValueError("invalid chunk size")
+                        size = int(size_hex, 16)
+                        if size == 0:
+                            while True:
+                                trailer = read_client_line(8192)
+                                if not trailer:
+                                    raise ValueError("incomplete chunk trailer")
+                                if trailer in (b"\r\n", b"\n"):
+                                    break
+                                if not trailer.endswith(b"\n"):
+                                    raise ValueError("oversized chunk trailer")
+                            conn.send(b"0\r\n\r\n")
+                            return
+                        rem = size
+                        while rem > 0:
+                            part = read_client_bytes(min(STREAM_CHUNK_SIZE, rem))
+                            if not part:
+                                raise ValueError("truncated chunk body")
+                            conn.send(f"{len(part):x}\r\n".encode("ascii") + part + b"\r\n")
+                            rem -= len(part)
+                        crlf = read_client_line(4)
+                        if crlf not in (b"\r\n", b"\n"):
+                            raise ValueError("missing chunk CRLF")
+                else:
+                    assert content_length is not None
+                    rem = content_length
+                    while rem > 0:
+                        part = read_client_bytes(min(STREAM_CHUNK_SIZE, rem))
+                        if not part:
+                            raise ValueError("truncated request body")
+                        conn.send(part)
+                        rem -= len(part)
+            finally:
+                try:
+                    self.connection.settimeout(request_timeout)
+                except OSError:
+                    pass
 
         def _forward(self) -> None:
             try:
                 words = self.requestline.split()
                 raw_target = words[1] if len(words) >= 2 else self.path
                 target = _target_path(upstream, raw_target)
-                body = self._read_request_body()
+                is_chunked, content_length = self._parse_request_framing()
             except ValueError as exc:
                 self.close_connection = True
                 self._send_error_text(400, "Bad Request", f"lane-mcp-relay: invalid request: {exc}\n")
                 return
-
-            headers: dict[str, str] = {"Host": upstream.netloc}
-            for name in FORWARD_REQ_HEADERS:
-                val = self.headers.get(name)
-                if val is not None:
-                    headers[name] = _clean_header_value(val)
-            if body is not None:
-                headers["Content-Length"] = str(len(body))
-            if token:
-                headers["Authorization"] = f"Bearer {_clean_header_value(token)}"
 
             if upstream.scheme == "https":
                 conn: http.client.HTTPConnection = http.client.HTTPSConnection(
@@ -202,8 +290,26 @@ def make_server(
                 conn = http.client.HTTPConnection(host, up_port, timeout=connect_timeout)
 
             headers_sent = False
+            resp: http.client.HTTPResponse | None = None
             try:
-                conn.request(self.command, target, body=body, headers=headers)
+                conn.putrequest(self.command, target, skip_host=True, skip_accept_encoding=True)
+                conn.putheader("Host", _clean_header_value(host_header))
+                for name in FORWARD_REQ_HEADERS:
+                    val = self.headers.get(name)
+                    if val is not None:
+                        conn.putheader(name, _clean_header_value(val))
+                if is_chunked:
+                    conn.putheader("Transfer-Encoding", "chunked")
+                elif content_length is not None:
+                    conn.putheader("Content-Length", str(content_length))
+                if token:
+                    conn.putheader("Authorization", f"Bearer {_clean_header_value(token)}")
+                conn.endheaders()
+                # Capture the live upstream socket before getresponse(), because Connection: close
+                # and HTTP/1.0 close-delimited responses detach conn.sock (leaving it None).
+                up_sock = conn.sock
+
+                self._stream_request_body(conn, is_chunked, content_length)
                 resp = conn.getresponse()
 
                 no_body = self.command == "HEAD" or (100 <= resp.status < 200) or resp.status in (204, 304)
@@ -240,8 +346,8 @@ def make_server(
                     self.end_headers()
                     self.wfile.flush()
                     # Long-lived SSE streams can stay idle past connect_timeout.
-                    if conn.sock is not None:
-                        conn.sock.settimeout(None)
+                    if up_sock is not None:
+                        up_sock.settimeout(None)
                     while True:
                         chunk = resp.read1(8192)
                         if not chunk:
@@ -256,7 +362,7 @@ def make_server(
                     self.end_headers()
                     sent = 0
                     while sent < parsed_len:
-                        chunk = resp.read1(min(16384, parsed_len - sent))
+                        chunk = resp.read1(min(STREAM_CHUNK_SIZE, parsed_len - sent))
                         if not chunk:
                             break
                         self.wfile.write(chunk)
@@ -264,6 +370,16 @@ def make_server(
                     self.wfile.flush()
                     if sent != parsed_len:
                         self.close_connection = True
+            except _ClientReadTimeout as exc:
+                self.close_connection = True
+                if not headers_sent:
+                    self._send_error_text(408, "Request Timeout", f"lane-mcp-relay: {exc}\n")
+                return
+            except ValueError as exc:
+                self.close_connection = True
+                if not headers_sent:
+                    self._send_error_text(400, "Bad Request", f"lane-mcp-relay: invalid request: {exc}\n")
+                return
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True
                 return
@@ -273,6 +389,8 @@ def make_server(
                     return
                 self._send_error_text(502, "Bad Gateway", f"lane-mcp-relay: upstream error: {exc}\n")
             finally:
+                if resp is not None:
+                    resp.close()
                 conn.close()
 
         do_GET = _forward
@@ -294,7 +412,7 @@ def main() -> None:
         raise SystemExit(0 if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help") else 2)
 
     upstream_url = sys.argv[1]
-    port = int(sys.argv[2]) if len(sys.argv) == 3 else 7070
+    port = _parse_listen_port(sys.argv[2]) if len(sys.argv) == 3 else 7070
     token = sys.stdin.read().strip()
     server = make_server(upstream_url, port, token)
     ready_path = os.environ.get("LANE_MCP_RELAY_READY")
