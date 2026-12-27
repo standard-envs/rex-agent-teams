@@ -76,6 +76,7 @@ TO_BOX = """if [[ " $* " == *" box "* ]]; then
     while [[ $1 != box ]]; do shift; done
     exec bash -c "${*:2}"
 fi
+cat >/dev/null  # an ssh that ends with its input unread breaks the pipe it is in, now and then
 """
 
 
