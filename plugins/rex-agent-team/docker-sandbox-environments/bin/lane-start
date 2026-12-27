@@ -122,18 +122,23 @@ grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
 if [[ -z ${MCP_GATEWAY_URL-} && -n ${LANE_MCP_URL-} ]]; then
     if [[ -n ${LANE_MCP_KEY-} ]]; then
         relay_port=${MCP_RELAY_PORT:-7070}
-        printf '%s\n' "$LANE_MCP_KEY" | nohup lane-mcp-relay "$LANE_MCP_URL" "$relay_port" >/tmp/lane-mcp-relay.log 2>&1 &
+        relay_ready=$(mktemp "${TMPDIR:-/tmp}/lane-mcp-relay.ready.XXXXXX")
+        printf '%s\n' "$LANE_MCP_KEY" | LANE_MCP_RELAY_READY="$relay_ready" nohup lane-mcp-relay "$LANE_MCP_URL" "$relay_port" >/tmp/lane-mcp-relay.log 2>&1 &
+        relay_pid=$!
         relay_ok=0
         for _ in {1..30}; do
-            if python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.2).close()' "$relay_port" 2>/dev/null; then
+            if [[ -s $relay_ready ]] && kill -0 "$relay_pid" 2>/dev/null; then
                 relay_ok=1
                 break
             fi
+            kill -0 "$relay_pid" 2>/dev/null || break
             sleep 0.1
         done
+        rm -f "$relay_ready"
         if ((relay_ok)); then
             MCP_GATEWAY_URL="http://127.0.0.1:${relay_port}/mcp"
         else
+            kill "$relay_pid" 2>/dev/null || true
             echo "lane-start: lane-mcp-relay did not start; seats have no MCP servers" >&2
         fi
         unset LANE_MCP_KEY

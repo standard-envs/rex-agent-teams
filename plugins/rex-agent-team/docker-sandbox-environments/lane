@@ -84,10 +84,11 @@ Match originalhost "*.lane-host"
   LogLevel INFO
 
 # <lane>.<machine>.lane-docker is a plain Docker container (LANE_RUNTIME=docker), reached via sshd -i over docker exec.
-# Both lane and machine names are validated before calling docker or ssh so a hostile .gitmodules address cannot inject options or shell syntax.
+# OpenSSH's valid_hostname() rejects quotes and shell metacharacters in %n before expanding ProxyCommand (as for *.lane-host above);
+# lane and machine names are then validated strictly before calling docker or ssh so a hostile .gitmodules address cannot inject options.
 Match originalhost "*.lane-docker"
   User agent
-  ProxyCommand bash -c 'n=${0%%.lane-docker}; p=:/opt/homebrew/bin:/usr/local/bin; [[ $n == *.* ]] || exit 2; l=${n%%.*}; h=${n##*.}; [[ $l =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $h =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 2; c="rex-lane-$l"; [[ $h != mac ]] || { PATH+=$p; exec docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane; }; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 -- "$h" "PATH=\$PATH$p;" docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane' '%n'
+  ProxyCommand bash -c 'n=${0%%.lane-docker}; p=:/opt/homebrew/bin:/usr/local/bin; [[ $n == *.* ]] || exit 2; l=${n%%.*}; h=${n##*.}; [[ $l =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ && $h =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 2; c="rex-lane-$l"; [[ $h != mac ]] || { PATH+=$p; exec docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane; }; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 -- "$h" "PATH=\$PATH$p;" docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane' '%n'
   IdentityAgent none
   IdentityFile ~/.ssh/rex-lane-docker
   IdentitiesOnly yes
@@ -996,10 +997,15 @@ EOF
     ended) [[ $# == 4 || $# == 5 ]] || usage; ended "${@:2}" ;;  # what a send that failed prints
     ls)
         orig_runtime=$runtime orig_on=$on
-        if [[ $orig_runtime == sbx ]]; then
+        has_docker_rows=$(awk -F, 'sub(/\.lane-docker$/, "", $2) { found = 1; exit } END { print found + 0 }' "$list" 2>/dev/null || echo 0)
+        if command -v sbx >/dev/null 2>&1; then
+            if [[ $orig_runtime == sbx && $has_docker_rows == 0 ]]; then
+                sbx --cloud ls
+            else
+                sbx --cloud ls || true
+            fi
+        elif [[ $orig_runtime == sbx && $has_docker_rows == 0 ]]; then
             sbx --cloud ls
-        elif command -v sbx >/dev/null 2>&1; then
-            sbx --cloud ls || true
         fi
         for on in $({ awk -F, 'sub(/\.lane-host$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; [[ $orig_runtime != sbx || -z $orig_on ]] || echo "$orig_on"; } | sort -u); do
             [[ -n $on ]] || continue
@@ -1018,7 +1024,12 @@ EOF
         wind_request=
         read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
         case $yes in
-            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)
+            y|Y|yes|YES)
+                if ! kept "$2" "$vm"; then
+                    if [[ $runtime != docker ]] || [[ $(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) == running ]]; then
+                        wind_down "$(at "$2" "$vm")"
+                    fi
+                fi ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)
             now) ;;
             *) exit 1 ;;
         esac

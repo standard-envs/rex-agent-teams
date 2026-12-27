@@ -133,6 +133,12 @@ def test_portable_base_dockerfile_is_multi_arch_and_matches_lane_contract():
     assert "ARG BASE_IMAGE=docker.io/sbx/shell-image:latest\n" in lane_df
     assert "FROM ${BASE_IMAGE} AS lane\n" in lane_df
 
+    workflow = (HERE.parents[2] / ".github/workflows/build-lane-image.yml").read_text()
+    jobs_block = workflow.split("\njobs:\n", 1)[1]
+    build_job, publish_job = jobs_block.split("\n  publish:\n", 1)
+    assert "timeout-minutes:" in build_job, "build job must set timeout-minutes"
+    assert "timeout-minutes:" in publish_job, "publish job must set timeout-minutes"
+
 
 def test_build_portable_local_build_uses_buildx_and_excludes_local_by_default(tmp_path):
     here = tmp_path / "env"
@@ -357,8 +363,15 @@ def test_docker_upload_pulls_public_image_layers_local_and_teaches_safe_ssh(tmp_
         "/usr/sbin/sshd", "-i", "-f", "/etc/ssh/sshd_config.lane",
     ]
 
-    # Hostile hostnames (e.g. from .gitmodules) are rejected before invoking ssh or docker.
-    for hostile in ("a.-Fevil.lane-docker", "x;id.box.lane-docker", "x*.box.lane-docker"):
+    # Hostile hostnames (e.g. from .gitmodules) and multi-dot lane names are rejected before invoking ssh or docker.
+    for hostile in (
+        "a.-Fevil.lane-docker",
+        "x;id.box.lane-docker",
+        "x*.box.lane-docker",
+        "a'b.box.lane-docker",
+        "a';id;'.box.lane-docker",
+        "a.b.box.lane-docker",
+    ):
         (tmp_path / "went").unlink(missing_ok=True)
         (tmp_path / "local-docker").unlink(missing_ok=True)
         bad = subprocess.run(
@@ -504,6 +517,37 @@ def test_docker_follow_pokes_via_docker_exec_and_never_sends_cloud_wrap_or_billi
     assert "x is deleted" in told
 
 
+def test_docker_rm_with_yes_on_stopped_container_skips_wind_down_and_saves(tmp_path):
+    """Answering y to ./lane rm on an exited Docker lane skips wind_down (docker exec fails on stopped containers) and saves cleanly."""
+    lane_in(tmp_path)
+    (tmp_path / "lanes.csv").write_text(
+        "lane,rex,ssh,board,updated\n"
+        "x,ssh://x.box.lane-docker,ssh x.box.lane-docker,http://127.0.0.1:20001/,t\n"
+    )
+    (tmp_path / "tgz").write_bytes(copy_of(GOOD))
+    ssh = TO_BOX + f'echo "$*" >> {tmp_path}/reached; [[ $* != *"bash -s" ]] || cat {tmp_path}/tgz; cat >/dev/null'
+    env = fake(
+        tmp_path,
+        docker=fake_docker(status="exited"),
+        ssh=ssh,
+        sbx="echo SBX_CALLED >> $HOME/sbx-bad; exit 1",
+        psql='q=$(cat); [[ $q != *"count(*)"* ]] || echo 5',
+        createdb="",
+        rex="",
+        pkill="",
+        date=DATE,
+    )
+    run = subprocess.run([tmp_path / "lane", "rm", "x"], input="y\n", env=env, capture_output=True, text=True, timeout=15)
+    assert run.returncode == 0, run.stderr
+    assert not (tmp_path / "sbx-bad").exists()
+    reached = (tmp_path / "reached").read_text().splitlines()
+    assert not any("--cancel" in line or "bash -s -- " in line for line in reached), f"wind_down should not run on stopped container: {reached}"
+    dlog = (tmp_path / "docker-log").read_text()
+    assert "> start rex-lane-x\n" in dlog
+    assert "> rm --force rex-lane-x\n" in dlog
+    assert (tmp_path / "lanes.csv").read_text().splitlines()[1:] == []
+
+
 def test_lane_ls_lists_docker_hosts_alongside_sbx(tmp_path):
     lane_in(tmp_path)
     (tmp_path / "lanes.csv").write_text(
@@ -519,6 +563,30 @@ def test_lane_ls_lists_docker_hosts_alongside_sbx(tmp_path):
     run = subprocess.run([tmp_path / "lane", "ls"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert "cloud-sbx-ls" in run.stdout
+    assert "Docker on box:" in run.stdout
+    assert "rex-lane-x" in run.stdout
+
+
+@pytest.mark.parametrize("sbx_mode", ["missing", "unauthenticated"])
+def test_lane_ls_lists_recorded_docker_lanes_without_working_sbx(tmp_path, sbx_mode):
+    """./lane ls without LANE_RUNTIME=docker still lists recorded Docker lanes when sbx is missing or unauthenticated."""
+    lane_in(tmp_path)
+    (tmp_path / "lanes.csv").write_text(
+        "lane,rex,ssh,board,updated\n"
+        "x,ssh://x.box.lane-docker,ssh x.box.lane-docker,http://127.0.0.1:20001/,t\n"
+    )
+    extra = {"sbx": "echo 'not logged in' >&2; exit 1"} if sbx_mode == "unauthenticated" else {}
+    env = fake(tmp_path, docker=fake_docker(), ssh=TO_BOX, **extra)
+    if sbx_mode == "missing":
+        # Exclude any host sbx from PATH while keeping fake bin and standard system utilities.
+        (tmp_path / "no-sbx-bin").mkdir()
+        for tool in ("awk", "bash", "column", "date", "dirname", "grep", "jq", "mkdir", "mktemp", "mv", "printf", "rm", "sed", "sort", "tr", "wc"):
+            found = shutil.which(tool)
+            if found:
+                (tmp_path / "no-sbx-bin" / tool).symlink_to(found)
+        env["PATH"] = f"{tmp_path / 'bin'}:{tmp_path / 'no-sbx-bin'}"
+    run = subprocess.run([tmp_path / "lane", "ls"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
     assert "Docker on box:" in run.stdout
     assert "rex-lane-x" in run.stdout
 
@@ -641,6 +709,173 @@ def test_lane_mcp_relay_refuses_non_localhost_plain_http_with_key():
     assert "https://" in run.stderr
 
 
+def test_lane_mcp_relay_handles_204_keepalive_chunked_post_and_header_splitting():
+    """Bodyless 204 responses omit chunked framing on keep-alive connections, chunked POST bodies decode cleanly, and CR/LF headers cannot split responses."""
+    seen: list[dict[str, object]] = []
+
+    class Upstream(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_DELETE(self) -> None:
+            seen.append({"method": "DELETE", "path": self.path, "auth": self.headers.get("Authorization")})
+            self.send_response(204)
+            self.send_header("X-Session", "closed")
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            seen.append({"method": "POST", "path": self.path, "body": body.decode()})
+            payload = b'{"ok":true}'
+            # Write raw response with a malicious CR/LF injected inside a header value to test response-splitting defense.
+            raw = (
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/json\r\n"
+                b"X-Relay-Check: good\r\n"
+                b"Content-Length: " + str(len(payload)).encode() + b"\r\n\r\n"
+                + payload
+            )
+            self.wfile.write(raw)
+            self.wfile.flush()
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    up_port = upstream.server_address[1]
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    relay_port = free_port()
+    proc = subprocess.Popen(
+        [sys.executable, str(HERE / "bin/lane-mcp-relay"), f"http://127.0.0.1:{up_port}/api/mcp", str(relay_port)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write(b"tok\n")
+        proc.stdin.close()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", relay_port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+
+        # 1. DELETE -> 204 No Content followed by POST on the SAME keep-alive connection.
+        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+        conn.request("DELETE", "/mcp")
+        r1 = conn.getresponse()
+        assert r1.status == 204
+        assert r1.getheader("Transfer-Encoding") is None, "204 No Content must not emit Transfer-Encoding: chunked"
+        assert r1.read() == b""
+
+        # Second request on the SAME keep-alive connection would fail with BadStatusLine/HPE_INVALID_CONSTANT if 0\r\n\r\n leaked.
+        conn.request("POST", "/mcp", body=b'{"after":204}', headers={"Content-Type": "application/json"})
+        r2 = conn.getresponse()
+        assert r2.status == 200
+        assert json.loads(r2.read()) == {"ok": True}
+        conn.close()
+
+        # 2. Chunked HTTP/1.1 POST request body (no Content-Length) must be decoded and forwarded intact.
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
+            part1 = b'{"chunk":'
+            part2 = b'"hello"}'
+            req = (
+                b"POST /mcp HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"Connection: close\r\n\r\n"
+                + f"{len(part1):x}\r\n".encode() + part1 + b"\r\n"
+                + f"{len(part2):x}\r\n".encode() + part2 + b"\r\n"
+                + b"0\r\n\r\n"
+            )
+            sock.sendall(req)
+            resp_raw = b""
+            while chunk := sock.recv(4096):
+                resp_raw += chunk
+            assert b"HTTP/1.1 200 " in resp_raw
+        assert seen[-1]["body"] == '{"chunk":"hello"}'
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+        upstream.shutdown()
+        upstream.server_close()
+
+
+def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_late_502():
+    """Long-lived SSE streams do not hit the connect timeout while idle, and mid-stream drops never append a second 502 status line."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_mod", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    assert mod._clean_header_value("ok\r\nInjected: bad") == "okInjected: bad"
+    assert mod._is_valid_header_name("Mcp-Session-Id")
+    assert not mod._is_valid_header_name("Bad\r\nName")
+
+    class SSEUpstream(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            first = b"data: one\n\n"
+            self.wfile.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")
+            self.wfile.flush()
+            if self.path.endswith("/drop"):
+                # Abruptly drop socket mid-stream without final chunk.
+                self.close_connection = True
+                return
+            # Idle longer than connect_timeout (0.3s) before sending second event.
+            time.sleep(0.55)
+            second = b"data: two\n\n"
+            self.wfile.write(f"{len(second):x}\r\n".encode() + second + b"\r\n0\r\n\r\n")
+            self.wfile.flush()
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SSEUpstream)
+    up_port = upstream.server_address[1]
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    server = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=0.3)
+    relay_port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+        conn.request("GET", "/mcp")
+        resp = conn.getresponse()
+        body = resp.read().decode()
+        assert resp.status == 200
+        assert "data: one" in body and "data: two" in body
+        assert "502 Bad Gateway" not in body
+        conn.close()
+
+        # Abrupt upstream disconnect mid-stream must never write a late HTTP/1.1 502 into the stream.
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
+            sock.sendall(b"GET /mcp/drop HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            raw = b""
+            while chunk := sock.recv(4096):
+                raw += chunk
+        assert b"HTTP/1.1 200 " in raw
+        assert b"data: one" in raw
+        assert b"502 Bad Gateway" not in raw
+    finally:
+        server.shutdown()
+        server.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+
+
 # --- 5. bin/lane-usage cgroup v2 memory & OOM awareness ---
 
 
@@ -741,3 +976,19 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
         assert run.stdout.strip() == "key="  # LANE_MCP_KEY unset after piping to relay
     finally:
         subprocess.run(["pkill", "-f", f"lane-mcp-relay https://mcp.example.test/api/mcp {port}"], capture_output=True)
+
+    # Port collision: when another process already holds MCP_RELAY_PORT, lane-start must NOT configure MCP_GATEWAY_URL.
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(5)
+    occupied_port = blocker.getsockname()[1]
+    try:
+        (tmp_path / "mcp-arg").unlink(missing_ok=True)
+        env2 = env | {"MCP_RELAY_PORT": str(occupied_port)}
+        collision = subprocess.run(["bash", "-c", block], env=env2, capture_output=True, text=True, timeout=10)
+        assert collision.returncode == 0, collision.stderr
+        assert "lane-mcp-relay did not start" in collision.stderr
+        assert not (tmp_path / "mcp-arg").exists(), "lane-mcp must not be pointed at an unrelated listener on a colliding port"
+    finally:
+        blocker.close()
