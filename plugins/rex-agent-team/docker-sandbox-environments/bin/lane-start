@@ -2,7 +2,6 @@
 # Open the whole team in terminals: one Rex tab named after the lane, a pane per seat.
 #   lane-start <lane> [owner/name | git URL | folder]
 set -euo pipefail
-umask 077
 [[ ! -r /opt/lane/lane.env ]] || . /opt/lane/lane.env
 lane=${1:?usage: lane-start <lane> [owner/name | git URL | folder]}
 dir=${2:-$PWD}
@@ -56,6 +55,8 @@ fi
 # Rex gives its terminals none of this environment, so every shell reads it from a file: the image's
 # settings, the logins, the certificates Docker's proxy needs trusted and, on a machine of your own, the way to that proxy:
 # there it adds a key only to a request sent through it.
+(umask 077; touch "$HOME/.lane-env")
+chmod 600 "$HOME/.lane-env"
 for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
     IS_SANDBOX DISABLE_AUTOUPDATER ENABLE_CLAUDEAI_MCP_SERVERS GROK_DISABLE_AUTOUPDATER GROK_WORKFLOWS \
     GROK_SUBAGENTS PI_SKIP_VERSION_CHECK AGY_CLI_FORCE_FILE_TOKEN_STORAGE AGY_CLI_AUTO_COMPACT_OVERRIDE \
@@ -186,4 +187,9 @@ else
     exit "$status"
 fi
 run=${output%%$'\n'*}
-printf %s "$SE_PROMPT" | /opt/lane/plugin/bin/team --run "$run" send orchestrator - --from launcher >&2
+if printf %s "$SE_PROMPT" | /opt/lane/plugin/bin/team --run "$run" send orchestrator - --from launcher >&2; then
+    :
+else
+    status=$?
+    [[ $status == 3 ]] || exit "$status"
+fi

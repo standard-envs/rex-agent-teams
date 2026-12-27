@@ -83,6 +83,41 @@ def test_stage_does_not_copy_personal_local_overlays(tmp_path):
     assert not (stage / "home/.credentials.json").exists()
 
 
+def test_stage_rejects_nonempty_directory_before_changing_it(tmp_path):
+    """Repeating a stage leaves its existing context untouched and says why."""
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)}
+    first = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert first.returncode == 0, first.stderr
+    marker = stage / "marker"
+    marker.write_text("preserve me")
+    lane_json = stage / "lane.json"
+    lane_json.write_text('{"marker": "preserve"}')
+    second = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert second.returncode != 0
+    assert "staging directory must be empty" in second.stderr
+    assert marker.read_text() == "preserve me"
+    assert lane_json.read_text() == '{"marker": "preserve"}'
+    assert not (stage / "home/home").exists()
+
+
+@pytest.mark.parametrize("name", [".hidden", "..hidden", "broken-link"])
+def test_stage_rejects_hidden_files_and_broken_links(tmp_path, name):
+    """Every kind of existing directory entry prevents staging."""
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    entry = stage / name
+    if name == "broken-link":
+        entry.symlink_to("missing")
+    else:
+        entry.write_text("keep")
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)}
+    result = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert result.returncode == 2
+    assert "staging directory must be empty" in result.stderr
+    assert list(stage.iterdir()) == [entry]
+
+
 def test_sandbox_is_the_final_image_stage():
     """A plain Docker build selects sandbox rather than the check stage."""
     stages = [line for line in (HERE / "lane.dockerfile").read_text().splitlines() if line.startswith("FROM ")]
@@ -90,14 +125,17 @@ def test_sandbox_is_the_final_image_stage():
 
 
 @pytest.mark.parametrize(
-    "prompt,launcher_exit",
-    [("", 0), ("-", 0), ("--help", 0), ('do this; $(touch unexpected)\nnext line', 0), ("prompt", 9)],
+    "prompt,launcher_exit,team_exit",
+    [("", 0, 0), ("-", 0, 0), ("--help", 0, 0), ('do this; $(touch unexpected)\nnext line', 0, 0),
+     ("prompt", 9, 0), ("prompt", 0, 3), ("prompt", 0, 1)],
 )
-def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_path, prompt, launcher_exit):
+def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_path, prompt, launcher_exit, team_exit):
     """A service launch preserves its environment and forwards only a nonempty prompt."""
     home = tmp_path / "home"
     home.mkdir()
     (home / ".claude.json").write_text("{}")
+    (home / ".lane-env").write_text("")
+    (home / ".lane-env").chmod(0o644)
     root = tmp_path / "opt/lane"
     (root / "plugin/launch").mkdir(parents=True)
     (root / "plugin/bin").mkdir()
@@ -114,7 +152,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     launcher.write_text(f'#!/bin/bash\nprintf "%s\\n" "{run}" "session: fake"\nexit {launcher_exit}\n')
     launcher.chmod(0o755)
     team = root / "plugin/bin/team"
-    team.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$HOME/team-args"\ncat > "$HOME/prompt"\n')
+    team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "$HOME/team-args"\ncat > "$HOME/prompt"\necho "delivery {team_exit}"\nexit {team_exit}\n')
     team.chmod(0o755)
     setup_db = root / "plugin/server/setup-db"
     setup_db.write_text("#!/bin/bash\nexit 0\n")
@@ -128,7 +166,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
         "lane-usage": "exit 0",
         "lane-mcp": "exit 0",
         "rex": "exit 0",
-        "lane-repo": '[[ -e $HOME/gh-ready ]] || exit 23; printf "%s\\n" "$HOME/workspace/project"',
+        "lane-repo": '[[ -e $HOME/gh-ready ]] || exit 23; umask > "$HOME/repo-umask"; printf "%s\\n" "$HOME/workspace/project"',
         "gh": 'if [[ $* == "auth setup-git" ]]; then touch "$HOME/gh-ready"; else cat >/dev/null; fi',
     }.items():
         path = commands / name
@@ -150,13 +188,18 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
         "SSL_CERT_FILE": "/test/ca.pem",
         "GH_TOKEN": "synthetic-token",
     }
-    result = subprocess.run(["bash", "-s", "lane-a"], check=False, input=script, cwd=tmp_path, env=env, text=True, capture_output=True)
-    assert result.returncode == launcher_exit, result.stderr
+    result = subprocess.run(["bash", "-c", 'umask 022; exec bash -s -- "$@"', "bash", "lane-a"], check=False,
+                            input=script, cwd=tmp_path, env=env, text=True, capture_output=True)
+    expected = launcher_exit or (team_exit if prompt and team_exit != 3 else 0)
+    assert result.returncode == expected, result.stderr
+    assert (home / "repo-umask").read_text().strip() == "0022"
+    assert (home / ".lane-env").stat().st_mode & 0o777 == 0o600
     assert (home / "workspace/project").is_symlink()
     assert result.stdout.splitlines() == [str(run), "session: fake"]
     if prompt and not launcher_exit:
         assert (home / "team-args").read_text().splitlines() == ["--run", str(run), "send", "orchestrator", "-", "--from", "launcher"]
         assert (home / "prompt").read_text() == prompt
+        assert f"delivery {team_exit}" in result.stderr
     else:
         assert not (home / "team-args").exists()
     assert not (tmp_path / "unexpected").exists()

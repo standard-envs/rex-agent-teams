@@ -11,6 +11,13 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
 if [[ ${1-} == stage ]]; then
     stage=${2:?usage: ./build stage <dir>}
+    if [[ -d $stage ]]; then
+        for item in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+            [[ -e $item || -L $item ]] || continue
+            echo "build: staging directory must be empty: $stage" >&2
+            exit 2
+        done
+    fi
     mkdir -p "$stage"
 else
     stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-build.XXXXXX")
