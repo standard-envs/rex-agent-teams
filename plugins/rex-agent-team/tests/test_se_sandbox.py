@@ -64,6 +64,19 @@ def test_stage_quotes_repo_and_settings_without_executing_them(tmp_path):
     assert not (tmp_path / "unexpected").exists()
 
 
+@pytest.mark.parametrize("tailnet", [None, 'team"\\example'])
+def test_stage_tailnet_is_opt_in_and_quoted(tmp_path, tailnet):
+    """The staged setup requests a tailnet only when the caller supplies one."""
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)}
+    if tailnet is not None:
+        env["LANE_TAILNET"] = tailnet
+    result = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    access = tomllib.loads((stage / "se.toml").read_text())["sandbox"]["access"]
+    assert access.get("tailnet") == tailnet
+
+
 def test_stage_does_not_copy_personal_local_overlays(tmp_path):
     """A staged service image does not include credentials from local home overlays."""
     here = tmp_path / "lane"
@@ -350,3 +363,47 @@ def test_incomplete_service_save_fails_after_writing_archive(tmp_path, failure, 
     with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
         assert archive.extractfile(".claude/projects/example/session.jsonl").read() == b"trace"
         assert archive.extractfile("lane-saved/not-saved").read()
+
+
+def archive_fixture(tmp_path, **overrides):
+    """Prepare a save with isolated home, fake service commands and no seat shutdown."""
+    (tmp_path / ".lane-env").write_text("")
+    trace = tmp_path / ".claude/projects/example/session.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("trace")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    fake = {"flock": "exit 0", "pg_isready": "exit 0", "psql": "cat >/dev/null; echo events\\|1", "pg_dump": "echo board-dump"}
+    for name, body in (fake | overrides).items():
+        command = commands / name
+        command.write_text(f"#!/bin/bash\n{body}\n")
+        command.chmod(0o755)
+    shm = tmp_path / "shm"
+    shm.mkdir()
+    script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
+    script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
+    return script, {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("service,tar_status", [(True, 0), (True, 1), (True, 2), (False, 1), (False, 2)])
+def test_service_propagates_archive_failure_and_mac_keeps_existing_behavior(tmp_path, service, tar_status):
+    """Service returns tar errors; Mac retains its tolerated tar statuses."""
+    script, env = archive_fixture(tmp_path, tar=f'printf "archive"; exit {tar_status}')
+    if service:
+        env["SE_NAME"] = "example"
+    result = subprocess.run(["bash", "-s"], check=False, input=script.encode(), env=env, capture_output=True)
+    assert result.stdout == b"archive"
+    assert result.returncode == (tar_status if service else 0)
+
+
+@pytest.mark.parametrize("service", [True, False])
+def test_service_rejects_incomplete_file_listing_after_archive(tmp_path, service):
+    """A failed trace listing makes a service save fail, while Mac keeps its archive."""
+    find = shutil.which("find")
+    script, env = archive_fixture(tmp_path, find=f'''"{find}" "$@"; code=$?; [[ $* != *antigravity-oauth-token* ]] || exit 1; exit "$code"''')
+    if service:
+        env["SE_NAME"] = "example"
+    result = subprocess.run(["bash", "-s"], check=False, input=script.encode(), env=env, capture_output=True)
+    assert result.returncode == (1 if service else 0), result.stderr
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        assert b"a folder that could not be listed" in archive.extractfile("lane-saved/files.sha256").read()

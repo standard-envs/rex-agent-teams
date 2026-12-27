@@ -59,6 +59,10 @@ if [[ ${1-} == stage ]]; then
     else
         cp "$here/sandbox.se.toml" "$stage/se.toml"
     fi
+    if [[ -n ${LANE_TAILNET-} ]]; then
+        tailnet=$(jq -n --arg tailnet "$LANE_TAILNET" '$tailnet')
+        printf 'tailnet = %s\n' "$tailnet" >> "$stage/se.toml"
+    fi
     exit 0
 fi
 

@@ -16,5 +16,4 @@ save = [".lane-save.tgz"]
 [sandbox.access]
 secrets = ["GITHUB", "ANTHROPIC_PROXY"]
 mcp = ["linear"]
-tailnet = "home"
 network = "open"

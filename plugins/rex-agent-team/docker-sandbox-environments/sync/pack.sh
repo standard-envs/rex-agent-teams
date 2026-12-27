@@ -226,9 +226,14 @@ cat lane-twins >> lane-shm
 sums lane-shm >> lane-saved/files.sha256
 [[ -z $unlisted ]] || printf '%064d  %s\n' 0 "$unlisted" >> lane-saved/files.sha256
 printf 'lane-saved/files.sha256\0' >> lane-shm
-# tar's 1 is "a file changed as I read it", which the checksums catch, and its 2 a file it could not read, which has
-# zeros on the list. A tar cut short is caught by the Mac, whose own tar fails.
-tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || (($? <= 2))
-[[ -z ${SE_NAME-} || ! -s $keep/not-saved ]] || return 1
+# The Mac checks the archive and checksums; a service save must report an incomplete archive itself.
+tar_status=0
+tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || tar_status=$?
+if [[ -n ${SE_NAME-} ]]; then
+    ((tar_status == 0)) || return "$tar_status"
+    [[ -z $unlisted && ! -s $keep/not-saved ]] || return 1
+else
+    ((tar_status <= 2))
+fi
 }
 main </dev/null
