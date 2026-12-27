@@ -2203,7 +2203,7 @@ def test_open_threads_are_said_once_per_count_and_anything_else_every_time(run, 
     one, two = "1 open review thread", "2 open review threads"
     assert [says(one), says(one), says(two), says(two)] == [f"PR 7 (T1) has {one}", None, f"PR 7 (T1) has {two}", None]
     both = f"{two}, a conflict with its base"
-    assert says(both) == says(both) == f"PR 7 (T1) has {both}"
+    assert [says(both), says(both)] == [f"PR 7 (T1) has {both}", None]
     assert says("failing checks") == says("failing checks") == "PR 7 (T1) has failing checks"
     assert says(two) == f"PR 7 (T1) has {two}"  # the threads had closed: these are new
     assert says(None) is None and says(two) == f"PR 7 (T1) has {two}"
@@ -2228,6 +2228,27 @@ def test_a_base_conflict_is_said_once_per_state_and_reminds_to_use_board_bg(run,
     assert "board bg <id> -- <command>" in team_stop.keep_going_text(f"PR 7 (T1) has {conflict}")
     assert "board bg" not in team_stop.keep_going_text("mistake 1 has no answer (bad)")
     assert "board bg" not in team_stop.keep_going_text("PR 7 (T1) has 2 open review threads")
+
+
+def test_combined_open_threads_and_base_conflict_are_said_once_per_state(run, monkeypatch):
+    started(run, pr=7)
+
+    def says(needs):
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: needs)
+        return team_stop.unfinished(run, "agent2")
+
+    one_both = "1 open review thread, a conflict with its base"
+    two_both = "2 open review threads, a conflict with its base"
+    assert [says(one_both), says(one_both)] == [f"PR 7 (T1) has {one_both}", None]
+    assert [says(two_both), says(two_both)] == [f"PR 7 (T1) has {two_both}", None]
+    # Ticket state change (review -> taken) fires once for the new state, then suppresses repeat.
+    assert b(run, "reopen", "T1", "fix conflict", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0
+    assert [says(two_both), says(two_both)] == [f"PR 7 (T1) has {two_both}", None]
+    # Failing checks still repeats every turn, alone or combined.
+    failing = f"{one_both}, failing checks"
+    assert says(failing) == says(failing) == f"PR 7 (T1) has {failing}"
+    conflict_failing = "a conflict with its base, failing checks"
+    assert says(conflict_failing) == says(conflict_failing) == f"PR 7 (T1) has {conflict_failing}"
 
 
 def test_two_repos_prs_of_one_number_are_each_said(run, monkeypatch):
@@ -3332,6 +3353,49 @@ def test_holds_running_and_minder_surface_hung_background_job_past_max_idle(run,
     assert minder.named(run)["quiet"] == ["T1 (agent2)"]
 
 
+def test_holds_hung_and_minder_surface_hung_review_background_jobs_and_next_wait(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda r: set())
+    monkeypatch.setenv("BOARD_QUIET_MIN", "20")
+    started(run, seat="agent2", n=1, pr=7)  # T1 is in review, owned by agent2
+    started(run, seat="orchestrator", n=2, pr=8)  # lead-owned review ticket is ignored
+
+    log1 = run / "ran" / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log2 = run / "ran" / f"T2-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log1.parent.mkdir(parents=True, exist_ok=True)
+    log1.write_text("pushing...\n")
+    log2.write_text("watching...\n")
+
+    p1 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(log1)])
+    p2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(log2)])
+    try:
+        # Fresh mtime (18m old): active job is not hung yet, and next_wait wakes in ~120s (< NAG).
+        now = datetime.now(UTC)
+        almost = now.timestamp() - 1080
+        os.utime(log1, (almost, almost))
+        assert holds.hung(run, {"T1", "T2"}, 1200) == {}
+        assert minder.named(run)["quiet"] == []
+        events = board.read_events(run)[0]
+        tickets = board.fold(events)
+        wait = minder.next_wait(run, events, tickets, started=True, nag_in=float(minder.NAG), now=now)
+        assert 115 <= wait <= 125
+
+        # Stale mtime (25m old): holds.hung() and minder.named() surface T1 (not lead-owned T2).
+        stale = now.timestamp() - 1500
+        os.utime(log1, (stale, stale))
+        os.utime(log2, (stale, stale))
+        hung = holds.hung(run, {"T1", "T2"}, 1200)
+        assert set(hung) == {"T1", "T2"} and abs(hung["T1"] - stale) < 2
+        assert minder.named(run)["quiet"] == ["T1 (agent2)"]
+    finally:
+        for p in (p1, p2):
+            p.terminate()
+            p.wait(timeout=5)
+
+    # Once the process exits, an old log file is no longer flagged as hung.
+    assert holds.hung(run, {"T1", "T2"}, 1200) == {}
+    assert minder.named(run)["quiet"] == []
+
+
 def test_checker_backs_off_on_429_alerts_once_and_resumes_after_expiry(run, monkeypatch, tmp_path):
     started(run)
     monkeypatch.setattr(checker, "SETTLE", 0)
@@ -3714,3 +3778,13 @@ def test_inbox_wait_ignores_stale_expired_down_marker_until_refreshed(run, monke
     capsys.readouterr()
     assert inbox.cmd_wait() == 2
     assert sum(slept) == inbox.STOP_FAILURE_COOLDOWN
+
+
+@pytest.mark.parametrize("log", ["fix-bg-20261227T000000000000Z.log", "fix-bg-bg-20261227T000000000000Z.log"])
+def test_a_hung_job_is_found_for_a_ticket_whose_id_ends_as_a_job_log_does(run, monkeypatch, log):
+    path = run / "ran" / log
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x\n")
+    os.utime(path, (1, 1))
+    monkeypatch.setattr(holds, "processes", lambda: f"sh -c x > {path}")
+    assert set(holds.hung(run, {"fix-bg", "T1"}, 1200)) == {"fix-bg"}

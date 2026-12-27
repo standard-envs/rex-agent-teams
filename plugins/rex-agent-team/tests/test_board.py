@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -2642,8 +2643,9 @@ def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeyp
     capsys.readouterr()
     assert b(run, "take", "T1", "--seat", "agent1") == 1
     err = capsys.readouterr().err
-    assert "T1 was carried from an earlier run and its spec/worktree is gone" in err
+    assert "T1 was carried from an earlier run and its spec is gone" in err
     assert "board note T1 --spec PATH" in err
+    assert "--worktree" not in err
     again = tmp_path / "again.md"
     again.write_text("# spec, again\n")
     assert b(run, "note", "T1", "--spec", str(again), "--seat", "orchestrator") == 0
@@ -2698,7 +2700,13 @@ def test_a_carried_ticket_with_no_branch_is_refused_when_its_worktree_is_gone(ru
     b(run, "add", "one", "--worktree", str(tmp_path / "gone"), "--seat", "user")
     carried(monkeypatch)
     assert b(run, "take", "T1", "--seat", "agent1") == 1
-    assert "its spec/worktree is gone" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "its worktree is gone" in err
+    [told] = re.findall(r"`board (note T1 [^`]*--branch) BRANCH`", err)  # and it works as printed
+    assert b(run, *shlex.split(told), "work", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert 'board note T1 --worktree ""' in err
+    assert "--spec PATH" not in err
 
 
 def test_a_specs_secrets_stay_out_of_the_record_and_the_text_written_back(run, tmp_path, monkeypatch):
@@ -3671,3 +3679,143 @@ def test_worktree_rm_no_pr_unfinished_names_put_done_for_workers_and_done_for_ch
         assert want in err
         if not_want:
             assert not_want not in err
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_chief_note_empty_worktree_clears_missing_carried_worktree_and_refuses_live_or_worker(
+    run, tmp_path, monkeypatch, capsys, order
+):
+    live = tmp_path / "live-wt"
+    live.mkdir()
+    b(run, "add", "one", "--worktree", str(live), "--seat", "user")
+    carried(monkeypatch)
+
+    # Worker seat is refused even when the path is gone.
+    assert board.main(ORDERS[order]("note", ["T1", "--worktree", ""], ["--seat", "agent1"], ["--run", str(run)])) == 1
+    assert "only the orchestrator or" in capsys.readouterr().err
+
+    # Chief is refused while the recorded worktree still exists on disk.
+    assert board.main(ORDERS[order]("note", ["T1", "--worktree", ""], ["--seat", "orchestrator"], ["--run", str(run)])) == 1
+    assert "worktree still exists on disk; use board worktree-rm" in capsys.readouterr().err
+    assert tickets(run)["T1"]["worktree"] == str(live.resolve())
+
+    # Once the carried worktree is gone, take is refused with branch/clear instructions until chief clears it.
+    live.rmdir()
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 1
+    err = capsys.readouterr().err
+    assert """board note T1 "its branch" --branch BRANCH""" in err and 'board note T1 --worktree ""' in err
+
+    assert board.main(ORDERS[order]("note", ["T1", "--worktree", ""], ["--seat", "orchestrator"], ["--run", str(run)])) == 0
+    assert "cleared missing worktree" in capsys.readouterr().out
+    assert tickets(run)["T1"]["worktree"] is None
+    assert any(e.get("worktree_gone") for e in board.read_events(run)[0] if e["op"] == "note" and e["id"] == "T1")
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+
+
+def test_must_come_back_lists_both_when_spec_and_worktree_are_both_gone(run, tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "gone.md"
+    board.change(run, lambda _: [board.event("user", "add", "T1", title="one", spec=str(spec), worktree=str(tmp_path / "gone-wt"))])
+    carried(monkeypatch)
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 1
+    err = capsys.readouterr().err
+    assert "board note T1 --spec PATH" in err
+    assert """board note T1 "its branch" --branch BRANCH""" in err
+    assert 'board note T1 --worktree ""' in err
+
+
+@pytest.mark.parametrize("argv_for", [
+    lambda r, s: ["--run", str(r), "handoff", "--seat", s],
+    lambda r, s: ["--run", str(r), "--seat", s, "handoff"],
+    lambda r, s: ["handoff", "--seat", s, "--run", str(r)],
+    lambda r, s: ["--seat", s, "--run", str(r), "handoff"],
+])
+def test_handoff_seat_prints_numbered_mistakes_and_none_across_option_orders(run, capsys, argv_for):
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    capsys.readouterr()
+    assert board.main(argv_for(run, "agent1")) == 0
+    out = capsys.readouterr().out
+    assert "## Mistakes\n(none)" in out
+
+    board.change(
+        run,
+        lambda _: [
+            board.event("checker", "mistake", board.NO_TICKET, text="m1", for_seat="agent1", kind="untested-claim", what="Ran no tests.", quote="All tests pass.", fix="Run pytest."),
+            board.event("checker", "mistake", board.NO_TICKET, text="m2", for_seat="agent1", kind="watched", what="Slept in shell.", quote="sleep 60", fix="Use board bg."),
+            board.event("checker", "mistake", board.NO_TICKET, text="m3", for_seat="agent2", kind="off-ticket", what="Edited other file.", quote="edited x.py", fix="Stay on ticket."),
+        ],
+    )
+    assert b(run, "answer", "1", "ran pytest", "--seat", "agent1") == 0
+    assert b(run, "wrong", "2", "false alarm", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert board.main(argv_for(run, "agent1")) == 0
+    out = capsys.readouterr().out
+    mistakes_part = out.split("## Mistakes\n")[1]
+    assert "- mistake 1, agent1 (untested-claim): Ran no tests. It answered: ran pytest" in mistakes_part
+    assert "- mistake 2, agent1 (watched): Slept in shell. No answer. Struck: false alarm" in mistakes_part
+    assert "mistake 3" not in mistakes_part and "agent2" not in mistakes_part
+
+    # The orchestrator that only says who it is still gets the project's text.
+    capsys.readouterr()
+    assert b(run, "--seat", "orchestrator", "handoff") == 0
+    assert "## What went wrong" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [
+    ("--seat", "orchestrator", "reassign", "T2", "agent1", "it is free"),
+    ("reassign", "T2", "agent1", "it is free", "--seat", "orchestrator"),
+    ("reassign", "--seat", "orchestrator", "T2", "agent1", "it is free"),
+])
+def test_reassign_refusal_on_own_pr_records_no_hold_in_every_option_order(run, monkeypatch, capsys, argv):
+    assert b(run, "add", "first", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent1") == 0
+    assert b(run, "add", "second", "--seat", "orchestrator") == 0
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread" if t["pr"] == 7 else None)
+    capsys.readouterr()
+    assert b(run, *argv) == 1
+    assert "PR 7 (T1) is agent1's and has 1 open review thread: finish it before another ticket" in capsys.readouterr().err
+    assert [e for e in board.read_events(run)[0] if e["op"] == "hold"] == []
+    assert tickets(run)["T2"]["state"] == "open"
+    # Worker's own take still records the own-pr hold.
+    assert b(run, "take", "T2", "--seat", "agent1") == 1
+    assert [e["rule"] for e in board.read_events(run)[0] if e["op"] == "hold"] == ["own-pr"]
+
+
+def test_show_single_ticket_prints_ran_sha_dirty_and_norun_across_option_orders(run, tmp_path, capsys):
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    git = ["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+    b(run, "add", "clean run", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "ran", "T1", "true", "--seat", "agent1") == 0
+
+    for argv in (("show", "T1"), ("--seat", "orchestrator", "show", "T1"), ("show", "T1", "--seat", "orchestrator")):
+        capsys.readouterr()
+        assert b(run, *argv) == 0
+        out = capsys.readouterr().out
+        assert "  - ran " in out and f" agent1 on {head[:10]}: ran `true`: exit 0" in out
+        assert "(dirty)" not in out
+
+    # Dirty worktree run prints (dirty) beside the short commit SHA.
+    (wt / "dirty.txt").write_text("x\n")
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0
+    capsys.readouterr()
+    assert b(run, "show", "T1", "--seat", "orchestrator") == 0
+    out = capsys.readouterr().out
+    assert f" agent1 on {head[:10]} (dirty): ran `true`: exit 0" in out
+
+    # board norun has no commit SHA and prints without "on <sha>", across --seat orders.
+    b(run, "add", "docs only", "--seat", "user")
+    for argv in (("--seat", "orchestrator", "norun", "T2", "docs only"), ("norun", "T2", "docs only", "--seat", "orchestrator")):
+        assert b(run, *argv) == 0
+        capsys.readouterr()
+        assert b(run, "show", "T2") == 0
+        out = capsys.readouterr().out
+        assert "  - ran " in out and " orchestrator: nothing to run: docs only" in out
+        assert " on " not in [ln for ln in out.splitlines() if ln.startswith("  - ran ")][0]

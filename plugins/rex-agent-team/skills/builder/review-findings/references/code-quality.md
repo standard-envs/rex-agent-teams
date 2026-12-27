@@ -35,3 +35,6 @@ concurrent or repeated call. A fix with no failing-first test is not shown to fi
 - A test that passes with the change reverted: revert it and see.
 - A fixture the real system would reject.
 - A test that sleeps or depends on order or wall-clock time.
+- Mock-database semantics, exact mock transport-payload or call-ledger checks, and synthetic
+  malformed-state or exception parameter sweeps belong in offline scratch proof if needed, not committed
+  PR tests.

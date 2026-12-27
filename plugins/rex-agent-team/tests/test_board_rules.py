@@ -663,6 +663,52 @@ def test_a_secret_in_a_reviews_link_is_hidden(run, monkeypatch, capsys):
     assert "[secret hidden]" in out and "ghp_a1" not in out
 
 
+HTML_ADDITIONAL = (
+    REVIEW
+    + '\n<details><summary>Run configuration</summary><ol><li>Ignored config row</li></ol></details>\n'
+    + '<details>\n<summary><img src="https://example.invalid/i.png" alt="Additional comments" /> (2)</summary>\n'
+    + '<ol>\n'
+    + f'<li><code>docs/adr.md:83-84</code>: <strong>files_lost</strong> &amp; token ghp_{"a1" * 18}</li>\n'
+    + '<li>Check <code>a &lt; b</code> on both paths.</li>\n'
+    + '</ol>\n</details>\n'
+)
+
+
+@pytest.mark.parametrize("order", [lambda s, r: (*s, "ready", "7", *r), lambda s, r: ("ready", *s, *r, "7"),
+                                   lambda s, r: ("ready", *r, "7", *s), lambda s, r: ("ready", "7", *r, *s)])  # fmt: skip
+def test_review_points_extracts_html_additional_comments_redacts_secrets_and_dedups(run, monkeypatch, capsys, order):
+    pr = {"reviews": {"nodes": [text_review(HTML_ADDITIONAL), text_review(HTML_ADDITIONAL, 2, author=HUMAN)]}}
+    got = board.review_points(pr, "abc123")
+    assert [p["text"].splitlines()[0] for p in got] == [
+        "Architecture findings:", "Nitpick comments:", "Additional comments:"
+    ]
+    extra = got[2]
+    assert extra["count"] == 2
+    assert "docs/adr.md:83-84: files_lost & token [secret hidden]" in extra["text"]
+    assert "- Check a < b on both paths." in extra["text"]
+    assert "ghp_a1" not in extra["text"] and "Ignored config row" not in extra["text"]
+    assert "<code>" not in extra["text"] and "<strong>" not in extra["text"]
+
+    # Deduplicated when fenced Additional comments: already exists in the prompt block.
+    both = HTML_ADDITIONAL.replace(
+        "Nitpick comments:",
+        "Additional comments:\n- Already in fenced prompt.\n\nNitpick comments:",
+    )
+    deduped = board.review_points({"reviews": {"nodes": [text_review(both)]}}, "abc123")
+    additional = [p for p in deduped if p["text"].startswith("Additional comments:")]
+    assert len(additional) == 1 and additional[0]["count"] == 1
+    assert "Already in fenced prompt." in additional[0]["text"]
+    assert "files_lost" not in additional[0]["text"]
+
+    # board ready counts the HTML Additional comments across CLI option orders and hides secrets.
+    ready_github(monkeypatch, [True], "SUCCESS", "SUCCESS", [text_review(HTML_ADDITIONAL)])
+    capsys.readouterr()
+    assert b(run, *order(("--seat", "orchestrator"), ("--repo", "o/r"))) == 0
+    out = capsys.readouterr().out
+    assert f"  review text with no thread: 5 points (review-bot at abc123: 5, {LINKED}1)\n" in out
+    assert "ghp_a1" not in out
+
+
 def test_ready_waits_on_no_check_the_base_does_not_require(run, monkeypatch, capsys):
     ready_github(monkeypatch, [], "FAILURE", "SUCCESS", merge_state="UNSTABLE")  # a security scan failed
     assert b(run, "ready", "7") == 0

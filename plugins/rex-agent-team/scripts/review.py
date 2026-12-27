@@ -6,7 +6,7 @@ that starts other agents.
 
 It diffs the ticket's worktree against the merge base with --base (default origin/main), records a
 `local review` note on the board, and runs `claude -p --model sonnet --disallowedTools
-Agent,Task,Workflow` on the diff; the review prints to stdout. A ticket gets one local review: a
+Agent,Task,Workflow` on the diff; the review prints to stdout. A ticket gets one local review per attempt (reopening or clearing a lost worktree resets the gate): a
 rebase does not call for another. When the code changed after the review, or the repo's push hook refuses
 the old review after a rebase or a squash-merged parent, --again WHY runs one more and records why. After
 that, CI and the review bots on GitHub review each push.
@@ -15,7 +15,10 @@ When the run's team.toml sets `review_command` (a shell command, written by the 
 `review_commands` for the seat's CLI (`claude`, `codex`, ...), that command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
 the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own) and
 gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/main`) in its environment so it can diff the
-requested base. Its output goes to the seat, and the note and exit codes
+requested base. When the primary reviewer fails with a provider rate limit (HTTP 429, `rate_limit`,
+`RESOURCE_EXHAUSTED`, `hit your limit`) and `review_fallback` is set in `team.toml` to a different
+command, `review.py` prints the primary output and runs `review_fallback` automatically with the same
+environment. Its output goes to the seat, and the note and exit codes
 below are the same.
 
 The plugin's team hook refuses other headless agent CLIs in a team run; this script is the way
@@ -27,15 +30,25 @@ Exit 0 reviewed, 1 refused (already reviewed), 2 bad input, else the reviewer's 
 from __future__ import annotations
 
 import argparse
+import collections
 import os
+import re
 import subprocess
 import sys
+import tempfile
+import threading
 from pathlib import Path
+from typing import IO, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 
 MODEL = "sonnet"
+RATE_LIMIT = re.compile(
+    r"(?:\b(?:HTTP|Error|status|code)[:/\s]+429\b|\(429\)|\b429[:\s]+(?:Too\s+Many|rate|error|RESOURCE)"
+    r"|\brate[_\s]limit|\bRESOURCE_EXHAUSTED\b|\bhit\s+your\s+limit\b)",
+    re.IGNORECASE,
+)
 PROMPT = (
     "Review this diff before it is pushed. Report only real defects: bugs, regressions, missing "
     "negative cases, tests that prove nothing, unsafe actions. For each one give the file and "
@@ -55,6 +68,38 @@ def review_command(run: Path, seat: str) -> str | None:
         if isinstance(command, str) and command.strip():
             return command
     return None
+
+
+def review_fallback(run: Path) -> str | None:
+    """Optional fallback review command from team.toml when the primary reviewer hits a rate limit."""
+    command = board.team_settings(run).get("review_fallback")
+    return command if isinstance(command, str) and command.strip() else None
+
+
+def run_reviewer(command: str | list[str], given: str | None, wt: str | Path, env: dict[str, str], watch: bool) -> tuple[int, str]:
+    """Run a reviewer in `wt` on the text `given`; what it writes reaches the seat as it comes. Its exit code and,
+    with `watch`, its last lines: a provider's error is there, while a review may speak of rate limits anywhere."""
+    pipes: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "errors": "replace"} if watch else {}
+    last: collections.deque[str] = collections.deque(maxlen=20)
+
+    def pass_on(lines: IO[str], to: IO[str]) -> None:
+        for line in lines:
+            to.write(line)
+            to.flush()
+            last.append(line)
+
+    with tempfile.TemporaryFile("w+") as f:
+        f.write(given or "")
+        f.seek(0)
+        stdin = subprocess.DEVNULL if given is None else f
+        with subprocess.Popen(command, shell=isinstance(command, str), stdin=stdin, cwd=wt, env=env, **pipes) as p:
+            if watch:
+                readers = [threading.Thread(target=pass_on, args=a) for a in ((p.stdout, sys.stdout), (p.stderr, sys.stderr))]
+                for reader in readers:
+                    reader.start()
+                for reader in readers:
+                    reader.join()
+            return p.wait(), "".join(last)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,7 +124,14 @@ def main(argv: list[str] | None = None) -> int:
         seat = board.seat_of(args, run)
         events, _ = board.read_events(run)
         t = board.ticket(board.fold(events), args.ticket)
-        done = [e for e in events if e["id"] == t["id"] and e.get("review")]
+        done: list[dict[str, object]] = []
+        for e in events:
+            if e["id"] != t["id"]:
+                continue
+            if e["op"] == "reopen" or e.get("worktree_gone"):
+                done.clear()
+            elif e.get("review"):
+                done.append(e)
         if done and not args.again:
             raise board.Refused(
                 f"{t['id']} had its local review ({done[-1].get('ts')}); CI and the review bots "
@@ -96,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
             raise board.BoardError(f"{t['id']} has no changes against {args.base}")
         why = board.one_line(args.again, "why") if args.again else None
         command = review_command(run, seat)
+        fallback = review_fallback(run)
+        if fallback and command and fallback.strip() == command.strip():
+            fallback = None
         by = "the run's review_command" if command else MODEL
         text = f"local review by {by}" + (f", again: {why}" if why else "")
     except board.Refused as e:
@@ -107,34 +162,26 @@ def main(argv: list[str] | None = None) -> int:
     # Without TEAM_TRANSPORT the reviewer's plugin hooks leave the seat's inbox alone; TEAM_RUN stays
     # for the team guard.
     env = {k: v for k, v in os.environ.items() if k != "TEAM_TRANSPORT"}
+    env_command = {**env, "TEAM_REVIEW_BASE": args.base}
     try:
         if command:
-            r = subprocess.run(
-                command,
-                shell=True,
-                stdin=subprocess.DEVNULL,
-                cwd=wt,
-                env={**env, "TEAM_REVIEW_BASE": args.base},
-                check=False,
-            )
+            code, end = run_reviewer(command, None, wt, env_command, bool(fallback))
         else:
-            r = subprocess.run(
-                ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"],
-                input=PROMPT + diff,
-                text=True,
-                cwd=wt,
-                env=env,
-                check=False,
-            )
+            claude = ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"]
+            code, end = run_reviewer(claude, PROMPT + diff, wt, env, bool(fallback))
+        if code != 0 and fallback and RATE_LIMIT.search(end):
+            print("review: primary reviewer hit a rate limit; running review_fallback", file=sys.stderr, flush=True)
+            code, _ = run_reviewer(fallback, None, wt, env_command, False)
+            text = "local review by the run's review_fallback (primary rate-limited)" + (f", again: {why}" if why else "")
     except OSError as e:
         print(f"review: the reviewer did not start ({e}); nothing recorded", file=sys.stderr)
         return 2
-    if r.returncode != 0:
+    if code != 0:
         print(
-            f"review: the reviewer exited {r.returncode}; nothing recorded, so run it again",
+            f"review: the reviewer exited {code}; nothing recorded, so run it again",
             file=sys.stderr,
         )
-        return r.returncode
+        return code
     try:
         board.change(
             run, lambda _: [board.event(seat, "note", t["id"], text=text, review=True)]

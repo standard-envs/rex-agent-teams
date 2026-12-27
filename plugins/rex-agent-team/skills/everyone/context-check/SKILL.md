@@ -30,7 +30,9 @@ separately. A plan without this gets no approval, and planning blind is a deduct
    - **One the architecture already established answers** (the repo's ADRs, how the code already
      does the same thing): decide it by common sense along those patterns, and write it on the ticket
      (`board note <ticket> "decided: <question>; options; picked <x> because <why>"`) and on its
-     Linear issue as a comment when it has one, where the user can reverse it. Never one the user's own words
+     tracker issue as a comment when it has one and you have tracker write tools (check tool names
+     case-insensitively); otherwise record the decision on the board and ask the orchestrator to
+     mirror it, where the user can reverse it. Never one the user's own words
      answer: a difference from them is theirs to approve.
    - **A vague ticket, or a design or architecture question the code does not settle:** neither guess
      nor ask the user. Write it as one research prompt (research-brief's
@@ -50,6 +52,11 @@ finishes. Label any monkeypatched or simulated failure branch in a local real ru
 and state any unmeasured case or missing baseline explicitly beside each claim. Run a failing test alone on
 main and record that result before blaming the baseline. Run every check on the head you will push. Give a
 verdict for every local-review finding (builder/review-findings, Local review).
+
+Before sending Stop 2 or updating a PR body, run one mechanical consistency check at the final commit:
+verify every cited `file:line`, `git diff --numstat`, the full browser console log's `[ERROR]` count (not
+only a CLI summary count), every `rg` caller and mock of changed exports or enums, and any repo migration
+or schema guard, and update the PR body whenever the head or test counts change.
 
 For each sentence you added or changed in a doc, guide, ADR, docstring or attestation that says what the code
 does, one line in the diff file: the sentence, then the file:line of every condition the code checks for it,

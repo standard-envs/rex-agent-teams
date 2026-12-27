@@ -139,24 +139,61 @@ def left_running(worktree: str, seat: str | None, run: Path) -> list[str]:
     return out
 
 
+def _live_jobs(run: Path, ids: set[str]) -> list[tuple[str, float]]:
+    """(ticket id, mtime) for each live `board ran --bg` or `board bg` log of `ids`. The ids tell the two names apart,
+    as a ticket's own id may end in -bg."""
+    jobs: str | None = None
+    out: list[tuple[str, float]] = []
+    for log in (run / "ran").glob("*.log"):
+        raw = log.stem.rpartition("-")[0]  # <id>-<stamp> (board ran --bg) or <id>-bg-<stamp> (board bg)
+        tid = raw if raw in ids else raw.removesuffix("-bg")
+        if tid not in ids:
+            continue
+        jobs = jobs if jobs is not None else processes()
+        if str(log) not in jobs:
+            continue
+        try:
+            mtime = log.stat().st_mtime
+        except OSError:
+            continue
+        out.append((tid, mtime))
+    return out
+
+
 def running(run: Path, mine: set[str], max_idle_sec: float | None = None) -> bool:
     """Whether a `board ran --bg` or `board bg` on one of `mine` still runs: a process still writes its log.
     A job that ended with no `ran` recorded (refused, killed) holds nothing back. When `max_idle_sec` is positive,
     a log whose mtime is at least that old no longer counts as active, so a hung job still surfaces."""
-    jobs = None
-    for log in (run / "ran").glob("*.log"):
-        tid = log.stem.rpartition("-")[0]  # <id>-<stamp> (board ran --bg) or <id>-bg-<stamp> (board bg)
-        if tid in mine or tid.removesuffix("-bg") in mine:
-            jobs = jobs if jobs is not None else processes()
-            if str(log) in jobs:
-                if max_idle_sec is None or max_idle_sec <= 0:
-                    return True
-                try:
-                    if time.time() - log.stat().st_mtime < max_idle_sec:
-                        return True
-                except OSError:
-                    continue
+    now_ts = time.time()
+    for _, mtime in _live_jobs(run, mine):
+        if max_idle_sec is None or max_idle_sec <= 0 or now_ts - mtime < max_idle_sec:
+            return True
     return False
+
+
+def hung(run: Path, ids: set[str], max_idle_sec: float) -> dict[str, float]:
+    """`ticket_id -> log_mtime` for every live `board bg` or `board ran --bg` job of `ids` whose log has not
+    updated for at least `max_idle_sec` seconds."""
+    if max_idle_sec <= 0:
+        return {}
+    now_ts = time.time()
+    out: dict[str, float] = {}
+    for tid, mtime in _live_jobs(run, ids):
+        if now_ts - mtime >= max_idle_sec:
+            out[tid] = min(out[tid], mtime) if tid in out else mtime
+    return out
+
+
+def next_hung_deadline(run: Path, ticket_ids: set[str], max_idle_sec: float, now_ts: float) -> float | None:
+    """Seconds until the earliest live background job on `ticket_ids` crosses `max_idle_sec`, or None."""
+    if not ticket_ids or max_idle_sec <= 0:
+        return None
+    waits = [
+        max(1.0, max_idle_sec - (now_ts - mtime))
+        for _, mtime in _live_jobs(run, ticket_ids)
+        if now_ts - mtime < max_idle_sec
+    ]
+    return min(waits) if waits else None
 
 
 def processes() -> str:

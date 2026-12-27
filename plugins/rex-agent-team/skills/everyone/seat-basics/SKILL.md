@@ -34,6 +34,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Board text is one line: join parts with '; ', never a newline or `$'\n'`.
 - Single-quote board text that holds backticks: inside double quotes, bash runs them. Write an apostrophe inside
   single quotes as `'\''` (``'it'\''s `x`'``).
+- Whenever a `team send` message contains backticks, `$`, or shell commands, pass it via a single-quoted heredoc
+  (`team send <seat> - <<'EOF'`), never inside double quotes: bash expands backticks and `$` inside double quotes
+  before `team send` runs.
 - No push before the orchestrator's Stop 2 "approved".
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
   runs the hook: before it, run only the tests, linter and type checks of the files you changed, and the repo's
@@ -53,6 +56,9 @@ Each item here cost a seat a turn or more in an earlier run.
   so a push or a unit test suite never goes through it. Both start in the worktree's root, whatever folder you
   type them in: put the `cd` inside the command, and read that the output shows tests ran. Run a single `board` or
   `team` command directly, however slow it is: through `board bg` it wakes you again only to say it ended.
+- Bound every concurrency or cancellation test with an explicit short timeout (such as `wait_for` or a per-test
+  timeout), clean up every scratch proof server with a `trap` before `wait`, and run multi-test suites through
+  `board bg` rather than an unbounded tool shell so hangs surface automatically.
 - Never end a turn on a list of steps you can still do yourself ('X and Y remain'): do them. End a turn only to
   wait on something you name.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.
@@ -69,6 +75,8 @@ Each item here cost a seat a turn or more in an earlier run.
   its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its
   first failure kept. Report the exact interpreter, revision and path each check ran.
 - `GH_REPO` wins over the folder you are in: for any other repo, pass `--repo OWNER/NAME` to `gh` and `board ready`.
+- `gh api .../actions/jobs/<id>/logs` refuses a job's log, which holds terminal escapes, without
+  `--allow-escape-sequences` or a redirect to a file.
 - A result that ends `[full output: rtk recall <id>]` was shortened: run that command before you say a file was read
   or a linter's error is unknown.
 - When `team send` prints `queued`, say "queued" in your reply, never "sent" or "delivered".
@@ -91,6 +99,9 @@ Each item here cost a seat a turn or more in an earlier run.
   never `find /`, and put the path on the ticket with `board note`.
 - Before writing a scratch database seed or probe script, inspect the ORM models or table schema (`\d <table>`)
   once for required columns and `NOT NULL` constraints instead of guessing.
+- Any local proof harness that spawns a child server or sync process with redirected stdout/stderr must
+  drain its output streams and wait for an explicit readiness probe rather than marking ready on spawn.
+- Run `<cmd> --help` before guessing an unfamiliar `board` or repo CLI subcommand.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
   services and save any needed output outside the tree. Before `board worktree-rm <ID>`, run
   `cd <root checkout>` as a standalone command (not inside `(cd ...)` and not chained with `| grep -c`, which

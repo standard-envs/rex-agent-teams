@@ -402,6 +402,25 @@ def test_a_saved_run_is_announced_in_its_row_once_its_logs_are_converted(tmp_pat
     assert row.startswith("saved ") and f"folder={kept} " in row and "lane=x " in row and "vm=sbx_1 " in row
 
 
+def test_lane_convert_includes_all_grok_session_directories(tmp_path):
+    files = GOOD | {
+        ".grok/sessions/s1.jsonl": b"{}\n",
+        ".grok/agent-host/projects/p1.jsonl": b"{}\n",
+        ".grok/agent-host/sessions/s2.jsonl": b"{}\n",
+    }
+    convert = f'echo "$1 -> $4" >> {tmp_path}/converted'
+    deleted, run = end(tmp_path, copy_of(files), lane_env={"LANE_CONVERT": "convert"}, convert=convert)
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    kept = tmp_path / "saved" / "x" / f"{STAMP}-sbx_1"
+    lines = (tmp_path / "converted").read_text().splitlines()
+    assert lines == [
+        f"{kept}/.claude/projects -> {kept}/atif/claudeprojects",
+        f"{kept}/.grok/sessions -> {kept}/atif/groksessions",
+        f"{kept}/.grok/agent-host/projects -> {kept}/atif/grokagent-hostprojects",
+        f"{kept}/.grok/agent-host/sessions -> {kept}/atif/grokagent-hostsessions",
+    ]
+
+
 def test_a_run_whose_row_cannot_be_written_is_still_saved_and_says_so(tmp_path):
     (tmp_path / "rows-fail").touch()
     deleted, run = end(tmp_path, copy_of(TRACED), curl=app(tmp_path, "200"))
@@ -3215,6 +3234,14 @@ def test_a_repo_is_prepared_where_docker_hands_git_a_setting_in_the_environment(
     repo, env = repo_for_the_hook(tmp_path)
     run = lane_ready(repo, env | {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": f"{tmp_path}/none"})
     assert run.returncode == 0, run.stderr
+
+
+@pytest.mark.parametrize("args", [("--help",), ("-h",), ("--check", "--help"), ("--check", "-h"), ("--help", "--check"), ("-h", "--check")])
+def test_lane_ready_help_prints_usage_and_exits_zero_without_cd(tmp_path, args):
+    run = lane_ready(tmp_path, {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, *args)
+    assert run.returncode == 0
+    assert run.stdout.strip() == "Usage: lane-ready [--check] [folder]"
+    assert run.stderr == ""
 
 
 def test_a_seats_shell_goes_out_through_dockers_proxy_where_there_is_one(tmp_path):
