@@ -342,7 +342,7 @@ def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_pat
         "ssh://git@github.com/standard-envs/rex-agent-teams.git",
         "https://github.com/standard-envs/rex-agent-teams?token=secret",
         "https://github.com/standard-envs/rex-agent-teams#frag",
-        "https://user:pass@github.com/standard-envs/rex-agent-teams",
+        "https://user:supersecret@github.com/standard-envs/rex-agent-teams",
     ):
         bad_source = subprocess.run(
             [here / "build-portable", "--push", "--source", invalid_source],
@@ -352,6 +352,57 @@ def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_pat
         )
         assert bad_source.returncode == 2, f"expected exit 2 for --source {invalid_source!r}: {bad_source.stderr}"
         assert "https://" in bad_source.stderr
+        assert "supersecret" not in bad_source.stderr and "token=secret" not in bad_source.stderr
+
+
+def test_build_portable_push_ensures_docker_container_builder_when_default_driver_is_docker(tmp_path):
+    """Standalone ./build-portable --push selects/creates a docker-container builder when active driver is docker."""
+    here, _ = init_portable_repo(tmp_path)
+    docker = f"""echo "$*" >> {tmp_path}/docker
+if [[ $1 == buildx && $2 == inspect ]]; then
+    if [[ -z ${{3-}} ]]; then
+        printf 'Name:          default\\nDriver:        docker\\n'
+        exit 0
+    fi
+    [[ -f {tmp_path}/has-builder ]] && printf 'Name:          %s\\nDriver:        docker-container\\n' "$3" && exit 0
+    exit 1
+fi
+if [[ $1 == buildx && $2 == create ]]; then
+    touch {tmp_path}/has-builder
+    exit 0
+fi"""
+    env = fake(tmp_path, docker=docker) | {"TMPDIR": str(tmp_path)}
+
+    # First run: active driver is `docker` and `lane-portable` does not exist yet -> create it and build with --builder.
+    run1 = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+    assert run1.returncode == 0, run1.stderr
+    calls1 = (tmp_path / "docker").read_text().splitlines()
+    assert any(c.startswith("buildx create ") and "--driver docker-container" in c and "--use" not in c for c in calls1), calls1
+    build1 = [c for c in calls1 if c.startswith("buildx build ")]
+    assert len(build1) == 1 and "--builder lane-portable" in build1[0], build1
+
+    # Second run: `lane-portable` already exists -> reuse it without recreating.
+    (tmp_path / "docker").unlink()
+    run2 = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+    assert run2.returncode == 0, run2.stderr
+    calls2 = (tmp_path / "docker").read_text().splitlines()
+    assert not any(c.startswith("buildx create ") for c in calls2), calls2
+    build2 = [c for c in calls2 if c.startswith("buildx build ")]
+    assert len(build2) == 1 and "--builder lane-portable" in build2[0], build2
+
+    # When the active builder already uses docker-container (e.g. CI workflow), do not create or override --builder.
+    docker_already_container = f"""echo "$*" >> {tmp_path}/docker-ci
+if [[ $1 == buildx && $2 == inspect ]]; then
+    printf 'Name:          lane-amd64\\nDriver:        docker-container\\n'
+    exit 0
+fi"""
+    env_ci = fake(tmp_path, docker=docker_already_container) | {"TMPDIR": str(tmp_path)}
+    run3 = subprocess.run([here / "build-portable", "--push"], env=env_ci, capture_output=True, text=True)
+    assert run3.returncode == 0, run3.stderr
+    calls3 = (tmp_path / "docker-ci").read_text().splitlines()
+    assert not any(c.startswith("buildx create ") for c in calls3), calls3
+    build3 = [c for c in calls3 if c.startswith("buildx build ")]
+    assert len(build3) == 1 and "--builder" not in build3[0], build3
 
 
 def test_build_portable_push_rejects_dirty_or_untracked_inputs_and_stages_from_head(tmp_path):
@@ -359,7 +410,9 @@ def test_build_portable_push_rejects_dirty_or_untracked_inputs_and_stages_from_h
     here, _ = init_portable_repo(tmp_path)
     docker = f"""echo "$*" >> {tmp_path}/docker
 stage="${{@: -1}}"
-(cd "$stage" && find . -type f | sort) > {tmp_path}/stage-files"""
+if [[ -d $stage ]]; then
+    (cd "$stage" && find . -type f | sort) > {tmp_path}/stage-files
+fi"""
     env = fake(tmp_path, docker=docker) | {"TMPDIR": str(tmp_path)}
 
     # 1. A gitignored secret accidentally placed under home/ must never enter the pushed build stage.
@@ -1965,6 +2018,131 @@ def test_lane_mcp_relay_cancels_stalled_upstream_connect_and_tls_handshake():
         relay_client_end.close()
         unwritable_r.close()
         unwritable_w.close()
+
+
+def test_lane_mcp_relay_rejects_dns_rebinding_host_and_untrusted_origin():
+    """Reject non-loopback Host, mismatched ports, untrusted browser Origin, and cross-site Sec-Fetch-Site before forwarding."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_host_origin", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    forwarded: list[str] = []
+
+    class RecordingUpstream(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            forwarded.append(self.path)
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RecordingUpstream)
+    up_port = upstream.server_address[1]
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    relay = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "super-secret-mcp-token")
+    relay_port = relay.server_address[1]
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    try:
+        def send_raw(req: bytes) -> bytes:
+            with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as s:
+                s.settimeout(5)
+                s.sendall(req)
+                out = b""
+                while chunk := s.recv(4096):
+                    out += chunk
+                return out
+
+        hostile_requests = [
+            f"POST /mcp HTTP/1.1\r\nHost: evil.example:{relay_port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
+            f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1.evil.example:{relay_port}\r\nConnection: close\r\n\r\n".encode(),
+            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port + 1}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
+            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
+            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nOrigin: http://127.0.0.1:{relay_port + 1}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
+            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nOrigin: null\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
+            f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nSec-Fetch-Site: cross-site\r\nConnection: close\r\n\r\n".encode(),
+        ]
+        for raw_req in hostile_requests:
+            raw_resp = send_raw(raw_req)
+            assert raw_resp.startswith(b"HTTP/1.1 403 "), f"expected 403 Forbidden for {raw_req!r}, got {raw_resp!r}"
+        assert forwarded == [], f"hostile requests must never be forwarded upstream: {forwarded}"
+
+        # Legitimate loopback Host (with or without matching Origin) still forwards normally.
+        for ok_req in (
+            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
+            f"POST /mcp HTTP/1.1\r\nHost: localhost:{relay_port}\r\nOrigin: http://localhost:{relay_port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
+        ):
+            ok_resp = send_raw(ok_req)
+            assert ok_resp.startswith(b"HTTP/1.1 200 "), f"expected 200 OK for {ok_req!r}, got {ok_resp!r}"
+        assert len(forwarded) == 2
+    finally:
+        relay.shutdown()
+        relay.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+
+
+def test_lane_mcp_relay_ignores_conflicting_content_length_on_chunked_response():
+    """Per RFC 9112 §6.3, when upstream sends both Transfer-Encoding: chunked and Content-Length, chunked wins without truncation."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_chunked_cl", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    payload = b'{"jsonrpc":"2.0","id":1,"result":{"tools":["linear"]}}'
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    up_port = listener.getsockname()[1]
+
+    def serve_once() -> None:
+        conn, _ = listener.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Transfer-Encoding: chunked\r\n"
+                b"Content-Length: 0\r\n"
+                b"Connection: close\r\n\r\n"
+                + f"{len(payload):x}\r\n".encode("ascii")
+                + payload
+                + b"\r\n0\r\n\r\n"
+            )
+
+    t = threading.Thread(target=serve_once, daemon=True)
+    t.start()
+    relay = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok")
+    relay_port = relay.server_address[1]
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+        conn.request("GET", "/mcp")
+        resp = conn.getresponse()
+        body = resp.read()
+        conn.close()
+        assert resp.status == 200
+        assert body == payload, f"chunked response truncated by conflicting Content-Length: {body!r}"
+    finally:
+        relay.shutdown()
+        relay.server_close()
+        listener.close()
+        t.join(timeout=2)
 
 
 # --- 5. bin/lane-usage cgroup v2 memory & OOM awareness ---

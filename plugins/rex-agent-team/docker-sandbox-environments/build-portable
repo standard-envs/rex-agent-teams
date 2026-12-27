@@ -35,7 +35,7 @@ if [[ -n $source_arg ]]; then
     # this URL is public (automated via github.event.repository.private == false in CI). Reject
     # userinfo, query strings, and fragments so credentials cannot slip into image labels or lane.json.
     [[ $source_arg =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+$ ]] || {
-        echo "build-portable: --source must be a clean https://<host>/<path> repository URL (no userinfo, query, or fragment), not: $source_arg" >&2
+        echo "build-portable: --source must be a clean https://<host>/<path> repository URL (no userinfo, query, or fragment)" >&2
         exit 2
     }
 fi
@@ -122,6 +122,19 @@ args=(buildx build --pull --progress=plain -f "$stage/portable.dockerfile" --tar
 
 if ((push)); then
     platforms=${LANE_PLATFORM:-linux/amd64,linux/arm64}
+    # Multi-platform pushes and registry caches need a docker-container (or remote) driver;
+    # if the active Buildx builder uses the default `docker` driver, select/create a dedicated
+    # `lane-portable` docker-container builder without changing the user's default builder.
+    driver=
+    if inspect_out=$(docker buildx inspect 2>/dev/null); then
+        driver=$(awk '/^Driver:/ { print $2; exit }' <<<"$inspect_out")
+    fi
+    if [[ $driver == docker ]]; then
+        builder=lane-portable
+        docker buildx inspect "$builder" >/dev/null 2>&1 ||
+            docker buildx create --name "$builder" --driver docker-container >/dev/null
+        args=(buildx build --builder "$builder" "${args[@]:2}")
+    fi
     repo=${portable_image%:*}
     args+=(--platform "$platforms" -t "$portable_image")
     [[ $portable_image != *:latest ]] || args+=(-t "${repo}:sha-${commit:0:12}")
