@@ -20,7 +20,8 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
    Going without is a deduction (`no-handoff`). Your final handoff names every `mistake` row of this run
-   that is yours, not only the current ticket's (`board handoff` with no ticket lists every mistake by number and seat), by number with
+   that is yours, not only the current ticket's (`board handoff --seat <you>` prints your numbered mistake rows for
+   this run, or `(none)`, and `board handoff` with no ticket lists every seat's), by number with
    its state ("mistakes 8, 13, 17: answered, fixed"), and your redesign stops, one clause each. A mistake
    made in an earlier session of yours is listed as "not checked this session" unless a command in this
    session shows its state. Never copy a state line from another note or handoff. `board outcome` is the orchestrator's: ask for it.
@@ -30,7 +31,10 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
    `board bg <id> -- git push origin HEAD:refs/heads/<branch>-held`. Wait for the result and verify
    the remote SHA against local HEAD. Record the branch and SHA in the handoff. If blocked or the push
    fails, leave the worktree intact and report the local commits and edits for the lane save.
-   Try the push first, whatever the save will hold. The next lane of this name gets the save in
+   Try the push first, whatever the save will hold. When a repo's pre-push hook refuses an unreviewed
+   `*-held` recovery push (such as requiring a review receipt) and `--no-verify` is not authorized, do not
+   retry; leave the clean worktree intact for the lane save and record the branch name and full commit SHA
+   in `board handoff`. The next lane of this name gets the save in
    `$HOME/.lane-unpushed`, but nobody else does. Name the branch and the full commit id in the handoff, so it can
    be found there.
    Never upload a bundle or patch to the tracker.

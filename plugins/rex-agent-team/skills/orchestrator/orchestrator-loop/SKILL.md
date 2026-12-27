@@ -44,8 +44,9 @@ Before the first assignment:
   installed. Names only, never a password or a token. Leave to read is the run's, not one seat's: name in the
   section what needs its own yes. When a seat finds or lacks a route, put it there in the same turn. When a run
   touches a nested or companion repository, record each repository's exact worktree root in `brief.md` before the
-  first assignment, and record any verified shared local full-stack or screenshot bootstrap script path in
-  `brief.md` once a seat proves it.
+  first assignment, record any verified shared local full-stack or screenshot bootstrap script path in
+  `brief.md` once a seat proves it, and record verified one-line companion-repo test, staging, migration, typecheck,
+  and hook-workaround commands once in `brief.md` as soon as known instead of repeating them per push.
 - When the run's `team.toml` sets `setup_check`, run that command once.
 - When `gh api repos/OWNER/NAME/branches/main/protection` (or the repo's rulesets) requires an approving review,
   ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready and the missing approval is all GitHub
@@ -134,6 +135,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    runs until it recovers, then let them go one at a time.
    On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
    Verify free space with `df -Pk /` and check affected logs and writes before resuming one job at a time.
+   Never dismiss a Minder `quiet` alert with bare `ok`—check `ps` or `team peek` in that turn to verify whether a seat
+   or background job is stalled. After two consecutive Minder cycles with at least half of worker seats idle, send the
+   user a one-line status update naming the idle seats and what work waits on.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
@@ -250,7 +254,8 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - A release trace, tracker read or other lookup that opens no PR gets `--class trace`. A reading that a plan will
   rest on (an audit, an inventory, a map of how something works, a search for what a plan misses) is `research`,
   whoever is free. Before you pass one of its findings on, open the code behind it.
-- Viewer privacy, permission pools, shared-reader visibility and races are `hard` class, whatever their size.
+- Viewer privacy, permission pools, shared-reader visibility, races, filesystem/symlink/archive security boundaries,
+  and async cache/draft invalidation state machines are `hard` class, whatever their size.
 - A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
 - A ticket holds one PR, one worktree and one outcome. A second PR, in another repo too, is a ticket of its own
@@ -280,7 +285,12 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
   a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
   masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
-  rather than patching drift across review rounds. Name what will be checked after release, and ask the user now for any
+  rather than patching drift across review rounds. Split independent API/client-layer changes from stateful
+  interactive UI controls and live-subscription lifecycle logic into separate tickets at Stop 1 rather than
+  after a second redesign. Reject committed mock-database semantics, exact mock call-ledger or
+  transport-payload assertions, and synthetic malformed-state/exception test matrices at Stop 1 and Stop 2
+  (keep stress/wire matrices in scratch proof if needed; commit practical feature-behavior tests only). Name
+  what will be checked after release, and ask the user now for any
   sign-in, account or test data QA will need. Refuse a plan whose "What I read" names no doc of the repo and does
   not say where it looked.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
@@ -327,8 +337,9 @@ nothing merges with one open: it is no follow-up PR for leftover findings.
 Every valid finding is fixed in its own PR, one push per round, with no round limit and no follow-up PR. Whether a finding is valid, or answered instead, is decided by the three questions in `builder/review-findings` step 2; this section does not repeat them.
 A rebase invalidates a push hook's review receipt, so one `review.py --again` satisfies the hook even after an earlier single-review ruling.
 Record each round as it ends (the `report-cards` skill). A seat says a PR is ready only with
-`board ready <pr>`'s output pasted in; refuse one without it. When `review.py` fails with a provider rate
-limit (HTTP 429), switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
+`board ready <pr>`'s output pasted in; refuse one without it. Configure `review_fallback` in `team.toml` so
+`review.py` falls back automatically on provider HTTP 429 rate limits; when `review.py` fails with a provider rate
+limit (HTTP 429) and no fallback is set, switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
 instructing a seat to run a headless reviewer CLI directly (which `team_guard` refuses).
 
 **The PR queue reports results and delays.** `hooks/pr_queue.py`, started with the run, reads the repo's
@@ -358,9 +369,12 @@ Re-run a stuck required check. Follow the repo's merge rules.
 
 Only a PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
-as it is. The seat has ended its turn and waits for it.
+as it is, except whenever a `team send` message contains backticks, `$`, or shell commands, pass it via a
+single-quoted heredoc (`team send <seat> - <<'EOF'`), never inside double quotes. The seat has ended its turn and waits for it.
 
-**You resolve the threads,** after reading the replies; a seat does only with your yes. The queue's message and
+**You resolve the threads,** after reading the replies; a seat does only with your yes. Resolve answered
+review threads on GitHub before running `team assign` for that seat's next ticket so the seat does not
+bounce on its own PR. The queue's message and
 `board ready` name each open thread's id, so never look the ids up again, and never feed another command's output
 into this: on a rate limit that output is the error text.
 `gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=<PRRT_...>`
@@ -418,8 +432,9 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 5. In the same step: `team log`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
    before closing it), the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
-   At each merge, use `team send` to ask the creator to stop services, save needed output and run
-   `board worktree-rm <ticket>` from the root checkout. `board show <ticket>` has the removal; ask for no message
+   At each merge, once `board done <ticket>` and `board outcome <ticket> [--repo OWNER/NAME]` (no extra status word)
+   both succeeded (`&&`, or calls of their own), use `team send` to ask the creator to stop services, save needed
+   output and run `board worktree-rm <ticket>` from the root checkout. `board show <ticket>` has the removal; ask for no message
    about it.
    A merged tree whose creator's session is gone, or that came from an earlier run: run `board worktree-rm <ticket>`
    yourself from the root checkout; it refuses anything not clean at the merged head.

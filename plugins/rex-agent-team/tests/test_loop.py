@@ -327,10 +327,14 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                "type its name", "refuses a delete by pattern",
                                "as a standalone command", "worktree created in an earlier run", "team send --log", "41 characters", "inner shell", "edited test files",
                                "board bg -- gh run watch -i 60", "pr-queue", "board bg -- sleep", "CPU-stress", "Write` tool",
-                               "bash -x", "set -x", "&& kill", "stubbed probe"]),
+                               "bash -x", "set -x", "&& kill", "stubbed probe",
+                               "team send <seat> - <<'EOF'", "concurrency or cancellation test", "trap` before `wait", "multi-test suites through `board bg`",
+                               "drain its output streams", "explicit readiness probe", "<cmd> --help",
+                               "--allow-escape-sequences", "actions/jobs/<id>/logs"]),
     ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition", "name the function that owns it",
                                 "then the repo's own docs", "say where you looked", "a difference from them is theirs to approve",
-                                "actually applied", "observed failing the test's assertion", "ReferenceError"]),
+                                "actually applied", "observed failing the test's assertion", "ReferenceError",
+                                "git diff --numstat", "[ERROR]", "migration or schema guard", "case-insensitively"]),
     ("orchestrator/orchestrator-loop", ["df -Pk /", "unfiltered", "visible ranges", "same head", "summary says its review failed", "exclusions", "board ready <pr> --without <bot>", "review the whole diff yourself", "board worktree-rm", "--base <the branch below>", "read the live issue", "ends on the user's word", "builder/review-findings", "three questions",
                                        "takes it out of the PR", "read each point at its link", "titled `QUESTION: <the question in plain words>`", "Merge no migration PR", "write the order once",
                                        "carried-over open PRs", "reshapes production code to fit one eval", "UI-only workaround", "one shared helper or shared fixture at Stop 1",
@@ -341,16 +345,28 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                        "cut -c", "saved-output preview", "--word-diff=plain", "recorded `board ran` SHA",
                                        "pre-push gate lock", "release/publish tag", "sentence 1", "sibling repo", "approved to push",
                                        "board drop", "review receipt",
-                                       "exact worktree root", "bootstrap script", "board put <id> --done", "inherited worktree"]),
+                                       "exact worktree root", "bootstrap script", "board put <id> --done", "inherited worktree",
+                                       "companion-repo test, staging, migration, typecheck, and hook-workaround commands",
+                                       "Never dismiss a Minder `quiet` alert with bare `ok`",
+                                       "two consecutive Minder cycles with at least half of worker seats idle",
+                                       "filesystem/symlink/archive security boundaries",
+                                       "async cache/draft invalidation state machines",
+                                       "Configure `review_fallback` in `team.toml`",
+                                       "team send <seat> - <<'EOF'",
+                                       "stateful interactive UI controls", "mock-database semantics", "Resolve answered review threads on GitHub before running `team assign`",
+                                       "board outcome <ticket> [--repo OWNER/NAME]", "no extra status word"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line",
-                                 "multi-part review finding separately", "unhandled exception", "surviving mutation"]),
+                                 "multi-part review finding separately", "unhandled exception", "surviving mutation",
+                                 "exercise every distinct caller path", "practical feature-behavior tests"]),
     ("qa/live-qa", ["$HOME/.cache/lane-browser/$TEAM_SEAT/", "NOT CHECKED", "board handoff"]),
     ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back",
                             "worktree created in an earlier run", "lane-browser", "background databases in an uncut process list", "every mistake row of the run",
                             "Write each agreed change verbatim under 'Plugin change' in the handoff",
-                            "not in parallel with another tool call that names the ticket id or path"]),
+                            "not in parallel with another tool call that names the ticket id or path",
+                            "`board handoff --seat <you>` prints your numbered mistake rows for this run",
+                            "pre-push hook refuses an unreviewed `*-held` recovery push", "do not retry"]),
     ("qa/live-qa", ["`lane-browser run-code` runs in Node", "page.evaluate", "Scroll lazy-loaded page sections into view or open their tab",
                     "verified route or tab navigation path", "rather than guessing URLs"]),
 ])
@@ -392,6 +408,7 @@ def test_the_worth_section_calls_style_and_rename_findings_not_valid():
     phrase = ("A style preference, a rename across untouched files "
               "or a speculative edge the spec rules out is not valid under step 2")
     assert phrase in text
+    assert "Mock-database semantics" in text and "offline scratch proof" in text
 
 
 def test_lane_cleanup_protects_open_work():

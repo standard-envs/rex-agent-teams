@@ -892,8 +892,8 @@ def test_assign_stops_when_another_seat_takes_the_ticket_as_it_checks(env, capsy
     status(env, B["opus1"], "idle")
     check = board.before_take
 
-    def taken_meanwhile(run, seat, t, *a):
-        check(run, seat, t, *a)
+    def taken_meanwhile(run, seat, t, *a, **kw):
+        check(run, seat, t, *a, **kw)
         if seat == "opus1":
             assert ticket("--seat", "codex1", "take", "T1") == 0
 
@@ -1008,6 +1008,27 @@ def test_assign_holds_back_a_reassigned_ticket_while_the_seats_own_pr_needs_work
     assert team(env, "assign", "opus1", "T1") == 1
     assert "finish it before another ticket" in capsys.readouterr().err
     assert typed(env) == [] and inbox.claim(env.run, "opus1") == []
+
+
+@pytest.mark.parametrize("argv", [
+    ("--seat", "orchestrator", "assign", "opus1", "T2"),
+    ("assign", "opus1", "T2", "--seat", "orchestrator"),
+    ("assign", "--seat", "orchestrator", "opus1", "T2"),
+])
+def test_assign_refusal_on_own_pr_records_no_hold_in_every_option_order(env, capsys, ticket, monkeypatch, argv):
+    assert ticket("--seat", "opus1", "take", "T1") == 0
+    assert ticket("--seat", "opus1", "put", "T1", "--pr", "7") == 0
+    assert ticket("--seat", "orchestrator", "add", "next task") == 0
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread" if t["pr"] == 7 else None)
+    monkeypatch.setenv("GH_REPO", "o/r")
+    status(env, B["opus1"], "idle")
+    capsys.readouterr()
+    assert team(env, *argv) == 1
+    assert "PR 7 (T1) is opus1's and has 1 open review thread: finish it before another ticket" in capsys.readouterr().err
+    assert [e for e in board.read_events(env.run)[0] if e["op"] == "hold"] == []
+    msgs = (env.run / "messages.jsonl").read_text() if (env.run / "messages.jsonl").exists() else ""
+    assert "is held" not in msgs
+    assert assigns(env) == [] and typed(env) == [] and inbox.claim(env.run, "opus1") == []
 
 
 def test_assign_still_refuses_a_ticket_the_seat_took_itself(env, capsys, ticket):

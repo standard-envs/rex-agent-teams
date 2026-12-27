@@ -8,6 +8,7 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -681,6 +682,131 @@ def test_a_blank_or_missing_review_command_runs_the_built_in_review(
     _, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
     assert review.main(argv) == 42  # the fake claude's exit code
     assert (tmp_path / "claude-ran").exists() and review_notes(run) == []
+
+
+@pytest.mark.parametrize("reset", ["reopen", "worktree_gone"])
+@pytest.mark.parametrize("seat_pos", ["before", "after"])
+def test_review_resets_prior_review_gate_after_reopen_or_worktree_gone(
+    run, tmp_path, monkeypatch, capsys, reset, seat_pos
+):
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, 'review_command = "true"\n')
+    argv = (
+        ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+        if seat_pos == "before"
+        else ["--run", str(run), "T1", "--seat", "agent1", "--base", "main"]
+    )
+    assert review.main(argv) == 0
+    # Intact carried PR branch with no reopen or worktree_gone keeps its one-review gate.
+    assert review.main(argv) == 1
+    assert "had its local review" in capsys.readouterr().err
+    if reset == "reopen":
+        board.change(run, lambda _: [board.event("orchestrator", "reopen", "T1", text="redo")])
+    else:
+        board.change(
+            run,
+            lambda _: [
+                board.event("orchestrator", "note", "T1", text="cleared missing worktree", worktree_gone=True),
+                board.event("agent1", "note", "T1", text="new tree", worktree=str(repo)),
+            ],
+        )
+    # First review after reopen or worktree_gone passes without --again, then re-arms the gate.
+    assert review.main(argv) == 0
+    assert review.main(argv) == 1
+    assert "had its local review" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("signal_text", [
+    "API Error: HTTP 429 Too Many Requests",
+    "rate_limit_error: try later",
+    "Error: RESOURCE_EXHAUSTED",
+    "You've hit your limit",
+    "ERROR: exceeded retry limit, last status: 429 Too Many Requests",
+    "API error (attempt 8): Error 429 Too Many Requests: rate limited",
+    "API Error: Request rejected (429) · All credentials for model m are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit)",
+])
+@pytest.mark.parametrize("seat_pos", ["before", "after"])
+def test_review_fallback_runs_on_primary_rate_limit_and_records_note(
+    run, tmp_path, monkeypatch, capsys, signal_text, seat_pos
+):
+    primary = f"echo {shlex.quote(signal_text)} >&2; exit 1"
+    fallback = 'printf "%s|%s" "$TEAM_REVIEW_BASE" "${TEAM_TRANSPORT-unset}" > fallback-seen; echo fallback ok'
+    toml = f"review_command = {json.dumps(primary)}\nreview_fallback = {json.dumps(fallback)}\n"
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)
+    monkeypatch.setenv("TEAM_TRANSPORT", "rex")
+    argv = (
+        ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+        if seat_pos == "before"
+        else ["T1", "--base", "main", "--run", str(run), "--seat", "agent1"]
+    )
+    assert review.main(argv) == 0
+    got = capsys.readouterr()
+    assert signal_text in got.err
+    assert (repo / "fallback-seen").read_text() == "main|unset"
+    assert review_notes(run) == ["local review by the run's review_fallback (primary rate-limited)"]
+
+
+def test_with_a_fallback_set_the_seat_still_sees_the_review_as_it_comes(run, tmp_path):
+    """A review's log that stays empty until the end reads as a hung job."""
+    repo = tmp_path / "wt"
+    repo.mkdir()
+    code = "import sys, review; from pathlib import Path; review.run_reviewer(sys.argv[1], None, Path(sys.argv[2]), dict(__import__('os').environ), True)"
+    command = "echo first; echo second >&2; while [ ! -e seen ]; do sleep 0.02; done; echo last"
+    with subprocess.Popen([sys.executable, "-c", code, command, str(repo)], cwd=PLUGIN / "scripts", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p:
+        watchdog = threading.Timer(5, p.kill)
+        watchdog.start()
+        assert (p.stdout.readline(), p.stderr.readline()) == ("first\n", "second\n")
+        (repo / "seen").touch()
+        assert p.stdout.readline() == "last\n"
+        watchdog.cancel()
+
+
+@pytest.mark.parametrize("finding", [
+    "api.py:3 swallows HTTP 429, so a rate limit is never seen",
+    "- P1: Error 429 from the provider is retried for ever",
+    "The error handler drops rate_limit_error",
+    "1. Errors: a (429) ends the job",
+    "Error handling on a 429 is missing in api.py",
+])  # fmt: skip
+def test_a_failed_review_that_speaks_of_rate_limits_is_not_replaced_by_the_fallbacks(run, tmp_path, monkeypatch, finding):
+    toml = f"review_command = {json.dumps(f'echo {shlex.quote(finding)}; exit 1')}\nreview_fallback = \"touch fallback-ran\"\n"
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    assert review.main(argv) == 1
+    assert not (repo / "fallback-ran").exists() and review_notes(run) == []
+
+
+def test_a_limit_followed_by_a_reviewers_own_cleanup_still_calls_the_fallback(run, tmp_path, monkeypatch):
+    primary = "echo 'API Error: Request rejected (429)'; seq 1 200; seq 1 200 >&2; exit 1"
+    toml = f"review_command = {json.dumps(primary)}\nreview_fallback = \"touch fallback-ran\"\n"
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    assert review.main(argv) == 0
+    assert (repo / "fallback-ran").exists()
+
+
+def test_review_fallback_runs_on_builtin_claude_429_and_skips_non_429_or_same_command(
+    run, tmp_path, monkeypatch, capsys
+):
+    fallback = "echo fallback-ran > fallback-ran"
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, f"review_fallback = {json.dumps(fallback)}\n")
+    claude = tmp_path / "bin" / "claude"
+    # Non-429 exit 1 does not trigger review_fallback.
+    claude.write_text("#!/bin/sh\necho 'syntax error at line 429' >&2\nexit 1\n")
+    claude.chmod(0o755)
+    assert review.main(argv) == 1
+    assert not (repo / "fallback-ran").exists()
+    assert review_notes(run) == []
+
+    # Built-in claude HTTP 429 triggers review_fallback automatically.
+    claude.write_text("#!/bin/sh\necho 'API Error: Request rejected (429)' >&2\nexit 1\n")
+    claude.chmod(0o755)
+    assert review.main(argv) == 0
+    assert (repo / "fallback-ran").read_text().strip() == "fallback-ran"
+    assert review_notes(run) == ["local review by the run's review_fallback (primary rate-limited)"]
+
+    # Identical review_fallback does not re-run primary.
+    same = "echo 'HTTP 429' >> runs; exit 1"
+    (run / "team.toml").write_text(f"review_command = {json.dumps(same)}\nreview_fallback = {json.dumps(same)}\n")
+    assert review.main([*argv, "--again", "retry"]) == 1
+    assert len((repo / "runs").read_text().splitlines()) == 1
 
 
 @pytest.mark.parametrize("tool", [
