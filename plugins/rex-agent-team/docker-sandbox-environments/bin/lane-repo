@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Put a repo in the lane, ready to work in and push from, and print its folder: cloned, or pulled if
 # it is already here, with what its pre-push hook needs (lane-ready).
-#   lane-repo <owner/name | git URL>
+#   lane-repo <owner/name | git URL> [branch]
 # GitHub access is the lane's own (./secrets on the Mac); nothing is saved here.
 set -euo pipefail
-repo=${1:?usage: lane-repo <owner/name | git URL>}
+repo=${1:?usage: lane-repo <owner/name | git URL> [branch]}
+branch=${2-}
 [[ $repo == *:* ]] || repo=https://github.com/$repo.git
 dir=$HOME/workspace/$(basename "$repo" .git)
 ready=$(cd -- "$(dirname -- "$0")" && pwd)/lane-ready  # absolute, as lane-ready is run after the cd below
@@ -29,7 +30,32 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
     if [[ -d $dir/.git ]]; then
         of=$(git -C "$dir" remote get-url origin)
         [[ $(name "$of") == "$(name "$repo")" || $(name "$of") == "$now" ]] || { echo "lane-repo: $dir already holds $of"; exit 1; }
-        git -C "$dir" pull --ff-only
+        if [[ -z $branch ]]; then
+            git -C "$dir" pull --ff-only
+        else
+            ref=refs/heads/$branch
+            git check-ref-format "$ref"
+            tree=
+            if git -C "$dir" show-ref --verify --quiet "$ref"; then
+                tree=$(git -C "$dir" for-each-ref --format='%(worktreepath)' "$ref")
+                args=("$branch")
+            else
+                git -C "$dir" fetch origin "$ref"
+                args=(-b "$branch" FETCH_HEAD)
+            fi
+            if [[ -z $tree ]]; then
+                mkdir -p "$dir/.worktrees"
+                tree=$(mktemp -d "$dir/.worktrees/${branch//\//-}.XXXXXX")
+                git -C "$dir" worktree add "$tree" "${args[@]}"
+            fi
+            dir=$tree
+            [[ $(git -C "$dir" symbolic-ref -q HEAD) == "$ref" ]] || { echo "lane-repo: $dir is not on $branch"; exit 1; }
+            git -C "$dir" pull --ff-only origin "$ref"
+        fi
+    elif [[ -n $branch ]]; then
+        git clone --branch "$branch" "$repo" "$dir"
+        # Clone also accepts a tag, leaving HEAD detached.
+        [[ $(git -C "$dir" branch --show-current) == "$branch" ]] || { echo "lane-repo: $branch is not a branch"; exit 1; }
     else
         git clone "$repo" "$dir"
     fi

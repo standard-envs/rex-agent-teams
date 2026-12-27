@@ -29,7 +29,7 @@ if [[ -n ${SE_NAME-} && -n ${SE_REPO-} ]]; then
         link=$HOME/workspace/${SE_REPO##*/}
         [[ -e $link || -L $link ]] || ln -s "$clone" "$link"
     fi
-    dir=$(lane-repo "$SE_REPO")
+    dir=$(lane-repo "$SE_REPO" "${SE_BRANCH-}")
 fi
 [[ -d $dir ]] || dir=$(lane-repo "$dir")
 dir=$(cd -- "$dir" && pwd -P)

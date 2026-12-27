@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Service lanes honor `SE_BRANCH` and reuse or create a linked worktree when the clone is on another branch.
+
 - `review.py`: `review_fallback` in `team.toml` names a second review command, which runs when the first one ends on a provider's rate limit. A ticket that was reopened, or whose lost worktree was cleared, gets its first local review again without `--again`.
 - The board: `board note <id> --worktree ""` (orchestrator) clears a carried worktree that is gone, and a refused carried ticket says which of its spec and worktree is missing. `board handoff --seat <seat>` lists that seat's mistakes by number. `board show <id>` prints the commit its last `board ran` ran on. `team assign` and `board reassign`, refused because of a seat's own open PR, no longer put that seat on hold.
 - `board ready` and `hooks/pr_queue.py` also pass on what a review bot lists under "Additional comments" in the text of its review. The Stop hook says open threads together with a base conflict once, as it does each alone. The minder names a ticket in review whose background job stopped writing.
