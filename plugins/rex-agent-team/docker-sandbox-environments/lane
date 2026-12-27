@@ -181,7 +181,7 @@ board() {  # over SSH, so only this Mac can open it
 }
 unboard() { pkill -f -- "-L [0-9.:]+ $1" || true; }  # <its ssh address>
 # LANE_SSH_HOSTS: hosts this Mac reaches by their name in its ssh config, such as a build machine on the lane's Tailscale
-# network. A lane gets a key marked rex-lane-<vm id>. Automatic service completion leaves it to expire.
+# network. A lane gets a key marked rex-lane-<vm id>.
 grant() {  # <lane> <vm id>
     local h dir name user port known ok until target=$1
     [[ $runtime != se ]] || target=$2
@@ -732,7 +732,14 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
     [[ $why != *deleted ]] || rm -f -- "$mark" "$idle" "$receipt"  # a stopped lane may start again, and has been told
     # A lane that stops before a failed save is tried again is still there to save, by hand (2026-12-15).
     [[ $why == *deleted || $retry == 0 ]] || why+=", and its save failed: ./lane rm $1 saves and deletes it"
-    [[ $runtime == se || $why != "is deleted" ]] || revoke "$2"  # by Docker, at its 24 hours
+    if [[ $runtime == se ]]; then
+        # A stopped sandbox can resume. A successful list omits a deleted sandbox.
+        case $state in
+            ""|deleted|ended|failed) [[ ! $2 =~ $uuid ]] || revoke "$2" ;;
+        esac
+    elif [[ $why == "is deleted" ]]; then
+        revoke "$2"  # by Docker, at its 24 hours
+    fi
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
     [[ $runtime != se ]] || return 0
@@ -767,7 +774,7 @@ show() {  # Rex reaches a lane over SSH: in the cloud by the VM's id, which a ne
     note "$1" "$id" || true
     if ! rex hosts list | awk -v n="$1" -v a="$at" '$1 == n && $2 == a { ok = 1 } END { exit !ok }'; then
         rex hosts remove "$1" >/dev/null 2>&1 || true
-        rex hosts add "$1" "$at"
+        rex hosts add "$1" "$at" || return
     fi
     cat <<END
 
@@ -819,10 +826,13 @@ service_up() {  # <board> <repo>: the service starts lane-start in its clone
     answer=$(LANE_REPO="$2" service_stage create --name "$1" --repo "$2" --ttl "${minutes}m" --json)
     name=$(jq -er '.name' <<<"$answer")
     vm=$(jq -er '.sandbox_id' <<<"$answer")
+    echo "Created $name ($vm). Billing may continue if setup fails. Check se sandbox ls."
+    echo "Restart copying while running with LANE_CLOUD=se ./lane sync $name"
+    echo "Request save and deletion with LANE_CLOUD=se ./lane rm $name"
     jq -e '.ssh' <<<"$answer" >/dev/null ||
         { echo "lane: $name has no SSH address. Check se sandbox ls" >&2; return 1; }
-    show "$name" "$vm"
-    send_sign_ins "$vm"
+    show "$name" "$vm" || echo "lane: could not add $name to Rex. Add ssh://$(at "$name" "$vm") manually." >&2
+    send_sign_ins "$vm" || echo "lane: could not send the sign-in list to $name. Check the available sign-ins." >&2
     grant "$name" "$vm" || echo "lane: $name got no key for LANE_SSH_HOSTS" >&2
     sync "$name" "$vm"
     board "$name" "$vm"

@@ -1301,14 +1301,15 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
                 "sandbox ls --json") cat "$HOME/rows"; [[ ! -f $HOME/next ]] || mv "$HOME/next" "$HOME/rows" ;;
                 "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
                 "sandbox build "*) test -f "$3/se.toml" ;;
-                "sandbox exec "*) cat >> "$HOME/exec-input" ;;
+                "sandbox exec "*) cat >> "$HOME/exec-input"; exit "${EXEC_STATUS:-0}" ;;
                 "sandbox rm "*) [[ ! -f $HOME/after ]] || mv "$HOME/after" "$HOME/rows"; exit "${REMOVE_STATUS:-0}" ;;
                 *) exit 2 ;;
             esac""",
         sbx='echo "sbx $*" >> "$HOME/log"; echo "[]"',
         docker='echo "docker $*" >> "$HOME/log"; exit 1',
-        rex='echo "rex $*" >> "$HOME/log"',
+        rex='echo "rex $*" >> "$HOME/log"; [[ $* != "hosts add "* ]] || exit "${REX_STATUS:-0}"',
         ssh="""echo "ssh $*" >> "$HOME/log"; cat >/dev/null
+            if [[ $1 == -fN ]]; then exit "${BOARD_STATUS:-0}"; fi
             if [[ -n $DB_STARTING && $* == *psql* ]]; then exit 2; fi
             if [[ $* == *"bash -s stream" ]]; then
                 sed -i.bak s/running/stopped/ "$HOME/rows"
@@ -1320,7 +1321,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
             elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo 2026-12-22T12:31:00Z; fi""",
         pkill="", sleep="", createdb="",
         osascript='echo "$*" >> "$HOME/notices"',
-        pgrep='[[ -z $DB_STARTING ]]',
+        pgrep='[[ -z $DB_STARTING && -z $CHECK_FOLLOW ]]',
         nohup='echo "$LANE_CLOUD $*" >&"$FOLLOW_FD"',
     )
     read, write = os.pipe()
@@ -1331,6 +1332,34 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
                                  check=False, pass_fds=(write,), env=env | settings)
         (tmp / "started").write_text(started.read())
     return run, (tmp / "log").read_text().splitlines() if (tmp / "log").exists() else []
+
+
+@pytest.mark.parametrize("failure, problem", [("REX_STATUS", "Rex"), ("EXEC_STATUS", "sign-in list"), ("BOARD_STATUS", "tunnel")])
+def test_service_up_preserves_the_record_after_setup_failure(tmp_path, failure, problem):
+    """A failed host update, sign-in list or tunnel leaves the follower and recovery instructions."""
+    run, calls = service_lane(tmp_path, "up", "x", "owner/project", CHECK_FOLLOW="1", **{failure: "7"})
+    assert (tmp_path / "started").read_text().startswith(f"se {tmp_path}/lane follow x-2 {SANDBOX} ")
+    assert any("sync/mac.sql" in c for c in calls)
+    assert not any(" rm " in c for c in calls)
+    assert problem in run.stderr
+    assert "LANE_CLOUD=se ./lane rm x-2" in run.stdout + run.stderr
+    assert f"{SANDBOX}.sandbox" in run.stdout + run.stderr
+    assert (run.returncode != 0) == (failure == "BOARD_STATUS")
+
+
+@pytest.mark.parametrize("state", ["", "deleted", "ended", "failed", "stopped", "saving", "stopping", "starting", "resuming"])
+def test_service_follow_revokes_host_keys_only_on_terminal_exit(tmp_path, state):
+    """Remove the original key on each configured host without SSH to the sandbox."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state=state, LANE_SSH_HOSTS="build test")
+    assert run.returncode == 0 and calls[0] == "se sandbox ls --json"
+    cleanup = [c for c in calls if c.startswith("ssh ")]
+    if state in ("", "deleted", "ended", "failed"):
+        assert len(cleanup) == 2
+        assert all(f" {host} f=~/.ssh/authorized_keys" in c for c, host in zip(cleanup, ("build", "test"), strict=True))
+        assert sum(f"rex-lane-{SANDBOX}$" in c for c in calls) == 2
+    else:
+        assert not cleanup
+    assert not any(".sandbox" in c or "se sandbox rm" in c for c in calls)
 
 
 def test_service_up_starts_follow_before_guest_database_is_ready(tmp_path):
@@ -1352,6 +1381,9 @@ def test_service_failed_copy_keeps_explicit_sync_and_stopped_launch_unsuccessful
     assert run.returncode != 0 and "could not copy" in run.stderr
     assert not (tmp_path / "started").read_text()
     assert not any(c.startswith("ssh -fN ") for c in calls)
+    if command == "up":
+        assert "LANE_CLOUD=se ./lane sync x-2" in run.stdout + run.stderr
+        assert "LANE_CLOUD=se ./lane rm x-2" in run.stdout + run.stderr
 
 
 def test_service_follow_reports_the_handoff_once(tmp_path):

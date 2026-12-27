@@ -158,7 +158,7 @@ In its orchestrator tab, name the lineup when you start the work: `/rex-issue-la
 
 ### Cloud lane
 
-For the [sandbox service](docker-sandbox-environments/README.md#sandbox-service), set `LANE_CLOUD=se` on the Mac. Each launch starts with an empty board. Use the returned name for later commands. The service handles the save and deletion on completion.
+For the [sandbox service](docker-sandbox-environments/README.md#sandbox-service), set `LANE_CLOUD=se` on the Mac. Each launch starts with an empty board. Use the returned name for later commands. If local setup fails, check `se sandbox ls` and use the recovery commands printed by `up`. The service handles the save and deletion on completion.
 
 The Docker instructions below apply with `LANE_CLOUD=docker` or the setting unset.
 

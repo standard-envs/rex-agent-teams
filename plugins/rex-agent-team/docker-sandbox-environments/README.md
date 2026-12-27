@@ -46,6 +46,10 @@ LANE_CLOUD=se ./lane ls
 
 Use the returned name, such as `billing-2`, for later commands. If the list shows two sandboxes with that name, `./lane` cannot look one up by name. In Rex, choose **Add Remote Host** and paste the printed `ssh://<id>.sandbox` address. Open the lane and give the orchestrator your task. The team starts with an empty board because the launcher skips the previous board and unpushed work. After creation, `up` needs an SSH address to continue and tries to send available browser sign-ins.
 
+After reading the sandbox name and ID, `up` prints commands to restart copying or request a save and deletion. A failed Rex host registration or sign-in list transfer prints a warning and lets setup continue. If setup fails, check `se sandbox ls` before starting another lane. The first one may still be billing.
+
+For `LANE_SSH_HOSTS`, the follower tries to remove the sandbox key from the configured hosts when the sandbox ID disappears from the list or its state is `ended`, `failed` or `deleted`. It leaves the key in place on a stop so the sandbox can resume. The grant requests a 25-hour expiry in case cleanup misses it.
+
 The Mac copies the record to Postgres. If the first copy fails during `up` and the service still lists that ID as `running`, the follower retries the copy. The board may still be starting. To restart the copy on a running lane, run `LANE_CLOUD=se ./lane sync billing-2`. Before each stream connection the follower checks the sandbox ID and state. It retries a failed lookup and exits when a successful list omits the ID or shows a state other than `running`. A manual SSH connection can wake a stopped sandbox.
 
 `LANE_TTL` defaults to `23h50m` (1430 minutes). With the shipped manifest, a personal launch requests a stop at timeout. A stopped sandbox still costs money. On normal completion, `lane-done` records a note and calls `/opt/se/se-done` if executable. The follower asks macOS to notify you when it sees a new completion timestamp. Check `se sandbox ls` even if you see that notice. The signal asks the service to run the finish command and save `.lane-save.tgz` before deletion.
