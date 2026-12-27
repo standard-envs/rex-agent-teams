@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parents[1] / "docker-sandbox-environments"
 
 
 def test_stage_writes_context_without_building_or_including_credentials(tmp_path):
-    """Staging leaves a usable context and never invokes Docker or saves keys."""
+    """Staging creates a context without invoking Docker or copying the supplied key."""
     commands = tmp_path / "bin"
     commands.mkdir()
     docker = commands / "docker"
@@ -130,7 +130,7 @@ def test_sandbox_is_the_final_image_stage():
      ("prompt", 9, 0), ("prompt", 0, 3), ("prompt", 0, 1)],
 )
 def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_path, prompt, launcher_exit, team_exit):
-    """A service launch preserves its environment and forwards only a nonempty prompt."""
+    """A service launch preserves its environment and attempts a nonempty prompt."""
     home = tmp_path / "home"
     home.mkdir()
     (home / ".claude.json").write_text("{}")
