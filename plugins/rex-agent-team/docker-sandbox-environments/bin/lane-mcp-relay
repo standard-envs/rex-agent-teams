@@ -1,0 +1,899 @@
+#!/usr/bin/env python3
+"""Loopback Bearer-auth forwarder for Streamable HTTP MCP gateways (e.g. Standard Environments /api/mcp).
+
+Usage: printf '%s\\n' "$LANE_MCP_KEY" | lane-mcp-relay <upstream-url> [port]
+
+Listens only on 127.0.0.1:<port> (default 7070), reads the Bearer token from stdin so it never
+appears in argv, injects Authorization: Bearer <token>, and streams both JSON and SSE responses
+so every seat CLI can use an unauthenticated localhost URL via lane-mcp.
+"""
+
+from __future__ import annotations
+
+import errno
+import http.client
+import http.server
+import io
+import os
+import posixpath
+import re
+import selectors
+import signal
+import socket
+import ssl
+import sys
+import threading
+import time
+from typing import Any
+import urllib.parse
+
+CONNECT_TIMEOUT = 300.0
+REQUEST_TIMEOUT = 60.0
+STREAM_CHUNK_SIZE = 16384
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
+_HEX_RE = re.compile(rb"^[0-9A-Fa-f]+$")
+
+HOP_BY_HOP = frozenset({
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "content-length",
+})
+
+FORWARD_REQ_HEADERS = (
+    "Accept",
+    "Content-Type",
+    "Mcp-Session-Id",
+    "MCP-Protocol-Version",
+    "Last-Event-ID",
+    "User-Agent",
+)
+
+
+def _is_valid_header_name(name: str) -> bool:
+    return bool(_HEADER_NAME_RE.fullmatch(name))
+
+
+def _clean_header_value(value: str) -> str:
+    return value.replace("\r", "").replace("\n", "")
+
+
+class _ClientReadTimeout(Exception):
+    pass
+
+
+class _ClientDisconnected(Exception):
+    pass
+
+
+class _ForbiddenRequest(Exception):
+    pass
+
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _validate_loopback_headers(headers: http.client.HTTPMessage, server_port: int) -> None:
+    """Reject DNS-rebinding Host headers and untrusted browser Origin / Sec-Fetch-Site headers."""
+    host_headers = headers.get_all("Host") or []
+    if len(host_headers) != 1:
+        raise _ForbiddenRequest("Host header must be present once")
+    raw_host = host_headers[0].strip()
+    if (
+        not raw_host
+        or _has_control_chars(raw_host)
+        or any(ch.isspace() or ch in "@/?#\\" for ch in raw_host)
+        or raw_host.endswith(":")
+    ):
+        raise _ForbiddenRequest("invalid Host header")
+    try:
+        parsed_host = urllib.parse.urlsplit(f"//{raw_host}")
+        host_port = parsed_host.port
+    except ValueError as exc:
+        raise _ForbiddenRequest("invalid Host header") from exc
+    if (
+        parsed_host.scheme
+        or parsed_host.path
+        or parsed_host.query
+        or parsed_host.fragment
+        or parsed_host.username is not None
+        or parsed_host.password is not None
+        or parsed_host.hostname is None
+        or parsed_host.hostname.lower() not in _LOOPBACK_HOSTS
+    ):
+        raise _ForbiddenRequest("non-loopback Host header")
+    if host_port is not None and host_port != server_port:
+        raise _ForbiddenRequest("Host port mismatch")
+
+    origin_headers = headers.get_all("Origin") or []
+    if origin_headers:
+        if len(origin_headers) != 1:
+            raise _ForbiddenRequest("multiple Origin headers")
+        raw_origin = origin_headers[0].strip()
+        if not raw_origin or _has_control_chars(raw_origin) or any(ch.isspace() for ch in raw_origin) or raw_origin.endswith(":"):
+            raise _ForbiddenRequest("invalid Origin header")
+        try:
+            parsed_origin = urllib.parse.urlsplit(raw_origin)
+            origin_port = parsed_origin.port
+        except ValueError as exc:
+            raise _ForbiddenRequest("invalid Origin header") from exc
+        eff_port = origin_port if origin_port is not None else 80
+        if (
+            parsed_origin.scheme.lower() != "http"
+            or parsed_origin.username is not None
+            or parsed_origin.password is not None
+            or parsed_origin.path
+            or parsed_origin.query
+            or parsed_origin.fragment
+            or parsed_origin.hostname is None
+            or parsed_origin.hostname.lower() not in _LOOPBACK_HOSTS
+            or eff_port != server_port
+        ):
+            raise _ForbiddenRequest("untrusted Origin header")
+
+    sfs_headers = headers.get_all("Sec-Fetch-Site") or []
+    if sfs_headers:
+        if len(sfs_headers) != 1 or sfs_headers[0].strip().lower() not in ("same-origin", "none"):
+            raise _ForbiddenRequest("cross-site browser request")
+
+
+def _wait_for_upstream(
+    up_sock: socket.socket | int,
+    client_sock: socket.socket,
+    up_event: int = selectors.EVENT_READ,
+    deadline: float | None = None,
+) -> None:
+    """Wait until up_sock is ready for up_event, aborting on client disconnect or deadline."""
+    if client_sock.fileno() < 0:
+        raise _ClientDisconnected()
+    with selectors.DefaultSelector() as sel:
+        sel.register(up_sock, up_event, "up")
+        watching_client = True
+        try:
+            sel.register(client_sock, selectors.EVENT_READ, "client")
+        except (OSError, ValueError) as exc:
+            raise _ClientDisconnected() from exc
+        while True:
+            timeout: float | None = None
+            if deadline is not None:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    raise TimeoutError("upstream I/O timed out")
+            if not watching_client:
+                # Client has unread bytes in its recv buffer; check SO_ERROR periodically so
+                # a TCP RST (cancelled/killed client) still aborts promptly without busy-looping.
+                try:
+                    if client_sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) != 0:
+                        raise _ClientDisconnected()
+                except OSError as exc:
+                    raise _ClientDisconnected() from exc
+                timeout = 0.1 if timeout is None else min(timeout, 0.1)
+            try:
+                events = sel.select(timeout)
+            except OSError as exc:
+                if client_sock.fileno() < 0:
+                    raise _ClientDisconnected() from exc
+                raise
+            if not events:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("upstream I/O timed out")
+                continue
+            if any(key.data == "up" for key, _ in events):
+                return
+            if watching_client and any(key.data == "client" for key, _ in events):
+                try:
+                    if len(client_sock.recv(1, socket.MSG_PEEK)) == 0:
+                        raise _ClientDisconnected()
+                except OSError as exc:
+                    raise _ClientDisconnected() from exc
+                # Client has unread bytes rather than EOF; stop selecting on client_sock
+                # for this wait so select() does not busy-loop.
+                sel.unregister(client_sock)
+                watching_client = False
+
+
+class _InFlightResolve:
+    """Single-flight DNS resolution shared across concurrent retries to the same (host, port)."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.done = False
+        self.result: list[tuple[Any, ...]] | None = None
+        self.error: BaseException | None = None
+        self.waiters: list[int] = []
+
+    def add_waiter(self, w_fd: int) -> bool:
+        with self.lock:
+            if self.done:
+                return True
+            self.waiters.append(w_fd)
+            return False
+
+    def remove_waiter(self, w_fd: int) -> None:
+        with self.lock:
+            try:
+                self.waiters.remove(w_fd)
+            except ValueError:
+                pass
+
+    def finish(self, result: list[tuple[Any, ...]] | None, error: BaseException | None) -> None:
+        with self.lock:
+            self.result = result
+            self.error = error
+            self.done = True
+            # Write nonblocking 1-byte wakeups while holding self.lock so waiters cannot close w_fd concurrently.
+            for fd in self.waiters:
+                try:
+                    os.write(fd, b"1")
+                except OSError:
+                    pass
+            self.waiters.clear()
+
+
+_RESOLVE_LOCK = threading.Lock()
+_INFLIGHT_RESOLVES: dict[tuple[str, int], _InFlightResolve] = {}
+
+
+def _resolve_cancelable(
+    host: str,
+    port: int,
+    client_sock: socket.socket,
+    deadline: float,
+) -> list[tuple[Any, ...]]:
+    """Resolve host:port while honoring deadline and client disconnect, deduplicating concurrent lookups."""
+    if client_sock.fileno() < 0:
+        raise _ClientDisconnected()
+    try:
+        return socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM, 0, socket.AI_NUMERICHOST)
+    except socket.gaierror:
+        pass
+
+    key = (host, port)
+    start_thread = False
+    with _RESOLVE_LOCK:
+        inflight = _INFLIGHT_RESOLVES.get(key)
+        if inflight is None:
+            inflight = _InFlightResolve()
+            _INFLIGHT_RESOLVES[key] = inflight
+            start_thread = True
+
+    if start_thread:
+        def run_lookup() -> None:
+            res: list[tuple[Any, ...]] | None = None
+            err: BaseException | None = None
+            try:
+                res = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+            except BaseException as exc:
+                err = exc
+            with _RESOLVE_LOCK:
+                if _INFLIGHT_RESOLVES.get(key) is inflight:
+                    del _INFLIGHT_RESOLVES[key]
+            inflight.finish(res, err)
+
+        try:
+            threading.Thread(target=run_lookup, daemon=True).start()
+        except BaseException as exc:
+            with _RESOLVE_LOCK:
+                if _INFLIGHT_RESOLVES.get(key) is inflight:
+                    del _INFLIGHT_RESOLVES[key]
+            inflight.finish(None, exc)
+            raise
+
+    r_fd, w_fd = os.pipe()
+    try:
+        os.set_blocking(r_fd, False)
+        os.set_blocking(w_fd, False)
+        if not inflight.add_waiter(w_fd):
+            _wait_for_upstream(r_fd, client_sock, selectors.EVENT_READ, deadline)
+    finally:
+        inflight.remove_waiter(w_fd)
+        os.close(r_fd)
+        os.close(w_fd)
+
+    if inflight.error is not None:
+        raise inflight.error
+    assert inflight.result is not None
+    return inflight.result
+
+
+def _connect_cancelable(
+    host: str,
+    port: int,
+    client_sock: socket.socket,
+    deadline: float,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> socket.socket:
+    """Establish a nonblocking TCP (and optional TLS) connection, aborting on client disconnect or deadline."""
+    infos = _resolve_cancelable(host, port, client_sock, deadline)
+    if not infos:
+        raise OSError(f"getaddrinfo returned an empty list for {host}:{port}")
+    last_err: OSError | None = None
+    sock: socket.socket | None = None
+    for family, socktype, proto, _, sockaddr in infos:
+        cand: socket.socket | None = None
+        try:
+            cand = socket.socket(family, socktype, proto)
+            cand.setblocking(False)
+            err = cand.connect_ex(sockaddr)
+            if err in (errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY, errno.EINTR):
+                _wait_for_upstream(cand, client_sock, selectors.EVENT_WRITE, deadline)
+                err = cand.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err not in (0, errno.EISCONN):
+                raise OSError(err, os.strerror(err))
+            sock = cand
+            cand = None
+            break
+        except TimeoutError:
+            if cand is not None:
+                cand.close()
+            raise
+        except OSError as exc:
+            last_err = exc
+            if cand is not None:
+                cand.close()
+        except BaseException:
+            if cand is not None:
+                cand.close()
+            raise
+    if sock is None:
+        assert last_err is not None
+        raise last_err
+    if ssl_ctx is None:
+        return sock
+    tls_sock: socket.socket | None = None
+    try:
+        tls_sock = ssl_ctx.wrap_socket(sock, server_hostname=host, do_handshake_on_connect=False)
+        sock = None  # tls_sock now owns the underlying descriptor
+        while True:
+            try:
+                tls_sock.do_handshake()
+                return tls_sock
+            except ssl.SSLWantReadError:
+                _wait_for_upstream(tls_sock, client_sock, selectors.EVENT_READ, deadline)
+            except ssl.SSLWantWriteError:
+                _wait_for_upstream(tls_sock, client_sock, selectors.EVENT_WRITE, deadline)
+    except BaseException:
+        if tls_sock is not None:
+            tls_sock.close()
+        elif sock is not None:
+            sock.close()
+        raise
+
+
+def _send_all_cancelable(
+    up_sock: socket.socket,
+    client_sock: socket.socket,
+    data: bytes | bytearray | memoryview,
+    deadline: float,
+) -> None:
+    """Send all bytes to nonblocking up_sock, honoring deadline and client disconnect."""
+    view = memoryview(data)
+    sent = 0
+    total = len(view)
+    while sent < total:
+        chunk = view[sent : sent + STREAM_CHUNK_SIZE]
+        try:
+            n = up_sock.send(chunk)
+        except ssl.SSLWantWriteError:
+            _wait_for_upstream(up_sock, client_sock, selectors.EVENT_WRITE, deadline)
+            continue
+        except ssl.SSLWantReadError:
+            _wait_for_upstream(up_sock, client_sock, selectors.EVENT_READ, deadline)
+            continue
+        except BlockingIOError:
+            _wait_for_upstream(up_sock, client_sock, selectors.EVENT_WRITE, deadline)
+            continue
+        if n <= 0:
+            raise BrokenPipeError("upstream closed connection during request write")
+        sent += n
+
+
+class _CancelableReader:
+    """Nonblocking buffered reader over up_sock that checks client_sock for disconnect on every wait.
+
+    Uses nonblocking socket.recv() with SSLWantReadError/SSLWantWriteError handling so TLS 1.3
+    post-handshake records (e.g. NewSessionTicket) never block inside SSL_read past client cancel.
+    """
+
+    def __init__(self, raw: io.RawIOBase, up_sock: socket.socket, client_sock: socket.socket) -> None:
+        self._raw = raw  # holds socket _io_refs so HTTPResponse.close() releases Connection: close sockets
+        self._up_sock = up_sock
+        self._client_sock = client_sock
+        self._buf = bytearray()
+
+    def _read_once(self, max_bytes: int) -> bytes:
+        while True:
+            try:
+                return self._up_sock.recv(max_bytes)
+            except ssl.SSLWantReadError:
+                _wait_for_upstream(self._up_sock, self._client_sock, selectors.EVENT_READ)
+            except ssl.SSLWantWriteError:
+                _wait_for_upstream(self._up_sock, self._client_sock, selectors.EVENT_WRITE)
+            except BlockingIOError:
+                _wait_for_upstream(self._up_sock, self._client_sock, selectors.EVENT_READ)
+
+    def _fill(self, max_bytes: int = STREAM_CHUNK_SIZE) -> bool:
+        chunk = self._read_once(max_bytes)
+        if not chunk:
+            return False
+        self._buf.extend(chunk)
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        if size is None or size < 0:
+            while self._fill():
+                pass
+            out = bytes(self._buf)
+            self._buf.clear()
+            return out
+        while len(self._buf) < size:
+            if not self._fill(max(STREAM_CHUNK_SIZE, size - len(self._buf))):
+                break
+        out = bytes(self._buf[:size])
+        del self._buf[:size]
+        return out
+
+    def read1(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        if size is None or size < 0:
+            size = STREAM_CHUNK_SIZE
+        if not self._buf:
+            return self._read_once(size)
+        out = bytes(self._buf[:size])
+        del self._buf[:size]
+        return out
+
+    def readline(self, limit: int = -1) -> bytes:
+        if limit == 0:
+            return b""
+        while True:
+            search_end = len(self._buf) if limit < 0 else min(len(self._buf), limit)
+            nl = self._buf.find(b"\n", 0, search_end)
+            if nl != -1:
+                end = nl + 1
+                out = bytes(self._buf[:end])
+                del self._buf[:end]
+                return out
+            if limit > 0 and len(self._buf) >= limit:
+                out = bytes(self._buf[:limit])
+                del self._buf[:limit]
+                return out
+            if not self._fill():
+                out = bytes(self._buf)
+                self._buf.clear()
+                return out
+
+    def flush(self) -> None:
+        return
+
+    def fileno(self) -> int:
+        return self._raw.fileno()
+
+    def close(self) -> None:
+        self._buf.clear()
+        self._raw.close()
+
+    @property
+    def closed(self) -> bool:
+        return self._raw.closed
+
+
+class _CancelableResponse(http.client.HTTPResponse):
+    def __init__(
+        self,
+        sock: socket.socket,
+        client_sock: socket.socket,
+        debuglevel: int = 0,
+        method: str | None = None,
+        url: str | None = None,
+    ) -> None:
+        super().__init__(sock, debuglevel=debuglevel, method=method, url=url)
+        self.fp.close()
+        sock.setblocking(False)
+        self.fp = _CancelableReader(sock.makefile("rb", buffering=0), sock, client_sock)  # type: ignore[assignment]
+
+
+def _validate_upstream(url: str, token: str) -> tuple[urllib.parse.SplitResult, int]:
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        print(f"lane-mcp-relay: invalid upstream port in URL: {url}", file=sys.stderr)
+        raise SystemExit(2)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        print(f"lane-mcp-relay: invalid upstream URL: {url}", file=sys.stderr)
+        raise SystemExit(2)
+    if port is None:
+        up_port = 443 if parts.scheme == "https" else 80
+    elif 1 <= port <= 65535:
+        up_port = port
+    else:
+        print(f"lane-mcp-relay: invalid upstream port {port} in URL: {url}", file=sys.stderr)
+        raise SystemExit(2)
+    if token and parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1"):
+        print("lane-mcp-relay: refusing to send Bearer key over plain http:// (use https://, or localhost only)", file=sys.stderr)
+        raise SystemExit(2)
+    return parts, up_port
+
+
+def _parse_listen_port(raw: str) -> int:
+    try:
+        port = int(raw)
+    except ValueError:
+        print(f"lane-mcp-relay: invalid listen port: {raw}", file=sys.stderr)
+        raise SystemExit(2)
+    if not (0 <= port <= 65535):
+        print(f"lane-mcp-relay: invalid listen port: {port}", file=sys.stderr)
+        raise SystemExit(2)
+    return port
+
+
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _strip_mcp_prefix(path: str) -> str:
+    if path in ("/", "/mcp"):
+        return ""
+    if path.startswith("/mcp/"):
+        return path[len("/mcp"):]
+    return path
+
+
+def _target_path(base: urllib.parse.SplitResult, req_path: str) -> str:
+    req = urllib.parse.urlsplit(req_path)
+    if req.scheme or req.netloc or not req.path.startswith("/"):
+        raise ValueError("request path must be an origin-form path starting with /")
+    if _has_control_chars(req.query):
+        raise ValueError("invalid character in request query")
+
+    raw_path = req.path
+    decoded = urllib.parse.unquote(raw_path, errors="strict")
+    # Fixed-point check: when unquote(decoded) == decoded, no number of upstream
+    # decoding passes can reveal further percent-encoded characters; reject multiply-encoded paths outright.
+    if urllib.parse.unquote(decoded, errors="strict") != decoded:
+        raise ValueError("multiply encoded request path is not allowed")
+
+    base_path = base.path.rstrip("/")
+    norm_base = posixpath.normpath(base_path or "/")
+    for candidate in (raw_path, decoded):
+        if not candidate.startswith("/") or "\\" in candidate or "//" in candidate or _has_control_chars(candidate):
+            raise ValueError("invalid character or sequence in request path")
+        if any(seg in (".", "..") for seg in candidate.split("/")):
+            raise ValueError("dot segments are not allowed in request path")
+        joined = f"{base_path}{_strip_mcp_prefix(candidate)}" or "/"
+        norm_path = posixpath.normpath(joined)
+        if norm_base != "/" and norm_path != norm_base and not norm_path.startswith(norm_base + "/"):
+            raise ValueError("request path escapes configured MCP base path")
+
+    path = f"{base_path}{_strip_mcp_prefix(raw_path)}" or "/"
+    query = "&".join(q for q in (base.query, req.query) if q)
+    if _has_control_chars(query):
+        raise ValueError("invalid character in request query")
+    return f"{path}?{query}" if query else path
+
+
+def make_server(
+    upstream_url: str,
+    port: int,
+    token: str,
+    connect_timeout: float = CONNECT_TIMEOUT,
+    request_timeout: float = REQUEST_TIMEOUT,
+) -> http.server.ThreadingHTTPServer:
+    if not (0 <= port <= 65535):
+        print(f"lane-mcp-relay: invalid listen port: {port}", file=sys.stderr)
+        raise SystemExit(2)
+    upstream, up_port = _validate_upstream(upstream_url, token)
+    host = upstream.hostname
+    assert host is not None
+    default_port = 443 if upstream.scheme == "https" else 80
+    host_fmt = f"[{host}]" if ":" in host else host
+    host_header = host_fmt if up_port == default_port else f"{host_fmt}:{up_port}"
+    ssl_ctx = ssl.create_default_context() if upstream.scheme == "https" else None
+
+    class RelayHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = request_timeout
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def _send_error_text(self, status: int, reason: str, message: str) -> None:
+            payload = message.encode("utf-8", "replace")
+            try:
+                self.send_response(status, reason)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                self.wfile.flush()
+            except OSError:
+                self.close_connection = True
+
+        def _parse_request_framing(self) -> tuple[bool, int | None]:
+            te_headers = self.headers.get_all("Transfer-Encoding") or []
+            cl_headers = self.headers.get_all("Content-Length") or []
+            if te_headers:
+                if cl_headers:
+                    raise ValueError("Transfer-Encoding and Content-Length cannot both be set")
+                encodings = [tok.strip().lower() for h in te_headers for tok in h.split(",") if tok.strip()]
+                if encodings != ["chunked"]:
+                    raise ValueError("unsupported Transfer-Encoding")
+                return True, None
+            if not cl_headers:
+                return False, None
+            if len(cl_headers) > 1:
+                raise ValueError("multiple Content-Length headers")
+            cl_val = cl_headers[0].strip()
+            if not (cl_val.isascii() and cl_val.isdigit()):
+                raise ValueError("invalid Content-Length")
+            return False, int(cl_val)
+
+        def _stream_request_body(
+            self,
+            conn: http.client.HTTPConnection,
+            is_chunked: bool,
+            content_length: int | None,
+            deadline: float,
+        ) -> None:
+            if not is_chunked and not content_length:
+                return
+
+            def set_read_deadline() -> None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _ClientReadTimeout("request body timed out")
+                self.connection.settimeout(remaining)
+
+            def read_client_line(limit: int) -> bytes:
+                set_read_deadline()
+                try:
+                    return self.rfile.readline(limit)
+                except TimeoutError as exc:
+                    raise _ClientReadTimeout("request body timed out") from exc
+
+            def read_client_bytes(count: int) -> bytes:
+                set_read_deadline()
+                try:
+                    return self.rfile.read1(count)
+                except TimeoutError as exc:
+                    raise _ClientReadTimeout("request body timed out") from exc
+
+            try:
+                if is_chunked:
+                    while True:
+                        line = read_client_line(4096)
+                        if not line or not line.endswith(b"\n"):
+                            raise ValueError("incomplete chunked request")
+                        size_hex = line.split(b";", 1)[0].strip()
+                        if not _HEX_RE.fullmatch(size_hex):
+                            raise ValueError("invalid chunk size")
+                        size = int(size_hex, 16)
+                        if size == 0:
+                            while True:
+                                trailer = read_client_line(8192)
+                                if not trailer:
+                                    raise ValueError("incomplete chunk trailer")
+                                if trailer in (b"\r\n", b"\n"):
+                                    break
+                                if not trailer.endswith(b"\n"):
+                                    raise ValueError("oversized chunk trailer")
+                            conn.send(b"0\r\n\r\n")
+                            return
+                        rem = size
+                        while rem > 0:
+                            part = read_client_bytes(min(STREAM_CHUNK_SIZE, rem))
+                            if not part:
+                                raise ValueError("truncated chunk body")
+                            conn.send(f"{len(part):x}\r\n".encode("ascii") + part + b"\r\n")
+                            rem -= len(part)
+                        crlf = read_client_line(4)
+                        if crlf not in (b"\r\n", b"\n"):
+                            raise ValueError("missing chunk CRLF")
+                else:
+                    assert content_length is not None
+                    rem = content_length
+                    while rem > 0:
+                        part = read_client_bytes(min(STREAM_CHUNK_SIZE, rem))
+                        if not part:
+                            raise ValueError("truncated request body")
+                        conn.send(part)
+                        rem -= len(part)
+            finally:
+                try:
+                    self.connection.settimeout(request_timeout)
+                except OSError:
+                    pass
+
+        def _forward(self) -> None:
+            try:
+                _validate_loopback_headers(self.headers, self.server.server_address[1])
+            except _ForbiddenRequest as exc:
+                self.close_connection = True
+                self._send_error_text(403, "Forbidden", f"lane-mcp-relay: forbidden request: {exc}\n")
+                return
+
+            try:
+                words = self.requestline.split()
+                raw_target = words[1] if len(words) >= 2 else self.path
+                target = _target_path(upstream, raw_target)
+                is_chunked, content_length = self._parse_request_framing()
+            except ValueError as exc:
+                self.close_connection = True
+                self._send_error_text(400, "Bad Request", f"lane-mcp-relay: invalid request: {exc}\n")
+                return
+
+            conn = http.client.HTTPConnection(host, up_port, timeout=connect_timeout)
+
+            headers_sent = False
+            resp: http.client.HTTPResponse | None = None
+            try:
+                client_sock = self.connection
+                connect_deadline = time.monotonic() + connect_timeout
+                up_sock = _connect_cancelable(host, up_port, client_sock, connect_deadline, ssl_ctx=ssl_ctx)
+                conn.sock = up_sock
+                # connect_timeout bounds TCP/TLS establishment only (cancelable on client
+                # disconnect); keep up_sock nonblocking so request writes are bounded by
+                # request_timeout and cancelable, while response reads stay open for slow MCP
+                # calls and idle SSE streams until the seat disconnects (no arbitrary read
+                # idle timeout or thread cap: AGENTS.md Code rule 7).
+                write_deadline = time.monotonic() + request_timeout
+                conn.send = lambda data: _send_all_cancelable(up_sock, client_sock, data, write_deadline)  # type: ignore[method-assign]
+                conn.putrequest(self.command, target, skip_host=True, skip_accept_encoding=True)
+                conn.putheader("Host", _clean_header_value(host_header))
+                for name in FORWARD_REQ_HEADERS:
+                    val = self.headers.get(name)
+                    if val is not None:
+                        conn.putheader(name, _clean_header_value(val))
+                if is_chunked:
+                    conn.putheader("Transfer-Encoding", "chunked")
+                elif content_length is not None:
+                    conn.putheader("Content-Length", str(content_length))
+                if token:
+                    conn.putheader("Authorization", f"Bearer {_clean_header_value(token)}")
+                conn.endheaders()
+
+                self._stream_request_body(conn, is_chunked, content_length, write_deadline)
+                conn.response_class = lambda sock, *a, **kw: _CancelableResponse(sock, client_sock, *a, **kw)  # type: ignore[assignment]
+                resp = conn.getresponse()
+
+                no_body = self.command == "HEAD" or (100 <= resp.status < 200) or resp.status in (204, 304)
+                raw_length = None if resp.chunked else resp.getheader("Content-Length")
+                parsed_len: int | None = None
+                if raw_length is not None:
+                    try:
+                        n = int(raw_length.strip())
+                        if n >= 0:
+                            parsed_len = n
+                    except ValueError:
+                        parsed_len = None
+
+                ctype = (resp.getheader("Content-Type") or "").lower()
+                is_stream = (not no_body) and (parsed_len is None or "text/event-stream" in ctype)
+
+                headers_sent = True
+                self.send_response(resp.status)
+                for raw_k, raw_v in resp.getheaders():
+                    if not _is_valid_header_name(raw_k) or raw_k.lower() in HOP_BY_HOP:
+                        continue
+                    safe_k = raw_k.replace("\r", "").replace("\n", "")
+                    safe_v = raw_v.replace("\r", "").replace("\n", "")
+                    self.send_header(safe_k, safe_v)
+
+                if no_body:
+                    if self.command == "HEAD" and parsed_len is not None:
+                        self.send_header("Content-Length", str(parsed_len))
+                    self.end_headers()
+                    self.wfile.flush()
+                    resp.read()
+                elif is_stream:
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.flush()
+                    sent = 0
+                    while True:
+                        chunk_max = 8192 if parsed_len is None else min(8192, parsed_len - sent)
+                        if chunk_max <= 0:
+                            break
+                        chunk = resp.read1(chunk_max)
+                        if not chunk:
+                            break
+                        self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
+                        self.wfile.flush()
+                        sent += len(chunk)
+                    if parsed_len is not None and sent != parsed_len:
+                        self.close_connection = True
+                        return
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                else:
+                    assert parsed_len is not None
+                    self.send_header("Content-Length", str(parsed_len))
+                    self.end_headers()
+                    sent = 0
+                    while sent < parsed_len:
+                        chunk = resp.read1(min(STREAM_CHUNK_SIZE, parsed_len - sent))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        sent += len(chunk)
+                    self.wfile.flush()
+                    if sent != parsed_len:
+                        self.close_connection = True
+            except _ClientDisconnected:
+                self.close_connection = True
+                return
+            except _ClientReadTimeout as exc:
+                self.close_connection = True
+                if not headers_sent:
+                    self._send_error_text(408, "Request Timeout", f"lane-mcp-relay: {exc}\n")
+                return
+            except ValueError as exc:
+                self.close_connection = True
+                if not headers_sent:
+                    self._send_error_text(400, "Bad Request", f"lane-mcp-relay: invalid request: {exc}\n")
+                return
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+                return
+            except (http.client.HTTPException, OSError) as exc:
+                if headers_sent:
+                    self.close_connection = True
+                    return
+                self._send_error_text(502, "Bad Gateway", f"lane-mcp-relay: upstream error: {exc}\n")
+            finally:
+                if resp is not None:
+                    resp.close()
+                conn.close()
+
+        do_GET = _forward
+        do_HEAD = _forward
+        do_POST = _forward
+        do_DELETE = _forward
+        do_OPTIONS = _forward
+
+    class RelayServer(http.server.ThreadingHTTPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    # Intentionally unauthenticated on loopback (127.0.0.1) for parity with sbx's MCP_GATEWAY_URL:
+    # the container is the isolation boundary, every seat CLI and repo command runs as the same
+    # `agent` UID (so any per-caller secret written to seat configs by bin/lane-mcp would be
+    # equally readable inside the lane), while _validate_loopback_headers blocks browser DNS
+    # rebinding/CSRF and the relay keeps LANE_MCP_KEY out of configs, argv/env, and archives.
+    return RelayServer(("127.0.0.1", port), RelayHandler)
+
+
+def main() -> None:
+    if len(sys.argv) not in (2, 3) or sys.argv[1] in ("-h", "--help"):
+        print("usage: lane-mcp-relay <upstream-url> [port]", file=sys.stderr)
+        raise SystemExit(0 if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help") else 2)
+
+    upstream_url = sys.argv[1]
+    port = _parse_listen_port(sys.argv[2]) if len(sys.argv) == 3 else 7070
+    token = sys.stdin.read().strip()
+    server = make_server(upstream_url, port, token)
+    ready_path = os.environ.get("LANE_MCP_RELAY_READY")
+    if ready_path:
+        with open(ready_path, "w", encoding="utf-8") as fh:
+            fh.write(f"{os.getpid()} {server.server_address[1]}\n")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    try:
+        server.serve_forever()
+    except SystemExit:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

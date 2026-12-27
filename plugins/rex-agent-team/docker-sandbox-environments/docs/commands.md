@@ -7,7 +7,9 @@ Run these on your Mac, in `plugins/rex-agent-team/docker-sandbox-environments` o
 ```
 ./lane up billing                        # in Docker's cloud, on the repo in LANE_REPO, with roster A
 ./lane up billing owner/other-repo       # on another repo
-LANE_HOST=build-box ./lane up billing    # on your Linux machine: no credits, no time limit
+LANE_HOST=build-box ./lane up billing    # on your Linux machine (sbx): no credits, no time limit
+LANE_RUNTIME=docker LANE_HOST=build-box ./lane up billing
+                                         # on your Linux machine or Mac as a plain Docker container (no sbx)
 LANE_ROSTER=e ./lane up billing          # every seat on Claude
 LANE_RTK=true ./lane up billing          # with rtk on every seat
 ```
@@ -32,6 +34,7 @@ Name a lane after its board, in letters, digits and `-`: it goes on with the boa
 |---|---|
 | `LANE_HOST=build-box` | Runs the lane on [a machine of yours](own-machine.md) |
 | `LANE_HOST=mac` | Runs the lane on [this Mac](own-machine.md#on-a-mac) |
+| `LANE_RUNTIME=docker` | Runs the lane as a [plain Docker container](own-machine.md#plain-docker-containers) without `sbx` (default host `mac`) |
 | `LANE_ROSTER=b`, `c`, `d` or `e` | Picks [another team](#rosters) |
 | `LANE_RTK=true`, or `LANE_RTK=opus,terra` for some seats | Turns on [rtk](../../README.md#cloud-lane), which shortens the shell output a seat reads |
 | `LANE_WITHOUT=neon,grok` | Leaves those seats out, by [name](settings.md#seat-names). `astra,terra,luna` is every Codex seat |
@@ -63,7 +66,8 @@ Each can go in `.env` instead, as the default for every lane. The command line w
 | `./watch billing` | Mirrors the orchestrator in a Rex terminal on the Mac, for a phone that reaches only the Mac's Rex. |
 | `tail sync/billing.log` | Shows how the copying of its record, or its save, is going |
 | `sbx --cloud exec -it billing bash` | Opens a shell in a cloud lane |
-| `ssh billing.build-box.lane-host` | Opens a shell in a lane on your machine |
+| `ssh billing.build-box.lane-host` | Opens a shell in an `sbx` lane on your machine |
+| `ssh billing.build-box.lane-docker` | Opens a shell in a plain Docker lane on your machine |
 
 ## Change a running lane
 
@@ -110,6 +114,8 @@ LANE_HOST=build-box ./secrets                   # its keys
 ```
 
 The upload builds the image for an Intel or AMD machine itself, whenever yours is newer. To build only that one, put `LANE_PLATFORM=linux/amd64` in front of `./build`.
+
+For plain Docker lanes (`LANE_RUNTIME=docker`), `./build-portable` builds locally as `lane:portable` (add `--with-local` to test `local/` locally), `./build-portable --push` publishes a clean multi-arch `linux/amd64,linux/arm64` image to `LANE_PORTABLE_IMAGE` (add `--cache-ref <ref>` to reuse/update a BuildKit registry cache tag, and `--source <https-url>` when pushing a verified public repo to publish `plugin_repo` and `org.opencontainers.image.source`), and `LANE_RUNTIME=docker LANE_HOST=build-box ./lane upload` pulls it on the target machine and layers any `local/` files there.
 
 `./build check` also opens the team once in the new image and prints every seat's screen.
 

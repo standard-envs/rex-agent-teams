@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Build the portable multi-arch lane image (regular Docker containers, no sbx base) with docker buildx.
+# Starts nothing. Leaves ./build (sbx) untouched.
+#   ./build-portable                   build for this machine's processor, loaded as lane:portable (clean, no local/)
+#   ./build-portable --with-local      same, layering local/{home,bin,etc,plugins} on top (local only, never pushed)
+#   ./build-portable --push            build linux/amd64,linux/arm64 (or LANE_PLATFORM) and push to LANE_PORTABLE_IMAGE
+#   ./build-portable --push --cache-ref <ref>   reuse and update a BuildKit registry cache tag
+#   ./build-portable --push --source <url>      publish a verified public https:// source URL in lane.json and OCI labels
+#   ./build-portable check             build locally, then open the team once and print every seat's screen
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+. "$here/settings"
+
+push=0 with_local=0 run_check=0 cache_ref= source_arg=
+while (($#)); do
+    case "$1" in
+        --push) push=1 ;;
+        --with-local) with_local=1 ;;
+        --cache-ref)
+            (($# >= 2 && ${#2} > 0)) || { echo "build-portable: --cache-ref needs an image reference" >&2; exit 2; }
+            cache_ref=$2
+            shift ;;
+        --source)
+            (($# >= 2 && ${#2} > 0)) || { echo "build-portable: --source needs an https:// repository URL" >&2; exit 2; }
+            source_arg=$2
+            shift ;;
+        check) run_check=1 ;;
+        -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        *) echo "build-portable: unknown argument: $1" >&2; sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+    esac
+    shift
+done
+if [[ -n $source_arg ]]; then
+    # --push omits source metadata by default; --source is the caller's explicit attestation that
+    # this URL is public (automated via github.event.repository.private == false in CI). Reject
+    # userinfo, query strings, and fragments so credentials cannot slip into image labels or lane.json.
+    [[ $source_arg =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+$ ]] || {
+        echo "build-portable: --source must be a clean https://<host>/<path> repository URL (no userinfo, query, or fragment)" >&2
+        exit 2
+    }
+fi
+if ((push && with_local)); then
+    echo "build-portable: refusing --push with --with-local; local/ files stay off public registries" >&2
+    exit 2
+fi
+if ((push && run_check)); then
+    echo "build-portable: run check locally without --push" >&2
+    exit 2
+fi
+
+inputs=(home bin etc lane.json sandbox.md check sync/carry-in.sql lane.dockerfile portable-base.dockerfile)
+checked_inputs=("${inputs[@]}" build-portable settings)
+plugin_spec=(. ':!docker-sandbox-environments')
+if ((push)); then
+    dirty=$(
+        git -C "$here" status --porcelain --untracked-files=all -- "${checked_inputs[@]}"
+        git -C "$here/.." status --porcelain --untracked-files=all -- "${plugin_spec[@]}"
+    )
+    if [[ -n $dirty ]]; then
+        echo "build-portable: refusing --push with uncommitted or untracked image inputs; commit or stash them first:" >&2
+        printf '%s\n' "$dirty" >&2
+        exit 2
+    fi
+fi
+
+stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-portable.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+if ((push)); then
+    # Stage every pushed image input from HEAD so uncommitted or gitignored files never leak into published tags.
+    git -C "$here" archive HEAD -- "${inputs[@]}" | tar -x -C "$stage"
+    mv "$stage/sync/carry-in.sql" "$stage/carry-in.sql"
+    rmdir "$stage/sync"
+else
+    cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
+fi
+mkdir "$stage/plugins"
+if ((with_local)); then
+    for own in home bin etc; do
+        [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
+    done
+    [[ ! -d $here/local/plugins ]] || cp -R "$here/local/plugins/." "$stage/plugins/"
+fi
+mkdir "$stage/plugin"
+git -C "$here/.." archive HEAD "${plugin_spec[@]}" | tar -x -C "$stage/plugin"
+commit=$(git -C "$here/.." rev-parse HEAD)
+# On --push, never infer repository visibility from the local git remote (even a github.com remote
+# may be private): only embed plugin_repo / org.opencontainers.image.source when explicitly opted in via --source.
+if [[ -n $source_arg ]]; then
+    origin=$source_arg
+elif ((push)); then
+    origin=
+else
+    origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
+    origin=$(sed -E \
+        -e 's#^((https?|ssh)://)[^/@]*@#\1#' \
+        -e 's#^ssh://github\.com(:[0-9]+)?/#https://github.com/#' \
+        -e 's#^git@github\.com:#https://github.com/#' <<<"$origin")
+fi
+if [[ -n $origin ]]; then
+    path=$(git -C "$here/.." rev-parse --show-prefix)
+    jq --arg r "$origin" --arg c "$commit" --arg p "$path" '.plugin_repo = $r | .plugin_commit = $c | .plugin_path = $p' \
+        "$stage/lane.json" > "$stage/lane.json.tmp"
+    mv "$stage/lane.json.tmp" "$stage/lane.json"
+fi
+find "$stage" -name .DS_Store -delete
+chmod -R a+rX "$stage/etc"
+
+# Compose portable-base.dockerfile + lane.dockerfile so CLI versions and plugin setup keep one source of truth.
+df_dir=$here
+((!push)) || df_dir=$stage
+{
+    cat "$df_dir/portable-base.dockerfile"
+    printf '\n'
+    sed -E -e '/^ARG BASE_IMAGE=/d' -e 's/^FROM \$\{BASE_IMAGE\} AS lane$/FROM portable-base AS lane/' "$df_dir/lane.dockerfile"
+} > "$stage/portable.dockerfile"
+((!push)) || rm -f "$stage/portable-base.dockerfile" "$stage/lane.dockerfile"
+
+source_url=
+[[ ! $origin =~ ^https:// ]] || source_url=${origin%.git}
+args=(buildx build --pull --progress=plain -f "$stage/portable.dockerfile" --target lane --label "plugin_commit=$commit")
+[[ -z $source_url ]] || args+=(--label "org.opencontainers.image.source=$source_url")
+
+if ((push)); then
+    platforms=${LANE_PLATFORM:-linux/amd64,linux/arm64}
+    # Multi-platform pushes and registry caches need a docker-container (or remote) driver;
+    # if the active Buildx builder uses the default `docker` driver, select/create a dedicated
+    # `lane-portable` docker-container builder without changing the user's default builder.
+    driver=
+    if inspect_out=$(docker buildx inspect 2>/dev/null); then
+        driver=$(awk '/^Driver:/ { print $2; exit }' <<<"$inspect_out")
+    fi
+    if [[ $driver == docker ]]; then
+        builder=
+        for cand in lane-portable lane-portable-container; do
+            if builder_out=$(docker buildx inspect "$cand" 2>/dev/null); then
+                cand_driver=$(awk '/^Driver:/ { print $2; exit }' <<<"$builder_out")
+                [[ $cand_driver != docker ]] || continue
+                builder=$cand
+                break
+            fi
+            docker buildx create --name "$cand" --driver docker-container >/dev/null
+            builder=$cand
+            break
+        done
+        if [[ -z $builder ]]; then
+            echo "build-portable: buildx builders 'lane-portable' and 'lane-portable-container' both use the 'docker' driver; select a docker-container builder via BUILDX_BUILDER" >&2
+            exit 2
+        fi
+        args=(buildx build --builder "$builder" "${args[@]:2}")
+    fi
+    repo=${portable_image%:*}
+    args+=(--platform "$platforms" -t "$portable_image")
+    [[ $portable_image != *:latest ]] || args+=(-t "${repo}:sha-${commit:0:12}")
+    [[ -z $cache_ref ]] || args+=(--cache-from "type=registry,ref=$cache_ref" --cache-to "type=registry,ref=$cache_ref,mode=max")
+    args+=(--push)
+    docker "${args[@]}" "$stage"
+else
+    tag="${image}:portable"
+    [[ -z ${LANE_PLATFORM-} ]] || args+=(--platform "$LANE_PLATFORM")
+    [[ -z $cache_ref ]] || args+=(--cache-from "type=registry,ref=$cache_ref")
+    args+=(-t "$tag" --load)
+    docker "${args[@]}" "$stage"
+    if ((run_check)); then
+        docker buildx build ${LANE_PLATFORM:+--platform "$LANE_PLATFORM"} --progress=plain \
+            -f "$stage/portable.dockerfile" --target check --no-cache-filter check --output type=cacheonly "$stage"
+    fi
+fi

@@ -77,3 +77,25 @@ Another Mac of yours is a machine like any other, by its name in `~/.ssh/config`
 
 - **Memory:** each lane is a VM of its own, outside Docker Desktop, so Docker Desktop's memory limit does not apply to it. It takes up to `LANE_MEMORY` (16 GiB by default) from the Mac. On a Mac with 16 GB, start a smaller one with fewer seats: `LANE_HOST=mac LANE_MEMORY=10240 LANE_WITHOUT=grok,helium,luna ./lane up billing`.
 - **Sleep:** a lane stops working while its Mac sleeps, and goes on when it wakes. Keep the Mac on power and awake for a long run: `caffeinate -s`.
+
+## Plain Docker containers
+
+`LANE_RUNTIME=docker` runs lanes as regular Docker containers (`rex-lane-<lane>`) on your Linux machines or Macs without `sbx`. Existing `sbx` cloud and `LANE_HOST` lanes stay untouched and can run side by side on the same machine.
+
+What differs from `sbx`:
+
+- **Multi-arch image:** built from Ubuntu 26.04 (`portable-base.dockerfile` + `lane.dockerfile`) via `./build-portable --push` or `.github/workflows/build-lane-image.yml` and published to `LANE_PORTABLE_IMAGE` (`ghcr.io/standard-envs/rex-agent-teams:latest` by default) for both `linux/amd64` and `linux/arm64`. Each publish also tags an immutable `sha-<12>` image, so you can pin `LANE_PORTABLE_IMAGE=ghcr.io/standard-envs/rex-agent-teams:sha-<12>` (or `@sha256:<digest>`) in `.env` to reproduce or roll back a run.
+- **Fast deploys and `local/` overlays:** `LANE_RUNTIME=docker LANE_HOST=build-box ./lane upload` pulls the host's native architecture directly from GHCR and, when `local/{home,bin,etc,plugins}` has files on your Mac, builds a small local overlay image (`<LANE_IMAGE>-docker:latest`) on the host without pushing `local/` to any registry.
+- **No `sbx` proxy or Keychain unlock:** containers reach Rex and `./lane` via `sshd -i` over `docker exec` at `<lane>.<machine>.lane-docker` (authenticated with `~/.ssh/rex-lane-docker`, opening no host ports). GitHub uses `gh auth token` (`GH_TOKEN`), models use `LANE_PROXY` or the API keys in `.env`, and MCP uses `LANE_MCP_URL` (plus optional `LANE_MCP_KEY`, forwarded locally through loopback `lane-mcp-relay`). Note that without `sbx`'s host proxy, credentials passed to the container are readable inside it.
+
+```
+# Pull the multi-arch image and layer any local/ files onto a Linux box or second Mac:
+LANE_RUNTIME=docker LANE_HOST=build-box ./lane upload
+LANE_RUNTIME=docker LANE_HOST=my-other-mac ./lane upload
+
+# Start lanes there (or on this Mac with LANE_HOST=mac or omitted):
+LANE_RUNTIME=docker LANE_HOST=build-box ./lane up billing
+LANE_RUNTIME=docker LANE_HOST=my-other-mac ./lane up qa
+```
+
+Every follow-up command (`./lane show`, `board`, `sign-in`, `sync`, `rtk`, `rm`) reads the `*.lane-docker` row in `lanes.csv` automatically without setting `LANE_RUNTIME=docker`, and `./lane ls` lists cloud `sbx`, own-machine `sbx`, and Docker lanes together. To open a shell inside one: `ssh <lane>.<machine>.lane-docker`.

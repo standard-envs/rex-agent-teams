@@ -22,8 +22,66 @@ fi
 (set -o noclobber; echo "$$ $(runs $$)" >"$pid") 2>/dev/null || exit 0
 mkdir -p "${out%/*}"
 proc=$root/proc
-cpus=$(getconf _NPROCESSORS_ONLN)
-oom_kills() { awk '$1 == "oom_kill" { print $2 }' "$proc/vmstat"; }
+cgroup=$root/sys/fs/cgroup
+host_total() { awk '/^MemTotal:/ { print int($2 / 1024) }' "$proc/meminfo"; }
+cg_limit() {
+    local v ver= ht
+    if IFS= read -r v 2>/dev/null <"$cgroup/memory.max" && [[ $v =~ ^[0-9]+$ ]]; then
+        ver=v2
+    elif IFS= read -r v 2>/dev/null <"$cgroup/memory/memory.limit_in_bytes" && [[ $v =~ ^[0-9]+$ ]]; then
+        ver=v1
+    else
+        return 1
+    fi
+    ht=$(host_total)
+    [[ -n $ht ]] && awk -v m="$v" -v h="$ht" 'BEGIN { exit !(m > 0 && m / 1048576 < h) }' || return 1
+    printf '%s %s\n' "$ver" "$v"
+}
+cpuset_cpus() {
+    local f n
+    for f in "$cgroup/cpuset.cpus.effective" "$cgroup/cpuset/cpuset.cpus"; do
+        [[ -r $f ]] || continue
+        n=$(awk 'BEGIN { RS = ","; FS = "-" }
+            { gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+            NF == 1 && $1 ~ /^[0-9]+$/ { n += 1 }
+            NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && ($2 + 0) >= ($1 + 0) { n += $2 - $1 + 1 }
+            END { if (n > 0) print n }' "$f" 2>/dev/null)
+        if [[ -n $n ]]; then
+            printf '%s' "$n"
+            return 0
+        fi
+    done
+    return 1
+}
+cpus=$(LC_ALL=C awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 > 0 { printf "%.6g", $1 / $2 }' "$cgroup/cpu.max" 2>/dev/null)
+if [[ -z $cpus && -r $cgroup/cpu/cpu.cfs_quota_us && -r $cgroup/cpu/cpu.cfs_period_us ]]; then
+    IFS= read -r cg_q 2>/dev/null <"$cgroup/cpu/cpu.cfs_quota_us" || cg_q=
+    IFS= read -r cg_p 2>/dev/null <"$cgroup/cpu/cpu.cfs_period_us" || cg_p=
+    [[ $cg_q =~ ^[0-9]+$ && $cg_p =~ ^[0-9]+$ ]] &&
+        cpus=$(LC_ALL=C awk -v q="$cg_q" -v p="$cg_p" 'BEGIN { if (q > 0 && p > 0) printf "%.6g", q / p }')
+fi
+if cs=$(cpuset_cpus); then
+    if [[ -n $cpus ]]; then
+        cpus=$(LC_ALL=C awk -v q="$cpus" -v s="$cs" 'BEGIN { printf "%.6g", (q + 0 < s + 0) ? (q + 0) : (s + 0) }')
+    else
+        cpus=$cs
+    fi
+fi
+[[ -n $cpus ]] || cpus=$(getconf _NPROCESSORS_ONLN)
+oom_kills() {
+    local info ver _
+    if info=$(cg_limit); then
+        read -r ver _ <<<"$info"
+        if [[ $ver == v2 && -r $cgroup/memory.events ]]; then
+            awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events"
+            return
+        elif [[ $ver == v1 && -r $cgroup/memory/memory.oom_control ]]; then
+            awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory/memory.oom_control"
+            return
+        fi
+    fi
+    awk '$1 == "oom_kill" { print $2 }' "$proc/vmstat"
+}
 before=$(oom_kills)  # the count is since the VM booted
 told=0 toldat=-600  # the kills last told to the orchestrator, and when: at most one line every 10 minutes
 low=
@@ -49,9 +107,45 @@ largest() {
 }
 [[ -s $out ]] || printf 'time\tload1\tcpus\tmem_available_mib\tmem_total_mib\tswap_used_mib\toom_kills\tmem_wait_avg10\n' >>"$out"
 while :; do
+    # Linux cgroups do not virtualize 1-minute load average (without LXCFS), so load1 stays /proc/loadavg
+    # for usage.tsv schema parity with sbx VMs while cpus/memory/OOM use cgroup v2/v1 container limits.
     read -r load _ <"$proc/loadavg"
-    mem=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } /^SwapTotal:/ { st = $2 } /^SwapFree:/ { sf = $2 }
-        END { printf "%d\t%d\t%d", a / 1024, t / 1024, (st - sf) / 1024 }' "$proc/meminfo")
+    mem=
+    if cg_info=$(cg_limit); then
+        read -r cg_ver cg_max <<<"$cg_info"
+        if [[ $cg_ver == v2 && -r $cgroup/memory.current ]]; then
+            cg_cur=$(cat "$cgroup/memory.current" 2>/dev/null || echo 0)
+            [[ $cg_cur =~ ^[0-9]+$ ]] || cg_cur=0
+            cg_inact=$(awk '$1 == "inactive_file" { print $2 }' "$cgroup/memory.stat" 2>/dev/null || true)
+            [[ $cg_inact =~ ^[0-9]+$ ]] || cg_inact=0
+            cg_swap=$(cat "$cgroup/memory.swap.current" 2>/dev/null || echo 0)
+            [[ $cg_swap =~ ^[0-9]+$ ]] || cg_swap=0
+            cg_avail=$((cg_max - cg_cur + cg_inact))
+            ((cg_avail >= 0)) || cg_avail=0
+            ((cg_avail <= cg_max)) || cg_avail=$cg_max
+            mem=$(printf '%d\t%d\t%d' "$((cg_avail / 1048576))" "$((cg_max / 1048576))" "$((cg_swap / 1048576))")
+        elif [[ $cg_ver == v1 && -r $cgroup/memory/memory.usage_in_bytes ]]; then
+            cg_cur=$(cat "$cgroup/memory/memory.usage_in_bytes" 2>/dev/null || echo 0)
+            [[ $cg_cur =~ ^[0-9]+$ ]] || cg_cur=0
+            cg_inact=$(awk '$1 == "total_inactive_file" { t = $2 } $1 == "inactive_file" { f = $2 } END { print (t != "" ? t : f) }' "$cgroup/memory/memory.stat" 2>/dev/null || true)
+            [[ $cg_inact =~ ^[0-9]+$ ]] || cg_inact=0
+            cg_swap=0
+            if cg_memsw=$(cat "$cgroup/memory/memory.memsw.usage_in_bytes" 2>/dev/null) && [[ $cg_memsw =~ ^[0-9]+$ ]] && ((cg_memsw >= cg_cur)); then
+                cg_swap=$((cg_memsw - cg_cur))
+            else
+                cg_swap=$(awk '$1 == "total_swap" { t = $2 } $1 == "swap" { f = $2 } END { print (t != "" ? t : f) }' "$cgroup/memory/memory.stat" 2>/dev/null || true)
+                [[ $cg_swap =~ ^[0-9]+$ ]] || cg_swap=0
+            fi
+            cg_avail=$((cg_max - cg_cur + cg_inact))
+            ((cg_avail >= 0)) || cg_avail=0
+            ((cg_avail <= cg_max)) || cg_avail=$cg_max
+            mem=$(printf '%d\t%d\t%d' "$((cg_avail / 1048576))" "$((cg_max / 1048576))" "$((cg_swap / 1048576))")
+        fi
+    fi
+    if [[ -z $mem ]]; then
+        mem=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } /^SwapTotal:/ { st = $2 } /^SwapFree:/ { sf = $2 }
+            END { printf "%d\t%d\t%d", a / 1024, t / 1024, (st - sf) / 1024 }' "$proc/meminfo")
+    fi
     oom=$(oom_kills)
     [[ -n $oom && -n $before ]] && oom=$((oom - before)) || oom=-
     if [[ $oom != - ]] && ((oom > told && SECONDS - toldat >= 600)) && \

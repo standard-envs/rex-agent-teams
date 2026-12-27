@@ -1,0 +1,119 @@
+name: Build portable lane image
+run-name: Build portable lane image ${{ github.sha }}
+
+# Manual multi-arch build and publish of the portable Docker lane image to GHCR.
+# Builds linux/amd64 and linux/arm64 natively in parallel (no QEMU emulation), then merges
+# them into a single multi-arch manifest at ghcr.io/<owner>/<repo>:latest and :sha-<12>.
+# Packs only committed files (never local/).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-lane-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push linux/${{ matrix.arch }} portable lane image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          arch_tag="${image}:sha-${GITHUB_SHA:0:12}-${ARCH}"
+          auth_config="$RUNNER_TEMP/ghcr-docker-config"
+          rm -rf -- "$auth_config"
+          mkdir -p -- "$auth_config"
+          chmod 700 "$auth_config"
+          trap 'rm -rf -- "$auth_config"' EXIT
+          printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+          DOCKER_CONFIG="$auth_config" docker buildx create --name "lane-${ARCH}" --driver docker-container --use
+          source_args=()
+          if [[ ${REPO_PRIVATE-} == false ]]; then
+            source_args=(--source "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}")
+          fi
+          DOCKER_CONFIG="$auth_config" \
+            LANE_PLATFORM="linux/${ARCH}" \
+            LANE_PORTABLE_IMAGE="$arch_tag" \
+            plugins/rex-agent-team/docker-sandbox-environments/build-portable --push \
+              ${source_args[@]+"${source_args[@]}"} \
+              --cache-ref "${image}:buildcache-${ARCH}"
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read  # verify GITHUB_SHA is still heads/main before moving :latest
+      packages: write
+    steps:
+      - name: Merge multi-arch manifest and verify
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sha="sha-${GITHUB_SHA:0:12}"
+          auth_config="$RUNNER_TEMP/ghcr-docker-config"
+          rm -rf -- "$auth_config"
+          mkdir -p -- "$auth_config"
+          chmod 700 "$auth_config"
+          trap 'rm -rf -- "$auth_config"' EXIT
+          printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+          DOCKER_CONFIG="$auth_config" docker buildx imagetools create \
+            -t "${image}:${sha}" \
+            "${image}:${sha}-amd64" \
+            "${image}:${sha}-arm64"
+          # Best-effort stale-publish guard: OCI/GHCR tag writes have no atomic CAS/If-Match
+          # against git refs, and both this manual workflow and manual ./build-portable --push
+          # are maintainer-run; rechecking heads/main immediately before :latest prevents stale
+          # reruns and builds superseded while compiling.
+          main_sha=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GHCR_TOKEN}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" \
+            | jq -er '.object.sha | select(type == "string" and test("^[0-9a-f]{40}$"))')
+          if [[ $main_sha == "$GITHUB_SHA" ]]; then
+            DOCKER_CONFIG="$auth_config" docker buildx imagetools create \
+              -t "${image}:latest" \
+              "${image}:${sha}"
+          else
+            echo "::warning::Skipping :latest update because refs/heads/main is now ${main_sha} (this run built ${GITHUB_SHA})."
+          fi
+          {
+            echo "### Published portable multi-arch lane image"
+            if [[ $main_sha != "$GITHUB_SHA" ]]; then
+              echo ""
+              echo "> Skipped updating \`:latest\`: \`refs/heads/main\` moved to \`${main_sha}\` (this run built \`${GITHUB_SHA}\`)."
+            fi
+            echo ""
+            echo '```'
+            DOCKER_CONFIG="$auth_config" docker buildx imagetools inspect "${image}:${sha}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

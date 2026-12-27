@@ -36,21 +36,35 @@ stale() {  # <image>: say when it lacks commits made here before this upload, wh
     lacks=$(newer "$commit..HEAD")
     ((lacks == 0)) || echo "lane: $1 was built without the plugin's $lacks newest commits; $resend sends them" >&2
 }
-# The lane in hand runs in Docker's cloud, or on the machine named in `on` (settings). There its id is <uuid>@<machine>, so
-# the id alone says where it is, and it is reached by its name, as a machine's own sbx takes no id: at
-# <lane>.<machine>.lane-host, through the ssh rule that upload writes (reach).
-lanes() { if [[ -z $on ]]; then dock ls --json; else dock ls --json | jq -c --arg on "$on" 'map(.id += "@" + $on)'; fi; }
-at() { if [[ -z $on ]]; then echo "$2@sbx_cloud"; else echo "$1.$on.lane-host"; fi; }  # <lane> <vm id>: its ssh address
-ref() { if [[ -z $on ]]; then echo "$2"; else echo "$1"; fi; }  # <lane> <vm id>: what sbx exec takes
-bills() { [[ -n $on ]] || echo " and billing"; }
-place() {  # <lane>: set `on` from its row in lanes.csv; one with no row is looked for where LANE_HOST says
+# The lane in hand runs in Docker's cloud, on the machine named in `on` via sbx, or as a plain Docker container
+# (LANE_RUNTIME=docker, default host mac). A Docker container's id is <container>@docker.<machine> and its ssh address
+# is <lane>.<machine>.lane-docker, through the ssh rule upload/up writes (reach).
+lanes() {
+    if [[ $runtime == docker || -z $on ]]; then dock ls --json
+    else dock ls --json | jq -c --arg on "$on" 'map(.id += "@" + $on)'; fi
+}
+at() {
+    if [[ $runtime == docker ]]; then echo "$1.${on:-mac}.lane-docker"
+    elif [[ -z $on ]]; then echo "$2@sbx_cloud"
+    else echo "$1.$on.lane-host"; fi
+}
+ref() { if [[ $runtime == docker || -n $on ]]; then echo "$1"; else echo "$2"; fi; }  # <lane> <vm id>: what exec takes
+bills() { [[ $runtime == docker || -n $on ]] || echo " and billing"; }
+place() {  # <lane>: set `runtime` and `on` from its row in lanes.csv; one with no row uses LANE_RUNTIME / LANE_HOST
     local row
     row=$(awk -F, -v n="$1" '$1 == n { a = $2 } END { print a }' "$list" 2>/dev/null) || row=
     case $row in
-        *.lane-host) row=${row%.lane-host} on=${row##*.} ;;
-        *@sbx_cloud) on= ;;
+        *.lane-docker) runtime=docker row=${row%.lane-docker} on=${row##*.} ;;
+        *.lane-host) runtime=sbx row=${row%.lane-host} on=${row##*.} ;;
+        *@sbx_cloud) runtime=sbx on= ;;
     esac
 }
+docker_key() (  # one Ed25519 key on this Mac for ssh into regular Docker lanes
+    umask 077
+    mkdir -p ~/.ssh
+    [[ -f ~/.ssh/rex-lane-docker && -f ~/.ssh/rex-lane-docker.pub ]] ||
+        ssh-keygen -q -t ed25519 -N '' -C "rex-lane-docker" -f ~/.ssh/rex-lane-docker
+)
 reach() (  # this Mac's ssh, taught the address of a lane on any machine of yours. Rex and ./lane both use it
     umask 077
     mkdir -p ~/.ssh
@@ -68,13 +82,27 @@ Match originalhost "*.lane-host"
   KnownHostsCommand /bin/echo %H %t %K
   UserKnownHostsFile /dev/null
   LogLevel INFO
+
+# <lane>.<machine>.lane-docker is a plain Docker container (LANE_RUNTIME=docker), reached via sshd -i over docker exec.
+# OpenSSH's valid_hostname() rejects quotes and shell metacharacters in %n before expanding ProxyCommand (as for *.lane-host above);
+# lane and machine names are then validated strictly before calling docker or ssh so a hostile .gitmodules address cannot inject options.
+Match originalhost "*.lane-docker"
+  User agent
+  ProxyCommand bash -c 'n=${0%%.lane-docker}; p=:/opt/homebrew/bin:/usr/local/bin; [[ $n == *.* ]] || exit 2; l=${n%%.*}; h=${n##*.}; [[ $l =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ && $h =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 2; c="rex-lane-$l"; [[ $h != mac ]] || { PATH+=$p; exec docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane; }; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 -- "$h" "PATH=\$PATH$p;" docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane' '%n'
+  IdentityAgent none
+  IdentityFile ~/.ssh/rex-lane-docker
+  IdentitiesOnly yes
+  KnownHostsCommand /bin/echo %H %t %K
+  UserKnownHostsFile /dev/null
+  LogLevel INFO
 END
     grep -qsx 'Include rex-lane-hosts' ~/.ssh/config && exit
     mine=$(cat ~/.ssh/config 2>/dev/null) || true
     printf 'Include rex-lane-hosts\n%s\n' "$mine" >~/.ssh/config  # first: under a Host it would hold for that host alone
 )
-hold() {  # <lane>: a machine's own Docker stops a lane 30 seconds after its last connection ends, so one stays open there
-    [[ -z $on ]] || far -n "$on" "pgrep -f '^sbx exec $1 sleep infinity\$' >/dev/null || nohup sbx exec $1 sleep infinity >/dev/null 2>&1 </dev/null &"
+hold() {  # <lane>: a machine's own sbx stops a lane 30 seconds after its last connection ends, so one stays open there
+    [[ $runtime == sbx && -n $on ]] || return 0
+    far -n "$on" "pgrep -f '^sbx exec $1 sleep infinity\$' >/dev/null || nohup sbx exec $1 sleep infinity >/dev/null 2>&1 </dev/null &"
 }
 id() { lanes | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }; }
 port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
@@ -109,7 +137,7 @@ grant() {  # <lane> <vm id>
     # The host stops taking it an hour past Docker's 24 hours, should nothing be left to take it off. A machine of
     # yours has no such limit, so there the key goes only when the lane does.
     until=
-    [[ -n $on ]] || until=$(jq -nr 'now + 25 * 3600 | strftime("expiry-time=\"%Y%m%d%H%M%SZ\" ")')
+    [[ $runtime == docker || -n $on ]] || until=$(jq -nr 'now + 25 * 3600 | strftime("expiry-time=\"%Y%m%d%H%M%SZ\" ")')
     dir=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C "rex-lane-$2" -f "$dir/key" && : >"$dir/known_hosts" && : >"$dir/hosts" || return
     for h in $LANE_SSH_HOSTS; do
         if ! { printf %s "$until"; cat "$dir/key.pub"; } |
@@ -287,6 +315,16 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         log=$part.log
         cat "$some/save.log" >"$log" 2>/dev/null || true  # what earlier tries said
         say "$(date '+%F %T') saving $lane ($vm)"
+        if [[ $runtime == docker ]]; then
+            st=$(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) || st=
+            if [[ $st == paused ]]; then
+                far -n "${on:-mac}" "docker unpause $(printf %q "rex-lane-$lane")" >/dev/null ||
+                    keep "Docker would not unpause the lane to save it"
+            elif [[ $st != running ]]; then
+                far -n "${on:-mac}" "docker start $(printf %q "rex-lane-$lane")" >/dev/null ||
+                    keep "Docker would not start the stopped lane to save it"
+            fi
+        fi
         for ((try = 0; ; try++)); do
             { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$lane" "$vm")" bash -s <"$here/sync/pack.sh" |
                 tar -xz; } 2> >(tee -a "$log" >&2) && break
@@ -397,7 +435,7 @@ poke() { say_to_lead "$(ref "$1" "$2")" "$3"; }  # <lane> <vm id> <text>: to the
 # the team acts again. With an hour left, tell it to wrap up once. Before the team starts, both alerts go to the Mac.
 wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
 left() {  # <Docker's list of lanes> <vm id>: seconds until its TTL or Docker's 24 hours, whichever comes first. A machine of yours has neither
-    [[ -z $on ]] || return 1
+    [[ $runtime == sbx && -z $on ]] || return 1
     jq -er --arg v "$2" 'def seconds: sub("\\.[0-9]+Z$"; "Z") | fromdate;
         .[] | select(.id == $v) | [(.created_at | seconds + 86400), (.expires_at // empty | seconds)]
         | min - now | floor' <<<"$1"
@@ -650,11 +688,11 @@ sync() {  # <lane>: start following it, unless something already does
     echo "Record of $1: copied to this Mac as it changes (psql $db)"
 }
 # The rex command reads this host list; the Rex app keeps its own, so the address is printed for it.
-show() {  # Rex reaches a lane over Docker's SSH: in the cloud by the VM's id, which a new lane of the same name changes.
+show() {  # Rex reaches a lane over SSH: in the cloud by the VM's id, which a new lane of the same name changes.
     local id at new="A new lane has a new address, so add it once per lane."
     id=$(id "$1")
     at=ssh://$(at "$1" "$id")
-    [[ -z $on ]] || new="The next lane of this name on $on has the same address."
+    [[ $runtime != docker && -z $on ]] || new="The next lane of this name on ${on:-mac} has the same address."
     note "$1" "$id" || true
     if ! rex hosts list | awk -v n="$1" -v a="$at" '$1 == n && $2 == a { ok = 1 } END { exit !ok }'; then
         rex hosts remove "$1" >/dev/null 2>&1 || true
@@ -668,12 +706,68 @@ Then Cmd-K and choose $1. $new
 Its addresses, and its board's, are in $list.
 END
 }
-case "${1-}" in  # where the lane in hand is; up and upload go where LANE_HOST says
+case "${1-}" in  # where the lane in hand is; up and upload go where LANE_HOST / LANE_RUNTIME say
     show | sign-in | board | sync | rtk | rm) place "${2-}" ;;
-    follow) on=; [[ ${3-} != *@* ]] || on=${3##*@} ;;
+    follow)
+        runtime=sbx on=
+        if [[ ${3-} == *@docker.* ]]; then runtime=docker on=${3#*@docker.}
+        elif [[ ${3-} == *@* ]]; then on=${3##*@}; fi ;;
 esac
 case "${1-}" in
     upload)
+        if [[ $runtime == docker ]]; then
+            on=${on:-mac}
+            docker_key
+            reach
+            if [[ $portable_image == */* ]]; then
+                echo "Pulling $portable_image on $on"
+                far -n "$on" "docker pull $(printf %q "$portable_image")"
+            else
+                docker image inspect "$portable_image" >/dev/null 2>&1 ||
+                    { echo "lane: $portable_image is not on this Mac; run ./build-portable first" >&2; exit 1; }
+                if [[ $on != mac ]]; then
+                    echo "Sending $portable_image to $on"
+                    docker save "$portable_image" | far "$on" "docker load"
+                fi
+            fi
+            commit=$(far -n "$on" "docker image inspect -f '{{index .Config.Labels \"plugin_commit\"}}' $(printf %q "$portable_image")" 2>/dev/null) || commit=
+            if [[ -n $commit ]]; then
+                lacks=$(newer "$commit..HEAD")
+                ((lacks == 0)) || echo "lane: $portable_image was built without the plugin's $lacks newest commits; ./build-portable --push sends them" >&2
+            fi
+            has_local=0
+            for own in home bin etc plugins; do
+                [[ -d $here/local/$own ]] && [[ -n $(find "$here/local/$own" -type f -print -quit 2>/dev/null) ]] && has_local=1
+            done
+            target="$image-docker:latest"
+            if ((has_local)); then
+                stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-overlay.XXXXXX")
+                trap 'rm -rf -- "$stage"' EXIT
+                for own in home bin etc plugins; do
+                    mkdir -p "$stage/$own"
+                    [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
+                done
+                find "$stage" -name .DS_Store -delete
+                chmod -R a+rX "$stage/etc"
+                cat >"$stage/Dockerfile" <<EOF
+FROM $portable_image
+COPY --chown=agent:agent home/ /home/agent/
+COPY --chown=agent:agent bin/ /home/agent/.local/bin/
+COPY --chown=agent:agent plugins/ /opt/lane/plugins/
+COPY --chown=root:root etc/ /etc/
+RUN mkdir -p "\$HOME/.agents/skills" && for s in /opt/lane/plugins/*/skills/*/SKILL.md /opt/lane/plugins/*/skills/*/*/SKILL.md; do \\
+    [ -e "\$s" ] || continue; d="\${s%/SKILL.md}"; ln -sfn "\$d" "\$HOME/.agents/skills/\${d##*/}" || exit 1; done \\
+ && if command -v lane-review >/dev/null; then cd /opt/lane/plugin/templates/team-run \\
+ && sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml; fi
+EOF
+                echo "Layering local/ onto $portable_image as $target on $on"
+                # Gzip + --no-xattrs: macOS BSD tar's uncompressed PaxHeader stream gets mis-sniffed by `docker build -` as a Dockerfile.
+                COPYFILE_DISABLE=1 tar --no-xattrs -C "$stage" -czf - . | far "$on" "docker build --progress=plain -t $(printf %q "$target") -"
+            else
+                far -n "$on" "docker tag $(printf %q "$portable_image") $(printf %q "$target")"
+            fi
+            exit 0
+        fi
         # Docker keeps an image while a lane runs on it, so each upload has its own name and up takes the newest.
         new=$image-$(date -u +%Y%m%d-%H%M%S)
         from=$image:latest
@@ -734,8 +828,30 @@ case "${1-}" in
                 { echo "lane: LANE_PROXY is an address, by the machine's full name, with nothing after the port, and needs LANE_PROXY_KEY and LANE_TAILSCALE_KEY" >&2; exit 2; }
             host=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]#:}
             [[ -n $port ]] || { [[ $LANE_PROXY == https:* ]] && port=443 || port=80; }
+        elif [[ $runtime == docker ]]; then
+            # Plain Docker containers have no sbx MITM proxy, so direct API keys from .env go over stdin to lane-start.
+            keys=$(
+                unset ANTHROPIC_API_KEY OPENAI_API_KEY DEEPSEEK_API_KEY
+                [[ ! -f $here/.env ]] || . "$here/.env"
+                for v in ANTHROPIC_API_KEY OPENAI_API_KEY DEEPSEEK_API_KEY; do
+                    [[ -z ${!v-} ]] || printf 'export %s=%q\n' "$v" "${!v}"
+                done
+            )
         else
             keys=$("$here/secrets" --lane)  # first, so that a missing one stops this before there is a lane to pay for
+        fi
+        if [[ $runtime == docker ]]; then
+            [[ -z ${LANE_MCP_KEY-} || -n ${LANE_MCP_URL-} ]] ||
+                { echo "lane: LANE_MCP_KEY needs LANE_MCP_URL" >&2; exit 2; }
+            if [[ -n ${LANE_MCP_URL-} ]]; then
+                if [[ -n ${LANE_MCP_KEY-} ]]; then
+                    [[ $LANE_MCP_URL =~ $workflow_address ]] ||
+                        { echo "lane: LANE_MCP_URL with LANE_MCP_KEY must be https://, or http:// on localhost only" >&2; exit 2; }
+                else
+                    [[ $LANE_MCP_URL =~ ^https?:// ]] ||
+                        { echo "lane: LANE_MCP_URL must start with https:// or http://" >&2; exit 2; }
+                fi
+            fi
         fi
         # LANE_ROSTER=b: rosters/b.json goes over the image's roster (roster A), so B's orchestrator, or whatever
         # it names, runs this time. The board is still the lane's name: A and B keep the same report cards.
@@ -752,23 +868,52 @@ case "${1-}" in
         for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
-        from=$(images | tail -1)
-        [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
-        # Said here, before there is a lane: an image from before the lane had its own line for this says nothing (2026-12-24).
-        if [[ $from =~ ([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})$ ]]; then
-            sent=$(printf '%s-%s-%sT%s:%s:%sZ' "${BASH_REMATCH[@]:1}")
-            since=$(newer --since="$sent" HEAD)
-            ((since == 0)) || echo "lane: the image was uploaded $sent and the plugin here has $since newer commits; $resend first gives $2 the newest" >&2
+        if [[ $runtime == docker ]]; then
+            on=${on:-mac}
+            gh_token=$(gh auth token 2>/dev/null) || gh_token=
+            [[ -z $gh_token ]] || keys+=$'\n'"export GH_TOKEN=$(printf %q "$gh_token")"
+            [[ -z $LANE_WORKFLOW_ID || -z ${LANE_WORKFLOW_KEY-} ]] || keys+=$'\n'"export LANE_WORKFLOW_KEY=$(printf %q "$LANE_WORKFLOW_KEY")"
+            for v in LANE_MCP_URL LANE_MCP_KEY; do
+                [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
+            done
+            if far -n "$on" "docker image inspect $(printf %q "$image-docker:latest") >/dev/null 2>&1"; then
+                from="$image-docker:latest"
+            elif far -n "$on" "docker image inspect $(printf %q "$portable_image") >/dev/null 2>&1"; then
+                from=$portable_image
+            elif [[ $portable_image == */* ]]; then
+                echo "Pulling $portable_image on $on"
+                far -n "$on" "docker pull $(printf %q "$portable_image")"
+                from=$portable_image
+            else
+                echo "lane: no image $portable_image on $on; run ./build-portable or LANE_RUNTIME=docker ./lane upload" >&2
+                exit 1
+            fi
+            docker_key
+            reach
+            mcp=
+            lane=$2 ready= rm_cmd="LANE_RUNTIME=docker LANE_HOST=$(printf %q "$on") ./lane rm $(printf %q "$2")"
+            trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running; $rm_cmd ends it" >&2' EXIT
+            far -n "$on" "docker run -d --name $(printf %q "rex-lane-$2") --hostname $(printf %q "$2") --label rex.lane=true --label $(printf %q "rex.lane.name=$2") --cpus $(printf %q "${LANE_CPUS:-8}") --memory $(printf %q "${LANE_MEMORY:-16384}m") --shm-size=1g $(printf %q "$from") sleep infinity" >/dev/null
+            cat ~/.ssh/rex-lane-docker.pub | far "$on" "docker exec -i -u root $(printf %q "rex-lane-$2") bash -lc 'set -e; mkdir -p /run/sshd /home/agent/.ssh; chmod 700 /home/agent/.ssh; [ -f /etc/ssh/lane_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N \"\" -f /etc/ssh/lane_host_ed25519_key; cat > /home/agent/.ssh/authorized_keys; chmod 600 /home/agent/.ssh/authorized_keys; chown -R agent:agent /home/agent/.ssh'"
+        else
+            from=$(images | tail -1)
+            [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
+            # Said here, before there is a lane: an image from before the lane had its own line for this says nothing (2026-12-24).
+            if [[ $from =~ ([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})$ ]]; then
+                sent=$(printf '%s-%s-%sT%s:%s:%sZ' "${BASH_REMATCH[@]:1}")
+                since=$(newer --since="$sent" HEAD)
+                ((since == 0)) || echo "lane: the image was uploaded $sent and the plugin here has $since newer commits; $resend first gives $2 the newest" >&2
+            fi
+            mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
+            unlock
+            lane=$2 ready=
+            trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running$(bills); ./lane rm $lane ends it" >&2' EXIT
+            # The cloud fixes a lane's size when the image is uploaded, and ends it by a time limit. A machine of yours does neither.
+            limits=(--ttl "${LANE_TTL:-23h50m}" --on-timeout stop)
+            [[ -z $on ]] || limits=(--pull never --cpus "${LANE_CPUS:-8}" -m "${LANE_MEMORY:-16384}m" shell)
+            dock create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} "${limits[@]}"
+            hold "$2"
         fi
-        mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
-        unlock
-        lane=$2 ready=
-        trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running$(bills); ./lane rm $lane ends it" >&2' EXIT
-        # The cloud fixes a lane's size when the image is uploaded, and ends it by a time limit. A machine of yours does neither.
-        limits=(--ttl "${LANE_TTL:-23h50m}" --on-timeout stop)
-        [[ -z $on ]] || limits=(--pull never --cpus "${LANE_CPUS:-8}" -m "${LANE_MEMORY:-16384}m" shell)
-        dock create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} "${limits[@]}"
-        hold "$2"
         # The Linear board as the team finds it, for an eval of this run: from here on it changes, and Linear keeps no old
         # one. It is read beside the rest and is whole before the team starts. It stays on this Mac, where end puts it in
         # the saved run, and never stops the lane.
@@ -779,8 +924,13 @@ case "${1-}" in
             echo "lane: no copy of the Linear board for evals, as LANE_LINEAR_KEY is not set (docs/setup.md, step 7)"
         fi
         # The size is fixed when the template is uploaded: one uploaded smaller once gave every lane half a machine (2026-12-13).
-        size=$(dock exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
-        ((${cpus:-0} >= ${LANE_CPUS:-8} && ${mib:-0} * 100 >= ${LANE_MEMORY:-16384} * 95)) ||
+        if [[ $runtime == docker ]]; then
+            size=$(dock exec "$2" bash -lc 'c=$(LC_ALL=C awk "\$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && \$2 > 0 { printf \"%.6g\\n\", \$1 / \$2 }" /sys/fs/cgroup/cpu.max 2>/dev/null); if [ -z "$c" ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_period_us ]; then q=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null); p=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null); c=$(LC_ALL=C awk -v q="$q" -v p="$p" "BEGIN { if (q ~ /^[0-9]+$/ && p ~ /^[0-9]+$/ && q > 0 && p > 0) printf \"%.6g\\n\", q / p }"); fi; cs=; for f in /sys/fs/cgroup/cpuset.cpus.effective /sys/fs/cgroup/cpuset/cpuset.cpus; do [ -r "$f" ] || continue; cs=$(awk "BEGIN { RS = \",\"; FS = \"-\" } { gsub(/^[[:space:]]+|[[:space:]]+$/, \"\") } NF == 1 && \$1 ~ /^[0-9]+$/ { n += 1 } NF == 2 && \$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && (\$2 + 0) >= (\$1 + 0) { n += \$2 - \$1 + 1 } END { if (n > 0) print n }" "$f" 2>/dev/null); [ -z "$cs" ] || break; done; if [ -n "$cs" ]; then c=$([ -n "$c" ] && LC_ALL=C awk -v q="$c" -v s="$cs" "BEGIN { printf \"%.6g\", (q + 0 < s + 0) ? (q + 0) : (s + 0) }" || printf "%s" "$cs"); fi; [ -n "$c" ] || c=$(nproc); ht=$(awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo 2>/dev/null || true); m=$(awk -v h="$ht" "/^[0-9]+$/ { v = int(\$1 / 1048576); if (v > 0 && (h == \"\" || v <= h)) print v }" /sys/fs/cgroup/memory.max 2>/dev/null); [ -n "$m" ] || m=$(awk -v h="$ht" "/^[0-9]+$/ { v = int(\$1 / 1048576); if (v > 0 && (h != \"\" ? v <= h : v < 1073741824)) print v }" /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null); [ -n "$m" ] || m=$ht; printf "%s\n%s\n" "$c" "$m"') && read -rd '' cpus mib <<<"$size" || :
+        else
+            size=$(dock exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
+        fi
+        LC_ALL=C awk -v c="${cpus:-0}" -v wc="${LANE_CPUS:-8}" -v m="${mib:-0}" -v wm="${LANE_MEMORY:-16384}" \
+            'BEGIN { exit !((c + 0) >= (wc + 0) && (m + 0) * 100 >= (wm + 0) * 95) }' ||
             echo "lane: $2 got ${cpus:-?} CPUs and ${mib:-?} MiB, not the ${LANE_CPUS:-8}/${LANE_MEMORY:-16384} asked for; the size comes from the uploaded template: ./lane upload makes the next lanes full size" >&2
         # Rex's server first, so a lane can be opened at once: one that a connection starts quits when it has no sessions.
         dock exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
@@ -814,9 +964,11 @@ case "${1-}" in
         done
         printf '%s' "$went" | dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-sign-ins'
         # The keys Docker's proxy holds for every lane: $HOME/.lane-keys names each one's variable and hosts, never its value.
-        # A machine's own sbx keeps them in custom_secrets, each with targets.
-        { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env) | "\(.env) \(.hosts // .targets | join(" "))"' |
-            dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
+        # A machine's own sbx keeps them in custom_secrets, each with targets. Plain Docker has no sbx MITM proxy.
+        if [[ $runtime == sbx ]]; then
+            { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env) | "\(.env) \(.hosts // .targets | join(" "))"' |
+                dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
+        fi
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         [[ -z $copying ]] || wait "$copying" ||
             echo "lane: this run's eval has no Linear board to start from; ./lane linear copies it as it stands now" >&2
@@ -850,9 +1002,26 @@ case "${1-}" in
     follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
     ended) [[ $# == 4 || $# == 5 ]] || usage; ended "${@:2}" ;;  # what a send that failed prints
     ls)
-        sbx --cloud ls
-        for on in $({ awk -F, 'sub(/\.lane-host$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; echo "$on"; } | sort -u); do
+        orig_runtime=$runtime orig_on=$on
+        has_docker_rows=$(awk -F, 'sub(/\.lane-docker$/, "", $2) { found = 1; exit } END { print found + 0 }' "$list" 2>/dev/null || echo 0)
+        if command -v sbx >/dev/null 2>&1; then
+            if [[ $orig_runtime == sbx && $has_docker_rows == 0 ]]; then
+                sbx --cloud ls
+            else
+                sbx --cloud ls || true
+            fi
+        elif [[ $orig_runtime == sbx && $has_docker_rows == 0 ]]; then
+            sbx --cloud ls
+        fi
+        for on in $({ awk -F, 'sub(/\.lane-host$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; [[ $orig_runtime != sbx || -z $orig_on ]] || echo "$orig_on"; } | sort -u); do
+            [[ -n $on ]] || continue
+            runtime=sbx
             echo; echo "On $on:"; dock ls || true
+        done
+        for on in $({ awk -F, 'sub(/\.lane-docker$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; [[ $orig_runtime != docker ]] || echo "${orig_on:-mac}"; } | sort -u); do
+            [[ -n $on ]] || continue
+            echo; echo "Docker on $on:"
+            far -n "$on" "docker ps -a --filter label=rex.lane=true --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'" || true
         done
         [[ ! -s $list ]] || { echo; column -ts, "$list"; } ;;
     rm)
@@ -861,7 +1030,23 @@ case "${1-}" in
         wind_request=
         read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
         case $yes in
-            y|Y|yes|YES) kept "$2" "$vm" || wind_down "$(at "$2" "$vm")" ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)
+            y|Y|yes|YES)
+                if ! kept "$2" "$vm"; then
+                    if [[ $runtime == docker ]]; then
+                        st=$(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) || st=
+                        case $st in
+                            exited|created|dead) ;;
+                            paused)
+                                far -n "${on:-mac}" "docker unpause $(printf %q "rex-lane-$2")" >/dev/null ||
+                                    { echo "lane: Docker would not unpause $2 to wind it down" >&2; exit 1; }
+                                wind_down "$(at "$2" "$vm")" ;;
+                            *)
+                                wind_down "$(at "$2" "$vm")" ;;
+                        esac
+                    else
+                        wind_down "$(at "$2" "$vm")"
+                    fi
+                fi ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)
             now) ;;
             *) exit 1 ;;
         esac

@@ -7,6 +7,14 @@ eval "$given"
 LANE_WORKFLOW=${LANE_WORKFLOW:-${LANE_WORKFLOW_ID-}}  # its first name, from when only an id would do
 image=${LANE_IMAGE:-lane}
 [[ $image =~ ^[a-z][a-z0-9-]*$ ]] || { echo "LANE_IMAGE is lowercase letters, digits and dashes, not: $image" >&2; exit 2; }
+# LANE_RUNTIME: sbx (default: Docker sandboxes, cloud or LANE_HOST) or docker (plain Docker containers on LANE_HOST / mac).
+runtime=${LANE_RUNTIME:-sbx}
+[[ $runtime == sbx || $runtime == docker ]] ||
+    { echo "LANE_RUNTIME is sbx or docker, not: $runtime" >&2; exit 2; }
+# Rolling multi-arch default tracking main publishes (matching lane.dockerfile's :latest base);
+# a tracked file cannot self-pin its commit's :sha-<12>, so set LANE_PORTABLE_IMAGE to :sha-<12>
+# or @sha256:<digest> in .env for pinned/reproducible runs (docs/settings.md).
+portable_image=${LANE_PORTABLE_IMAGE:-ghcr.io/standard-envs/rex-agent-teams:latest}
 # LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config, or
 # mac for this Mac itself.
 on=${LANE_HOST-}
@@ -26,14 +34,26 @@ far() {  # [-n] <machine> <command>: run there; -n gives it no input. This Mac t
 # locked, and the copying would keep the connection open for as long as the lane runs.
 unlocked=~/.ssh/lane-$on
 unlock() {  # before those calls. Another call here within the 10 minutes asks for no password
-    [[ -n $on && $on != mac ]] || return 0
+    [[ $runtime == sbx && -n $on && $on != mac ]] || return 0
     # macOS shows these settings only of an open Keychain: over ssh, a locked one gives "User interaction is not allowed"
     [[ $(shared=$unlocked far -n "$on" 'security show-keychain-info 2>&1') == *"not allowed"* ]] || return 0
     echo "Docker on $on needs its Keychain. Type the login password of that Mac:"
     ssh -t -S "$unlocked" -o ControlMaster=auto -o ControlPersist=10m -o ConnectTimeout=20 -o LogLevel=ERROR "$on" 'security unlock-keychain' ||
         { echo "${0##*/}: the Keychain of $on is still locked; run this in a terminal, with that Mac's login password" >&2; return 1; }
 }
-dock() {  # Docker's sbx, where the lane in hand runs. Over ssh it is given this one's input only if it reads it
+dock() {  # Docker's sbx, or plain docker when LANE_RUNTIME=docker. Over ssh it is given this one's input only if it reads it
+    if [[ $runtime == docker ]]; then
+        local host=${on:-mac}
+        case "$1 ${2-}" in
+            "exec -i") far "$host" "docker exec -i$(printf ' %q' "rex-lane-$3" "${@:4}")" ;;
+            "exec "*) far -n "$host" "docker exec$(printf ' %q' "rex-lane-$2" "${@:3}")" ;;
+            "rm "*) far -n "$host" "docker rm --force $(printf %q "rex-lane-$2")" ;;
+            "ls --json") far -n "$host" "docker ps -a --filter label=rex.lane=true --format '{{json .}}'" |
+                jq -sc --arg on "$host" 'map({name: (.Names | sub("^rex-lane-"; "")), id: (.ID + "@docker." + $on), status: (if .State == "running" then "running" else .State end)})' ;;
+            *) echo "lane: unsupported docker call: $*" >&2; return 1 ;;
+        esac
+        return
+    fi
     [[ -n $on ]] || { sbx --cloud "$@"; return; }
     local shared=
     [[ $1 != create && $1 != secret ]] || shared=$unlocked
