@@ -720,6 +720,8 @@ def test_review_resets_prior_review_gate_after_reopen_or_worktree_gone(
     "rate_limit_error: try later",
     "Error: RESOURCE_EXHAUSTED",
     "You've hit your limit",
+    "ERROR: exceeded retry limit, last status: 429 Too Many Requests",
+    "API Error: Request rejected (429) · All credentials for model m are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit)",
 ])
 @pytest.mark.parametrize("seat_pos", ["before", "after"])
 def test_review_fallback_runs_on_primary_rate_limit_and_records_note(
@@ -755,6 +757,20 @@ def test_with_a_fallback_set_the_seat_still_sees_the_review_as_it_comes(run, tmp
         (repo / "seen").touch()
         assert p.stdout.readline() == "last\n"
         watchdog.cancel()
+
+
+@pytest.mark.parametrize("finding", [
+    "api.py:3 swallows HTTP 429, so a rate limit is never seen",
+    "- P1: Error 429 from the provider is retried for ever",
+    "The error handler drops rate_limit_error",
+    "1. Errors: a (429) ends the job",
+    "Error handling on a 429 is missing in api.py",
+])  # fmt: skip
+def test_a_failed_review_that_speaks_of_rate_limits_is_not_replaced_by_the_fallbacks(run, tmp_path, monkeypatch, finding):
+    toml = f"review_command = {json.dumps(f'echo {shlex.quote(finding)}; exit 1')}\nreview_fallback = \"touch fallback-ran\"\n"
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    assert review.main(argv) == 1
+    assert not (repo / "fallback-ran").exists() and review_notes(run) == []
 
 
 def test_a_limit_followed_by_a_reviewers_own_cleanup_still_calls_the_fallback(run, tmp_path, monkeypatch):

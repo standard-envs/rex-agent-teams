@@ -43,9 +43,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 
 MODEL = "sonnet"
+# A provider's limit as a CLI prints it: the error starts the line. A finding that speaks of one is no such line.
 RATE_LIMIT = re.compile(
-    r"(?:\b(?:HTTP|Error|status|code)[:/\s]+429\b|\(429\)|\b429[:\s]+(?:Too\s+Many|rate|error|RESOURCE)"
-    r"|\brate[_\s]limit|\bRESOURCE_EXHAUSTED\b|\bhit\s+your\s+limit\b)",
+    r"\W*(?:(?:API )?error: .*(?:\b429\b|rate.limit|RESOURCE_EXHAUSTED|hit your .*limit)|(?:Error|HTTP) 429\b|rate_limit_error|RESOURCE_EXHAUSTED|You.ve hit your .*limit)",
     re.IGNORECASE,
 )
 PROMPT = (
@@ -85,7 +85,7 @@ def run_reviewer(command: str | list[str], given: str | None, wt: str | Path, en
         for line in lines:
             to.write(line)
             to.flush()
-            if RATE_LIMIT.search(line):
+            if RATE_LIMIT.match(line):
                 limits.append(line)
 
     with tempfile.TemporaryFile("w+") as f:
