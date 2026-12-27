@@ -486,12 +486,20 @@ def make_server(
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
                     self.wfile.flush()
+                    sent = 0
                     while True:
-                        chunk = resp.read1(8192)
+                        chunk_max = 8192 if parsed_len is None else min(8192, parsed_len - sent)
+                        if chunk_max <= 0:
+                            break
+                        chunk = resp.read1(chunk_max)
                         if not chunk:
                             break
                         self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
                         self.wfile.flush()
+                        sent += len(chunk)
+                    if parsed_len is not None and sent != parsed_len:
+                        self.close_connection = True
+                        return
                     self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()
                 else:
@@ -544,6 +552,10 @@ def make_server(
         allow_reuse_address = True
         daemon_threads = True
 
+    # Intentionally unauthenticated on loopback (127.0.0.1) for parity with sbx's MCP_GATEWAY_URL:
+    # the container is the isolation boundary, every seat CLI runs as the same `agent` user and
+    # registers MCP_GATEWAY_URL without caller headers via bin/lane-mcp, while the relay keeps
+    # LANE_MCP_KEY out of seat config files, process argv/env, and saved session archives.
     return RelayServer(("127.0.0.1", port), RelayHandler)
 
 

@@ -5,12 +5,13 @@
 #   ./build-portable --with-local      same, layering local/{home,bin,etc,plugins} on top (local only, never pushed)
 #   ./build-portable --push            build linux/amd64,linux/arm64 (or LANE_PLATFORM) and push to LANE_PORTABLE_IMAGE
 #   ./build-portable --push --cache-ref <ref>   reuse and update a BuildKit registry cache tag
+#   ./build-portable --push --source <url>      publish a verified public https:// source URL in lane.json and OCI labels
 #   ./build-portable check             build locally, then open the team once and print every seat's screen
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
 
-push=0 with_local=0 run_check=0 cache_ref=
+push=0 with_local=0 run_check=0 cache_ref= source_arg=
 while (($#)); do
     case "$1" in
         --push) push=1 ;;
@@ -19,12 +20,23 @@ while (($#)); do
             (($# >= 2 && ${#2} > 0)) || { echo "build-portable: --cache-ref needs an image reference" >&2; exit 2; }
             cache_ref=$2
             shift ;;
+        --source)
+            (($# >= 2 && ${#2} > 0)) || { echo "build-portable: --source needs an https:// repository URL" >&2; exit 2; }
+            source_arg=$2
+            shift ;;
         check) run_check=1 ;;
-        -h|--help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
-        *) echo "build-portable: unknown argument: $1" >&2; sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+        -h|--help) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        *) echo "build-portable: unknown argument: $1" >&2; sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
     esac
     shift
 done
+if [[ -n $source_arg ]]; then
+    source_arg=$(sed -E 's#^(https://)[^/@]*@#\1#' <<<"$source_arg")
+    [[ $source_arg =~ ^https://[^/[:space:]]+/[^[:space:]]+$ ]] || {
+        echo "build-portable: --source must be an https:// repository URL, not: $source_arg" >&2
+        exit 2
+    }
+fi
 if ((push && with_local)); then
     echo "build-portable: refusing --push with --with-local; local/ files stay off public registries" >&2
     exit 2
@@ -67,16 +79,19 @@ if ((with_local)); then
 fi
 mkdir "$stage/plugin"
 git -C "$here/.." archive HEAD "${plugin_spec[@]}" | tar -x -C "$stage/plugin"
-origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
-origin=$(sed -E \
-    -e 's#^((https?|ssh)://)[^/@]*@#\1#' \
-    -e 's#^ssh://github\.com(:[0-9]+)?/#https://github.com/#' \
-    -e 's#^git@github\.com:#https://github.com/#' <<<"$origin")
 commit=$(git -C "$here/.." rev-parse HEAD)
-# On --push, only publish remote metadata for recognized public GitHub HTTPS URLs so
-# pushing from a private forge or internal SSH remote never bakes private hosts/userinfo into the image.
-if ((push)) && [[ ! $origin =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?$ ]]; then
+# On --push, never infer repository visibility from the local git remote (even a github.com remote
+# may be private): only embed plugin_repo / org.opencontainers.image.source when explicitly opted in via --source.
+if [[ -n $source_arg ]]; then
+    origin=$source_arg
+elif ((push)); then
     origin=
+else
+    origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
+    origin=$(sed -E \
+        -e 's#^((https?|ssh)://)[^/@]*@#\1#' \
+        -e 's#^ssh://github\.com(:[0-9]+)?/#https://github.com/#' \
+        -e 's#^git@github\.com:#https://github.com/#' <<<"$origin")
 fi
 if [[ -n $origin ]]; then
     path=$(git -C "$here/.." rev-parse --show-prefix)

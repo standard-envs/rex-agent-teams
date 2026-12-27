@@ -891,8 +891,8 @@ EOF
             docker_key
             reach
             mcp=
-            lane=$2 ready=
-            trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running; ./lane rm $lane ends it" >&2' EXIT
+            lane=$2 ready= rm_cmd="LANE_RUNTIME=docker LANE_HOST=$(printf %q "$on") ./lane rm $(printf %q "$2")"
+            trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running; $rm_cmd ends it" >&2' EXIT
             far -n "$on" "docker run -d --name $(printf %q "rex-lane-$2") --hostname $(printf %q "$2") --label rex.lane=true --label $(printf %q "rex.lane.name=$2") --cpus $(printf %q "${LANE_CPUS:-8}") --memory $(printf %q "${LANE_MEMORY:-16384}m") --shm-size=1g $(printf %q "$from") sleep infinity" >/dev/null
             cat ~/.ssh/rex-lane-docker.pub | far "$on" "docker exec -i -u root $(printf %q "rex-lane-$2") bash -lc 'set -e; mkdir -p /run/sshd /home/agent/.ssh; chmod 700 /home/agent/.ssh; [ -f /etc/ssh/lane_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N \"\" -f /etc/ssh/lane_host_ed25519_key; cat > /home/agent/.ssh/authorized_keys; chmod 600 /home/agent/.ssh/authorized_keys; chown -R agent:agent /home/agent/.ssh'"
         else
@@ -925,7 +925,7 @@ EOF
         fi
         # The size is fixed when the template is uploaded: one uploaded smaller once gave every lane half a machine (2026-12-13).
         if [[ $runtime == docker ]]; then
-            size=$(dock exec "$2" bash -lc 'c=$(LC_ALL=C awk "\$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && \$2 > 0 { printf \"%.6g\\n\", \$1 / \$2 }" /sys/fs/cgroup/cpu.max 2>/dev/null); [ -n "$c" ] || c=$(nproc); m=$(awk "/^[0-9]+$/ { print int(\$1 / 1048576) }" /sys/fs/cgroup/memory.max 2>/dev/null); [ -n "$m" ] || m=$(awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo); printf "%s\n%s\n" "$c" "$m"') && read -rd '' cpus mib <<<"$size" || :
+            size=$(dock exec "$2" bash -lc 'c=$(LC_ALL=C awk "\$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && \$2 > 0 { printf \"%.6g\\n\", \$1 / \$2 }" /sys/fs/cgroup/cpu.max 2>/dev/null); if [ -z "$c" ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_period_us ]; then q=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null); p=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null); c=$(LC_ALL=C awk -v q="$q" -v p="$p" "BEGIN { if (q ~ /^[0-9]+$/ && p ~ /^[0-9]+$/ && q > 0 && p > 0) printf \"%.6g\\n\", q / p }"); fi; [ -n "$c" ] || c=$(nproc); ht=$(awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo 2>/dev/null || true); m=$(awk -v h="$ht" "/^[0-9]+$/ { v = int(\$1 / 1048576); if (v > 0 && (h == \"\" || v <= h)) print v }" /sys/fs/cgroup/memory.max 2>/dev/null); [ -n "$m" ] || m=$(awk -v h="$ht" "/^[0-9]+$/ { v = int(\$1 / 1048576); if (v > 0 && (h != \"\" ? v <= h : v < 1073741824)) print v }" /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null); [ -n "$m" ] || m=$ht; printf "%s\n%s\n" "$c" "$m"') && read -rd '' cpus mib <<<"$size" || :
         else
             size=$(dock exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
         fi

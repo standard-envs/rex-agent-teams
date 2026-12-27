@@ -52,9 +52,15 @@ def lane_in(tmp: Path) -> None:
     shutil.copytree(HERE / "sync", tmp / "sync", ignore=shutil.ignore_patterns("*.log"))
 
 
+DEFAULT_COLUMN = (
+    'for a in "$@"; do :; done\n'
+    'if [[ -f ${a-} ]]; then tr "," "\\t" < "$a"; else tr "," "\\t"; fi'
+)
+
+
 def fake(tmp: Path, **commands: str) -> dict[str, str]:
     (tmp / "bin").mkdir(exist_ok=True)
-    for name, body in ({"security": ""} | commands).items():
+    for name, body in ({"security": "", "column": DEFAULT_COLUMN} | commands).items():
         if not body:
             target = tmp / "bin" / name
             if target.exists() or target.is_symlink():
@@ -140,8 +146,43 @@ def test_portable_base_dockerfile_is_multi_arch_and_matches_lane_contract():
     assert "timeout-minutes:" in build_job, "build job must set timeout-minutes"
     assert "timeout-minutes:" in publish_job, "publish job must set timeout-minutes"
     assert "--cache-ref" in build_job, "build job must configure a persistent BuildKit cache"
+    assert "github.event.repository.private" in build_job, "build job must only pass --source on confirmed public repos"
+    assert "--source" in build_job, "build job must pass --source explicitly when public"
     assert "heads/main" in publish_job, "publish job must verify GITHUB_SHA is still heads/main before moving :latest"
     assert "packages: write" in publish_job
+
+
+@pytest.mark.parametrize("repo_private", ["false", "true"], ids=["public-repo", "private-repo"])
+def test_build_lane_image_workflow_passes_source_only_for_public_repos(tmp_path, repo_private):
+    """Workflow passes --source to build-portable --push only when GitHub reports the repo is public."""
+    workflow = (HERE.parents[2] / ".github/workflows/build-lane-image.yml").read_text()
+    build_job = workflow.split("\n  build:\n", 1)[1].split("\n  publish:\n", 1)[0]
+    run_block = build_job.split("run: |\n", 1)[1]
+    script = "\n".join(line[10:] if line.startswith("          ") else line for line in run_block.splitlines())
+
+    fake_bp = tmp_path / "plugins/rex-agent-team/docker-sandbox-environments/build-portable"
+    fake_bp.parent.mkdir(parents=True)
+    fake_bp.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" > {tmp_path}/bp-args\n')
+    fake_bp.chmod(0o755)
+    runner_tmp = tmp_path / "runner-tmp"
+    runner_tmp.mkdir()
+    env = fake(tmp_path, docker='[[ $1 != login ]] || cat >/dev/null') | {
+        "GITHUB_REPOSITORY": "standard-envs/rex-agent-teams",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_SHA": "deadbeef1234567890abcdef1234567890abcdef",
+        "GITHUB_ACTOR": "tester",
+        "GHCR_TOKEN": "tok",
+        "ARCH": "amd64",
+        "REPO_PRIVATE": repo_private,
+        "RUNNER_TEMP": str(runner_tmp),
+    }
+    res = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    bp_args = (tmp_path / "bp-args").read_text().strip()
+    if repo_private == "false":
+        assert "--source https://github.com/standard-envs/rex-agent-teams" in bp_args
+    else:
+        assert "--source" not in bp_args, f"private repo must not pass --source: {bp_args}"
 
 
 @pytest.mark.parametrize("main_matches", [True, False], ids=["main-head", "stale-rerun"])
@@ -274,19 +315,37 @@ def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_pat
     assert "--push" in cmd and "--load" not in cmd
     assert "-t ghcr.io/standard-envs/rex-agent-teams:latest" in cmd
     assert f"-t ghcr.io/standard-envs/rex-agent-teams:sha-{commit[:12]}" in cmd
-    assert "org.opencontainers.image.source=https://github.com/standard-envs/rex-agent-teams" in cmd
+    # Without explicit --source, --push must not infer public visibility from git remote origin.
+    assert "org.opencontainers.image.source" not in cmd
 
     (tmp_path / "docker").unlink()
-    cached = subprocess.run(
-        [here / "build-portable", "--push", "--cache-ref", "ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64"],
+    sourced = subprocess.run(
+        [
+            here / "build-portable",
+            "--push",
+            "--source",
+            "https://github.com/standard-envs/rex-agent-teams",
+            "--cache-ref",
+            "ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64",
+        ],
         env=env,
         capture_output=True,
         text=True,
     )
-    assert cached.returncode == 0, cached.stderr
+    assert sourced.returncode == 0, sourced.stderr
     cached_cmd = (tmp_path / "docker").read_text().strip()
+    assert "org.opencontainers.image.source=https://github.com/standard-envs/rex-agent-teams" in cached_cmd
     assert "--cache-from type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64" in cached_cmd
     assert "--cache-to type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64,mode=max" in cached_cmd
+
+    bad_source = subprocess.run(
+        [here / "build-portable", "--push", "--source", "ssh://git@github.com/standard-envs/rex-agent-teams.git"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_source.returncode == 2
+    assert "https://" in bad_source.stderr
 
 
 def test_build_portable_push_rejects_dirty_or_untracked_inputs_and_stages_from_head(tmp_path):
@@ -337,9 +396,10 @@ stage="${{@: -1}}"
     assert not (tmp_path / "docker").exists()
     stray_skill.unlink()
 
-    # 5. Pushing from a private/non-GitHub remote must not leak internal hostnames or SSH userinfo
-    # into lane.json or OCI image labels.
+    # 5. Pushing without --source must not leak any remote URL (including private GitHub repos,
+    # non-GitHub forges, or SSH userinfo) into lane.json or OCI image labels.
     for private_remote in (
+        "https://github.com/acme-private/secret-project.git",
         "ssh://alice@git.corp.internal:2222/team/repo.git",
         "corp@internal.example:team/repo.git",
     ):
@@ -355,7 +415,7 @@ cp "$stage/lane.json" {tmp_path}/staged-lane.json"""
         staged_json = json.loads((tmp_path / "staged-lane.json").read_text())
         assert "org.opencontainers.image.source" not in cmd_text, f"private remote leaked into OCI label: {cmd_text}"
         assert "plugin_repo" not in staged_json, f"private remote leaked into lane.json: {staged_json}"
-        for leak in ("git.corp.internal", "internal.example", "alice"):
+        for leak in ("acme-private", "secret-project", "git.corp.internal", "internal.example", "alice"):
             assert leak not in cmd_text and leak not in json.dumps(staged_json)
 
 
@@ -605,6 +665,49 @@ def test_docker_up_refuses_mcp_key_over_plain_non_localhost_http(tmp_path):
     assert not (tmp_path / "container-started").exists()
 
 
+def test_docker_up_failure_recovery_command_includes_runtime_and_host(tmp_path):
+    """If setup fails after docker run and before lanes.csv is written, the recovery hint keeps LANE_RUNTIME and LANE_HOST."""
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text("LANE_REPO=o/r\n")
+    # Fail right after docker run (on rex server start, before show() records lanes.csv).
+    docker = fake_docker(has_overlay=True).replace(
+        '"exec "*cpu.max* | "exec "*nproc*) printf \'8\\n16384\\n\' ;;',
+        '"exec "*cpu.max* | "exec "*nproc*) printf \'8\\n16384\\n\' ;;\n    "exec "*"rex server start"*) exit 1 ;;',
+    )
+    env = fake(tmp_path, docker=docker, ssh=TO_BOX, gh="echo tok") | {
+        "LANE_RUNTIME": "docker",
+        "LANE_HOST": "box",
+    }
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode != 0
+    assert (tmp_path / "container-started").exists()
+    assert not (tmp_path / "lanes.csv").exists()
+    assert "LANE_RUNTIME=docker LANE_HOST=box ./lane rm x" in run.stderr, run.stderr
+
+    # Following the printed recovery command removes the unrecorded container on box.
+    rm_env = fake(
+        tmp_path,
+        docker=docker,
+        ssh=TO_BOX + "\nexit 1",
+        rex="",
+        pkill="",
+        date=DATE,
+    ) | {
+        "LANE_RUNTIME": "docker",
+        "LANE_HOST": "box",
+    }
+    rm_run = subprocess.run(
+        [tmp_path / "lane", "rm", "x"],
+        env=rm_env,
+        input="now\ny\n",
+        capture_output=True,
+        text=True,
+    )
+    assert rm_run.returncode == 0, rm_run.stderr
+    assert "> rm --force rex-lane-x\n" in (tmp_path / "docker-log").read_text()
+
+
 @pytest.mark.parametrize(
     ("cpu_max", "expect_warn"),
     [
@@ -811,9 +914,10 @@ def test_lane_ls_lists_recorded_docker_lanes_without_working_sbx(tmp_path, sbx_m
     extra = {"sbx": "echo 'not logged in' >&2; exit 1"} if sbx_mode == "unauthenticated" else {}
     env = fake(tmp_path, docker=fake_docker(), ssh=TO_BOX, **extra)
     if sbx_mode == "missing":
-        # Exclude any host sbx from PATH while keeping fake bin and standard system utilities.
+        # Exclude any host sbx (and host column, absent on minimal Linux environments) from PATH
+        # while keeping fake bin and standard POSIX utilities.
         (tmp_path / "no-sbx-bin").mkdir()
-        for tool in ("awk", "bash", "column", "date", "dirname", "grep", "jq", "mkdir", "mktemp", "mv", "printf", "rm", "sed", "sort", "tr", "wc"):
+        for tool in ("awk", "bash", "date", "dirname", "grep", "jq", "mkdir", "mktemp", "mv", "printf", "rm", "sed", "sort", "tr", "wc"):
             found = shutil.which(tool)
             if found:
                 (tmp_path / "no-sbx-bin" / tool).symlink_to(found)
@@ -1134,6 +1238,16 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
                 self.wfile.write(part2)
                 self.wfile.flush()
                 return
+            if self.path.endswith("/truncated-sse"):
+                # Fixed-length SSE response that abruptly truncates before Content-Length bytes.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", "200")
+                self.end_headers()
+                self.wfile.write(b"data: partial\n\n")
+                self.wfile.flush()
+                self.close_connection = True
+                return
             if self.path.endswith("/close"):
                 # Close-delimited SSE (Connection: close, no Content-Length/Transfer-Encoding):
                 # HTTPConnection.getresponse() detaches conn.sock (sets it to None) so the response owns the socket.
@@ -1205,6 +1319,23 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
         assert b"HTTP/1.1 200 " in raw
         assert b"data: one" in raw
         assert b"502 Bad Gateway" not in raw
+
+        # Fixed-length SSE response truncated by upstream before Content-Length bytes must NOT emit
+        # a terminal 0\r\n\r\n chunk (downstream must observe an incomplete stream, not clean EOF).
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
+            sock.sendall(b"GET /mcp/truncated-sse HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            raw_trunc = b""
+            while chunk := sock.recv(4096):
+                raw_trunc += chunk
+        assert b"HTTP/1.1 200 " in raw_trunc
+        assert b"data: partial" in raw_trunc
+        assert not raw_trunc.endswith(b"0\r\n\r\n"), f"truncated fixed-length SSE emitted final chunk: {raw_trunc!r}"
+        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+        conn.request("GET", "/mcp/truncated-sse")
+        resp = conn.getresponse()
+        with pytest.raises(http.client.IncompleteRead):
+            resp.read()
+        conn.close()
 
         # Stalled upstream gateway must be cancelled (upstream socket closed & handler thread freed)
         # promptly when the seat client disconnects instead of leaking a thread indefinitely.
@@ -1462,6 +1593,66 @@ def test_lane_usage_prefers_cgroup_v2_limits_and_oom_kills_inside_container(tmp_
     assert cols[5] == "128"
     assert cols[6] == "0"  # delta since start (2 - 2)
     assert cols[7] == "0.50"
+
+
+def test_lane_usage_supports_cgroup_v1_memory_cpu_and_oom_limits(tmp_path):
+    """On Docker hosts still running cgroup v1, lane-usage reads memory/cpu/oom controllers instead of host /proc."""
+    root = tmp_path / "root"
+    (root / "proc/pressure").mkdir(parents=True)
+    (root / "dev/shm").mkdir(parents=True)
+    (root / "sys/fs/cgroup/memory").mkdir(parents=True)
+    (root / "sys/fs/cgroup/cpu").mkdir(parents=True)
+    (root / "proc/loadavg").write_text("0.75 0.60 0.50 1/100 10\n")
+    (root / "proc/meminfo").write_text(
+        "MemTotal:       67108864 kB\n"
+        "MemAvailable:   60000000 kB\n"
+        "SwapTotal:       4194304 kB\n"
+        "SwapFree:        4194304 kB\n"
+    )
+    (root / "proc/vmstat").write_text("oom_kill 99\n")
+    (root / "sys/fs/cgroup/memory/memory.limit_in_bytes").write_text(str(8192 * 1024 * 1024) + "\n")
+    (root / "sys/fs/cgroup/memory/memory.usage_in_bytes").write_text(str(3000 * 1024 * 1024) + "\n")
+    (root / "sys/fs/cgroup/memory/memory.stat").write_text(f"total_inactive_file {500 * 1024 * 1024}\n")
+    (root / "sys/fs/cgroup/memory/memory.memsw.usage_in_bytes").write_text(str(3064 * 1024 * 1024) + "\n")
+    (root / "sys/fs/cgroup/memory/memory.oom_control").write_text("oom_kill_disable 0\nunder_oom 0\noom_kill 3\n")
+    (root / "sys/fs/cgroup/cpu/cpu.cfs_quota_us").write_text("150000\n")
+    (root / "sys/fs/cgroup/cpu/cpu.cfs_period_us").write_text("100000\n")
+
+    # Increment cgroup v1 oom_kill (and host vmstat by a larger number) on first sleep so we prove
+    # the sampler reports the container's v1 oom_control delta (+1), not host /proc/vmstat (+50).
+    sleep_script = (
+        f'n=$(cat {tmp_path}/ticks 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > {tmp_path}/ticks\n'
+        f'if ((n == 1)); then\n'
+        f'  printf "oom_kill_disable 0\\nunder_oom 0\\noom_kill 4\\n" > {root}/sys/fs/cgroup/memory/memory.oom_control\n'
+        f'  printf "oom_kill 149\\n" > {root}/proc/vmstat\n'
+        f'else\n'
+        f'  kill "$PPID"\n'
+        f'fi'
+    )
+    env = fake(tmp_path, sleep=sleep_script) | {"LANE_ROOT": str(root)}
+    run = subprocess.run([HERE / "bin/lane-usage"], env=env, capture_output=True, text=True, timeout=5)
+    assert run.returncode in (0, -15), run.stderr
+    lines = (tmp_path / ".local/state/rex-agent-team/usage.tsv").read_text().splitlines()
+    assert len(lines) == 3, lines
+    row1 = lines[1].split("\t")
+    row2 = lines[2].split("\t")
+    assert row1[2] == "1.5"
+    assert row1[3] == "5692"  # 8192 - 3000 + 500
+    assert row1[4] == "8192"
+    assert row1[5] == "64"    # 3064 - 3000
+    assert row1[6] == "0"
+    assert row2[6] == "1", f"expected cgroup v1 oom_kill delta 1, got {row2[6]} (host vmstat leaked?)"
+
+    # Unlimited cgroup v1 (PAGE_ALIGN(LONG_MAX) and quota -1) falls back cleanly to host /proc/meminfo without overflow.
+    (root / "dev/shm/lane-usage.pid").unlink(missing_ok=True)
+    (tmp_path / ".local/state/rex-agent-team/usage.tsv").unlink()
+    (root / "sys/fs/cgroup/memory/memory.limit_in_bytes").write_text("9223372036854771712\n")
+    (root / "sys/fs/cgroup/cpu/cpu.cfs_quota_us").write_text("-1\n")
+    env2 = fake(tmp_path, sleep='kill "$PPID"') | {"LANE_ROOT": str(root)}
+    run2 = subprocess.run([HERE / "bin/lane-usage"], env=env2, capture_output=True, text=True, timeout=5)
+    assert run2.returncode in (0, -15), run2.stderr
+    unlim_cols = (tmp_path / ".local/state/rex-agent-team/usage.tsv").read_text().splitlines()[1].split("\t")
+    assert unlim_cols[4] == "65536"  # host MemTotal (67108864 kB / 1024)
 
 
 # --- 6. bin/lane-start MCP relay & GH_TOKEN wiring ---

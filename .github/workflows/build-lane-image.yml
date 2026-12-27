@@ -39,6 +39,7 @@ jobs:
         env:
           GHCR_TOKEN: ${{ github.token }}
           ARCH: ${{ matrix.arch }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
@@ -51,10 +52,15 @@ jobs:
           printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
             --username "$GITHUB_ACTOR" --password-stdin
           DOCKER_CONFIG="$auth_config" docker buildx create --name "lane-${ARCH}" --driver docker-container --use
+          source_args=()
+          if [[ ${REPO_PRIVATE-} == false ]]; then
+            source_args=(--source "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}")
+          fi
           DOCKER_CONFIG="$auth_config" \
             LANE_PLATFORM="linux/${ARCH}" \
             LANE_PORTABLE_IMAGE="$arch_tag" \
             plugins/rex-agent-team/docker-sandbox-environments/build-portable --push \
+              ${source_args[@]+"${source_args[@]}"} \
               --cache-ref "${image}:buildcache-${ARCH}"
 
   publish:
