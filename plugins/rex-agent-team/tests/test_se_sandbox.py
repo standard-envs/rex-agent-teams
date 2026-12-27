@@ -372,7 +372,7 @@ def test_diverged_branch_leaves_main_status_clean(tmp_path):
     assert result.returncode != 0
     assert b"fast-forward" in result.stderr
     assert git(clone, "status", "--porcelain") == b""
-    assert git(clone, "branch", "--show-current") == b"main"
+    assert git(clone, "branch", "--show-current") == b"main\n"
     assert git(clone, "log", "-1", "--format=%s", "topic") == b"local\n"
 
 
