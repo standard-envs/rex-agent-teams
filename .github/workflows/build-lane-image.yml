@@ -46,7 +46,7 @@ jobs:
           auth_config="$RUNNER_TEMP/ghcr-docker-config"
           rm -rf -- "$auth_config"
           mkdir -p -- "$auth_config"
-          chmod 700 -- "$auth_config"
+          chmod 700 "$auth_config"
           trap 'rm -rf -- "$auth_config"' EXIT
           printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
             --username "$GITHUB_ACTOR" --password-stdin
@@ -63,6 +63,7 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
+      contents: read  # verify GITHUB_SHA is still heads/main before moving :latest
       packages: write
     steps:
       - name: Merge multi-arch manifest and verify
@@ -72,20 +73,34 @@ jobs:
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           sha="sha-${GITHUB_SHA:0:12}"
+          main_sha=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GHCR_TOKEN}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" \
+            | jq -er '.object.sha | select(type == "string" and test("^[0-9a-f]{40}$"))')
+          tags=(-t "${image}:${sha}")
+          if [[ $main_sha == "$GITHUB_SHA" ]]; then
+            tags+=(-t "${image}:latest")
+          else
+            echo "::warning::Skipping :latest update because refs/heads/main is now ${main_sha} (this run built ${GITHUB_SHA})."
+          fi
           auth_config="$RUNNER_TEMP/ghcr-docker-config"
           rm -rf -- "$auth_config"
           mkdir -p -- "$auth_config"
-          chmod 700 -- "$auth_config"
+          chmod 700 "$auth_config"
           trap 'rm -rf -- "$auth_config"' EXIT
           printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
             --username "$GITHUB_ACTOR" --password-stdin
           DOCKER_CONFIG="$auth_config" docker buildx imagetools create \
-            -t "${image}:latest" \
-            -t "${image}:${sha}" \
+            "${tags[@]}" \
             "${image}:${sha}-amd64" \
             "${image}:${sha}-arm64"
           {
             echo "### Published portable multi-arch lane image"
+            if [[ $main_sha != "$GITHUB_SHA" ]]; then
+              echo ""
+              echo "> Skipped updating \`:latest\`: \`refs/heads/main\` moved to \`${main_sha}\` (this run built \`${GITHUB_SHA}\`)."
+            fi
             echo ""
             echo '```'
             DOCKER_CONFIG="$auth_config" docker buildx imagetools inspect "${image}:${sha}"

@@ -139,8 +139,47 @@ def test_portable_base_dockerfile_is_multi_arch_and_matches_lane_contract():
     assert "timeout-minutes:" in build_job, "build job must set timeout-minutes"
     assert "timeout-minutes:" in publish_job, "publish job must set timeout-minutes"
     assert "--cache-ref" in build_job, "build job must configure a persistent BuildKit cache"
-    assert "contents: read" not in publish_job, "publish job does not check out repo contents and should not request contents: read"
+    assert "heads/main" in publish_job, "publish job must verify GITHUB_SHA is still heads/main before moving :latest"
     assert "packages: write" in publish_job
+
+
+@pytest.mark.parametrize("main_matches", [True, False], ids=["main-head", "stale-rerun"])
+def test_build_lane_image_workflow_skips_latest_on_stale_main_rerun(tmp_path, main_matches):
+    """Rerunning a completed build-lane-image dispatch after main advances must not move :latest backwards."""
+    workflow = (HERE.parents[2] / ".github/workflows/build-lane-image.yml").read_text()
+    publish_job = workflow.split("\n  publish:\n", 1)[1]
+    run_block = publish_job.split("run: |\n", 1)[1]
+    script = "\n".join(line[10:] if line.startswith("          ") else line for line in run_block.splitlines())
+
+    built_sha = "deadbeef1234567890abcdef1234567890abcdef"
+    head_sha = built_sha if main_matches else "1111111111111111111111111111111111111111"
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    runner_tmp = tmp_path / "runner-tmp"
+    runner_tmp.mkdir()
+    env = fake(
+        tmp_path,
+        curl=f'printf \'{{"object":{{"sha":"{head_sha}"}}}}\'',
+        docker=f'printf "%s\\n" "$*" >> {tmp_path}/docker-calls; [[ $1 != login ]] || cat >/dev/null',
+    ) | {
+        "GITHUB_REPOSITORY": "standard-envs/rex-agent-teams",
+        "GITHUB_SHA": built_sha,
+        "GITHUB_ACTOR": "tester",
+        "GITHUB_API_URL": "https://api.github.com",
+        "GHCR_TOKEN": "tok",
+        "RUNNER_TEMP": str(runner_tmp),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    res = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    calls = (tmp_path / "docker-calls").read_text()
+    [create_line] = [line for line in calls.splitlines() if line.startswith("buildx imagetools create ")]
+    assert "-t ghcr.io/standard-envs/rex-agent-teams:sha-deadbeef1234" in create_line
+    if main_matches:
+        assert "-t ghcr.io/standard-envs/rex-agent-teams:latest" in create_line
+    else:
+        assert ":latest" not in create_line, f"stale rerun moved :latest backwards: {create_line}"
+        assert "Skipping :latest" in res.stdout or "Skipped updating `:latest`" in summary.read_text()
 
 
 def test_build_portable_local_build_uses_buildx_and_excludes_local_by_default(tmp_path):
@@ -179,17 +218,38 @@ fi"""
     assert "FROM ${BASE_IMAGE}" not in combined
 
 
-def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_path):
-    here = tmp_path / "env"
+def init_portable_repo(tmp_path: Path) -> tuple[Path, str]:
+    """Copy docker-sandbox-environments into a real throwaway git repo so build-portable --push exercises real git."""
+    repo = tmp_path / "repo"
+    plugin = repo / "plugins/rex-agent-team"
+    here = plugin / "docker-sandbox-environments"
+    plugin.mkdir(parents=True)
     shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env", "saved", "*.log"))
+    (repo / ".gitignore").write_text(".env\n*auth*.json\n.DS_Store\n")
+    (plugin / "README.md").write_text("# plugin\n")
+    git_env = os.environ | {
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.test",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.test",
+    }
+    for cmd in (
+        ["git", "-C", str(repo), "init", "-q"],
+        ["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/standard-envs/rex-agent-teams.git"],
+        ["git", "-C", str(repo), "add", "."],
+        ["git", "-C", str(repo), "commit", "-q", "-m", "init"],
+    ):
+        subprocess.run(cmd, env=git_env, check=True, capture_output=True)
+    commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    return here, commit
+
+
+def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_path):
+    here, commit = init_portable_repo(tmp_path)
     (here / "local/bin").mkdir(parents=True)
     (here / "local/bin/private-tool").write_text("#!/bin/bash\n")
 
-    env = fake(
-        tmp_path,
-        docker=f'echo "$*" >> {tmp_path}/docker',
-        git='[[ $* != *"rev-parse HEAD" ]] || { echo deadbeef1234; exit; }; [[ $* != *"remote get-url"* ]] || { echo https://github.com/standard-envs/rex-agent-teams.git; exit; }; [[ $* != *"--show-prefix"* ]] || { echo plugins/rex-agent-team/; exit; }; exec tar -cf - -T /dev/null',
-    ) | {"TMPDIR": str(tmp_path)}
+    env = fake(tmp_path, docker=f'echo "$*" >> {tmp_path}/docker') | {"TMPDIR": str(tmp_path)}
 
     refused = subprocess.run([here / "build-portable", "--push", "--with-local"], env=env, capture_output=True, text=True)
     assert refused.returncode == 2
@@ -202,6 +262,8 @@ def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_pat
     assert "--platform linux/amd64,linux/arm64" in cmd
     assert "--push" in cmd and "--load" not in cmd
     assert "-t ghcr.io/standard-envs/rex-agent-teams:latest" in cmd
+    assert f"-t ghcr.io/standard-envs/rex-agent-teams:sha-{commit[:12]}" in cmd
+    assert "org.opencontainers.image.source=https://github.com/standard-envs/rex-agent-teams" in cmd
 
     (tmp_path / "docker").unlink()
     cached = subprocess.run(
@@ -214,8 +276,37 @@ def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_pat
     cached_cmd = (tmp_path / "docker").read_text().strip()
     assert "--cache-from type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64" in cached_cmd
     assert "--cache-to type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64,mode=max" in cached_cmd
-    assert "-t ghcr.io/standard-envs/rex-agent-teams:sha-deadbeef1234" in cmd
-    assert "org.opencontainers.image.source=https://github.com/standard-envs/rex-agent-teams" in cmd
+
+
+def test_build_portable_push_rejects_dirty_or_untracked_inputs_and_stages_from_head(tmp_path):
+    """--push refuses uncommitted or untracked image inputs and stages strictly from HEAD (excluding gitignored stray files)."""
+    here, _ = init_portable_repo(tmp_path)
+    docker = f"""echo "$*" >> {tmp_path}/docker
+stage="${{@: -1}}"
+(cd "$stage" && find . -type f | sort) > {tmp_path}/stage-files"""
+    env = fake(tmp_path, docker=docker) | {"TMPDIR": str(tmp_path)}
+
+    # 1. A gitignored secret accidentally placed under home/ must never enter the pushed build stage.
+    (here / "home/leak-auth.json").write_text('{"token":"nope"}\n')
+    clean = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+    assert clean.returncode == 0, clean.stderr
+    assert "leak-auth.json" not in (tmp_path / "stage-files").read_text()
+
+    # 2. An untracked file under bin/ fails --push before docker runs.
+    (tmp_path / "docker").unlink()
+    (here / "bin/untracked-debug").write_text("#!/bin/bash\n")
+    untracked = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+    assert untracked.returncode == 2
+    assert "untracked-debug" in untracked.stderr
+    assert not (tmp_path / "docker").exists()
+    (here / "bin/untracked-debug").unlink()
+
+    # 3. A modified tracked input file fails --push before docker runs.
+    (here / "sandbox.md").write_text("dirty edit\n")
+    dirty = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+    assert dirty.returncode == 2
+    assert "sandbox.md" in dirty.stderr
+    assert not (tmp_path / "docker").exists()
 
 
 def test_build_portable_with_local_includes_local_only_on_local_load(tmp_path):
@@ -462,6 +553,49 @@ def test_docker_up_refuses_mcp_key_over_plain_non_localhost_http(tmp_path):
     assert run.returncode == 2
     assert "LANE_MCP_URL" in run.stderr
     assert not (tmp_path / "container-started").exists()
+
+
+@pytest.mark.parametrize(
+    ("cpu_max", "expect_warn"),
+    [
+        ("150000 100000", None),
+        ("100000 100000", "got 1 CPUs and 16384 MiB, not the 1.5/16384 asked for"),
+        ("125000 100000", "got 1.25 CPUs and 16384 MiB, not the 1.5/16384 asked for"),
+    ],
+    ids=["exact-1.5", "under-1", "under-1.25"],
+)
+def test_docker_up_preserves_fractional_cpu_quota_without_false_undersize_warning(tmp_path, cpu_max, expect_warn):
+    """Fractional LANE_CPUS (e.g. 1.5 -> cgroup 150000 100000) is compared accurately without truncating to 1 or breaking bash math."""
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    cg = tmp_path / "cgroup"
+    cg.mkdir()
+    (cg / "cpu.max").write_text(f"{cpu_max}\n")
+    (cg / "memory.max").write_text(f"{16384 * 1024 * 1024}\n")
+    (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\nLANE_CPUS=1.5\n")
+    # Execute lane's real cgroup sizing command against tmp_path/cgroup.
+    docker = fake_docker(has_overlay=True).replace(
+        '"exec "*cpu.max* | "exec "*nproc*) printf \'8\\n16384\\n\' ;;',
+        f'"exec "*cpu.max*) cmd="${{@: -1}}"; bash -c "${{cmd//\\/sys\\/fs\\/cgroup/{cg}}}" ;;',
+    )
+    env = fake(
+        tmp_path,
+        docker=docker,
+        ssh=TO_BOX,
+        gh="echo ghp_testtoken",
+        psql="cat >/dev/null",
+        createdb="",
+        rex="",
+        pgrep="exit 1",
+        nohup="",
+    )
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "syntax error" not in run.stderr
+    if expect_warn is None:
+        assert "asked for" not in run.stderr, run.stderr
+    else:
+        assert expect_warn in run.stderr, run.stderr
 
 
 def test_docker_lane_in_lanes_csv_is_woken_saved_and_deleted_without_setting_lane_runtime(tmp_path):
@@ -937,14 +1071,43 @@ def test_lane_mcp_relay_blocks_path_traversal_and_closes_on_truncated_content_le
             except OSError:
                 time.sleep(0.05)
 
-        for bad_path in ("/mcp/../../admin", "/mcp/%2e%2e/%2e%2e/admin", "/mcp/%252e%252e/admin", "/../admin", "/mcp/..%5cadmin"):
-            conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-            conn.request("GET", bad_path)
-            resp = conn.getresponse()
-            assert resp.status == 400, f"expected 400 for {bad_path}, got {resp.status}"
-            resp.read()
-            conn.close()
+        for bad_path in (
+            "/mcp/../../admin",
+            "/mcp/%2e%2e/%2e%2e/admin",
+            "/mcp/%252e%252e/admin",
+            "/mcp/%252525252e%252525252e/admin",
+            "/mcp/%252525252525252e%252525252525252e%252525252525252fadmin",
+            "/mcp/%25%32%65%25%32%65/admin",
+            "/../admin",
+            "/mcp/..%5cadmin",
+            "/mcp/%2fadmin",
+            "//evil.test/admin",
+            "http://evil.test/admin",
+        ):
+            # Send raw HTTP/1.1 request lines so Python's http.client never normalizes // or absolute URIs away.
+            with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
+                sock.sendall(f"GET {bad_path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode("ascii"))
+                raw = b""
+                while chunk := sock.recv(4096):
+                    raw += chunk
+            status_line = raw.split(b"\r\n", 1)[0].decode("ascii", "replace")
+            assert status_line.startswith("HTTP/1.1 400 "), f"expected 400 for {bad_path}, got {status_line!r}"
         assert upstream_hits == [], f"traversal paths must never reach upstream: {upstream_hits}"
+
+        # Legitimate single-encoded or nested MCP paths still forward under /api/mcp.
+        for ok_path, expected_upstream in (
+            ("/mcp", "/api/mcp"),
+            ("/", "/api/mcp"),
+            ("/mcp/sse", "/api/mcp/sse"),
+            ("/mcp/hello%20world", "/api/mcp/hello%20world"),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+            conn.request("GET", ok_path)
+            resp = conn.getresponse()
+            assert resp.status == 200, f"expected 200 for {ok_path}, got {resp.status}"
+            assert resp.read() == b"ok"
+            conn.close()
+            assert upstream_hits[-1] == expected_upstream
 
         # Truncated fixed-Content-Length upstream response must close the downstream socket immediately (not hang keep-alive).
         with socket.create_connection(("127.0.0.1", relay_port), timeout=2) as sock:
@@ -1064,6 +1227,52 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
         assert run.stdout.strip() == "key="  # LANE_MCP_KEY unset after piping to relay
     finally:
         subprocess.run(["pkill", "-f", f"lane-mcp-relay https://mcp.example.test/api/mcp {port}"], capture_output=True)
+
+    # Background lane-mcp-relay must NOT inherit LANE_MCP_KEY (or LANE_WORKFLOW_KEY) in its environment
+    # (otherwise any same-UID seat could read /proc/<pid>/environ), while still receiving LANE_MCP_KEY on stdin.
+    relay_stub_dir = tmp_path / "relay-stub"
+    relay_stub_dir.mkdir()
+    relay_stub = relay_stub_dir / "lane-mcp-relay"
+    relay_stub.write_text(
+        f"""#!/bin/bash
+printf 'env_mcp=%s\\nenv_wf=%s\\n' "${{LANE_MCP_KEY-}}" "${{LANE_WORKFLOW_KEY-}}" > {tmp_path}/relay-env
+cat > {tmp_path}/relay-stdin
+printf '%s %s\\n' "$$" "$2" > "$LANE_MCP_RELAY_READY"
+sleep 10
+"""
+    )
+    relay_stub.chmod(0o755)
+    tracing_and_relay = "set -euo pipefail\n" + script[
+        script.index("# Live tracing:"):script.index("# The browser trusts")
+    ] + "\n" + script[
+        script.index("# Plain Docker lanes (no sbx --static-mcp):"):script.index("# The team's record is Postgres")
+    ]
+    env_hygiene = fake(
+        tmp_path,
+        **{"lane-mcp": f'echo "$*" > {tmp_path}/mcp-arg-stub'},
+    ) | {
+        "PATH": f"{relay_stub_dir}:{tmp_path}/bin:{os.environ['PATH']}",
+        "LANE_MCP_URL": "https://mcp.example.test/api/mcp",
+        "LANE_MCP_KEY": "secret-mcp-key",
+        "LANE_WORKFLOW_KEY": "secret-wf-key",
+        "MCP_RELAY_PORT": str(port),
+    }
+    try:
+        hyg = subprocess.run(
+            ["bash", "-c", tracing_and_relay + '\nprintf "parent_mcp=%s parent_wf=%s\\n" "${LANE_MCP_KEY-}" "${LANE_WORKFLOW_KEY-}"'],
+            env=env_hygiene,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert hyg.returncode == 0, hyg.stderr
+        assert (tmp_path / "relay-stdin").read_text().strip() == "secret-mcp-key"
+        assert (tmp_path / "relay-env").read_text() == "env_mcp=\nenv_wf=\n", (
+            f"background lane-mcp-relay inherited secret env vars: {(tmp_path / 'relay-env').read_text()!r}"
+        )
+        assert hyg.stdout.strip() == "parent_mcp= parent_wf="
+    finally:
+        subprocess.run(["pkill", "-f", f"{relay_stub} https://mcp.example.test/api/mcp {port}"], capture_output=True)
 
     # Port collision: when another process already holds MCP_RELAY_PORT, lane-start must NOT configure MCP_GATEWAY_URL.
     blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

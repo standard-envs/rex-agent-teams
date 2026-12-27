@@ -64,35 +64,45 @@ def _validate_upstream(url: str, token: str) -> urllib.parse.SplitResult:
     return parts
 
 
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
+def _strip_mcp_prefix(path: str) -> str:
+    if path in ("/", "/mcp"):
+        return ""
+    if path.startswith("/mcp/"):
+        return path[len("/mcp"):]
+    return path
+
+
 def _target_path(base: urllib.parse.SplitResult, req_path: str) -> str:
     req = urllib.parse.urlsplit(req_path)
+    if req.scheme or req.netloc or not req.path.startswith("/"):
+        raise ValueError("request path must be an origin-form path starting with /")
+    if _has_control_chars(req.query):
+        raise ValueError("invalid character in request query")
+
     raw_path = req.path
-    if not raw_path.startswith("/"):
-        raise ValueError("request path must start with /")
-    decoded = raw_path
-    for _ in range(4):
-        nxt = urllib.parse.unquote(decoded)
-        if nxt == decoded:
-            break
-        decoded = nxt
+    decoded = urllib.parse.unquote(raw_path, errors="strict")
+    # Fixed-point check: when unquote(decoded) == decoded, no number of upstream
+    # decoding passes can reveal further percent-encoded characters; reject multiply-encoded paths outright.
+    if urllib.parse.unquote(decoded, errors="strict") != decoded:
+        raise ValueError("multiply encoded request path is not allowed")
+
+    base_path = base.path.rstrip("/")
+    norm_base = posixpath.normpath(base_path or "/")
     for candidate in (raw_path, decoded):
-        if "\\" in candidate or "\x00" in candidate:
-            raise ValueError("invalid character in request path")
+        if not candidate.startswith("/") or "\\" in candidate or "//" in candidate or _has_control_chars(candidate):
+            raise ValueError("invalid character or sequence in request path")
         if any(seg in (".", "..") for seg in candidate.split("/")):
             raise ValueError("dot segments are not allowed in request path")
-    sub = raw_path
-    if sub == "/mcp":
-        sub = ""
-    elif sub.startswith("/mcp/"):
-        sub = sub[len("/mcp"):]
-    elif sub == "/":
-        sub = ""
-    base_path = base.path.rstrip("/")
-    path = f"{base_path}{sub}" or "/"
-    norm_base = posixpath.normpath(base_path or "/")
-    norm_path = posixpath.normpath(path)
-    if norm_base != "/" and norm_path != norm_base and not norm_path.startswith(norm_base + "/"):
-        raise ValueError("request path escapes configured MCP base path")
+        joined = f"{base_path}{_strip_mcp_prefix(candidate)}" or "/"
+        norm_path = posixpath.normpath(joined)
+        if norm_base != "/" and norm_path != norm_base and not norm_path.startswith(norm_base + "/"):
+            raise ValueError("request path escapes configured MCP base path")
+
+    path = f"{base_path}{_strip_mcp_prefix(raw_path)}" or "/"
     query = req.query or base.query
     return f"{path}?{query}" if query else path
 
@@ -165,7 +175,9 @@ def make_server(
 
         def _forward(self) -> None:
             try:
-                target = _target_path(upstream, self.path)
+                words = self.requestline.split()
+                raw_target = words[1] if len(words) >= 2 else self.path
+                target = _target_path(upstream, raw_target)
                 body = self._read_request_body()
             except ValueError as exc:
                 self.close_connection = True

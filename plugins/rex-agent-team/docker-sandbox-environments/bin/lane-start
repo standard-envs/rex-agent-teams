@@ -93,6 +93,7 @@ if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
         [[ -z $dir_se ]] || rm -rf -- "$dir_se"
     fi
 fi
+unset LANE_WORKFLOW_KEY
 # The browser trusts only the certificates in its own store, added one at a time.
 if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
     mkdir -p ~/.pki/nssdb
@@ -122,7 +123,7 @@ if [[ -z ${MCP_GATEWAY_URL-} && -n ${LANE_MCP_URL-} ]]; then
     if [[ -n ${LANE_MCP_KEY-} ]]; then
         relay_port=${MCP_RELAY_PORT:-7070}
         relay_ready=$(mktemp "${TMPDIR:-/tmp}/lane-mcp-relay.ready.XXXXXX")
-        printf '%s\n' "$LANE_MCP_KEY" | LANE_MCP_RELAY_READY="$relay_ready" nohup lane-mcp-relay "$LANE_MCP_URL" "$relay_port" >/tmp/lane-mcp-relay.log 2>&1 &
+        printf '%s\n' "$LANE_MCP_KEY" | env -u LANE_MCP_KEY -u LANE_WORKFLOW_KEY LANE_MCP_RELAY_READY="$relay_ready" nohup lane-mcp-relay "$LANE_MCP_URL" "$relay_port" >/tmp/lane-mcp-relay.log 2>&1 &
         relay_pid=$!
         relay_ok=0
         for _ in {1..30}; do
@@ -145,6 +146,7 @@ if [[ -z ${MCP_GATEWAY_URL-} && -n ${LANE_MCP_URL-} ]]; then
         MCP_GATEWAY_URL=$LANE_MCP_URL
     fi
 fi
+unset LANE_MCP_KEY
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the

@@ -34,9 +34,26 @@ if ((push && run_check)); then
     exit 2
 fi
 
+inputs=(home bin etc lane.json sandbox.md check sync/carry-in.sql lane.dockerfile portable-base.dockerfile)
+if ((push)); then
+    dirty=$(git -C "$here" status --porcelain --untracked-files=all -- "${inputs[@]}")
+    if [[ -n $dirty ]]; then
+        echo "build-portable: refusing --push with uncommitted or untracked image inputs; commit or stash them first:" >&2
+        printf '%s\n' "$dirty" >&2
+        exit 2
+    fi
+fi
+
 stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-portable.XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
+if ((push)); then
+    # Stage every pushed image input from HEAD so uncommitted or gitignored files never leak into published tags.
+    git -C "$here" archive HEAD -- "${inputs[@]}" | tar -x -C "$stage"
+    mv "$stage/sync/carry-in.sql" "$stage/carry-in.sql"
+    rmdir "$stage/sync"
+else
+    cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
+fi
 mkdir "$stage/plugins"
 if ((with_local)); then
     for own in home bin etc; do
@@ -52,17 +69,21 @@ commit=$(git -C "$here/.." rev-parse HEAD)
 if [[ -n $origin ]]; then
     path=$(git -C "$here/.." rev-parse --show-prefix)
     jq --arg r "$origin" --arg c "$commit" --arg p "$path" '.plugin_repo = $r | .plugin_commit = $c | .plugin_path = $p' \
-        "$here/lane.json" > "$stage/lane.json"
+        "$stage/lane.json" > "$stage/lane.json.tmp"
+    mv "$stage/lane.json.tmp" "$stage/lane.json"
 fi
 find "$stage" -name .DS_Store -delete
 chmod -R a+rX "$stage/etc"
 
 # Compose portable-base.dockerfile + lane.dockerfile so CLI versions and plugin setup keep one source of truth.
+df_dir=$here
+((!push)) || df_dir=$stage
 {
-    cat "$here/portable-base.dockerfile"
+    cat "$df_dir/portable-base.dockerfile"
     printf '\n'
-    sed -E -e '/^ARG BASE_IMAGE=/d' -e 's/^FROM \$\{BASE_IMAGE\} AS lane$/FROM portable-base AS lane/' "$here/lane.dockerfile"
+    sed -E -e '/^ARG BASE_IMAGE=/d' -e 's/^FROM \$\{BASE_IMAGE\} AS lane$/FROM portable-base AS lane/' "$df_dir/lane.dockerfile"
 } > "$stage/portable.dockerfile"
+((!push)) || rm -f "$stage/portable-base.dockerfile" "$stage/lane.dockerfile"
 
 source_url=${origin%.git}
 args=(buildx build --pull --progress=plain -f "$stage/portable.dockerfile" --target lane --label "plugin_commit=$commit")

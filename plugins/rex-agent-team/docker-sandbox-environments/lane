@@ -920,11 +920,12 @@ EOF
         fi
         # The size is fixed when the template is uploaded: one uploaded smaller once gave every lane half a machine (2026-12-13).
         if [[ $runtime == docker ]]; then
-            size=$(dock exec "$2" bash -lc 'c=$(awk "\$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && \$2 > 0 { print int(\$1 / \$2) }" /sys/fs/cgroup/cpu.max 2>/dev/null); [ -n "$c" ] || c=$(nproc); m=$(awk "/^[0-9]+$/ { print int(\$1 / 1048576) }" /sys/fs/cgroup/memory.max 2>/dev/null); [ -n "$m" ] || m=$(awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo); printf "%s\n%s\n" "$c" "$m"') && read -rd '' cpus mib <<<"$size" || :
+            size=$(dock exec "$2" bash -lc 'c=$(LC_ALL=C awk "\$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && \$2 > 0 { printf \"%.6g\\n\", \$1 / \$2 }" /sys/fs/cgroup/cpu.max 2>/dev/null); [ -n "$c" ] || c=$(nproc); m=$(awk "/^[0-9]+$/ { print int(\$1 / 1048576) }" /sys/fs/cgroup/memory.max 2>/dev/null); [ -n "$m" ] || m=$(awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo); printf "%s\n%s\n" "$c" "$m"') && read -rd '' cpus mib <<<"$size" || :
         else
             size=$(dock exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
         fi
-        ((${cpus:-0} >= ${LANE_CPUS:-8} && ${mib:-0} * 100 >= ${LANE_MEMORY:-16384} * 95)) ||
+        LC_ALL=C awk -v c="${cpus:-0}" -v wc="${LANE_CPUS:-8}" -v m="${mib:-0}" -v wm="${LANE_MEMORY:-16384}" \
+            'BEGIN { exit !((c + 0) >= (wc + 0) && (m + 0) * 100 >= (wm + 0) * 95) }' ||
             echo "lane: $2 got ${cpus:-?} CPUs and ${mib:-?} MiB, not the ${LANE_CPUS:-8}/${LANE_MEMORY:-16384} asked for; the size comes from the uploaded template: ./lane upload makes the next lanes full size" >&2
         # Rex's server first, so a lane can be opened at once: one that a connection starts quits when it has no sessions.
         dock exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
