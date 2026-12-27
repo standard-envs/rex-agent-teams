@@ -11,9 +11,8 @@ rm -rf ~/.codex/tmp ~/.grok/runtime
 # configure git's credential helper before lane-repo clones, so git fetches inside lane-ready (which clears *TOKEN*
 # env vars, e.g. uv sync of private GitHub dependencies) can still authenticate.
 if [[ -n ${GH_TOKEN-}${GITHUB_TOKEN-} ]]; then
-    [[ -s ~/.config/gh/hosts.yml ]] ||
-        (umask 077; printf '%s\n' "${GH_TOKEN:-${GITHUB_TOKEN-}}" |
-            env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --hostname github.com --git-protocol https --with-token) >/dev/null 2>&1 || true
+    (umask 077; printf '%s\n' "${GH_TOKEN:-${GITHUB_TOKEN-}}" |
+        env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --hostname github.com --git-protocol https --with-token) >/dev/null 2>&1 || true
     gh auth setup-git >/dev/null 2>&1 || true
 fi
 [[ -d $dir ]] || dir=$(lane-repo "$dir")

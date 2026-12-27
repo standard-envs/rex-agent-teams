@@ -138,6 +138,9 @@ def test_portable_base_dockerfile_is_multi_arch_and_matches_lane_contract():
     build_job, publish_job = jobs_block.split("\n  publish:\n", 1)
     assert "timeout-minutes:" in build_job, "build job must set timeout-minutes"
     assert "timeout-minutes:" in publish_job, "publish job must set timeout-minutes"
+    assert "--cache-ref" in build_job, "build job must configure a persistent BuildKit cache"
+    assert "contents: read" not in publish_job, "publish job does not check out repo contents and should not request contents: read"
+    assert "packages: write" in publish_job
 
 
 def test_build_portable_local_build_uses_buildx_and_excludes_local_by_default(tmp_path):
@@ -199,6 +202,18 @@ def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_pat
     assert "--platform linux/amd64,linux/arm64" in cmd
     assert "--push" in cmd and "--load" not in cmd
     assert "-t ghcr.io/standard-envs/rex-agent-teams:latest" in cmd
+
+    (tmp_path / "docker").unlink()
+    cached = subprocess.run(
+        [here / "build-portable", "--push", "--cache-ref", "ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert cached.returncode == 0, cached.stderr
+    cached_cmd = (tmp_path / "docker").read_text().strip()
+    assert "--cache-from type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64" in cached_cmd
+    assert "--cache-to type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64,mode=max" in cached_cmd
     assert "-t ghcr.io/standard-envs/rex-agent-teams:sha-deadbeef1234" in cmd
     assert "org.opencontainers.image.source=https://github.com/standard-envs/rex-agent-teams" in cmd
 
@@ -876,6 +891,77 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
         upstream.server_close()
 
 
+def test_lane_mcp_relay_blocks_path_traversal_and_closes_on_truncated_content_length():
+    """Path traversal attempts (raw or encoded dot segments) get 400 without contacting upstream, and truncated Content-Length closes the client socket."""
+    upstream_hits: list[str] = []
+
+    class Upstream(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            upstream_hits.append(self.path)
+            if self.path.endswith("/truncated"):
+                # Declare 100 bytes but send only 5 and close the socket.
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhello")
+                self.wfile.flush()
+                self.close_connection = True
+                return
+            body = b"ok"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    up_port = upstream.server_address[1]
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    relay_port = free_port()
+    proc = subprocess.Popen(
+        [sys.executable, str(HERE / "bin/lane-mcp-relay"), f"http://127.0.0.1:{up_port}/api/mcp", str(relay_port)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write(b"secret-tok\n")
+        proc.stdin.close()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", relay_port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+
+        for bad_path in ("/mcp/../../admin", "/mcp/%2e%2e/%2e%2e/admin", "/mcp/%252e%252e/admin", "/../admin", "/mcp/..%5cadmin"):
+            conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+            conn.request("GET", bad_path)
+            resp = conn.getresponse()
+            assert resp.status == 400, f"expected 400 for {bad_path}, got {resp.status}"
+            resp.read()
+            conn.close()
+        assert upstream_hits == [], f"traversal paths must never reach upstream: {upstream_hits}"
+
+        # Truncated fixed-Content-Length upstream response must close the downstream socket immediately (not hang keep-alive).
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=2) as sock:
+            sock.settimeout(2.0)
+            sock.sendall(b"GET /mcp/truncated HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n")
+            raw = b""
+            while chunk := sock.recv(4096):
+                raw += chunk
+        assert b"Content-Length: 100" in raw
+        assert raw.endswith(b"hello")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+        upstream.shutdown()
+        upstream.server_close()
+
+
 # --- 5. bin/lane-usage cgroup v2 memory & OOM awareness ---
 
 
@@ -925,11 +1011,13 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
     assert "gh auth login" in script and "gh auth setup-git" in script
     assert script.index("gh auth login") < script.index("gh auth setup-git") < script.index('$(lane-repo "$dir")')
     # Execute the startup preamble before lane-repo: clears stale image-layer dirs (overlayfs EXDEV)
-    # and runs gh auth login with token on stdin (env token cleared) so lane-ready's uv/git fetches authenticate.
+    # and refreshes github.com auth via stdin even when ~/.config/gh/hosts.yml already exists with another/stale host.
     (tmp_path / ".codex/tmp/arg0-linux").mkdir(parents=True)
     (tmp_path / ".codex/tmp/arg0-linux/stale").write_text("x")
     (tmp_path / ".grok/runtime/stale-hash").mkdir(parents=True)
     (tmp_path / ".grok/runtime/stale-hash/server.node").write_text("x")
+    (tmp_path / ".config/gh").mkdir(parents=True)
+    (tmp_path / ".config/gh/hosts.yml").write_text("ghe.example.com:\n    user: stale\n")
     preamble_start = script.index("dir=${2:-$PWD}") + len("dir=${2:-$PWD}")
     gh_block = "set -euo pipefail\n" + script[preamble_start:script.index('[[ -d $dir ]] || dir=$(lane-repo "$dir")')]
     gh_env = fake(

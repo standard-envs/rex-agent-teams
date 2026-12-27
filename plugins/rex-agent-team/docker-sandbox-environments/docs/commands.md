@@ -115,7 +115,7 @@ LANE_HOST=build-box ./secrets                   # its keys
 
 The upload builds the image for an Intel or AMD machine itself, whenever yours is newer. To build only that one, put `LANE_PLATFORM=linux/amd64` in front of `./build`.
 
-For plain Docker lanes (`LANE_RUNTIME=docker`), `./build-portable` builds locally as `lane:portable` (add `--with-local` to test `local/` locally), `./build-portable --push` publishes a clean multi-arch `linux/amd64,linux/arm64` image to `LANE_PORTABLE_IMAGE`, and `LANE_RUNTIME=docker LANE_HOST=build-box ./lane upload` pulls it on the target machine and layers any `local/` files there.
+For plain Docker lanes (`LANE_RUNTIME=docker`), `./build-portable` builds locally as `lane:portable` (add `--with-local` to test `local/` locally), `./build-portable --push` publishes a clean multi-arch `linux/amd64,linux/arm64` image to `LANE_PORTABLE_IMAGE` (add `--cache-ref <ref>` to reuse/update a BuildKit registry cache tag), and `LANE_RUNTIME=docker LANE_HOST=build-box ./lane upload` pulls it on the target machine and layers any `local/` files there.
 
 `./build check` also opens the team once in the new image and prints every seat's screen.
 

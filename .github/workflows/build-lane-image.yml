@@ -54,7 +54,8 @@ jobs:
           DOCKER_CONFIG="$auth_config" \
             LANE_PLATFORM="linux/${ARCH}" \
             LANE_PORTABLE_IMAGE="$arch_tag" \
-            plugins/rex-agent-team/docker-sandbox-environments/build-portable --push
+            plugins/rex-agent-team/docker-sandbox-environments/build-portable --push \
+              --cache-ref "${image}:buildcache-${ARCH}"
 
   publish:
     needs: build
@@ -62,7 +63,6 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
-      contents: read
       packages: write
     steps:
       - name: Merge multi-arch manifest and verify

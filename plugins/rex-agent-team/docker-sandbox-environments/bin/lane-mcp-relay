@@ -13,6 +13,7 @@ from __future__ import annotations
 import http.client
 import http.server
 import os
+import posixpath
 import re
 import signal
 import ssl
@@ -65,7 +66,21 @@ def _validate_upstream(url: str, token: str) -> urllib.parse.SplitResult:
 
 def _target_path(base: urllib.parse.SplitResult, req_path: str) -> str:
     req = urllib.parse.urlsplit(req_path)
-    sub = req.path
+    raw_path = req.path
+    if not raw_path.startswith("/"):
+        raise ValueError("request path must start with /")
+    decoded = raw_path
+    for _ in range(4):
+        nxt = urllib.parse.unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+    for candidate in (raw_path, decoded):
+        if "\\" in candidate or "\x00" in candidate:
+            raise ValueError("invalid character in request path")
+        if any(seg in (".", "..") for seg in candidate.split("/")):
+            raise ValueError("dot segments are not allowed in request path")
+    sub = raw_path
     if sub == "/mcp":
         sub = ""
     elif sub.startswith("/mcp/"):
@@ -74,6 +89,10 @@ def _target_path(base: urllib.parse.SplitResult, req_path: str) -> str:
         sub = ""
     base_path = base.path.rstrip("/")
     path = f"{base_path}{sub}" or "/"
+    norm_base = posixpath.normpath(base_path or "/")
+    norm_path = posixpath.normpath(path)
+    if norm_base != "/" and norm_path != norm_base and not norm_path.startswith(norm_base + "/"):
+        raise ValueError("request path escapes configured MCP base path")
     query = req.query or base.query
     return f"{path}?{query}" if query else path
 
@@ -146,10 +165,11 @@ def make_server(
 
         def _forward(self) -> None:
             try:
+                target = _target_path(upstream, self.path)
                 body = self._read_request_body()
             except ValueError as exc:
                 self.close_connection = True
-                self._send_error_text(400, "Bad Request", f"lane-mcp-relay: invalid request body: {exc}\n")
+                self._send_error_text(400, "Bad Request", f"lane-mcp-relay: invalid request: {exc}\n")
                 return
 
             headers: dict[str, str] = {"Host": upstream.netloc}
@@ -171,7 +191,7 @@ def make_server(
 
             headers_sent = False
             try:
-                conn.request(self.command, _target_path(upstream, self.path), body=body, headers=headers)
+                conn.request(self.command, target, body=body, headers=headers)
                 resp = conn.getresponse()
 
                 no_body = self.command == "HEAD" or (100 <= resp.status < 200) or resp.status in (204, 304)
@@ -222,12 +242,16 @@ def make_server(
                     assert parsed_len is not None
                     self.send_header("Content-Length", str(parsed_len))
                     self.end_headers()
-                    while True:
-                        chunk = resp.read1(16384)
+                    sent = 0
+                    while sent < parsed_len:
+                        chunk = resp.read1(min(16384, parsed_len - sent))
                         if not chunk:
                             break
                         self.wfile.write(chunk)
+                        sent += len(chunk)
                     self.wfile.flush()
+                    if sent != parsed_len:
+                        self.close_connection = True
             except (BrokenPipeError, ConnectionResetError):
                 self.close_connection = True
                 return
