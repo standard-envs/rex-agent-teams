@@ -14,12 +14,12 @@
 #   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
 #   ./lane rtk <lane>                what rtk has saved each seat so far, on a lane started with LANE_RTK
 #   ./lane linear [folder]           copy the Linear board as it stands, for an eval to start from (Docker can do this too)
-#   ./lane rm <lane>                 ask every seat to wind down, then save and delete (now skips the wait)
+#   ./lane rm <lane>                 request a save and deletion (y asks running seats first, now skips the wait)
 #   ./lane ls                        se sandboxes, or Docker lanes and the addresses in lanes.csv
-# Docker lanes get the servers in LANE_MCP (default linear) connected at agentic-platform.docker.com/mcp.
-# Once for Docker: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
-# The cloud time limit is LANE_TTL (default 23h50m). On Docker's cloud, with an hour left,
-# a started team is told to wrap up. Otherwise the Mac notifies you. Every LANE_ setting is in .env.example,
+# sbx uses LANE_MCP (linear when unset, none when empty). Plain Docker uses LANE_MCP_URL.
+# Once for Docker cloud: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
+# The cloud time limit is LANE_TTL (default 23h50m). On Docker cloud, the follower tries
+# to warn the team or this Mac in the last hour. Every LANE_ setting is in .env.example,
 # and every command with examples in docs/commands.md.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
