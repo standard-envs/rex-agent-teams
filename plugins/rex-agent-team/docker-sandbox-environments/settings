@@ -11,6 +11,9 @@ image=${LANE_IMAGE:-lane}
 runtime=${LANE_RUNTIME:-sbx}
 [[ $runtime == sbx || $runtime == docker ]] ||
     { echo "LANE_RUNTIME is sbx or docker, not: $runtime" >&2; exit 2; }
+# Rolling multi-arch default tracking main publishes (matching lane.dockerfile's :latest base);
+# a tracked file cannot self-pin its commit's :sha-<12>, so set LANE_PORTABLE_IMAGE to :sha-<12>
+# or @sha256:<digest> in .env for pinned/reproducible runs (docs/settings.md).
 portable_image=${LANE_PORTABLE_IMAGE:-ghcr.io/standard-envs/rex-agent-teams:latest}
 # LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config, or
 # mac for this Mac itself.

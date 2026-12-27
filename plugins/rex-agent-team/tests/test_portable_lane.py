@@ -1811,6 +1811,162 @@ def test_lane_mcp_relay_bounds_and_cancels_stalled_upstream_request_writes():
         listener.close()
 
 
+def test_lane_mcp_relay_cancels_stalled_upstream_connect_and_tls_handshake():
+    """Client disconnect aborts stalled TCP connect (EINPROGRESS) and stalled TLS handshake promptly instead of blocking for connect_timeout."""
+    import errno
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_connect_cancel", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    # 1. End-to-end stalled TLS handshake: raw TCP listener accepts the connection and sends zero bytes.
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    up_port = listener.getsockname()[1]
+
+    accepted_ev = threading.Event()
+    upstream_closed_ev = threading.Event()
+    stop_accept = threading.Event()
+    accepted_conns: list[socket.socket] = []
+
+    def accept_stall() -> None:
+        listener.settimeout(0.1)
+        while not stop_accept.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            accepted_conns.append(conn)
+            accepted_ev.set()
+            conn.settimeout(0.05)
+
+            def watch_close(c: socket.socket) -> None:
+                deadline = time.monotonic() + 3.0
+                while not stop_accept.is_set() and time.monotonic() < deadline:
+                    try:
+                        # Drain ClientHello bytes; EOF means the relay aborted and closed the TLS socket.
+                        data = c.recv(4096)
+                        if data == b"":
+                            upstream_closed_ev.set()
+                            return
+                    except TimeoutError:
+                        continue
+                    except OSError:
+                        upstream_closed_ev.set()
+                        return
+
+            threading.Thread(target=watch_close, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept_stall, daemon=True).start()
+    try:
+        relay = mod.make_server(f"https://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=10.0)
+        relay_port = relay.server_address[1]
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        try:
+            before_threads = threading.active_count()
+            client = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
+            client.sendall(b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            assert accepted_ev.wait(timeout=2.0), "relay never opened TCP connection to stalling TLS upstream"
+            # Client disconnects mid-handshake -> relay must abort far sooner than connect_timeout (10s).
+            client.close()
+            assert upstream_closed_ev.wait(timeout=1.5), (
+                "stalled TLS handshake was not cancelled promptly when client disconnected"
+            )
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 1.5 and threading.active_count() > before_threads:
+                time.sleep(0.05)
+            assert threading.active_count() <= before_threads, "relay handler thread stayed blocked after client disconnect"
+        finally:
+            relay.shutdown()
+            relay.server_close()
+
+        # 2. Stalled TLS handshake exceeding connect_timeout returns 502 Bad Gateway promptly.
+        relay_short = mod.make_server(f"https://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=0.3)
+        relay_short_port = relay_short.server_address[1]
+        threading.Thread(target=relay_short.serve_forever, daemon=True).start()
+        try:
+            with socket.create_connection(("127.0.0.1", relay_short_port), timeout=5) as c2:
+                c2.settimeout(2.5)
+                c2.sendall(b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                t0 = time.monotonic()
+                resp = c2.recv(4096)
+                elapsed = time.monotonic() - t0
+            assert elapsed < 1.5, f"stalled TLS handshake did not respect connect_timeout: {elapsed:.2f}s"
+            assert resp.startswith(b"HTTP/1.1 502 "), f"expected 502 Bad Gateway on connect timeout, got {resp!r}"
+        finally:
+            relay_short.shutdown()
+            relay_short.server_close()
+    finally:
+        stop_accept.set()
+        for c in accepted_conns:
+            try:
+                c.close()
+            except OSError:
+                pass
+        listener.close()
+
+    # 3. Stalled TCP connect (EINPROGRESS) in _connect_cancelable aborts promptly on client disconnect
+    #    and closes the pending upstream socket.
+    assert hasattr(mod, "_connect_cancelable"), "lane-mcp-relay must provide _connect_cancelable for nonblocking TCP+TLS connect"
+    client_end, relay_client_end = socket.socketpair()
+    unwritable_r, unwritable_w = socket.socketpair()
+    created_closed = threading.Event()
+    try:
+        # Fill unwritable_w's send buffer so selectors.EVENT_WRITE never becomes ready (simulates hung TCP SYN).
+        unwritable_w.setblocking(False)
+        while True:
+            try:
+                unwritable_w.send(b"z" * 65536)
+            except BlockingIOError:
+                break
+
+        class HangingConnectSocket:
+            def fileno(self) -> int:
+                return unwritable_w.fileno()
+
+            def setblocking(self, flag: bool) -> None:
+                pass
+
+            def connect_ex(self, addr: object) -> int:
+                return errno.EINPROGRESS
+
+            def close(self) -> None:
+                created_closed.set()
+
+        orig_socket = mod.socket.socket
+        orig_getaddrinfo = mod.socket.getaddrinfo
+        mod.socket.getaddrinfo = lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 1))]  # type: ignore[assignment]
+        mod.socket.socket = lambda *a, **kw: HangingConnectSocket()  # type: ignore[assignment]
+        try:
+            def close_client() -> None:
+                time.sleep(0.15)
+                client_end.close()
+
+            threading.Thread(target=close_client, daemon=True).start()
+            t0 = time.monotonic()
+            with pytest.raises(mod._ClientDisconnected):
+                mod._connect_cancelable("127.0.0.1", 1, relay_client_end, time.monotonic() + 10.0)
+            elapsed = time.monotonic() - t0
+            assert elapsed < 1.5, f"EINPROGRESS connect was not cancelled on client disconnect: {elapsed:.2f}s"
+            assert created_closed.is_set(), "pending upstream socket was not closed on client disconnect"
+        finally:
+            mod.socket.socket = orig_socket  # type: ignore[assignment]
+            mod.socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
+    finally:
+        client_end.close()
+        relay_client_end.close()
+        unwritable_r.close()
+        unwritable_w.close()
+
+
 # --- 5. bin/lane-usage cgroup v2 memory & OOM awareness ---
 
 

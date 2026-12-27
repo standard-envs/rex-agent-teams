@@ -10,6 +10,7 @@ so every seat CLI can use an unauthenticated localhost URL via lane-mcp.
 
 from __future__ import annotations
 
+import errno
 import http.client
 import http.server
 import io
@@ -121,6 +122,72 @@ def _wait_for_upstream(
                 # for this wait so select() does not busy-loop.
                 sel.unregister(client_sock)
                 watching_client = False
+
+
+def _connect_cancelable(
+    host: str,
+    port: int,
+    client_sock: socket.socket,
+    deadline: float,
+    ssl_ctx: ssl.SSLContext | None = None,
+) -> socket.socket:
+    """Establish a nonblocking TCP (and optional TLS) connection, aborting on client disconnect or deadline."""
+    if client_sock.fileno() < 0:
+        raise _ClientDisconnected()
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not infos:
+        raise OSError(f"getaddrinfo returned an empty list for {host}:{port}")
+    last_err: OSError | None = None
+    sock: socket.socket | None = None
+    for family, socktype, proto, _, sockaddr in infos:
+        cand: socket.socket | None = None
+        try:
+            cand = socket.socket(family, socktype, proto)
+            cand.setblocking(False)
+            err = cand.connect_ex(sockaddr)
+            if err in (errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY, errno.EINTR):
+                _wait_for_upstream(cand, client_sock, selectors.EVENT_WRITE, deadline)
+                err = cand.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err not in (0, errno.EISCONN):
+                raise OSError(err, os.strerror(err))
+            sock = cand
+            cand = None
+            break
+        except TimeoutError:
+            if cand is not None:
+                cand.close()
+            raise
+        except OSError as exc:
+            last_err = exc
+            if cand is not None:
+                cand.close()
+        except BaseException:
+            if cand is not None:
+                cand.close()
+            raise
+    if sock is None:
+        assert last_err is not None
+        raise last_err
+    if ssl_ctx is None:
+        return sock
+    tls_sock: socket.socket | None = None
+    try:
+        tls_sock = ssl_ctx.wrap_socket(sock, server_hostname=host, do_handshake_on_connect=False)
+        sock = None  # tls_sock now owns the underlying descriptor
+        while True:
+            try:
+                tls_sock.do_handshake()
+                return tls_sock
+            except ssl.SSLWantReadError:
+                _wait_for_upstream(tls_sock, client_sock, selectors.EVENT_READ, deadline)
+            except ssl.SSLWantWriteError:
+                _wait_for_upstream(tls_sock, client_sock, selectors.EVENT_WRITE, deadline)
+    except BaseException:
+        if tls_sock is not None:
+            tls_sock.close()
+        elif sock is not None:
+            sock.close()
+        raise
 
 
 def _send_all_cancelable(
@@ -482,26 +549,20 @@ def make_server(
                 self._send_error_text(400, "Bad Request", f"lane-mcp-relay: invalid request: {exc}\n")
                 return
 
-            if upstream.scheme == "https":
-                conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-                    host, up_port, context=ssl_ctx, timeout=connect_timeout
-                )
-            else:
-                conn = http.client.HTTPConnection(host, up_port, timeout=connect_timeout)
+            conn = http.client.HTTPConnection(host, up_port, timeout=connect_timeout)
 
             headers_sent = False
             resp: http.client.HTTPResponse | None = None
             try:
-                conn.connect()
-                # connect_timeout bounds TCP/TLS establishment only; after connect, switch the
-                # upstream socket to nonblocking mode so request writes are bounded by
-                # request_timeout and cancelable on client disconnect, while response reads stay
-                # open for slow MCP calls and idle SSE streams until the seat disconnects
-                # (no arbitrary read idle timeout or thread cap: AGENTS.md Code rule 7).
-                up_sock = conn.sock
-                assert up_sock is not None
-                up_sock.setblocking(False)
                 client_sock = self.connection
+                connect_deadline = time.monotonic() + connect_timeout
+                up_sock = _connect_cancelable(host, up_port, client_sock, connect_deadline, ssl_ctx=ssl_ctx)
+                conn.sock = up_sock
+                # connect_timeout bounds TCP/TLS establishment only (cancelable on client
+                # disconnect); keep up_sock nonblocking so request writes are bounded by
+                # request_timeout and cancelable, while response reads stay open for slow MCP
+                # calls and idle SSE streams until the seat disconnects (no arbitrary read
+                # idle timeout or thread cap: AGENTS.md Code rule 7).
                 write_deadline = time.monotonic() + request_timeout
                 conn.send = lambda data: _send_all_cancelable(up_sock, client_sock, data, write_deadline)  # type: ignore[method-assign]
                 conn.putrequest(self.command, target, skip_host=True, skip_accept_encoding=True)
