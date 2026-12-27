@@ -68,14 +68,16 @@ class _ClientDisconnected(Exception):
     pass
 
 
-def _wait_for_upstream(up_sock: socket.socket, client_sock: socket.socket) -> None:
-    """Wait until up_sock has bytes ready, aborting immediately if client_sock closes."""
-    if isinstance(up_sock, ssl.SSLSocket) and up_sock.pending() > 0:
-        return
+def _wait_for_upstream(
+    up_sock: socket.socket,
+    client_sock: socket.socket,
+    up_event: int = selectors.EVENT_READ,
+) -> None:
+    """Wait until up_sock is ready for up_event, aborting immediately if client_sock closes."""
     if client_sock.fileno() < 0:
         raise _ClientDisconnected()
     with selectors.DefaultSelector() as sel:
-        sel.register(up_sock, selectors.EVENT_READ, "up")
+        sel.register(up_sock, up_event, "up")
         try:
             sel.register(client_sock, selectors.EVENT_READ, "client")
         except (OSError, ValueError) as exc:
@@ -101,17 +103,31 @@ def _wait_for_upstream(up_sock: socket.socket, client_sock: socket.socket) -> No
 
 
 class _CancelableReader:
-    """Buffered reader over up_sock that checks client_sock for disconnect before every blocking recv."""
+    """Nonblocking buffered reader over up_sock that checks client_sock for disconnect on every wait.
+
+    Uses nonblocking socket.recv() with SSLWantReadError/SSLWantWriteError handling so TLS 1.3
+    post-handshake records (e.g. NewSessionTicket) never block inside SSL_read past client cancel.
+    """
 
     def __init__(self, raw: io.RawIOBase, up_sock: socket.socket, client_sock: socket.socket) -> None:
-        self._raw = raw
+        self._raw = raw  # holds socket _io_refs so HTTPResponse.close() releases Connection: close sockets
         self._up_sock = up_sock
         self._client_sock = client_sock
         self._buf = bytearray()
 
+    def _read_once(self, max_bytes: int) -> bytes:
+        while True:
+            try:
+                return self._up_sock.recv(max_bytes)
+            except ssl.SSLWantReadError:
+                _wait_for_upstream(self._up_sock, self._client_sock, selectors.EVENT_READ)
+            except ssl.SSLWantWriteError:
+                _wait_for_upstream(self._up_sock, self._client_sock, selectors.EVENT_WRITE)
+            except BlockingIOError:
+                _wait_for_upstream(self._up_sock, self._client_sock, selectors.EVENT_READ)
+
     def _fill(self, max_bytes: int = STREAM_CHUNK_SIZE) -> bool:
-        _wait_for_upstream(self._up_sock, self._client_sock)
-        chunk = self._raw.read(max_bytes)
+        chunk = self._read_once(max_bytes)
         if not chunk:
             return False
         self._buf.extend(chunk)
@@ -139,8 +155,7 @@ class _CancelableReader:
         if size is None or size < 0:
             size = STREAM_CHUNK_SIZE
         if not self._buf:
-            _wait_for_upstream(self._up_sock, self._client_sock)
-            return self._raw.read(size) or b""
+            return self._read_once(size)
         out = bytes(self._buf[:size])
         del self._buf[:size]
         return out
@@ -191,6 +206,7 @@ class _CancelableResponse(http.client.HTTPResponse):
     ) -> None:
         super().__init__(sock, debuglevel=debuglevel, method=method, url=url)
         self.fp.close()
+        sock.setblocking(False)
         self.fp = _CancelableReader(sock.makefile("rb", buffering=0), sock, client_sock)  # type: ignore[assignment]
 
 
@@ -431,7 +447,9 @@ def make_server(
                 # connect_timeout bounds TCP/TLS establishment only; clear the upstream socket
                 # timeout right after connect so slow MCP tool calls (delayed JSON headers,
                 # slow fixed-length responses, and idle keep-alive or close-delimited SSE
-                # streams) never hit a spurious 502 or truncate.
+                # streams) stay open while the seat stays connected. No arbitrary read idle
+                # timeout or thread cap is imposed (AGENTS.md Code rule 7); _CancelableResponse
+                # cancels upstream reads and frees the handler thread immediately on client disconnect.
                 if conn.sock is not None:
                     conn.sock.settimeout(None)
                 conn.putrequest(self.command, target, skip_host=True, skip_accept_encoding=True)

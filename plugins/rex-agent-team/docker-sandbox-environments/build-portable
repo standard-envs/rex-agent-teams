@@ -31,9 +31,11 @@ while (($#)); do
     shift
 done
 if [[ -n $source_arg ]]; then
-    source_arg=$(sed -E 's#^(https://)[^/@]*@#\1#' <<<"$source_arg")
-    [[ $source_arg =~ ^https://[^/[:space:]]+/[^[:space:]]+$ ]] || {
-        echo "build-portable: --source must be an https:// repository URL, not: $source_arg" >&2
+    # --push omits source metadata by default; --source is the caller's explicit attestation that
+    # this URL is public (automated via github.event.repository.private == false in CI). Reject
+    # userinfo, query strings, and fragments so credentials cannot slip into image labels or lane.json.
+    [[ $source_arg =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._-]+)+$ ]] || {
+        echo "build-portable: --source must be a clean https://<host>/<path> repository URL (no userinfo, query, or fragment), not: $source_arg" >&2
         exit 2
     }
 fi

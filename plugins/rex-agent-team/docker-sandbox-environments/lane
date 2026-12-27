@@ -1032,7 +1032,18 @@ EOF
         case $yes in
             y|Y|yes|YES)
                 if ! kept "$2" "$vm"; then
-                    if [[ $runtime != docker ]] || [[ $(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) == running ]]; then
+                    if [[ $runtime == docker ]]; then
+                        st=$(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) || st=
+                        case $st in
+                            exited|created|dead) ;;
+                            paused)
+                                far -n "${on:-mac}" "docker unpause $(printf %q "rex-lane-$2")" >/dev/null ||
+                                    { echo "lane: Docker would not unpause $2 to wind it down" >&2; exit 1; }
+                                wind_down "$(at "$2" "$vm")" ;;
+                            *)
+                                wind_down "$(at "$2" "$vm")" ;;
+                        esac
+                    else
                         wind_down "$(at "$2" "$vm")"
                     fi
                 fi ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)

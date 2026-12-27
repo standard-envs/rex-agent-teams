@@ -338,14 +338,20 @@ def test_build_portable_push_builds_multi_arch_and_refuses_local_overlay(tmp_pat
     assert "--cache-from type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64" in cached_cmd
     assert "--cache-to type=registry,ref=ghcr.io/standard-envs/rex-agent-teams:buildcache-amd64,mode=max" in cached_cmd
 
-    bad_source = subprocess.run(
-        [here / "build-portable", "--push", "--source", "ssh://git@github.com/standard-envs/rex-agent-teams.git"],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert bad_source.returncode == 2
-    assert "https://" in bad_source.stderr
+    for invalid_source in (
+        "ssh://git@github.com/standard-envs/rex-agent-teams.git",
+        "https://github.com/standard-envs/rex-agent-teams?token=secret",
+        "https://github.com/standard-envs/rex-agent-teams#frag",
+        "https://user:pass@github.com/standard-envs/rex-agent-teams",
+    ):
+        bad_source = subprocess.run(
+            [here / "build-portable", "--push", "--source", invalid_source],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert bad_source.returncode == 2, f"expected exit 2 for --source {invalid_source!r}: {bad_source.stderr}"
+        assert "https://" in bad_source.stderr
 
 
 def test_build_portable_push_rejects_dirty_or_untracked_inputs_and_stages_from_head(tmp_path):
@@ -725,11 +731,13 @@ def test_docker_up_preserves_fractional_cpu_quota_without_false_undersize_warnin
     cg.mkdir()
     (cg / "cpu.max").write_text(f"{cpu_max}\n")
     (cg / "memory.max").write_text(f"{16384 * 1024 * 1024}\n")
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       67108864 kB\n")
     (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\nLANE_CPUS=1.5\n")
-    # Execute lane's real cgroup sizing command against tmp_path/cgroup.
+    # Execute lane's real cgroup sizing command against tmp_path/cgroup and fake /proc/meminfo so host RAM never leaks into the test.
     docker = fake_docker(has_overlay=True).replace(
         '"exec "*cpu.max* | "exec "*nproc*) printf \'8\\n16384\\n\' ;;',
-        f'"exec "*cpu.max*) cmd="${{@: -1}}"; bash -c "${{cmd//\\/sys\\/fs\\/cgroup/{cg}}}" ;;',
+        f'"exec "*cpu.max*) cmd="${{@: -1}}"; cmd="${{cmd//\\/sys\\/fs\\/cgroup/{cg}}}"; cmd="${{cmd//\\/proc\\/meminfo/{meminfo}}}"; bash -c "$cmd" ;;',
     )
     env = fake(
         tmp_path,
@@ -850,20 +858,28 @@ def test_docker_rm_with_yes_on_stopped_container_skips_wind_down_and_saves(tmp_p
     assert (tmp_path / "lanes.csv").read_text().splitlines()[1:] == []
 
 
-def test_docker_rm_unpauses_paused_container_before_saving(tmp_path):
-    """A paused Docker lane is unpaused (not started) before packing so ./lane rm saves it cleanly."""
+@pytest.mark.parametrize("answer", ["y", "now"])
+def test_docker_rm_unpauses_paused_container_before_saving(tmp_path, answer):
+    """A paused Docker lane is unpaused before wind_down on `y` (and before packing on `now`), never `docker start`ed."""
     lane_in(tmp_path)
     (tmp_path / "lanes.csv").write_text(
         "lane,rex,ssh,board,updated\n"
         "x,ssh://x.box.lane-docker,ssh x.box.lane-docker,http://127.0.0.1:20001/,t\n"
     )
     (tmp_path / "tgz").write_bytes(copy_of(GOOD))
+    events = tmp_path / "events"
     # Match real Docker: `docker start` fails on a paused container; `docker unpause` resumes it.
     docker = fake_docker(status="paused").replace(
         '"start "*) touch $HOME/container-started ;;',
         '"start "*) echo "Error: cannot start a paused container, try unpause instead" >&2; exit 1 ;;',
+    ).replace(
+        '"unpause "*) touch $HOME/container-started ;;',
+        f'"unpause "*) echo "unpause" >> {events}; touch $HOME/container-started ;;',
     )
-    ssh = TO_BOX + f'echo "$*" >> {tmp_path}/reached; [[ $* != *"bash -s" ]] || cat {tmp_path}/tgz; cat >/dev/null'
+    ssh = TO_BOX + (
+        f'if [[ $* == *"bash -s -- "* ]]; then echo "wind-down" >> {events}; '
+        f'elif [[ $* == *"bash -s" ]]; then echo "pack" >> {events}; cat {tmp_path}/tgz; fi; cat >/dev/null'
+    )
     env = fake(
         tmp_path,
         docker=docker,
@@ -875,13 +891,18 @@ def test_docker_rm_unpauses_paused_container_before_saving(tmp_path):
         pkill="",
         date=DATE,
     )
-    run = subprocess.run([tmp_path / "lane", "rm", "x"], input="y\n", env=env, capture_output=True, text=True, timeout=15)
+    run = subprocess.run([tmp_path / "lane", "rm", "x"], input=f"{answer}\n", env=env, capture_output=True, text=True, timeout=15)
     assert run.returncode == 0, run.stderr
     dlog = (tmp_path / "docker-log").read_text()
     assert "> unpause rex-lane-x\n" in dlog
     assert "> start rex-lane-x\n" not in dlog
     assert "> rm --force rex-lane-x\n" in dlog
     assert (tmp_path / "lanes.csv").read_text().splitlines()[1:] == []
+    ev = events.read_text().splitlines()
+    if answer == "y":
+        assert ev == ["unpause", "wind-down", "pack"], f"paused lane with y must unpause before wind-down and pack: {ev}"
+    else:
+        assert ev == ["unpause", "pack"], f"paused lane with now must unpause before pack without wind-down: {ev}"
 
 
 def test_lane_ls_lists_docker_hosts_alongside_sbx(tmp_path):
@@ -1551,6 +1572,104 @@ def test_lane_mcp_relay_streams_request_bodies_and_times_out_stalled_clients():
     finally:
         server.shutdown()
         server.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+
+
+def test_lane_mcp_relay_cancels_stalled_tls13_upstream_after_session_ticket(tmp_path, monkeypatch):
+    """Over TLS 1.3 (where NewSessionTicket makes select() readable with 0 HTTP bytes), client disconnect still aborts a stalled upstream."""
+    import importlib.machinery
+    import importlib.util
+    import ssl
+
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-nodes",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_tls13", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    upstream_received = threading.Event()
+    upstream_closed = threading.Event()
+    release = threading.Event()
+
+    class StallingTLSHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            upstream_received.set()
+            self.connection.settimeout(0.05)
+            try:
+                deadline = time.monotonic() + 3.0
+                while not release.is_set() and time.monotonic() < deadline:
+                    try:
+                        if self.connection.recv(1) == b"":
+                            upstream_closed.set()
+                            return
+                    except TimeoutError:
+                        continue
+                    except OSError:
+                        upstream_closed.set()
+                        return
+            finally:
+                self.close_connection = True
+
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    server_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StallingTLSHandler)
+    upstream.socket = server_ctx.wrap_socket(upstream.socket, server_side=True)
+    up_port = upstream.server_address[1]
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    relay = mod.make_server(f"https://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=1.0)
+    relay_port = relay.server_address[1]
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    try:
+        sock = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
+        sock.sendall(b"GET /mcp/stall HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        assert upstream_received.wait(timeout=2.0), "TLS 1.3 upstream did not receive request"
+        # Give TLS 1.3 NewSessionTicket record time to reach the relay socket before client disconnects.
+        time.sleep(0.2)
+        sock.close()
+        assert upstream_closed.wait(timeout=1.5), (
+            "stalled TLS 1.3 upstream was not cancelled promptly after client disconnect (blocked inside SSL_read after NewSessionTicket)"
+        )
+    finally:
+        release.set()
+        relay.shutdown()
+        relay.server_close()
         upstream.shutdown()
         upstream.server_close()
 
