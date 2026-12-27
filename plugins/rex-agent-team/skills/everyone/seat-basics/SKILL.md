@@ -34,6 +34,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Board text is one line: join parts with '; ', never a newline or `$'\n'`.
 - Single-quote board text that holds backticks: inside double quotes, bash runs them. Write an apostrophe inside
   single quotes as `'\''` (``'it'\''s `x`'``).
+- Whenever a `team send` message contains backticks, `$`, or shell commands, pass it via a single-quoted heredoc
+  (`team send <seat> - <<'EOF'`), never inside double quotes: bash expands backticks and `$` inside double quotes
+  before `team send` runs.
 - No push before the orchestrator's Stop 2 "approved".
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
   runs the hook: before it, run only the tests, linter and type checks of the files you changed, and the repo's
@@ -53,6 +56,9 @@ Each item here cost a seat a turn or more in an earlier run.
   so a push or a unit test suite never goes through it. Both start in the worktree's root, whatever folder you
   type them in: put the `cd` inside the command, and read that the output shows tests ran. Run a single `board` or
   `team` command directly, however slow it is: through `board bg` it wakes you again only to say it ended.
+- Bound every concurrency or cancellation test with an explicit short timeout (such as `wait_for` or a per-test
+  timeout), clean up every scratch proof server with a `trap` before `wait`, and run multi-test suites through
+  `board bg` rather than an unbounded tool shell so hangs surface automatically.
 - Never end a turn on a list of steps you can still do yourself ('X and Y remain'): do them. End a turn only to
   wait on something you name.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.

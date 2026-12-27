@@ -1561,7 +1561,7 @@ def test_assign_refuses_a_carried_ticket_whose_spec_is_gone_before_it_clears_the
     monkeypatch.setattr(board, "ours", lambda e, run_id: e["op"] != "add")
     pane(env, "%25", IDLE)
     assert team(env, "assign", "agent2", "T1") == 1
-    assert "its spec/worktree is gone" in capsys.readouterr().err
+    assert "its spec is gone" in capsys.readouterr().err
     assert keys(env) == []  # no /clear reached the pane
 
 

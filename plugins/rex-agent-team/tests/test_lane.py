@@ -402,6 +402,25 @@ def test_a_saved_run_is_announced_in_its_row_once_its_logs_are_converted(tmp_pat
     assert row.startswith("saved ") and f"folder={kept} " in row and "lane=x " in row and "vm=sbx_1 " in row
 
 
+def test_lane_convert_includes_all_grok_session_directories(tmp_path):
+    files = GOOD | {
+        ".grok/sessions/s1.jsonl": b"{}\n",
+        ".grok/agent-host/projects/p1.jsonl": b"{}\n",
+        ".grok/agent-host/sessions/s2.jsonl": b"{}\n",
+    }
+    convert = f'echo "$1 -> $4" >> {tmp_path}/converted'
+    deleted, run = end(tmp_path, copy_of(files), lane_env={"LANE_CONVERT": "convert"}, convert=convert)
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    kept = tmp_path / "saved" / "x" / f"{STAMP}-sbx_1"
+    lines = (tmp_path / "converted").read_text().splitlines()
+    assert lines == [
+        f"{kept}/.claude/projects -> {kept}/atif/claudeprojects",
+        f"{kept}/.grok/sessions -> {kept}/atif/groksessions",
+        f"{kept}/.grok/agent-host/projects -> {kept}/atif/grokagent-hostprojects",
+        f"{kept}/.grok/agent-host/sessions -> {kept}/atif/grokagent-hostsessions",
+    ]
+
+
 def test_a_run_whose_row_cannot_be_written_is_still_saved_and_says_so(tmp_path):
     (tmp_path / "rows-fail").touch()
     deleted, run = end(tmp_path, copy_of(TRACED), curl=app(tmp_path, "200"))

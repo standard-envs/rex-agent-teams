@@ -3332,6 +3332,49 @@ def test_holds_running_and_minder_surface_hung_background_job_past_max_idle(run,
     assert minder.named(run)["quiet"] == ["T1 (agent2)"]
 
 
+def test_holds_hung_and_minder_surface_hung_review_background_jobs_and_next_wait(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda r: set())
+    monkeypatch.setenv("BOARD_QUIET_MIN", "20")
+    started(run, seat="agent2", n=1, pr=7)  # T1 is in review, owned by agent2
+    started(run, seat="orchestrator", n=2, pr=8)  # lead-owned review ticket is ignored
+
+    log1 = run / "ran" / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log2 = run / "ran" / f"T2-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log1.parent.mkdir(parents=True, exist_ok=True)
+    log1.write_text("pushing...\n")
+    log2.write_text("watching...\n")
+
+    p1 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(log1)])
+    p2 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(log2)])
+    try:
+        # Fresh mtime (18m old): active job is not hung yet, and next_wait wakes in ~120s (< NAG).
+        now = datetime.now(UTC)
+        almost = now.timestamp() - 1080
+        os.utime(log1, (almost, almost))
+        assert holds.hung(run, 1200) == {}
+        assert minder.named(run)["quiet"] == []
+        events = board.read_events(run)[0]
+        tickets = board.fold(events)
+        wait = minder.next_wait(run, events, tickets, started=True, nag_in=float(minder.NAG), now=now)
+        assert 115 <= wait <= 125
+
+        # Stale mtime (25m old): holds.hung() and minder.named() surface T1 (not lead-owned T2).
+        stale = now.timestamp() - 1500
+        os.utime(log1, (stale, stale))
+        os.utime(log2, (stale, stale))
+        hung = holds.hung(run, 1200)
+        assert set(hung) == {"T1", "T2"} and abs(hung["T1"] - stale) < 2
+        assert minder.named(run)["quiet"] == ["T1 (agent2)"]
+    finally:
+        for p in (p1, p2):
+            p.terminate()
+            p.wait(timeout=5)
+
+    # Once the process exits, an old log file is no longer flagged as hung.
+    assert holds.hung(run, 1200) == {}
+    assert minder.named(run)["quiet"] == []
+
+
 def test_checker_backs_off_on_429_alerts_once_and_resumes_after_expiry(run, monkeypatch, tmp_path):
     started(run)
     monkeypatch.setattr(checker, "SETTLE", 0)

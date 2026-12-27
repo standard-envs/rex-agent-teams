@@ -6,7 +6,7 @@
 It sleeps on a named pipe (<run>/locks/minder.wake, scripts/wake.py) with an adaptive clock derived
 fresh from the record each pass: up to NAG (600s) when idle, EVERY (60s) while held messages, queued
 Rex inbox messages, untold mistakes or active `running` holds remain, and the exact deadline of the
-next taken ticket about to go quiet or held message about to pass LATE. On a wake it tells a seat each
+next taken ticket about to go quiet, review-state background job about to stall, or held message about to pass LATE. On a wake it tells a seat each
 mistake the second AI (checker.py) called out and could not tell it, sends each message `team send`
 held for a seat whose open prompt is gone, types a Rex inbox message still queued for an idle seat on
 another CLI than Claude, whose hooks run only in a turn, or for an idle Claude that runs without the
@@ -15,7 +15,8 @@ orchestrator has received its first message from its person (`board.orchestrator
 is not busy, it sends the roster's lead tab one line of counts when it names a seat or ticket the run's
 last `counted` row did not (`news`: free seats with a ticket they may take, idle seats with nothing at
 their rung and no ticket of their own in review, taken tickets gone quiet except the orchestrator's own
-and any whose `board bg` or `board ran --bg` job still runs, and messages held over ten minutes;
+and any whose `board bg` or `board ran --bg` job still runs plus non-lead review tickets whose background
+job stopped updating its log, and messages held over ten minutes;
 2026-12-09: 2h27m with no assignment),
 and every NAG seconds reminds it about servers still left running. A seat counts as busy from `team assign`
 on, and a line waits until NAG after the last one sent when it names no late message and no free seat that
@@ -475,6 +476,13 @@ def named(run: Path) -> dict[str, list[str]]:
     still = [t for t in tickets.values() if board.quiet(t, at) and t["seat"] not in leads]
     max_idle = board.quiet_min() * 60.0
     quiet = [f"{t['id']} ({t['seat']})" for t in still if not holds.running(run, {t["id"]}, max_idle_sec=max_idle)]  # its job says when it ends
+    review_hung = holds.hung(run, max_idle)
+    if review_hung:
+        quiet += [
+            f"{t['id']} ({t['owner']})"
+            for t in tickets.values()
+            if t["state"] == "review" and t["id"] in review_hung and t["owner"] and t["owner"] not in leads
+        ]
     lead_dirs = {team.safe_name(s) for s in leads}
     late = sorted(
         {
@@ -634,12 +642,18 @@ def next_wait(
     deadlines.extend(_cooldown_deadlines(run, now_ts))
     if started:
         q_sec = board.quiet_min() * 60.0
+        leads = {s for s, r in board.roster(run).items() if r.get("role") == "orchestrator"} or {"orchestrator"}
+        review_ids: set[str] = set()
         for t in tickets.values():
+            if t["state"] == "review" and t["owner"] and t["owner"] not in leads:
+                review_ids.add(t["id"])
             if t["state"] != "taken" or board.quiet(t, at):
                 continue
             d = board.parse_ts(t["last"]["ts"])
             if d:
                 deadlines.append(max(1.0, q_sec - (at - d).total_seconds()))
+        if (hung_in := holds.next_hung_deadline(run, review_ids, q_sec, now_ts)) is not None:
+            deadlines.append(hung_in)
         for p in held:
             try:
                 age = now_ts - p.stat().st_mtime

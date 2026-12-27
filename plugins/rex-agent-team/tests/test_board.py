@@ -2642,8 +2642,9 @@ def test_take_refuses_a_carried_ticket_whose_spec_is_gone(run, tmp_path, monkeyp
     capsys.readouterr()
     assert b(run, "take", "T1", "--seat", "agent1") == 1
     err = capsys.readouterr().err
-    assert "T1 was carried from an earlier run and its spec/worktree is gone" in err
+    assert "T1 was carried from an earlier run and its spec is gone" in err
     assert "board note T1 --spec PATH" in err
+    assert "--worktree" not in err
     again = tmp_path / "again.md"
     again.write_text("# spec, again\n")
     assert b(run, "note", "T1", "--spec", str(again), "--seat", "orchestrator") == 0
@@ -2698,7 +2699,11 @@ def test_a_carried_ticket_with_no_branch_is_refused_when_its_worktree_is_gone(ru
     b(run, "add", "one", "--worktree", str(tmp_path / "gone"), "--seat", "user")
     carried(monkeypatch)
     assert b(run, "take", "T1", "--seat", "agent1") == 1
-    assert "its spec/worktree is gone" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "its worktree is gone" in err
+    assert "board note T1 --branch BRANCH" in err
+    assert 'board note T1 --worktree ""' in err
+    assert "--spec PATH" not in err
 
 
 def test_a_specs_secrets_stay_out_of_the_record_and_the_text_written_back(run, tmp_path, monkeypatch):
@@ -3671,3 +3676,80 @@ def test_worktree_rm_no_pr_unfinished_names_put_done_for_workers_and_done_for_ch
         assert want in err
         if not_want:
             assert not_want not in err
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_chief_note_empty_worktree_clears_missing_carried_worktree_and_refuses_live_or_worker(
+    run, tmp_path, monkeypatch, capsys, order
+):
+    live = tmp_path / "live-wt"
+    live.mkdir()
+    b(run, "add", "one", "--worktree", str(live), "--seat", "user")
+    carried(monkeypatch)
+
+    # Worker seat is refused even when the path is gone.
+    assert board.main(ORDERS[order]("note", ["T1", "--worktree", ""], ["--seat", "agent1"], ["--run", str(run)])) == 1
+    assert "only the orchestrator or" in capsys.readouterr().err
+
+    # Chief is refused while the recorded worktree still exists on disk.
+    assert board.main(ORDERS[order]("note", ["T1", "--worktree", ""], ["--seat", "orchestrator"], ["--run", str(run)])) == 1
+    assert "worktree still exists on disk; use board worktree-rm" in capsys.readouterr().err
+    assert tickets(run)["T1"]["worktree"] == str(live.resolve())
+
+    # Once the carried worktree is gone, take is refused with branch/clear instructions until chief clears it.
+    live.rmdir()
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 1
+    err = capsys.readouterr().err
+    assert "board note T1 --branch BRANCH" in err and 'board note T1 --worktree ""' in err
+
+    assert board.main(ORDERS[order]("note", ["T1", "--worktree", ""], ["--seat", "orchestrator"], ["--run", str(run)])) == 0
+    assert "cleared missing worktree" in capsys.readouterr().out
+    assert tickets(run)["T1"]["worktree"] is None
+    assert any(e.get("worktree_gone") for e in board.read_events(run)[0] if e["op"] == "note" and e["id"] == "T1")
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+
+
+def test_must_come_back_lists_both_when_spec_and_worktree_are_both_gone(run, tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "gone.md"
+    board.change(run, lambda _: [board.event("user", "add", "T1", title="one", spec=str(spec), worktree=str(tmp_path / "gone-wt"))])
+    carried(monkeypatch)
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent1") == 1
+    err = capsys.readouterr().err
+    assert "board note T1 --spec PATH" in err
+    assert "board note T1 --branch BRANCH" in err
+    assert 'board note T1 --worktree ""' in err
+
+
+@pytest.mark.parametrize("argv_for", [
+    lambda r, s: ["--run", str(r), "handoff", "--seat", s],
+    lambda r, s: ["--run", str(r), "--seat", s, "handoff"],
+    lambda r, s: ["handoff", "--seat", s, "--run", str(r)],
+    lambda r, s: ["--seat", s, "--run", str(r), "handoff"],
+])
+def test_handoff_seat_prints_numbered_mistakes_and_none_across_option_orders(run, capsys, argv_for):
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    capsys.readouterr()
+    assert board.main(argv_for(run, "agent1")) == 0
+    out = capsys.readouterr().out
+    assert "## Mistakes\n(none)" in out
+
+    board.change(
+        run,
+        lambda _: [
+            board.event("checker", "mistake", board.NO_TICKET, text="m1", for_seat="agent1", kind="untested-claim", what="Ran no tests.", quote="All tests pass.", fix="Run pytest."),
+            board.event("checker", "mistake", board.NO_TICKET, text="m2", for_seat="agent1", kind="watched", what="Slept in shell.", quote="sleep 60", fix="Use board bg."),
+            board.event("checker", "mistake", board.NO_TICKET, text="m3", for_seat="agent2", kind="off-ticket", what="Edited other file.", quote="edited x.py", fix="Stay on ticket."),
+        ],
+    )
+    assert b(run, "answer", "1", "ran pytest", "--seat", "agent1") == 0
+    assert b(run, "wrong", "2", "false alarm", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert board.main(argv_for(run, "agent1")) == 0
+    out = capsys.readouterr().out
+    mistakes_part = out.split("## Mistakes\n")[1]
+    assert "- mistake 1, agent1 (untested-claim): Ran no tests. It answered: ran pytest" in mistakes_part
+    assert "- mistake 2, agent1 (watched): Slept in shell. No answer. Struck: false alarm" in mistakes_part
+    assert "mistake 3" not in mistakes_part and "agent2" not in mistakes_part

@@ -372,7 +372,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     # LANE_CONVERT: a command that turns a folder of session logs into ATIF, as trace-to-skill's convert does.
     if [[ -n ${LANE_CONVERT-} ]]; then
         cd /  # not in the copy, where a file the lane made could be loaded as code
-        for logs in .claude/projects .codex/sessions .pi/agent/sessions .grok/agent-host/projects; do
+        for logs in .claude/projects .codex/sessions .pi/agent/sessions .grok/sessions .grok/agent-host/projects .grok/agent-host/sessions; do
             [[ ! -d $dir/$logs ]] || eval "$LANE_CONVERT \"\$dir/\$logs\" --all --out \"\$dir/atif/\${logs//[.\\/]/}\"" >>"$dir/convert.log" 2>&1 </dev/null ||
                 echo "lane: could not convert $dir/$logs (see convert.log there)" >&2
         done

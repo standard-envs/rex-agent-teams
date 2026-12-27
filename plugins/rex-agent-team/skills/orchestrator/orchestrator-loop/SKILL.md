@@ -44,8 +44,9 @@ Before the first assignment:
   installed. Names only, never a password or a token. Leave to read is the run's, not one seat's: name in the
   section what needs its own yes. When a seat finds or lacks a route, put it there in the same turn. When a run
   touches a nested or companion repository, record each repository's exact worktree root in `brief.md` before the
-  first assignment, and record any verified shared local full-stack or screenshot bootstrap script path in
-  `brief.md` once a seat proves it.
+  first assignment, record any verified shared local full-stack or screenshot bootstrap script path in
+  `brief.md` once a seat proves it, and record verified one-line companion-repo test, staging, migration, typecheck,
+  and hook-workaround commands once in `brief.md` as soon as known instead of repeating them per push.
 - When the run's `team.toml` sets `setup_check`, run that command once.
 - When `gh api repos/OWNER/NAME/branches/main/protection` (or the repo's rulesets) requires an approving review,
   ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready and the missing approval is all GitHub
@@ -134,6 +135,9 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    runs until it recovers, then let them go one at a time.
    On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
    Verify free space with `df -Pk /` and check affected logs and writes before resuming one job at a time.
+   Never dismiss a Minder `quiet` alert with bare `ok`—check `ps` or `team peek` in that turn to verify whether a seat
+   or background job is stalled. After two consecutive Minder cycles with at least half of worker seats idle, send the
+   user a one-line status update naming the idle seats and what work waits on.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
@@ -250,7 +254,8 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - A release trace, tracker read or other lookup that opens no PR gets `--class trace`. A reading that a plan will
   rest on (an audit, an inventory, a map of how something works, a search for what a plan misses) is `research`,
   whoever is free. Before you pass one of its findings on, open the code behind it.
-- Viewer privacy, permission pools, shared-reader visibility and races are `hard` class, whatever their size.
+- Viewer privacy, permission pools, shared-reader visibility, races, filesystem/symlink/archive security boundaries,
+  and async cache/draft invalidation state machines are `hard` class, whatever their size.
 - A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
 - A ticket holds one PR, one worktree and one outcome. A second PR, in another repo too, is a ticket of its own
@@ -276,7 +281,8 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
   `max_pr_lines` is split first; it counts changed lines outside tests and lockfiles, not files, so a
-  plan that touches many files is split too). Never approve a change that alters a user's task or eval
+  plan that touches many files is split too). Split server+migration+streaming PRs over ~500 non-test lines at
+  Stop 1 even when below `max_pr_lines`. Never approve a change that alters a user's task or eval
   behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
   a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
   masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
@@ -327,8 +333,9 @@ nothing merges with one open: it is no follow-up PR for leftover findings.
 Every valid finding is fixed in its own PR, one push per round, with no round limit and no follow-up PR. Whether a finding is valid, or answered instead, is decided by the three questions in `builder/review-findings` step 2; this section does not repeat them.
 A rebase invalidates a push hook's review receipt, so one `review.py --again` satisfies the hook even after an earlier single-review ruling.
 Record each round as it ends (the `report-cards` skill). A seat says a PR is ready only with
-`board ready <pr>`'s output pasted in; refuse one without it. When `review.py` fails with a provider rate
-limit (HTTP 429), switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
+`board ready <pr>`'s output pasted in; refuse one without it. Configure `review_fallback` in `team.toml` so
+`review.py` falls back automatically on provider HTTP 429 rate limits; when `review.py` fails with a provider rate
+limit (HTTP 429) and no fallback is set, switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
 instructing a seat to run a headless reviewer CLI directly (which `team_guard` refuses).
 
 **The PR queue reports results and delays.** `hooks/pr_queue.py`, started with the run, reads the repo's
@@ -358,7 +365,8 @@ Re-run a stuck required check. Follow the repo's merge rules.
 
 Only a PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
-as it is. The seat has ended its turn and waits for it.
+as it is, except whenever a `team send` message contains backticks, `$`, or shell commands, pass it via a
+single-quoted heredoc (`team send <seat> - <<'EOF'`), never inside double quotes. The seat has ended its turn and waits for it.
 
 **You resolve the threads,** after reading the replies; a seat does only with your yes. The queue's message and
 `board ready` name each open thread's id, so never look the ids up again, and never feed another command's output

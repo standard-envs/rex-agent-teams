@@ -20,7 +20,8 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
    Going without is a deduction (`no-handoff`). Your final handoff names every `mistake` row of this run
-   that is yours, not only the current ticket's (`board handoff` with no ticket lists every mistake by number and seat), by number with
+   that is yours, not only the current ticket's (`board handoff --seat <you>` prints your numbered mistake rows for
+   this run, or `(none)`, and `board handoff` with no ticket lists every seat's), by number with
    its state ("mistakes 8, 13, 17: answered, fixed"), and your redesign stops, one clause each. A mistake
    made in an earlier session of yours is listed as "not checked this session" unless a command in this
    session shows its state. Never copy a state line from another note or handoff. `board outcome` is the orchestrator's: ask for it.

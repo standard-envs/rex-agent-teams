@@ -3,7 +3,7 @@
 # on exactly one rung; the orchestrator fills `tabs` from it at the start, one lane per seat
 # (docs/tiering.md). `team.py init` warns about tab names the roster lacks.
 # Settings read from here: merge_by, explore_per_round, max_pr_lines, handoff_repo, review_command,
-# review_commands, scratch_database, push_check, setup_check.
+# review_commands, review_fallback, scratch_database, push_check, setup_check.
 
 merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews are clean; "user": the user merges
 explore_per_round = 1      # each round, try this many seats on a step class they have no grade on, at or below their rung
@@ -21,6 +21,9 @@ scratch_database = "allowed"
 # repo where each CLI writes its own receipt, and wins for a seat whose CLI it lists.
 # review_command = "<the repo's own review command>"
 # review_commands = { claude = "<Claude's>", codex = "<Codex's>" }
+# Optional fallback command `review.py` runs automatically when the primary reviewer fails with a
+# provider rate limit (HTTP 429, rate_limit, RESOURCE_EXHAUSTED, or "hit your limit").
+# review_fallback = "<fallback review command on HTTP 429>"
 # A command for checks the repo's push does not run by itself. `board take` prints it, and a seat runs
 # it before every push. Leave it empty when the repo's pre-push hook runs here: the push runs the hook,
 # and a seat first runs only the checks of the files it changed.

@@ -57,7 +57,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   note    one line of progress. --branch, --worktree and --pr record where the work lives, so a
           seat that takes the ticket over knows where to go. Any seat may note any ticket. --pr from
           a taken ticket's holder or a chief also moves it to review (not a qa ticket). --spec PATH
-          (the orchestrator or the person) gives the ticket a new spec. A note or handoff that calls a
+          (the orchestrator or the person) gives the ticket a new spec, and --worktree "" (chief only,
+          refusing if the path still exists on disk) clears a missing carried worktree. A note or handoff that calls a
           PR open which the ticket does not have prints how to record it.
   put     hands the ticket back: to review (a PR is up, the merge is pending) or, with --done, done.
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
@@ -73,7 +74,7 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           mistake), spec, rebase, note or repeat. Only fix lowers the grade.
   handoff one line on a ticket (its state, what's left, the next step), shown under it. With a
           ticket and no text it prints that ticket's last one. With no ticket it prints the text for
-          the project's "Pick up here" issue and names the started tickets with no line; with --seat, that seat's history in this run.
+          the project's "Pick up here" issue and names the started tickets with no line; with --seat, that seat's history and numbered mistakes in this run.
   left    what stops the team from ending: a merged PR with no `outcome`, a ticket still taken, a
           started ticket with no handoff line (a PR still open needs only its ticket's handoff). It exits 1 while
           any is left, so a cloud lane's `lane-done` refuses to end the lane. A handoff written before
@@ -1397,11 +1398,26 @@ def carried_loss(run: Path, t: dict[str, Any]) -> tuple[bool, bool]:
 def must_come_back(run: Path, t: dict[str, Any]) -> None:
     """Refused when carried ticket `t` lost its spec with no text kept, or its worktree with no branch."""
     spec, tree = carried_loss(run, t)
-    if (spec and not t["spec_text"]) or (tree and not t["branch"]):
+    no_spec, no_tree = spec and not t["spec_text"], tree and not t["branch"]
+    if not (no_spec or no_tree):
+        return
+    tid = t["id"]
+    if no_spec and no_tree:
         raise Refused(
-            f"{t['id']} was carried from an earlier run and its spec/worktree is gone:"
-            f" ask the orchestrator to close it or re-spec it (`board note {t['id']} --spec PATH`)"
+            f"{tid} was carried from an earlier run and its spec and worktree (with no branch) are gone:"
+            f" ask the orchestrator to close it, re-spec it (`board note {tid} --spec PATH`),"
+            f' and record its branch (`board note {tid} --branch BRANCH`) or clear the missing worktree (`board note {tid} --worktree ""`)'
         )
+    if no_spec:
+        raise Refused(
+            f"{tid} was carried from an earlier run and its spec is gone:"
+            f" ask the orchestrator to close it or re-spec it (`board note {tid} --spec PATH`)"
+        )
+    raise Refused(
+        f"{tid} was carried from an earlier run and its worktree is gone (with no branch):"
+        f" ask the orchestrator to close it, record its branch (`board note {tid} --branch BRANCH`),"
+        f' or clear the missing worktree (`board note {tid} --worktree ""`)'
+    )
 
 
 PR_NOW = (  # one line: gh passes it as a field
@@ -1806,13 +1822,19 @@ def unlisted_pr(run: Path, tid: str, text: str) -> None:
 
 def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    if args.text is None and not args.spec:
+    clear_tree = args.worktree == ""
+    if args.text is None and not args.spec and not clear_tree:
         raise BoardError("say what: board note ID TEXT, or board note ID --spec PATH")
     if args.spec:  # the spec sets what the ticket is, so only a chief changes it
         chief(seat, "re-specs a ticket")
+    if clear_tree:
+        chief(seat, "clear a ticket's worktree")
     spec = spec_fields(args.spec)
-    text = kept(run, args.text if args.text is not None else f"re-specced: {spec.get('spec')}", "note", args.id)
+    default_text = f"re-specced: {spec.get('spec')}" if args.spec else "cleared missing worktree"
+    text = kept(run, args.text if args.text is not None else default_text, "note", args.id)
     fields = where(args) | {"class": step_class(run, args.cls)} | spec
+    if clear_tree:
+        fields["worktree_gone"] = True
     held = ticket(tickets_now(run), args.id)
     # moves it to review, as `put` does, when its holder or a chief says so; anyone else only notes
     if args.pr is not None and held["state"] == "taken" and (seat == held["seat"] or seat in chiefs()):
@@ -1820,6 +1842,8 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
+        if clear_tree and t["worktree"] and Path(t["worktree"]).exists():
+            raise Refused(f"{t['id']}'s worktree still exists on disk; use board worktree-rm")
         if (wt := fields.get("worktree")) and Path(wt).is_dir():
             with using_directory(wt):
                 pass
@@ -3157,7 +3181,8 @@ def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
     """`handoff ID TEXT` records a ticket's handoff; `handoff ID` prints its last one; `handoff`
     alone prints the text for the project's issue; `handoff --seat SEAT` prints that seat's history in this run."""
     if args.id is None:
-        print(seat_history(run, args.of) if args.of else pick_up_here(run))
+        who = args.of or args.seat
+        print(seat_history(run, who) if who else pick_up_here(run))
         return 0
     if args.text is None:
         t = ticket(tickets_now(run), args.id)
@@ -3178,15 +3203,27 @@ def cmd_handoff(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def mistake_line(m: dict[str, Any]) -> str:
+    return " ".join(
+        f"- mistake {m['n']}, {m['for_seat']} ({m['kind']}): {m['what']}"
+        f" {'It answered: ' + m['answer'] if m['answer'] else 'No answer.'}"
+        f"{' Struck: ' + (m['struck'].partition('struck: ')[2] or m['struck']) if m.get('struck') else ''}".split()
+    )
+
+
 def seat_history(run: Path, seat: str) -> str:
-    """What `seat` did, and what was recorded about its work, in this run."""
+    """What `seat` did, what was recorded about its work, and its numbered mistakes in this run."""
+    events = read_events(run)[0]
     mine = store.store_for(run).run_id
     rows = [
         f"- {local(e['ts'])} {e['id']}: {e.get('text') or OP_TEXT[e['op']]}"
-        for e in read_events(run)[0]
+        for e in events
         if ours(e, mine) and seat in (e.get("by"), e.get("for_seat"), e.get("to"))
     ]
-    return "\n".join(rows) or f"{seat} has no history in this run"
+    own = [mistake_line(m) for m in mistakes(run, events, struck=True) if m["for_seat"] == seat]
+    out = rows or [f"{seat} has no history in this run"]
+    out += ["", "## Mistakes"] + (own or ["(none)"])
+    return "\n".join(out)
 
 
 def pick_up_here(run: Path) -> str:
@@ -3218,14 +3255,7 @@ def pick_up_here(run: Path) -> str:
         and (e["op"] in ("deduct", "regression") or (e["op"] == "reopen" and e.get("cause") == "defect"))
     ]
     wrong += [f"- {e.get('for_seat')} was held: {e.get('text')}" for e in events if e["op"] == "hold" and ours(e, mine)]
-    wrong += [
-        " ".join(
-            f"- mistake {m['n']}, {m['for_seat']} ({m['kind']}): {m['what']}"
-            f" {'It answered: ' + m['answer'] if m['answer'] else 'No answer.'}"
-            f"{' Struck: ' + (m['struck'].partition('struck: ')[2] or m['struck']) if m.get('struck') else ''}".split()
-        )
-        for m in mistakes(run, events, struck=True)
-    ]
+    wrong += [mistake_line(m) for m in mistakes(run, events, struck=True)]
     out += ["", "## What went wrong"] + (wrong or ["(nothing recorded)"])
     out += ["", "## Not verified", "(the orchestrator's: what nobody has run)"]
     bare = [t["id"] for t in started if not t["handoff"]]
