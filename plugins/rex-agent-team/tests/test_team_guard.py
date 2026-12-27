@@ -721,6 +721,7 @@ def test_review_resets_prior_review_gate_after_reopen_or_worktree_gone(
     "Error: RESOURCE_EXHAUSTED",
     "You've hit your limit",
     "ERROR: exceeded retry limit, last status: 429 Too Many Requests",
+    "API error (attempt 8): Error 429 Too Many Requests: rate limited",
     "API Error: Request rejected (429) · All credentials for model m are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit)",
 ])
 @pytest.mark.parametrize("seat_pos", ["before", "after"])

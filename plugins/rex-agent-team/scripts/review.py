@@ -45,7 +45,7 @@ import board
 MODEL = "sonnet"
 # A provider's limit as a CLI prints it: the error starts the line. A finding that speaks of one is no such line.
 RATE_LIMIT = re.compile(
-    r"\W*(?:(?:API )?error: .*(?:\b429\b|rate.limit|RESOURCE_EXHAUSTED|hit your .*limit)|(?:Error|HTTP) 429\b|rate_limit_error|RESOURCE_EXHAUSTED|You.ve hit your .*limit)",
+    r"\W*(?:(?:API )?error(?: \(attempt \d+\))?: .*(?:\b429\b|rate.limit|RESOURCE_EXHAUSTED|hit your .*limit)|(?:Error|HTTP) 429\b|rate_limit_error|RESOURCE_EXHAUSTED|You.ve hit your .*limit)",
     re.IGNORECASE,
 )
 PROMPT = (

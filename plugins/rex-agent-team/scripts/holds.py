@@ -140,13 +140,11 @@ def left_running(worktree: str, seat: str | None, run: Path) -> list[str]:
 
 
 def _live_jobs(run: Path, ids: set[str]) -> list[tuple[str, float]]:
-    """(ticket id, mtime) for each live `board ran --bg` or `board bg` log of `ids`. The ids tell the two names apart,
-    as a ticket's own id may end in -bg."""
+    """(ticket id, mtime) for each live `board ran --bg` or `board bg` log of `ids`."""
     jobs: str | None = None
     out: list[tuple[str, float]] = []
     for log in (run / "ran").glob("*.log"):
-        raw = log.stem.rpartition("-")[0]  # <id>-<stamp> (board ran --bg) or <id>-bg-<stamp> (board bg)
-        tid = raw if raw in ids else raw.removesuffix("-bg")
+        tid = log.stem.rpartition("-")[0].removesuffix("+bg")  # <id>-<stamp> (board ran --bg) or <id>+bg-<stamp> (board bg)
         if tid not in ids:
             continue
         jobs = jobs if jobs is not None else processes()

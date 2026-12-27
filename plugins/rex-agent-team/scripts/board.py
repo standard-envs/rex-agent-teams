@@ -127,7 +127,7 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   bg      runs any command (a push, a review, tests) detached in the ticket's worktree (else its
           $HOME/.cache/ID scratch, which it makes; ran too, for a ticket with no PR, but only in one
           that is there), its output
-          in RUN/ran/ID-bg-<UTC>.log, and messages the seat its exit code when it ends; no `ran` is
+          in RUN/ran/ID+bg-<UTC>.log, and messages the seat its exit code when it ends; no `ran` is
           recorded. scratch-rm deletes $HOME/.cache/ID, ID a ticket on the board in its exact case.
 A note, handoff, block or answer over 300 characters is kept whole in RUN/notes/ID-<UTC>.md, and its
 row holds the first 240 characters and that path. add, import-epic and note --spec keep the spec's
@@ -2169,7 +2169,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, 
     """`ran --bg`: the same `ran`, detached, its output in RUN/ran/ID-<UTC>.log; when it ends, the seat
     gets a message saying whether it passed, and the log, so it ends its turn instead of polling.
     `bg`, a worktree: `board bg`, the command run there as it is, with no `ran` record, its log
-    RUN/ran/ID-bg-<UTC>.log, and the message names its exit code."""
+    RUN/ran/ID+bg-<UTC>.log, and the message names its exit code."""
     if holds.running(run, {tid}):
         print(
             secrets_hidden.hide(f"{tid}: warning: another background job is already running for this ticket"),
@@ -2178,7 +2178,7 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, 
     logs = run / "ran"
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")  # one log per launch, even two in a second
-    log = logs / f"{tid}-{'bg-' if bg else ''}{stamp}.log"
+    log = logs / f"{tid}{'+bg' if bg else ''}-{stamp}.log"  # an id has no +, so holds.py reads it back
     here = Path(__file__).resolve().parent
     send = [sys.executable, str(here / "team.py"), "--run", str(run), "send", seat, "--when-idle", "--from", "board"]
     if bg:

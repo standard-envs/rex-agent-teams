@@ -2090,7 +2090,7 @@ def test_the_minder_never_asks_the_orchestrator_about_its_own_quiet_ticket(run, 
     assert minder.counts(run) == ""
 
 
-@pytest.mark.parametrize("name", ["T1-bg-{}.log", "T1-{}.log"])  # `board bg`'s log, and `board ran --bg`'s
+@pytest.mark.parametrize("name", ["T1+bg-{}.log", "T1-{}.log"])  # `board bg`'s log, and `board ran --bg`'s
 def test_the_minder_calls_no_ticket_quiet_while_its_own_job_runs(run, monkeypatch, name):
     monkeypatch.setattr(minder, "ready", lambda run_: set())
     started(run)
@@ -2331,7 +2331,7 @@ def test_a_prs_needs_wait_while_the_seats_own_bg_job_on_it_runs(run, monkeypatch
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "a conflict with its base")
     logs = run / "ran"
     logs.mkdir()
-    log = logs / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log = logs / f"T1+bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
     log.write_text("")
     push = subprocess.Popen(["bash", "-c", f"sleep 30; : {log}"], start_new_session=True)  # as `board bg` runs
     try:
@@ -2379,7 +2379,7 @@ def test_the_stop_hook_leaves_a_server_its_own_bg_job_is_using(run, monkeypatch,
     started(run)
     assert b(run, "put", "T1", "--seat", "agent2") == 0
     monkeypatch.setattr(team_stop.holds, "left_running", lambda *a: ["41 node"])
-    log = run / "ran" / "T1-bg-20260101T000000000000Z.log"
+    log = run / "ran" / "T1+bg-20260101T000000000000Z.log"
     log.parent.mkdir()
     log.write_text("")
     monkeypatch.setattr(holds, "processes", lambda: f"bash -c npm test >{log}")
@@ -3335,7 +3335,7 @@ def test_holds_running_and_minder_surface_hung_background_job_past_max_idle(run,
             e["ts"] = old_ts
     path.write_text("\n".join(json.dumps(e) for e in events) + "\n")
 
-    log = run / "ran" / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log = run / "ran" / f"T1+bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
     log.parent.mkdir()
     log.write_text("running...\n")
     monkeypatch.setattr(holds, "processes", lambda: f"bash -c sleep 30; : {log}")
@@ -3359,8 +3359,8 @@ def test_holds_hung_and_minder_surface_hung_review_background_jobs_and_next_wait
     started(run, seat="agent2", n=1, pr=7)  # T1 is in review, owned by agent2
     started(run, seat="orchestrator", n=2, pr=8)  # lead-owned review ticket is ignored
 
-    log1 = run / "ran" / f"T1-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
-    log2 = run / "ran" / f"T2-bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log1 = run / "ran" / f"T1+bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
+    log2 = run / "ran" / f"T2+bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
     log1.parent.mkdir(parents=True, exist_ok=True)
     log1.write_text("pushing...\n")
     log2.write_text("watching...\n")
@@ -3781,11 +3781,16 @@ def test_inbox_wait_ignores_stale_expired_down_marker_until_refreshed(run, monke
     assert sum(slept) == inbox.STOP_FAILURE_COOLDOWN
 
 
-@pytest.mark.parametrize("log", ["fix-bg-20261227T000000000000Z.log", "fix-bg-bg-20261227T000000000000Z.log"])
-def test_a_hung_job_is_found_for_a_ticket_whose_id_ends_as_a_job_log_does(run, monkeypatch, log):
+@pytest.mark.parametrize(("log", "ticket"), [
+    ("fix+bg-20261227T000000000000Z.log", "fix"),
+    ("fix-20261227T000000000000Z.log", "fix"),
+    ("fix-bg+bg-20261227T000000000000Z.log", "fix-bg"),
+    ("fix-bg-20261227T000000000000Z.log", "fix-bg"),
+])  # fmt: skip
+def test_a_hung_job_is_its_own_tickets_when_one_id_is_the_other_with_bg(run, monkeypatch, log, ticket):
     path = run / "ran" / log
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("x\n")
     os.utime(path, (1, 1))
     monkeypatch.setattr(holds, "processes", lambda: f"sh -c x > {path}")
-    assert set(holds.hung(run, {"fix-bg", "T1"}, 1200)) == {"fix-bg"}
+    assert set(holds.hung(run, {"fix", "fix-bg"}, 1200)) == {ticket}

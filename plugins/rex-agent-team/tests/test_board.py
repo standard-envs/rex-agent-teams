@@ -2429,7 +2429,7 @@ def test_bg_runs_any_command_detached_records_no_run_and_tells_the_seat_once(run
         assert f"T1: ran `{BG_C}`: exit 3" in Path(log).read_text()
         assert len(said) == 1 and said[0][-1].startswith("T1: the real run did not pass")
         return
-    assert Path(log).name.startswith("T1-bg-") and Path(log).read_text().splitlines() == [str(wt), BG_S]
+    assert Path(log).name.startswith("T1+bg-") and Path(log).read_text().splitlines() == [str(wt), BG_S]
     assert not tickets(run)["T1"]["ran"] and not [e for e in board.read_events(run)[0] if e["op"] == "ran"]
     assert len(said) == 1 and said[0][-1] == f"T1: `{BG_C}` ended, exit 3, on {sha} — log {log}"
     (wt / "edit.py").write_text("x = 1\n")  # the check ran on an edit no commit holds
@@ -2466,7 +2466,7 @@ def test_bg_shortens_a_long_command_in_its_message_and_never_cuts_a_key_in_half(
     long = "echo " + "x" * 990 + "; pwd"
     assert len(long) == 1000
     got = said(long)
-    log = max((run / "ran").glob("T1-bg-*.log"))
+    log = max((run / "ran").glob("T1+bg-*.log"))
     assert len(got) < board.team.MAX_LINE
     assert got == f"T1: `{long[:200]}…` ended, exit 0, on unknown — log {log}"
     assert log.read_text().splitlines() == ["x" * 990, str(wt)]  # all of it ran
