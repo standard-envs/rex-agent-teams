@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Put a repo in the lane, ready to work in and push from, and print its folder: cloned, or pulled if
 # it is already here, with what its pre-push hook needs (lane-ready).
-#   lane-repo <owner/name | git URL> [branch]
+#   lane-repo <owner/name | git URL>
 # GitHub access is the lane's own (./secrets on the Mac); nothing is saved here.
 set -euo pipefail
-repo=${1:?usage: lane-repo <owner/name | git URL> [branch]} branch=${2-}
+repo=${1:?usage: lane-repo <owner/name | git URL>}
 [[ $repo == *:* ]] || repo=https://github.com/$repo.git
 dir=$HOME/workspace/$(basename "$repo" .git)
 ready=$(cd -- "$(dirname -- "$0")" && pwd)/lane-ready  # absolute, as lane-ready is run after the cd below
@@ -29,17 +29,9 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
     if [[ -d $dir/.git ]]; then
         of=$(git -C "$dir" remote get-url origin)
         [[ $(name "$of") == "$(name "$repo")" || $(name "$of") == "$now" ]] || { echo "lane-repo: $dir already holds $of"; exit 1; }
-        if [[ -n $branch ]]; then
-            if [[ $(git -C "$dir" branch --show-current) != "$branch" ]]; then
-                git -C "$dir" fetch origin
-                git -C "$dir" -c checkout.defaultRemote=origin switch -- "$branch"
-            fi
-            git -C "$dir" pull --ff-only origin "refs/heads/$branch"
-        else
-            git -C "$dir" pull --ff-only
-        fi
+        git -C "$dir" pull --ff-only
     else
-        git clone ${branch:+--branch "$branch"} -- "$repo" "$dir"
+        git clone "$repo" "$dir"
     fi
     # Worktrees and the service save are lane files, not new files of the repo.
     exclude=$(git -C "$dir" rev-parse --path-format=absolute --git-path info/exclude)

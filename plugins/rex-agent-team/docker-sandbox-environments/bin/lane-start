@@ -2,6 +2,8 @@
 # Open the whole team in terminals: one Rex tab named after the lane, a pane per seat.
 #   lane-start <lane> [owner/name | git URL | folder]
 set -euo pipefail
+declare +x launch_prompt="${SE_PROMPT-}"
+unset SE_PROMPT
 [[ ! -r /opt/lane/lane.env ]] || . /opt/lane/lane.env
 lane=${1:?usage: lane-start <lane> [owner/name | git URL | folder]}
 dir=${2:-$PWD}
@@ -27,7 +29,7 @@ if [[ -n ${SE_NAME-} && -n ${SE_REPO-} ]]; then
         link=$HOME/workspace/${SE_REPO##*/}
         [[ -e $link || -L $link ]] || ln -s "$clone" "$link"
     fi
-    dir=$(lane-repo "$SE_REPO" "${SE_BRANCH-}")
+    dir=$(lane-repo "$SE_REPO")
 fi
 [[ -d $dir ]] || dir=$(lane-repo "$dir")
 dir=$(cd -- "$dir" && pwd -P)
@@ -68,7 +70,7 @@ for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
     CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GITHUB_TOKEN NODE_EXTRA_CA_CERTS NODE_USE_ENV_PROXY SSL_CERT_FILE \
     REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO MCP_GATEWAY_URL LANE_MCP_URL LANE_MCP_KEY \
     ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN LANE_PROXY LANE_PROXY_KEY NPM_CONFIG_PREFIX GH_REPO TEAM_PLUGINS_ROOT LANE_RTK \
-    ${!SE_@}; do
+    SE_NAME SE_REPO SE_BRANCH ${!SE_WORKFLOW_@}; do
     [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
 done > ~/.lane-env
 # board ready and board outcome read the PR's repo from GH_REPO when a carried worktree is gone.
@@ -179,7 +181,7 @@ rex server start >/dev/null 2>&1 || true
 export LANE_USAGE_RUN=/dev/shm/lane-usage.run
 rm -f "$LANE_USAGE_RUN" || echo "lane-start: could not clear the previous alert target" >&2
 nohup lane-usage >/dev/null 2>&1 </dev/null &
-if [[ -z ${SE_PROMPT-} ]]; then
+if [[ -z $launch_prompt ]]; then
     AGENT_TEAM_MAC_LINEUP=~/.lane.json exec /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"
 fi
 if output=$(AGENT_TEAM_MAC_LINEUP=~/.lane.json /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"); then
@@ -191,7 +193,7 @@ else
 fi
 run=${output%%$'\n'*}
 status=0
-printf %s "$SE_PROMPT" | /opt/lane/plugin/bin/team --run "$run" send orchestrator - --from launcher >&2 || status=$?
+printf %s "$launch_prompt" | /opt/lane/plugin/bin/team --run "$run" send orchestrator - --from launcher >&2 || status=$?
 case $status in
     0|3|4) ;;  # team.py sent it, even if UNSEEN or UNLOGGED.
     *) exit "$status" ;;

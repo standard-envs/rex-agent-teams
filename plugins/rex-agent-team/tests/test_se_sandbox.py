@@ -169,7 +169,10 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     run = tmp_path / "runs/this-run"
     run.mkdir(parents=True)
     launcher = root / "plugin/launch/mac"
-    launcher.write_text(f'#!/bin/bash\nprintf "%s\\n" "{run}" "session: fake"\nexit {launcher_exit}\n')
+    launcher.write_text(
+        '#!/bin/bash\nif [[ ${SE_PROMPT+x} || ${launch_prompt+x} ]]; then touch "$HOME/inherited"; fi\n'
+        f'printf "%s\\n" "{run}" "session: fake"\nexit {launcher_exit}\n'
+    )
     launcher.chmod(0o755)
     team = root / "plugin/bin/team"
     team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "$HOME/team-args"\ncat > "$HOME/prompt"\necho "delivery {team_exit}"\nexit {team_exit}\n')
@@ -204,6 +207,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     env = {
         "HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "SE_NAME": "lane-a",
         "SE_REPO": "org/project", "SE_PROMPT": prompt, "ANTHROPIC_BASE_URL": "http://proxy.test",
+        "SE_BRANCH": "work/topic", "SE_WORKFLOW_ID": "trace", "SE_UNRELATED": "extra",
         "ANTHROPIC_AUTH_TOKEN": "proxy-token", "MCP_GATEWAY_URL": "http://mcp.test", "GH_REPO": "org/project",
         "SSL_CERT_FILE": "/test/ca.pem",
         "GH_TOKEN": "synthetic-token",
@@ -226,11 +230,16 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     saved = (home / ".lane-env").read_text()
     assert "LANE_PROXY=" in saved and "LANE_PROXY_KEY=" in saved
     assert "MCP_GATEWAY_URL=" in saved and "SSL_CERT_FILE=" in saved and "SE_NAME=" in saved
+    service = {line for line in saved.splitlines() if line.startswith("export SE_")}
+    assert service == {
+        "export SE_NAME=lane-a", "export SE_REPO=org/project", "export SE_BRANCH=work/topic", "export SE_WORKFLOW_ID=trace",
+    }
+    assert not (home / "inherited").exists()
 
 
-@pytest.mark.parametrize("mounted,branch", [(False, ""), (False, "work/topic"), (True, "work/topic"), (False, "missing")])
-def test_service_resolves_project_before_setup(tmp_path, mounted, branch):
-    """A service workspace can be a clone or an empty folder left by the image."""
+@pytest.mark.parametrize("mounted", [False, True])
+def test_service_resolves_project_before_setup(tmp_path, mounted):
+    """Resolve the project without moving local changes onto another branch."""
     home = tmp_path / "home"
     home.mkdir()
     commands = tmp_path / "bin"
@@ -245,28 +254,34 @@ def test_service_resolves_project_before_setup(tmp_path, mounted, branch):
         f'[user]\n name = Test\n email = test@example.com\n[url "{source.as_uri()}"]\n insteadOf = https://github.com/org/project.git\n'
     )
     env = {"HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "GIT_CONFIG_NOSYSTEM": "1",
-           "SE_NAME": "lane-a", "SE_REPO": "org/project", "SE_BRANCH": branch}
+           "SE_NAME": "lane-a", "SE_REPO": "org/project", "SE_BRANCH": "work/topic"}
     subprocess.run(["git", "init", "-q", "-b", "main", source], env=env, check=True)
-    subprocess.run(["git", "-C", source, "commit", "-q", "--allow-empty", "-m", "initial"], env=env, check=True)
+    (source / "tracked").write_text("base\n")
+    subprocess.run(["git", "-C", source, "add", "tracked"], env=env, check=True)
+    subprocess.run(["git", "-C", source, "commit", "-qm", "initial"], env=env, check=True)
     subprocess.run(["git", "-C", source, "branch", "work/topic"], env=env, check=True)
     workspace = tmp_path / "workspace"
     project = workspace / "project"
     project.mkdir(parents=True)
     if mounted:
         subprocess.run(["git", "clone", "-q", source.as_uri(), project], env=env, check=True)
+        (project / "tracked").write_text("staged\n")
+        subprocess.run(["git", "add", "tracked"], cwd=project, env=env, check=True)
+        (project / "tracked").write_text("unstaged\n")
+        (project / "local").write_text("untracked\n")
     script = (HERE / "bin/lane-start").read_text().split("# Where the work starts")[0]
     script = re.sub(r"(?<![\w}])/workspace/", str(workspace) + "/", script.replace("/opt/lane", str(tmp_path)))
     result = subprocess.run(["bash", "-s", "--", "lane-a"], check=False, input=script + 'echo "$dir"\n', cwd=project,
                             env=env, text=True, capture_output=True)
-    if branch == "missing":
-        assert result.returncode != 0
-        assert not (home / "prepared").exists()
-        return
     assert result.returncode == 0, result.stderr
     checkout = home / "workspace/project"
     assert result.stdout.strip() == str((project if mounted else checkout).resolve())
     assert checkout.is_symlink() == mounted
-    assert (home / "prepared").read_text().strip() == (branch or "main")
+    assert (home / "prepared").read_text().strip() == "main"
+    if mounted:
+        assert subprocess.check_output(["git", "show", ":tracked"], cwd=project, env=env) == b"staged\n"
+        assert (project / "tracked").read_text() == "unstaged\n"
+        assert (project / "local").read_text() == "untracked\n"
 
 
 @pytest.mark.parametrize("status,expected", [(0, 0), (3, 0), (4, 0), (1, 1), (2, 2), (17, 17)])
@@ -294,9 +309,8 @@ def test_warning_hook_forwards_actual_service_message(tmp_path, status, expected
     assert "lane-done" not in sent
 
 
-@pytest.mark.parametrize("tracking", ["default", "none", "other"])
-def test_existing_clone_gets_save_excludes(tmp_path, tracking):
-    """Update from the requested origin branch before adding the save excludes."""
+def test_existing_clone_gets_save_excludes(tmp_path):
+    """An existing clone pulls its upstream and ignores the save archive and lane worktrees."""
     home = tmp_path / "home"
     home.mkdir()
     (home / ".gitconfig").write_text('[user]\n name = Test\n email = test@example.com\n')
@@ -308,13 +322,6 @@ def test_existing_clone_gets_save_excludes(tmp_path, tracking):
     clone = home / "workspace/project"
     clone.parent.mkdir()
     subprocess.run(["git", "clone", "-q", f"file://{source}", clone], env=env, check=True)
-    if tracking == "none":
-        subprocess.run(["git", "branch", "--unset-upstream"], cwd=clone, env=env, check=True)
-    elif tracking == "other":
-        other = tmp_path / "other.git"
-        subprocess.run(["git", "clone", "-q", "--bare", source, other], env=env, check=True)
-        subprocess.run(["git", "remote", "add", "-f", "other", other], cwd=clone, env=env, check=True)
-        subprocess.run(["git", "branch", "-u", "other/main"], cwd=clone, env=env, check=True)
     (source / "update").write_text("from origin")
     subprocess.run(["git", "add", "update"], cwd=source, env=env, check=True)
     subprocess.run(["git", "commit", "-qm", "advance main"], cwd=source, env=env, check=True)
@@ -325,11 +332,8 @@ def test_existing_clone_gets_save_excludes(tmp_path, tracking):
     ready = commands / "lane-ready"
     ready.write_text('#!/bin/bash\ncat update >> "$HOME/prepared"\n')
     ready.chmod(0o755)
-    args = [script, f"file://{source}"]
-    if tracking != "default":
-        args.append("main")
     for _ in range(2):
-        result = subprocess.run(args, check=False, env=env, text=True, capture_output=True)
+        result = subprocess.run([script, f"file://{source}"], check=False, env=env, text=True, capture_output=True)
         assert result.returncode == 0, result.stderr
     assert (home / "prepared").read_text() == "from origin" * 2
     exclude = (clone / ".git/info/exclude").read_text().splitlines()
