@@ -778,6 +778,34 @@ def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, 
     assert calls.index(f"> {gone}", next(i for i, c in enumerate(calls) if f"--name {stage} " in c)) and calls[-1] == "> network rm rex-lane-x"
 
 
+@pytest.mark.parametrize(("url", "place", "way_in", "upstream"), [
+    ("https://mcp.example.test/api/mcp", "mcp.example.test/api/mcp", "/api/mcp", "https://mcp.example.test"),
+    ("https://mcp.example.test/api/mcp/", "mcp.example.test/api/mcp", "/api/mcp/", "https://mcp.example.test"),
+    ("https://mcp.example.test/api/mcp?tenant=a/b", "mcp.example.test/api/mcp", "/api/mcp?tenant=a/b", "https://mcp.example.test"),
+    ("https://mcp.example.test", "mcp.example.test", "/", "https://mcp.example.test"),
+    ("https://mcp.example.test/", "mcp.example.test", "/", "https://mcp.example.test"),
+    ("https://mcp.example.test?tenant=a", "mcp.example.test", "/?tenant=a", "https://mcp.example.test"),
+    ("https://mcp.example.test:8443/mcp", "mcp.example.test/mcp", "/mcp", "https://mcp.example.test:8443"),
+])
+def test_the_mcp_key_reaches_an_address_of_any_shape(tmp_path, url, place, way_in, upstream):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text(f"LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\nLANE_MCP_URL='{url}'\nLANE_MCP_KEY=mcp-REAL\n")
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, gh="exit 1", psql="cat >/dev/null", createdb="", rex="", pgrep="exit 1", nohup="")
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    held = json.loads((tmp_path / "keys-stdin").read_text())
+    assert held[0]["at"] == [place]
+    assert f"--mode reverse:{upstream}@7070" in (tmp_path / "docker-log").read_text()
+    given = subprocess.run(["bash", "-c", (tmp_path / "exec-stdin").read_text().split("export LANE_MCP_URL=")[1].splitlines()[0].join(["printf %s ", ""])], capture_output=True, text=True).stdout
+    assert given == f"http://lane-keys:7070/{held[0]['standin']}{way_in}"
+    # and what a CLI sends there leaves with the key, for the address as it was set
+    host, _, path = given.removeprefix("http://lane-keys:7070").partition("/")
+    request = types.SimpleNamespace(scheme="https", host="mcp.example.test", host_header=upstream.removeprefix("https://"), path=f"/{path}", method="POST", headers={}, stream=False)
+    lane_keys().LaneKeys(held).requestheaders(types.SimpleNamespace(request=request, client_conn=types.SimpleNamespace(sni=None)))
+    assert (request.headers["authorization"], request.path) == ("Bearer mcp-REAL", way_in)
+
+
 @pytest.mark.parametrize("gh", ["echo ghp_testtoken", "exit 1"], ids=["with-keys", "with-none"])
 def test_a_second_up_leaves_the_running_lanes_keys_alone(tmp_path, gh):
     lane_in(tmp_path)

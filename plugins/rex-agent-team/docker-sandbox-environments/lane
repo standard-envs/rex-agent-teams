@@ -67,7 +67,12 @@ hold_key() {  # <real key> <made-up one> <methods, or empty for all> <host[/path
     held=$(printf %s "$held" | real=$1 standin=$2 methods=$3 jq -c '. + [{real: env.real, standin: env.standin, at: $ARGS.positional}
         + (if env.methods == "" then {} else {methods: (env.methods / " ")} end)]' --args "${@:4}")
 }
-place_of() { sed -E 's#^https://##; s#[?].*##; s#^([^/:]*):[0-9]+#\1#; s#/+$##' <<<"$1"; }  # <https address>: its host/path, as lane-keys.py compares it
+address_parts() {  # <https address>: sets a_site (with its port), a_path and a_query, the last two maybe empty, and a_place, its host/path as lane-keys.py compares it
+    local parts='^https://([A-Za-z0-9.-]+)(:[0-9]+)?(/[^?#]*)?([?][^#]*)?$'
+    [[ $1 =~ $parts ]] || return 1
+    a_site=${BASH_REMATCH[1]}${BASH_REMATCH[2]-} a_path=${BASH_REMATCH[3]-} a_query=${BASH_REMATCH[4]-}
+    a_place=${BASH_REMATCH[1]}$(sed 's#/*$##' <<<"$a_path")
+}
 keys_beside() {  # <lane>: start that container, `lane-keys` on a network only the lane shares, and print the certificate the lane has to trust
     local c=rex-keys-$1 net=rex-lane-$1 hosts run
     hosts=$(printf %s "$held" | jq -r '[.[].at[] | split("/")[0] | gsub("\\."; "\\.")] | unique | "^(" + join("|") + ")(:[0-9]+)?$"')
@@ -867,8 +872,8 @@ EOF
                 { echo "lane: LANE_MCP_KEY needs LANE_MCP_URL" >&2; exit 2; }
             if [[ -n ${LANE_MCP_URL-} ]]; then
                 if [[ -n ${LANE_MCP_KEY-} ]]; then
-                    [[ $LANE_MCP_URL == https://* && $LANE_MCP_URL =~ $workflow_address ]] ||
-                        { echo "lane: LANE_MCP_URL with LANE_MCP_KEY must be https://" >&2; exit 2; }
+                    address_parts "$LANE_MCP_URL" ||
+                        { echo "lane: LANE_MCP_URL with LANE_MCP_KEY must be an https:// address" >&2; exit 2; }
                 else
                     [[ $LANE_MCP_URL =~ ^https?:// ]] ||
                         { echo "lane: LANE_MCP_URL must start with https:// or http://" >&2; exit 2; }
@@ -900,17 +905,17 @@ EOF
                 hold_key "$gh_token" "$standin" "" github.com api.github.com uploads.github.com
                 keys+=$'\n'"export GH_TOKEN=$standin"
             fi
-            if [[ -n $LANE_WORKFLOW_ID && -n ${LANE_WORKFLOW_KEY-} ]]; then
-                standin=ge-sk-$(openssl rand -hex 24) site=$(place_of "$LANE_WORKFLOW_URL")
-                hold_key "$LANE_WORKFLOW_KEY" "$standin" "GET POST" "$site/identity/current" "$site/workflows/$LANE_WORKFLOW_ID"  # what se calls
+            if [[ -n $LANE_WORKFLOW_ID && -n ${LANE_WORKFLOW_KEY-} ]] && address_parts "$LANE_WORKFLOW_URL"; then  # http:// is this Mac alone, which no lane reaches
+                standin=ge-sk-$(openssl rand -hex 24)
+                hold_key "$LANE_WORKFLOW_KEY" "$standin" "GET POST" "$a_place/identity/current" "$a_place/workflows/$LANE_WORKFLOW_ID"  # what se calls
                 keys+=$'\n'"export LANE_WORKFLOW_KEY=$standin"
             fi
             mcp_url=${LANE_MCP_URL-}
             if [[ -n ${LANE_MCP_KEY-} ]]; then
                 standin=$(openssl rand -hex 24)
-                hold_key "$LANE_MCP_KEY" "$standin" "" "$(place_of "$mcp_url")"
-                [[ $mcp_url =~ ^(https://[^/]+)(.*)$ ]]
-                keys_mode=reverse:${BASH_REMATCH[1]}@7070 mcp_url=http://lane-keys:7070/$standin${BASH_REMATCH[2]}
+                address_parts "$mcp_url"
+                hold_key "$LANE_MCP_KEY" "$standin" "" "$a_place"
+                keys_mode=reverse:https://$a_site@7070 mcp_url=http://lane-keys:7070/$standin${a_path:-/}$a_query
             fi
             [[ -z $mcp_url ]] || keys+=$'\n'"export LANE_MCP_URL=$(printf %q "$mcp_url")"
             if far -n "$on" "docker image inspect $(printf %q "$image-docker:latest") >/dev/null 2>&1"; then
