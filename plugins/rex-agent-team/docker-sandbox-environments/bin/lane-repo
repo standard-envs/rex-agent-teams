@@ -29,11 +29,15 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
     if [[ -d $dir/.git ]]; then
         of=$(git -C "$dir" remote get-url origin)
         [[ $(name "$of") == "$(name "$repo")" || $(name "$of") == "$now" ]] || { echo "lane-repo: $dir already holds $of"; exit 1; }
-        if [[ -n $branch && $(git -C "$dir" branch --show-current) != "$branch" ]]; then
-            git -C "$dir" fetch origin
-            git -C "$dir" switch -- "$branch"
+        if [[ -n $branch ]]; then
+            if [[ $(git -C "$dir" branch --show-current) != "$branch" ]]; then
+                git -C "$dir" fetch origin
+                git -C "$dir" -c checkout.defaultRemote=origin switch -- "$branch"
+            fi
+            git -C "$dir" pull --ff-only origin "refs/heads/$branch"
+        else
+            git -C "$dir" pull --ff-only
         fi
-        git -C "$dir" pull --ff-only
     else
         git clone ${branch:+--branch "$branch"} -- "$repo" "$dir"
     fi

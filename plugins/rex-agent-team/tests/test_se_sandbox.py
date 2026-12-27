@@ -269,14 +269,15 @@ def test_service_resolves_project_before_setup(tmp_path, mounted, branch):
     assert (home / "prepared").read_text().strip() == (branch or "main")
 
 
-def test_warning_hook_forwards_actual_service_message(tmp_path):
-    """An expiry warning uses the service's actual stop-or-delete message."""
+@pytest.mark.parametrize("status,expected", [(0, 0), (3, 0), (4, 0), (1, 1), (2, 2), (17, 17)])
+def test_warning_hook_forwards_actual_service_message(tmp_path, status, expected):
+    """Forward the service warning once and distinguish sent notices from failures."""
     hook = HERE / "bin/se-on-warning"
     assert hook.is_file()
     root = tmp_path / "plugin/bin"
     root.mkdir(parents=True)
     team = root / "team"
-    team.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$HOME/team-args"\n')
+    team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "$HOME/team-args"\nexit {status}\n')
     team.chmod(0o755)
     run = tmp_path / "runs/current"
     run.mkdir(parents=True)
@@ -285,15 +286,17 @@ def test_warning_hook_forwards_actual_service_message(tmp_path):
     script = hook.read_text().replace("/opt/lane/plugin", str(root.parent)).replace("/dev/shm/lane-usage.run", str(marker))
     env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "SE_WARNING_MESSAGE": "Expires soon. It is stopped then and its files are kept.", "SE_ON_TIMEOUT": "stop"}
     result = subprocess.run(["bash", "-s"], check=False, input=script, env=env, text=True, capture_output=True)
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == expected, result.stderr
     sent = (tmp_path / "team-args").read_text()
-    assert "--run\n" + str(run) in sent
-    assert env["SE_WARNING_MESSAGE"] in sent
+    assert sent.splitlines() == [
+        "--run", str(run), "send", "orchestrator", env["SE_WARNING_MESSAGE"], "--from", "minder", "--when-idle",
+    ]
     assert "lane-done" not in sent
 
 
-def test_existing_clone_gets_save_excludes(tmp_path):
-    """An existing service clone ignores the save archive and lane worktrees."""
+@pytest.mark.parametrize("tracking", ["default", "none", "other"])
+def test_existing_clone_gets_save_excludes(tmp_path, tracking):
+    """Update from the requested origin branch before adding the save excludes."""
     home = tmp_path / "home"
     home.mkdir()
     (home / ".gitconfig").write_text('[user]\n name = Test\n email = test@example.com\n')
@@ -305,16 +308,30 @@ def test_existing_clone_gets_save_excludes(tmp_path):
     clone = home / "workspace/project"
     clone.parent.mkdir()
     subprocess.run(["git", "clone", "-q", f"file://{source}", clone], env=env, check=True)
+    if tracking == "none":
+        subprocess.run(["git", "branch", "--unset-upstream"], cwd=clone, env=env, check=True)
+    elif tracking == "other":
+        other = tmp_path / "other.git"
+        subprocess.run(["git", "clone", "-q", "--bare", source, other], env=env, check=True)
+        subprocess.run(["git", "remote", "add", "-f", "other", other], cwd=clone, env=env, check=True)
+        subprocess.run(["git", "branch", "-u", "other/main"], cwd=clone, env=env, check=True)
+    (source / "update").write_text("from origin")
+    subprocess.run(["git", "add", "update"], cwd=source, env=env, check=True)
+    subprocess.run(["git", "commit", "-qm", "advance main"], cwd=source, env=env, check=True)
     commands = tmp_path / "commands"
     commands.mkdir()
     script = commands / "lane-repo"
     shutil.copy(HERE / "bin/lane-repo", script)
     ready = commands / "lane-ready"
-    ready.write_text("#!/bin/bash\nexit 0\n")
+    ready.write_text('#!/bin/bash\ncat update >> "$HOME/prepared"\n')
     ready.chmod(0o755)
+    args = [script, f"file://{source}"]
+    if tracking != "default":
+        args.append("main")
     for _ in range(2):
-        result = subprocess.run([script, f"file://{source}"], check=False, env=env, text=True, capture_output=True)
+        result = subprocess.run(args, check=False, env=env, text=True, capture_output=True)
         assert result.returncode == 0, result.stderr
+    assert (home / "prepared").read_text() == "from origin" * 2
     exclude = (clone / ".git/info/exclude").read_text().splitlines()
     for item in ("/.worktrees/", "/.claude/worktrees/", "/.lane-save.tgz"):
         assert exclude.count(item) == 1
