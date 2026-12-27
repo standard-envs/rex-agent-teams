@@ -3385,7 +3385,8 @@ def test_holds_hung_and_minder_surface_hung_review_background_jobs_and_next_wait
         os.utime(log2, (stale, stale))
         hung = holds.hung(run, {"T1", "T2"}, 1200)
         assert set(hung) == {"T1", "T2"} and abs(hung["T1"] - stale) < 2
-        assert minder.named(run)["quiet"] == ["T1 (agent2)"]
+        assert "1 ticket(s) in review whose background job wrote nothing for 20+ minutes: T1 (agent2); look at the job" in minder.counts(run)
+        assert minder.named(run)["quiet"] == []
     finally:
         for p in (p1, p2):
             p.terminate()

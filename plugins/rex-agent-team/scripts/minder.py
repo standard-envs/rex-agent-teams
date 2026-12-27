@@ -477,7 +477,7 @@ def named(run: Path) -> dict[str, list[str]]:
     max_idle = board.quiet_min() * 60.0
     quiet = [f"{t['id']} ({t['seat']})" for t in still if not holds.running(run, {t["id"]}, max_idle_sec=max_idle)]  # its job says when it ends
     in_review = {t["id"]: t["owner"] for t in tickets.values() if t["state"] == "review" and t["owner"] and t["owner"] not in leads}
-    quiet += [f"{tid} ({in_review[tid]})" for tid in holds.hung(run, set(in_review), max_idle)]
+    stalled = [f"{tid} ({in_review[tid]})" for tid in holds.hung(run, set(in_review), max_idle)]
     lead_dirs = {team.safe_name(s) for s in leads}
     late = sorted(
         {
@@ -486,18 +486,20 @@ def named(run: Path) -> dict[str, list[str]]:
             if p.parent.name not in lead_dirs and time.time() - p.stat().st_mtime >= LATE
         }
     )
-    return {"free": free, "idle": empty, "quiet": quiet, "late": late}
+    return {"free": free, "idle": empty, "quiet": quiet, "late": late, "stalled": stalled}
 
 
 def written(who: dict[str, list[str]]) -> str:
     """The line of counts for `named`'s lists, or "" when each is empty."""
-    free, empty, quiet, late = who["free"], who["idle"], who["quiet"], who["late"]
+    free, empty, quiet, late, stalled = who["free"], who["idle"], who["quiet"], who["late"], who.get("stalled") or []
     parts = [
         f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
         f"{len(empty)} idle seat(s) with nothing on the board at their rung: {', '.join(empty)}; add their work "
         "from the tracker or split a ticket, or tell the user what it waits on" if empty else "",
         f"{len(quiet)} taken ticket(s) quiet for {board.quiet_min():g}+ minutes: {', '.join(quiet)}; ask what they wait on"
         if quiet else "",
+        f"{len(stalled)} ticket(s) in review whose background job wrote nothing for {board.quiet_min():g}+ minutes: "
+        f"{', '.join(stalled)}; look at the job" if stalled else "",
         f"messages held over {LATE // 60} minutes for {', '.join(late)}: check those seats" if late else "",
     ]  # fmt: skip
     return "; ".join(p for p in parts if p)

@@ -757,12 +757,12 @@ def test_with_a_fallback_set_the_seat_still_sees_the_review_as_it_comes(run, tmp
         watchdog.cancel()
 
 
-def test_a_review_that_is_about_rate_limits_does_not_call_the_fallback(run, tmp_path, monkeypatch):
-    primary = "echo 'api.py:3 swallows HTTP 429, so a rate limit is never seen'; seq 1 40; exit 1"
+def test_a_limit_followed_by_a_reviewers_own_cleanup_still_calls_the_fallback(run, tmp_path, monkeypatch):
+    primary = "echo 'API Error: Request rejected (429)'; seq 1 200; seq 1 200 >&2; exit 1"
     toml = f"review_command = {json.dumps(primary)}\nreview_fallback = \"touch fallback-ran\"\n"
     repo, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
-    assert review.main(argv) == 1
-    assert not (repo / "fallback-ran").exists() and review_notes(run) == []
+    assert review.main(argv) == 0
+    assert (repo / "fallback-ran").exists()
 
 
 def test_review_fallback_runs_on_builtin_claude_429_and_skips_non_429_or_same_command(

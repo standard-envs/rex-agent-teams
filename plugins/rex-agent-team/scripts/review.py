@@ -30,7 +30,6 @@ Exit 0 reviewed, 1 refused (already reviewed), 2 bad input, else the reviewer's 
 from __future__ import annotations
 
 import argparse
-import collections
 import os
 import re
 import subprocess
@@ -76,17 +75,18 @@ def review_fallback(run: Path) -> str | None:
     return command if isinstance(command, str) and command.strip() else None
 
 
-def run_reviewer(command: str | list[str], given: str | None, wt: str | Path, env: dict[str, str], watch: bool) -> tuple[int, str]:
+def run_reviewer(command: str | list[str], given: str | None, wt: str | Path, env: dict[str, str], watch: bool) -> tuple[int, bool]:
     """Run a reviewer in `wt` on the text `given`; what it writes reaches the seat as it comes. Its exit code and,
-    with `watch`, its last lines: a provider's error is there, while a review may speak of rate limits anywhere."""
+    with `watch`, whether a line of it names a provider's rate limit."""
     pipes: dict[str, Any] = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True, "errors": "replace"} if watch else {}
-    last: collections.deque[str] = collections.deque(maxlen=20)
+    limits: list[str] = []
 
     def pass_on(lines: IO[str], to: IO[str]) -> None:
         for line in lines:
             to.write(line)
             to.flush()
-            last.append(line)
+            if RATE_LIMIT.search(line):
+                limits.append(line)
 
     with tempfile.TemporaryFile("w+") as f:
         f.write(given or "")
@@ -99,7 +99,7 @@ def run_reviewer(command: str | list[str], given: str | None, wt: str | Path, en
                     reader.start()
                 for reader in readers:
                     reader.join()
-            return p.wait(), "".join(last)
+            return p.wait(), bool(limits)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -165,11 +165,11 @@ def main(argv: list[str] | None = None) -> int:
     env_command = {**env, "TEAM_REVIEW_BASE": args.base}
     try:
         if command:
-            code, end = run_reviewer(command, None, wt, env_command, bool(fallback))
+            code, limited = run_reviewer(command, None, wt, env_command, bool(fallback))
         else:
             claude = ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"]
-            code, end = run_reviewer(claude, PROMPT + diff, wt, env, bool(fallback))
-        if code != 0 and fallback and RATE_LIMIT.search(end):
+            code, limited = run_reviewer(claude, PROMPT + diff, wt, env, bool(fallback))
+        if code != 0 and fallback and limited:
             print("review: primary reviewer hit a rate limit; running review_fallback", file=sys.stderr, flush=True)
             code, _ = run_reviewer(fallback, None, wt, env_command, False)
             text = "local review by the run's review_fallback (primary rate-limited)" + (f", again: {why}" if why else "")
