@@ -4024,6 +4024,12 @@ def test_pack_keeps_a_full_save_when_a_lane_env_line_fails(tmp_path):
     assert "lane-saved/workflow_id" not in sent
 
 
+def single_list_pack(script):
+    """Give bsdtar both archive lists together because it reads only the last -T."""
+    return script.replace('tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm"',
+                          'cp -R lane-saved ~ && cat lane-home lane-shm > all && tar -cz --null -C ~ -T "$stage/all"')
+
+
 def packed(tmp, **commands):
     """What pack.sh sends from tmp as a lane's home, past the part that stops the team: {name: content}."""
     env = fake(tmp, flock="", pg_isready="", **({"psql": "cat >/dev/null; echo 'events|1'"} | commands)) | {"COPYFILE_DISABLE": "1"}
@@ -4033,10 +4039,7 @@ def packed(tmp, **commands):
     shm.mkdir()
     script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
     script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
-    # bsdtar reads only the last -T, so both lists go in as one, from one folder that holds both.
-    script = script.replace('tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm"',
-                            'cp -R lane-saved ~ && cat lane-home lane-shm > all && tar -cz --null -C ~ -T "$stage/all"')
-    run = subprocess.run(["bash", "-s"], input=script.encode(), capture_output=True, env=env)
+    run = subprocess.run(["bash", "-s"], check=False, input=single_list_pack(script).encode(), capture_output=True, env=env)
     assert run.returncode == 0, run.stderr
     with tarfile.open(fileobj=io.BytesIO(run.stdout)) as tar:
         return {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}, run.stderr.decode()

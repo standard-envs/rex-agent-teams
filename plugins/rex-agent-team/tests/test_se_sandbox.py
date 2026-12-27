@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from test_lane import single_list_pack
 
 HERE = Path(__file__).resolve().parents[1] / "docker-sandbox-environments"
 
@@ -33,6 +34,12 @@ def test_stage_writes_context_without_building_or_including_credentials(tmp_path
     assert result.returncode == 0, result.stderr
     assert not (tmp_path / "docker-called").exists()
     assert (stage / "se.toml").is_file()
+    image = tomllib.loads((stage / "se.toml").read_text())["sandbox"]["dockerfile"]
+    dockerfile = (stage / image).read_text()
+    assert dockerfile.startswith((HERE / "portable-base.dockerfile").read_text())
+    assert "FROM portable-base AS lane\n" in dockerfile
+    assert "ARG BASE_IMAGE=" not in dockerfile and "FROM ${BASE_IMAGE}" not in dockerfile
+    assert dockerfile.split("FROM ")[-1].startswith("lane AS sandbox\n")
     assert (stage / "bin/lane-pack").is_file()
     lane_env = (stage / "lane.env").read_text()
     assert "LANE_SETUP=" in lane_env
@@ -140,7 +147,7 @@ def test_sandbox_is_the_final_image_stage():
 @pytest.mark.parametrize(
     "prompt,launcher_exit,team_exit",
     [("", 0, 0), ("-", 0, 0), ("--help", 0, 0), ('do this; $(touch unexpected)\nnext line', 0, 0),
-     ("prompt", 9, 0), ("prompt", 0, 3), ("prompt", 0, 1)],
+     ("prompt", 9, 0), ("prompt", 0, 3), ("prompt", 0, 4), ("prompt", 0, 1), ("prompt", 0, 2), ("prompt", 0, 17)],
 )
 def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_path, prompt, launcher_exit, team_exit):
     """A service launch preserves its environment and attempts a nonempty prompt."""
@@ -165,7 +172,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     launcher.write_text(f'#!/bin/bash\nprintf "%s\\n" "{run}" "session: fake"\nexit {launcher_exit}\n')
     launcher.chmod(0o755)
     team = root / "plugin/bin/team"
-    team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "$HOME/team-args"\ncat > "$HOME/prompt"\necho "delivery {team_exit}"\nexit {team_exit}\n')
+    team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "$HOME/team-args"\ncat > "$HOME/prompt"\necho "delivery {team_exit}"\nexit {team_exit}\n')
     team.chmod(0o755)
     setup_db = root / "plugin/server/setup-db"
     setup_db.write_text("#!/bin/bash\nexit 0\n")
@@ -203,7 +210,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     }
     result = subprocess.run(["bash", "-c", 'umask 022; exec bash -s -- "$@"', "bash", "lane-a"], check=False,
                             input=script, cwd=tmp_path, env=env, text=True, capture_output=True)
-    expected = launcher_exit or (team_exit if prompt and team_exit != 3 else 0)
+    expected = launcher_exit or (team_exit if prompt and team_exit not in (3, 4) else 0)
     assert result.returncode == expected, result.stderr
     assert (home / "repo-umask").read_text().strip() == "0022"
     assert (home / ".lane-env").stat().st_mode & 0o777 == 0o600
@@ -219,6 +226,47 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     saved = (home / ".lane-env").read_text()
     assert "LANE_PROXY=" in saved and "LANE_PROXY_KEY=" in saved
     assert "MCP_GATEWAY_URL=" in saved and "SSL_CERT_FILE=" in saved and "SE_NAME=" in saved
+
+
+@pytest.mark.parametrize("mounted,branch", [(False, ""), (False, "work/topic"), (True, "work/topic"), (False, "missing")])
+def test_service_resolves_project_before_setup(tmp_path, mounted, branch):
+    """A service workspace can be a clone or an empty folder left by the image."""
+    home = tmp_path / "home"
+    home.mkdir()
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    shutil.copy(HERE / "bin/lane-repo", commands)
+    for name, body in {"gh": "echo org/project", "lane-ready": 'git branch --show-current > "$HOME/prepared"'}.items():
+        command = commands / name
+        command.write_text(f"#!/bin/bash\n{body}\n")
+        command.chmod(0o755)
+    source = tmp_path / "org/project.git"
+    (home / ".gitconfig").write_text(
+        f'[user]\n name = Test\n email = test@example.com\n[url "{source.as_uri()}"]\n insteadOf = https://github.com/org/project.git\n'
+    )
+    env = {"HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "GIT_CONFIG_NOSYSTEM": "1",
+           "SE_NAME": "lane-a", "SE_REPO": "org/project", "SE_BRANCH": branch}
+    subprocess.run(["git", "init", "-q", "-b", "main", source], env=env, check=True)
+    subprocess.run(["git", "-C", source, "commit", "-q", "--allow-empty", "-m", "initial"], env=env, check=True)
+    subprocess.run(["git", "-C", source, "branch", "work/topic"], env=env, check=True)
+    workspace = tmp_path / "workspace"
+    project = workspace / "project"
+    project.mkdir(parents=True)
+    if mounted:
+        subprocess.run(["git", "clone", "-q", source.as_uri(), project], env=env, check=True)
+    script = (HERE / "bin/lane-start").read_text().split("# Where the work starts")[0]
+    script = re.sub(r"(?<![\w}])/workspace/", str(workspace) + "/", script.replace("/opt/lane", str(tmp_path)))
+    result = subprocess.run(["bash", "-s", "--", "lane-a"], check=False, input=script + 'echo "$dir"\n', cwd=project,
+                            env=env, text=True, capture_output=True)
+    if branch == "missing":
+        assert result.returncode != 0
+        assert not (home / "prepared").exists()
+        return
+    assert result.returncode == 0, result.stderr
+    checkout = home / "workspace/project"
+    assert result.stdout.strip() == str((project if mounted else checkout).resolve())
+    assert checkout.is_symlink() == mounted
+    assert (home / "prepared").read_text().strip() == (branch or "main")
 
 
 def test_warning_hook_forwards_actual_service_message(tmp_path):
@@ -358,7 +406,7 @@ def test_incomplete_service_save_fails_after_writing_archive(tmp_path, failure, 
     env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}"}
     if service:
         env["SE_NAME"] = "example"
-    result = subprocess.run(["bash", "-s"], check=False, input=script.encode(), env=env, capture_output=True)
+    result = subprocess.run(["bash", "-s"], check=False, input=single_list_pack(script).encode(), env=env, capture_output=True)
     assert result.returncode == (1 if service else 0), result.stderr
     with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
         assert archive.extractfile(".claude/projects/example/session.jsonl").read() == b"trace"

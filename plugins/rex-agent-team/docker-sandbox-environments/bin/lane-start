@@ -20,11 +20,14 @@ if [[ -n ${GH_TOKEN-}${GITHUB_TOKEN-} ]]; then
         env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --hostname github.com --git-protocol https --with-token) >/dev/null 2>&1 || true
     gh auth setup-git >/dev/null 2>&1 || true
 fi
-if [[ -n ${SE_NAME-} && -n ${SE_REPO-} && -d /workspace/${SE_REPO##*/}/.git ]]; then
-    mkdir -p "$HOME/workspace"
-    link=$HOME/workspace/${SE_REPO##*/}
-    [[ -e $link || -L $link ]] || ln -s "/workspace/${SE_REPO##*/}" "$link"
-    dir=$(lane-repo "$SE_REPO")
+if [[ -n ${SE_NAME-} && -n ${SE_REPO-} ]]; then
+    clone=/workspace/${SE_REPO##*/}
+    if [[ -d $clone/.git ]]; then
+        mkdir -p "$HOME/workspace"
+        link=$HOME/workspace/${SE_REPO##*/}
+        [[ -e $link || -L $link ]] || ln -s "$clone" "$link"
+    fi
+    dir=$(lane-repo "$SE_REPO" "${SE_BRANCH-}")
 fi
 [[ -d $dir ]] || dir=$(lane-repo "$dir")
 dir=$(cd -- "$dir" && pwd -P)
@@ -187,9 +190,9 @@ else
     exit "$status"
 fi
 run=${output%%$'\n'*}
-if printf %s "$SE_PROMPT" | /opt/lane/plugin/bin/team --run "$run" send orchestrator - --from launcher >&2; then
-    :
-else
-    status=$?
-    [[ $status == 3 ]] || exit "$status"
-fi
+status=0
+printf %s "$SE_PROMPT" | /opt/lane/plugin/bin/team --run "$run" send orchestrator - --from launcher >&2 || status=$?
+case $status in
+    0|3|4) ;;  # team.py sent it, even if UNSEEN or UNLOGGED.
+    *) exit "$status" ;;
+esac

@@ -15,6 +15,11 @@ runtime=${LANE_RUNTIME:-sbx}
 # a tracked file cannot self-pin its commit's :sha-<12>, so set LANE_PORTABLE_IMAGE to :sha-<12>
 # or @sha256:<digest> in .env for pinned/reproducible runs (docs/settings.md).
 portable_image=${LANE_PORTABLE_IMAGE:-ghcr.io/standard-envs/rex-agent-teams:latest}
+portable_dockerfile() {  # <source folder>: combine the Ubuntu base and lane stages for both portable builds.
+    cat "$1/portable-base.dockerfile"
+    printf '\n'
+    sed -E -e '/^ARG BASE_IMAGE=/d' -e 's/^FROM \$\{BASE_IMAGE\} AS lane$/FROM portable-base AS lane/' "$1/lane.dockerfile"
+}
 # LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config, or
 # mac for this Mac itself.
 on=${LANE_HOST-}
