@@ -402,6 +402,20 @@ stage="${{@: -1}}"
     assert not (tmp_path / "docker").exists()
     stray_skill.unlink()
 
+    # 4b. A dirty build-portable (or settings) script must also fail --push so uncommited build logic
+    # never publishes an image labeled with HEAD's plugin_commit (and neither script is copied into $stage).
+    for builder_file in ("build-portable", "settings"):
+        orig = (here / builder_file).read_text()
+        (here / builder_file).write_text(orig + "\n# dirty builder edit\n")
+        dirty_builder = subprocess.run([here / "build-portable", "--push"], env=env, capture_output=True, text=True)
+        assert dirty_builder.returncode == 2, f"dirty {builder_file} must fail --push: {dirty_builder.stderr}"
+        assert builder_file in dirty_builder.stderr
+        assert not (tmp_path / "docker").exists()
+        subprocess.run(["git", "-C", str(here), "checkout", "--", builder_file], check=True)
+    stage_lines = (tmp_path / "stage-files").read_text().splitlines()
+    assert "./build-portable" not in stage_lines
+    assert "./settings" not in stage_lines
+
     # 5. Pushing without --source must not leak any remote URL (including private GitHub repos,
     # non-GitHub forges, or SSH userinfo) into lane.json or OCI image labels.
     for private_remote in (
@@ -1674,6 +1688,129 @@ def test_lane_mcp_relay_cancels_stalled_tls13_upstream_after_session_ticket(tmp_
         upstream.server_close()
 
 
+def test_lane_mcp_relay_bounds_and_cancels_stalled_upstream_request_writes():
+    """If an upstream stops reading a large POST body, writes abort on request_timeout or client disconnect instead of hanging."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_write_stall", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    # Raw TCP upstream that accepts connections with a tiny receive buffer and never reads a byte.
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    up_port = listener.getsockname()[1]
+
+    accepted: list[socket.socket] = []
+    stop_accept = threading.Event()
+
+    def accept_loop() -> None:
+        listener.settimeout(0.1)
+        while not stop_accept.is_set():
+            try:
+                conn, _ = listener.accept()
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                accepted.append(conn)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+
+    threading.Thread(target=accept_loop, daemon=True).start()
+
+    # 1. Stalled upstream write exceeds request_timeout -> relay aborts and returns 502 promptly.
+    payload_size = 8 * 1024 * 1024
+    relay = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=1.0, request_timeout=0.4)
+    relay_port = relay.server_address[1]
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    try:
+        sock = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
+        sock.settimeout(2.5)
+        sock.sendall(
+            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {payload_size}\r\nConnection: close\r\n\r\n".encode()
+        )
+        stop_send = threading.Event()
+
+        def feed_body() -> None:
+            chunk = b"x" * 65536
+            rem = payload_size
+            while rem > 0 and not stop_send.is_set():
+                try:
+                    n = sock.send(chunk[: min(len(chunk), rem)])
+                    if n <= 0:
+                        break
+                    rem -= n
+                except OSError:
+                    break
+
+        feeder = threading.Thread(target=feed_body, daemon=True)
+        feeder.start()
+        t0 = time.monotonic()
+        try:
+            resp = sock.recv(4096)
+        except OSError:
+            resp = b""
+        elapsed = time.monotonic() - t0
+        stop_send.set()
+        sock.close()
+        assert elapsed < 2.0, f"stalled upstream write did not abort within request_timeout: {elapsed:.2f}s"
+        assert resp.startswith(b"HTTP/1.1 502 "), f"expected 502 Bad Gateway on stalled upstream write, got {resp!r}"
+    finally:
+        relay.shutdown()
+        relay.server_close()
+
+    # 2. Client disconnects while upstream write is stalled (with longer request_timeout=3.0) ->
+    #    relay cancels the upstream write promptly instead of waiting out request_timeout.
+    relay2 = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=1.0, request_timeout=3.0)
+    relay2_port = relay2.server_address[1]
+    threading.Thread(target=relay2.serve_forever, daemon=True).start()
+    try:
+        before_threads = threading.active_count()
+        before_accepted = len(accepted)
+        sock2 = socket.create_connection(("127.0.0.1", relay2_port), timeout=5)
+        sock2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+        sock2.settimeout(0.2)
+        sock2.sendall(
+            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {payload_size}\r\nConnection: close\r\n\r\n".encode()
+        )
+        # Pump bytes until upstream send buffer fills and backpressures our client write.
+        chunk = b"y" * 16384
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            try:
+                sock2.sendall(chunk)
+            except TimeoutError:
+                break
+        assert len(accepted) > before_accepted, "relay never connected to upstream"
+        # Abort client connection cleanly (RST via SO_LINGER simulates a killed/cancelled seat process).
+        import struct
+        sock2.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        sock2.close()
+        # Wait for the relay handler thread to exit promptly (well under request_timeout=3.0s).
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 1.5 and threading.active_count() > before_threads:
+            time.sleep(0.05)
+        assert threading.active_count() <= before_threads, (
+            f"relay handler thread remained blocked on stalled upstream write after client disconnect ({time.monotonic() - t0:.2f}s)"
+        )
+    finally:
+        relay2.shutdown()
+        relay2.server_close()
+        stop_accept.set()
+        for c in accepted:
+            try:
+                c.close()
+            except OSError:
+                pass
+        listener.close()
+
+
 # --- 5. bin/lane-usage cgroup v2 memory & OOM awareness ---
 
 
@@ -1791,13 +1928,28 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
     (tmp_path / ".config/gh").mkdir(parents=True)
     (tmp_path / ".config/gh/hosts.yml").write_text("ghe.example.com:\n    user: stale\n")
     preamble_start = script.index("dir=${2:-$PWD}") + len("dir=${2:-$PWD}")
-    gh_block = "set -euo pipefail\n" + script[preamble_start:script.index('[[ -d $dir ]] || dir=$(lane-repo "$dir")')]
+    gh_block = (
+        "set -euo pipefail\n"
+        + script[preamble_start:script.index('[[ -d $dir ]] || dir=$(lane-repo "$dir")')]
+        + '\nlane-repo o/r\nprintf "shell_mcp=%s shell_wf=%s\\n" "${LANE_MCP_KEY-}" "${LANE_WORKFLOW_KEY-}"\n'
+    )
     gh_env = fake(
         tmp_path,
         gh=f'printf "%s|env=%s%s\\n" "$*" "${{GH_TOKEN-}}" "${{GITHUB_TOKEN-}}" >> {tmp_path}/gh-calls; [[ $* != *"--with-token"* ]] || cat > {tmp_path}/gh-stdin',
-    ) | {"GH_TOKEN": "ghp_secret_stdin_only"}
+        **{
+            "lane-repo": f'printf "repo_mcp=%s repo_wf=%s\\n" "${{LANE_MCP_KEY-}}" "${{LANE_WORKFLOW_KEY-}}" > {tmp_path}/repo-env',
+        },
+    ) | {
+        "GH_TOKEN": "ghp_secret_stdin_only",
+        "LANE_MCP_KEY": "secret-mcp-key",
+        "LANE_WORKFLOW_KEY": "secret-wf-key",
+    }
     gh_run = subprocess.run(["bash", "-c", gh_block], env=gh_env, capture_output=True, text=True, timeout=10)
     assert gh_run.returncode == 0, gh_run.stderr
+    assert (tmp_path / "repo-env").read_text().strip() == "repo_mcp= repo_wf=", (
+        f"lane-repo / LANE_SETUP inherited bearer credentials: {(tmp_path / 'repo-env').read_text()!r}"
+    )
+    assert gh_run.stdout.strip() == "shell_mcp=secret-mcp-key shell_wf=secret-wf-key"
     assert not (tmp_path / ".codex/tmp").exists(), "lane-start must clear image-layer ~/.codex/tmp before seats launch"
     assert not (tmp_path / ".grok/runtime").exists(), "lane-start must clear image-layer ~/.grok/runtime before seats launch"
     gh_calls = (tmp_path / "gh-calls").read_text().splitlines()

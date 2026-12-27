@@ -84,6 +84,8 @@ largest() {
 }
 [[ -s $out ]] || printf 'time\tload1\tcpus\tmem_available_mib\tmem_total_mib\tswap_used_mib\toom_kills\tmem_wait_avg10\n' >>"$out"
 while :; do
+    # Linux cgroups do not virtualize 1-minute load average (without LXCFS), so load1 stays /proc/loadavg
+    # for usage.tsv schema parity with sbx VMs while cpus/memory/OOM use cgroup v2/v1 container limits.
     read -r load _ <"$proc/loadavg"
     mem=
     if cg_info=$(cg_limit); then

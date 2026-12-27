@@ -4,6 +4,9 @@
 set -euo pipefail
 lane=${1:?usage: lane-start <lane> [owner/name | git URL | folder]}
 dir=${2:-$PWD}
+# Keep bearer credentials unexported so child setup helpers (gh, lane-repo / LANE_SETUP, etc.) never
+# inherit them; lane-start retains their shell values solely for later stdin handoffs to se and lane-mcp-relay.
+declare +x LANE_MCP_KEY LANE_WORKFLOW_KEY 2>/dev/null || true
 # Clear any image-layer scratch/runtime dirs that CLIs rename at startup: on Linux overlayfs,
 # rename(2) on a lowerdir directory fails with EXDEV (Cross-device link), crashing Grok and warning Codex.
 rm -rf ~/.codex/tmp ~/.grok/runtime

@@ -49,10 +49,11 @@ if ((push && run_check)); then
 fi
 
 inputs=(home bin etc lane.json sandbox.md check sync/carry-in.sql lane.dockerfile portable-base.dockerfile)
+checked_inputs=("${inputs[@]}" build-portable settings)
 plugin_spec=(. ':!docker-sandbox-environments')
 if ((push)); then
     dirty=$(
-        git -C "$here" status --porcelain --untracked-files=all -- "${inputs[@]}"
+        git -C "$here" status --porcelain --untracked-files=all -- "${checked_inputs[@]}"
         git -C "$here/.." status --porcelain --untracked-files=all -- "${plugin_spec[@]}"
     )
     if [[ -n $dirty ]]; then

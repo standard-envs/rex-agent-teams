@@ -72,34 +72,83 @@ def _wait_for_upstream(
     up_sock: socket.socket,
     client_sock: socket.socket,
     up_event: int = selectors.EVENT_READ,
+    deadline: float | None = None,
 ) -> None:
-    """Wait until up_sock is ready for up_event, aborting immediately if client_sock closes."""
+    """Wait until up_sock is ready for up_event, aborting on client disconnect or deadline."""
     if client_sock.fileno() < 0:
         raise _ClientDisconnected()
     with selectors.DefaultSelector() as sel:
         sel.register(up_sock, up_event, "up")
+        watching_client = True
         try:
             sel.register(client_sock, selectors.EVENT_READ, "client")
         except (OSError, ValueError) as exc:
             raise _ClientDisconnected() from exc
         while True:
+            timeout: float | None = None
+            if deadline is not None:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    raise TimeoutError("upstream I/O timed out")
+            if not watching_client:
+                # Client has unread bytes in its recv buffer; check SO_ERROR periodically so
+                # a TCP RST (cancelled/killed client) still aborts promptly without busy-looping.
+                try:
+                    if client_sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) != 0:
+                        raise _ClientDisconnected()
+                except OSError as exc:
+                    raise _ClientDisconnected() from exc
+                timeout = 0.1 if timeout is None else min(timeout, 0.1)
             try:
-                events = sel.select()
+                events = sel.select(timeout)
             except OSError as exc:
                 if client_sock.fileno() < 0:
                     raise _ClientDisconnected() from exc
                 raise
+            if not events:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("upstream I/O timed out")
+                continue
             if any(key.data == "up" for key, _ in events):
                 return
-            if any(key.data == "client" for key, _ in events):
+            if watching_client and any(key.data == "client" for key, _ in events):
                 try:
                     if len(client_sock.recv(1, socket.MSG_PEEK)) == 0:
                         raise _ClientDisconnected()
                 except OSError as exc:
                     raise _ClientDisconnected() from exc
-                # Client has unread pipelined bytes rather than EOF; stop polling client_sock
-                # for this response so select() does not busy-loop.
+                # Client has unread bytes rather than EOF; stop selecting on client_sock
+                # for this wait so select() does not busy-loop.
                 sel.unregister(client_sock)
+                watching_client = False
+
+
+def _send_all_cancelable(
+    up_sock: socket.socket,
+    client_sock: socket.socket,
+    data: bytes | bytearray | memoryview,
+    deadline: float,
+) -> None:
+    """Send all bytes to nonblocking up_sock, honoring deadline and client disconnect."""
+    view = memoryview(data)
+    sent = 0
+    total = len(view)
+    while sent < total:
+        chunk = view[sent : sent + STREAM_CHUNK_SIZE]
+        try:
+            n = up_sock.send(chunk)
+        except ssl.SSLWantWriteError:
+            _wait_for_upstream(up_sock, client_sock, selectors.EVENT_WRITE, deadline)
+            continue
+        except ssl.SSLWantReadError:
+            _wait_for_upstream(up_sock, client_sock, selectors.EVENT_READ, deadline)
+            continue
+        except BlockingIOError:
+            _wait_for_upstream(up_sock, client_sock, selectors.EVENT_WRITE, deadline)
+            continue
+        if n <= 0:
+            raise BrokenPipeError("upstream closed connection during request write")
+        sent += n
 
 
 class _CancelableReader:
@@ -351,10 +400,10 @@ def make_server(
             conn: http.client.HTTPConnection,
             is_chunked: bool,
             content_length: int | None,
+            deadline: float,
         ) -> None:
             if not is_chunked and not content_length:
                 return
-            deadline = time.monotonic() + request_timeout
 
             def set_read_deadline() -> None:
                 remaining = deadline - time.monotonic()
@@ -444,14 +493,17 @@ def make_server(
             resp: http.client.HTTPResponse | None = None
             try:
                 conn.connect()
-                # connect_timeout bounds TCP/TLS establishment only; clear the upstream socket
-                # timeout right after connect so slow MCP tool calls (delayed JSON headers,
-                # slow fixed-length responses, and idle keep-alive or close-delimited SSE
-                # streams) stay open while the seat stays connected. No arbitrary read idle
-                # timeout or thread cap is imposed (AGENTS.md Code rule 7); _CancelableResponse
-                # cancels upstream reads and frees the handler thread immediately on client disconnect.
-                if conn.sock is not None:
-                    conn.sock.settimeout(None)
+                # connect_timeout bounds TCP/TLS establishment only; after connect, switch the
+                # upstream socket to nonblocking mode so request writes are bounded by
+                # request_timeout and cancelable on client disconnect, while response reads stay
+                # open for slow MCP calls and idle SSE streams until the seat disconnects
+                # (no arbitrary read idle timeout or thread cap: AGENTS.md Code rule 7).
+                up_sock = conn.sock
+                assert up_sock is not None
+                up_sock.setblocking(False)
+                client_sock = self.connection
+                write_deadline = time.monotonic() + request_timeout
+                conn.send = lambda data: _send_all_cancelable(up_sock, client_sock, data, write_deadline)  # type: ignore[method-assign]
                 conn.putrequest(self.command, target, skip_host=True, skip_accept_encoding=True)
                 conn.putheader("Host", _clean_header_value(host_header))
                 for name in FORWARD_REQ_HEADERS:
@@ -466,8 +518,7 @@ def make_server(
                     conn.putheader("Authorization", f"Bearer {_clean_header_value(token)}")
                 conn.endheaders()
 
-                self._stream_request_body(conn, is_chunked, content_length)
-                client_sock = self.connection
+                self._stream_request_body(conn, is_chunked, content_length, write_deadline)
                 conn.response_class = lambda sock, *a, **kw: _CancelableResponse(sock, client_sock, *a, **kw)  # type: ignore[assignment]
                 resp = conn.getresponse()
 
