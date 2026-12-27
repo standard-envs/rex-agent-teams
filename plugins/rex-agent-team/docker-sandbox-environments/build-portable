@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Build the portable multi-arch lane image (regular Docker containers, no sbx base) with docker buildx.
+# Starts nothing. Leaves ./build (sbx) untouched.
+#   ./build-portable                   build for this machine's processor, loaded as lane:portable (clean, no local/)
+#   ./build-portable --with-local      same, layering local/{home,bin,etc,plugins} on top (local only, never pushed)
+#   ./build-portable --push            build linux/amd64,linux/arm64 (or LANE_PLATFORM) and push to LANE_PORTABLE_IMAGE
+#   ./build-portable check             build locally, then open the team once and print every seat's screen
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+. "$here/settings"
+
+push=0 with_local=0 run_check=0
+for arg in "$@"; do
+    case "$arg" in
+        --push) push=1 ;;
+        --with-local) with_local=1 ;;
+        check) run_check=1 ;;
+        -h|--help) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        *) echo "build-portable: unknown argument: $arg" >&2; sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+    esac
+done
+if ((push && with_local)); then
+    echo "build-portable: refusing --push with --with-local; local/ files stay off public registries" >&2
+    exit 2
+fi
+if ((push && run_check)); then
+    echo "build-portable: run check locally without --push" >&2
+    exit 2
+fi
+
+stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-portable.XXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
+mkdir "$stage/plugins"
+if ((with_local)); then
+    for own in home bin etc; do
+        [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
+    done
+    [[ ! -d $here/local/plugins ]] || cp -R "$here/local/plugins/." "$stage/plugins/"
+fi
+mkdir "$stage/plugin"
+git -C "$here/.." archive HEAD . ':!docker-sandbox-environments' | tar -x -C "$stage/plugin"
+origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
+origin=$(sed -E -e 's#^(https?://)[^/@]*@#\1#' -e 's#^(ssh://)?git@github\.com[:/]#https://github.com/#' <<<"$origin")
+commit=$(git -C "$here/.." rev-parse HEAD)
+if [[ -n $origin ]]; then
+    path=$(git -C "$here/.." rev-parse --show-prefix)
+    jq --arg r "$origin" --arg c "$commit" --arg p "$path" '.plugin_repo = $r | .plugin_commit = $c | .plugin_path = $p' \
+        "$here/lane.json" > "$stage/lane.json"
+fi
+find "$stage" -name .DS_Store -delete
+chmod -R a+rX "$stage/etc"
+
+# Compose portable-base.dockerfile + lane.dockerfile so CLI versions and plugin setup keep one source of truth.
+{
+    cat "$here/portable-base.dockerfile"
+    printf '\n'
+    sed -E -e '/^ARG BASE_IMAGE=/d' -e 's/^FROM \$\{BASE_IMAGE\} AS lane$/FROM portable-base AS lane/' "$here/lane.dockerfile"
+} > "$stage/portable.dockerfile"
+
+source_url=${origin%.git}
+args=(buildx build --pull --progress=plain -f "$stage/portable.dockerfile" --target lane --label "plugin_commit=$commit")
+[[ -z $source_url ]] || args+=(--label "org.opencontainers.image.source=$source_url")
+
+if ((push)); then
+    platforms=${LANE_PLATFORM:-linux/amd64,linux/arm64}
+    repo=${portable_image%:*}
+    args+=(--platform "$platforms" -t "$portable_image")
+    [[ $portable_image != *:latest ]] || args+=(-t "${repo}:sha-${commit:0:12}")
+    args+=(--push)
+    docker "${args[@]}" "$stage"
+else
+    tag="${image}:portable"
+    [[ -z ${LANE_PLATFORM-} ]] || args+=(--platform "$LANE_PLATFORM")
+    args+=(-t "$tag" --load)
+    docker "${args[@]}" "$stage"
+    if ((run_check)); then
+        docker buildx build ${LANE_PLATFORM:+--platform "$LANE_PLATFORM"} --progress=plain \
+            -f "$stage/portable.dockerfile" --target check --no-cache-filter check --output type=cacheonly "$stage"
+    fi
+fi

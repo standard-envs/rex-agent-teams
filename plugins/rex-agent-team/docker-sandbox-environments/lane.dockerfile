@@ -1,6 +1,7 @@
-# A lane: Docker's plain sandbox image, five bare agent CLIs, Rex and one plugin.
-# Built by ./build, which passes in only what is listed there.
-FROM docker.io/sbx/shell-image:latest AS lane
+# A lane: Docker's plain sandbox image (or portable-base via ./build-portable), five bare agent CLIs, Rex and one plugin.
+# Built by ./build or ./build-portable, which pass in only what is listed there.
+ARG BASE_IMAGE=docker.io/sbx/shell-image:latest
+FROM ${BASE_IMAGE} AS lane
 
 USER root
 # Under Rosetta, with which Docker Desktop can build linux/amd64 on an Apple silicon Mac, Ubuntu's updated tar cannot make
@@ -99,16 +100,18 @@ ENV TEAM_PLUGINS_ROOT=/opt/lane/plugins
 # background by Claude, would hold agy at every stop.
 RUN agy plugin install /opt/lane/plugin && rm ~/.gemini/config/plugins/rex-agent-team/hooks.json
 # Grok installs it too, for its commands: /start-team and the rest. Not its Claude hooks: the launcher writes Grok
-# its own hook file (orchestra.py), and these would run every hook twice.
+# its own hook file (orchestra.py), and these would run every hook twice. Drop its build-time unpacked runtime so
+# Linux overlayfs containers do not hit EXDEV when Grok sets aside a lowerdir runtime directory.
 RUN grok plugin install /opt/lane/plugin --trust && rm "$(dirname "$(dirname "$(grep -l '"name": "rex-agent-team"' \
-    ~/.grok/installed-plugins/*/.claude-plugin/plugin.json)")")/hooks/hooks.json"
+    ~/.grok/installed-plugins/*/.claude-plugin/plugin.json)")")/hooks/hooks.json" && rm -rf ~/.grok/runtime
 # Every seat's brief says it is in a sandbox, and the headless review is lane-review, if local/bin has one.
 RUN cd /opt/lane/plugin/templates/team-run && sed -i '/^## The board$/e cat /opt/lane/sandbox.md' brief.md && grep -q lane-done brief.md \
  && if command -v lane-review; then sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml \
  && grep -q '^review_command = "lane-review"' team.toml; fi
 # The image keeps Ubuntu's own tar, whichever way it was built.
 RUN if grep -qs VirtualApple /proc/cpuinfo; then sudo rm /usr/local/bin/tar; fi
-RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt
+# Clear build-time scratch/runtime dirs that CLIs rename at startup (overlayfs returns EXDEV on lowerdir renames).
+RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt && rm -rf ~/.codex/tmp ~/.grok/runtime
 
 # ./build check only; never part of the image.
 FROM lane AS check

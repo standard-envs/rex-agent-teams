@@ -1,0 +1,91 @@
+name: Build portable lane image
+run-name: Build portable lane image ${{ github.sha }}
+
+# Manual multi-arch build and publish of the portable Docker lane image to GHCR.
+# Builds linux/amd64 and linux/arm64 natively in parallel (no QEMU emulation), then merges
+# them into a single multi-arch manifest at ghcr.io/<owner>/<repo>:latest and :sha-<12>.
+# Packs only committed files (never local/).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-lane-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push linux/${{ matrix.arch }} portable lane image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          arch_tag="${image}:sha-${GITHUB_SHA:0:12}-${ARCH}"
+          auth_config="$RUNNER_TEMP/ghcr-docker-config"
+          rm -rf -- "$auth_config"
+          mkdir -p -- "$auth_config"
+          chmod 700 -- "$auth_config"
+          trap 'rm -rf -- "$auth_config"' EXIT
+          printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+          DOCKER_CONFIG="$auth_config" docker buildx create --name "lane-${ARCH}" --driver docker-container --use
+          DOCKER_CONFIG="$auth_config" \
+            LANE_PLATFORM="linux/${ARCH}" \
+            LANE_PORTABLE_IMAGE="$arch_tag" \
+            plugins/rex-agent-team/docker-sandbox-environments/build-portable --push
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Merge multi-arch manifest and verify
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sha="sha-${GITHUB_SHA:0:12}"
+          auth_config="$RUNNER_TEMP/ghcr-docker-config"
+          rm -rf -- "$auth_config"
+          mkdir -p -- "$auth_config"
+          chmod 700 -- "$auth_config"
+          trap 'rm -rf -- "$auth_config"' EXIT
+          printf '%s\n' "$GHCR_TOKEN" | DOCKER_CONFIG="$auth_config" docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+          DOCKER_CONFIG="$auth_config" docker buildx imagetools create \
+            -t "${image}:latest" \
+            -t "${image}:${sha}" \
+            "${image}:${sha}-amd64" \
+            "${image}:${sha}-arm64"
+          {
+            echo "### Published portable multi-arch lane image"
+            echo ""
+            echo '```'
+            DOCKER_CONFIG="$auth_config" docker buildx imagetools inspect "${image}:${sha}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

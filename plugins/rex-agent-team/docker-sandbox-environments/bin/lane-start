@@ -4,6 +4,18 @@
 set -euo pipefail
 lane=${1:?usage: lane-start <lane> [owner/name | git URL | folder]}
 dir=${2:-$PWD}
+# Clear any image-layer scratch/runtime dirs that CLIs rename at startup: on Linux overlayfs,
+# rename(2) on a lowerdir directory fails with EXDEV (Cross-device link), crashing Grok and warning Codex.
+rm -rf ~/.codex/tmp ~/.grok/runtime
+# Plain Docker lanes pass GH_TOKEN directly (no sbx proxy): store it via gh (0600 ~/.config/gh/hosts.yml) and
+# configure git's credential helper before lane-repo clones, so git fetches inside lane-ready (which clears *TOKEN*
+# env vars, e.g. uv sync of private GitHub dependencies) can still authenticate.
+if [[ -n ${GH_TOKEN-}${GITHUB_TOKEN-} ]]; then
+    [[ -s ~/.config/gh/hosts.yml ]] ||
+        (umask 077; printf '%s\n' "${GH_TOKEN:-${GITHUB_TOKEN-}}" |
+            env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --hostname github.com --git-protocol https --with-token) >/dev/null 2>&1 || true
+    gh auth setup-git >/dev/null 2>&1 || true
+fi
 [[ -d $dir ]] || dir=$(lane-repo "$dir")
 dir=$(cd -- "$dir" && pwd -P)
 # Where the work starts, as pulled: run.json keeps it with the run the Mac saves.
@@ -106,6 +118,29 @@ fi
 grep -qxF "$src" "$persist" || printf '%s\n' "$src" >> "$persist"
 shims='case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$PATH:$HOME/.local/share/mise/shims" ;; esac'
 grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
+# Plain Docker lanes (no sbx --static-mcp): connect to LANE_MCP_URL directly, or through a local Bearer relay when LANE_MCP_KEY is set.
+if [[ -z ${MCP_GATEWAY_URL-} && -n ${LANE_MCP_URL-} ]]; then
+    if [[ -n ${LANE_MCP_KEY-} ]]; then
+        relay_port=${MCP_RELAY_PORT:-7070}
+        printf '%s\n' "$LANE_MCP_KEY" | nohup lane-mcp-relay "$LANE_MCP_URL" "$relay_port" >/tmp/lane-mcp-relay.log 2>&1 &
+        relay_ok=0
+        for _ in {1..30}; do
+            if python3 -c 'import socket, sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.2).close()' "$relay_port" 2>/dev/null; then
+                relay_ok=1
+                break
+            fi
+            sleep 0.1
+        done
+        if ((relay_ok)); then
+            MCP_GATEWAY_URL="http://127.0.0.1:${relay_port}/mcp"
+        else
+            echo "lane-start: lane-mcp-relay did not start; seats have no MCP servers" >&2
+        fi
+        unset LANE_MCP_KEY
+    else
+        MCP_GATEWAY_URL=$LANE_MCP_URL
+    fi
+fi
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
