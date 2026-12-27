@@ -331,6 +331,8 @@ OP_TEXT = {
     "up": "a seat's model answers again",
     "held_lead": "orchestrator has held messages",
     "held_lead_clear": "orchestrator's held messages cleared",
+    "github_down": "GitHub reads keep failing",
+    "github_up": "GitHub reads answer again",
     "started": "orchestrator received its first message",
     "counted": "orchestrator told the seat counts",
 }
@@ -5090,6 +5092,9 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
         for e in events:
             if e.get("op") == "note" and e.get("id") == t["id"]:
                 print(f"  - note {local(e['ts'])} {e['by']}: {e.get('text') or ''}")
+        if r := t["ran"]:
+            on = f" on {r['head'][:10]}{' (dirty)' if r.get('dirty') else ''}" if r.get("head") else ""
+            print(f"  - ran {local(r['ts'])} {r['by']}{on}: {secrets_hidden.hide(r.get('text') or '')}")
         if t["handoff"] and t["state"] == "done":  # ticket_line shows it for the rest
             print(f"  - handoff {handoff_line(t)}")
         return 0

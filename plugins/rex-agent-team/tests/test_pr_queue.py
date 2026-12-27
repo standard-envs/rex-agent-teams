@@ -917,3 +917,123 @@ def test_pr_queue_pauses_on_ended_resumes_after_left_resume_and_catches_refused(
     with pr_queue.asked_again():
         raise pr_queue.board.Refused("the team has ended")
     assert said == ["pr_queue: the team has ended"]
+
+
+def outage_harness(monkeypatch, tmp_path, outcomes, *, is_started=True, send_ok=None):
+    """Run pr_queue.main() over a scripted sequence of queue() outcomes ('ok' or an Exception)."""
+    log: list[dict] = []
+    sent: list[tuple[str, str, str]] = []
+    said: list[str] = []
+    if is_started:
+        started(log)
+    steps = list(outcomes)
+
+    def live_reading(run):
+        return None, not steps
+
+    def fake_queue(only=None):
+        step = steps.pop(0)
+        if callable(step):
+            step(log)
+            step = steps.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return {}, []
+
+    def fake_send(run, to, text, by="minder"):
+        ok = send_ok.pop(0) if send_ok else True
+        sent.append((to, by, text))
+        return ok
+
+    monkeypatch.setenv("TEAM_REPO", "O/R")
+    monkeypatch.setattr(pr_queue, "EVERY", 0)
+    monkeypatch.setattr(pr_queue.board, "live_reading", live_reading)
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    monkeypatch.setattr(pr_queue, "queue", fake_queue)
+    monkeypatch.setattr(pr_queue, "record", lambda *a: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
+    monkeypatch.setattr(pr_queue, "elsewhere", lambda *a: {})
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", fake_send)
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    return log, sent, said
+
+
+def test_pr_queue_ignores_transient_github_failures_below_outage_threshold(monkeypatch, tmp_path):
+    assert pr_queue.OUTAGE_FAILS == 3
+    err = pr_queue.board.BoardError("HTTP 502 Bad Gateway")
+    log, sent, said = outage_harness(monkeypatch, tmp_path, [err, err, "ok", err, err, "ok"])
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert [e["op"] for e in log if e["op"] in ("github_down", "github_up")] == []
+    assert sent == []
+    assert len(said) == 4
+
+
+def test_pr_queue_alerts_once_on_consecutive_github_failures_redacts_secrets_and_recovers(monkeypatch, tmp_path):
+    secret = f"ghp_{'b2' * 18}"
+    err = pr_queue.board.BoardError(f"HTTP 403 Forbidden using {secret}")
+    # Fail 3 times (send fails on 3rd -> no github_down yet), fail 4th (send succeeds -> github_down),
+    # fail 5th (no duplicate), recover on 6th (github_up + recovery notice), succeed on 7th (no duplicate).
+    log, sent, said = outage_harness(
+        monkeypatch,
+        tmp_path,
+        [err, err, err, err, err, "ok", "ok"],
+        send_ok=[False, True, True],
+    )
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    ops = [(e["op"], e.get("repo"), e["by"]) for e in log if e["op"] in ("github_down", "github_up")]
+    assert ops == [("github_down", "o/r", "pr-queue"), ("github_up", "o/r", "pr-queue")]
+    assert all(secret not in str(e) for e in log)
+    assert all(secret not in line for line in said)
+    # 2 alert attempts (first returned False, second returned True) + 1 recovery notice
+    assert len(sent) == 3
+    assert all(to == "orchestrator" and by == "pr-queue" for to, by, _ in sent)
+    assert "[secret hidden]" in sent[1][2] and secret not in sent[1][2]
+    assert "answer again" in sent[2][2]
+
+    # Restart while already down: state in board prevents duplicate github_down or duplicate alert.
+    log.append(pr_queue.board.event("pr-queue", "github_down", pr_queue.board.NO_TICKET, repo="o/r", told=True, text="down"))
+    sent.clear()
+    steps = [err, err, err, err]
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, not steps))
+    monkeypatch.setattr(pr_queue, "queue", lambda only=None: (_ for _ in ()).throw(steps.pop(0)))
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert sent == []
+    assert [e["op"] for e in log if e["op"] == "github_down"] == ["github_down", "github_down"]
+
+
+def test_pr_queue_records_github_down_before_started_and_alerts_once_started(monkeypatch, tmp_path):
+    err = OSError("network unreachable")
+    # 3 failures before orchestrator_started -> records github_down for Mac downs.sql, sends nothing;
+    # 4th failure before started -> no duplicate; then started() happens; 5th failure sends alert once;
+    # 6th failure does not duplicate alert or github_down.
+    log, sent, _ = outage_harness(
+        monkeypatch,
+        tmp_path,
+        [err, err, err, err, lambda evs: started(evs), err, err],
+        is_started=False,
+    )
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    downs = [e for e in log if e["op"] == "github_down"]
+    assert len(downs) == 1 and downs[0]["by"] == "pr-queue" and downs[0]["repo"] == "o/r"
+    assert len(sent) == 1 and sent[0][1] == "pr-queue" and "network unreachable" in sent[0][2]
+    assert [e["op"] for e in log if e["op"] == "pinged"] == ["pinged"]
+
+
+def test_pr_queue_tracks_github_outage_state_per_repo(monkeypatch, tmp_path):
+    log, sent, _ = outage_harness(monkeypatch, tmp_path, ["ok", "ok", "ok"])
+    monkeypatch.setattr(pr_queue, "elsewhere", lambda run, first, seen: {"o/Second": [7]})
+
+    def fake_queue(only=None):
+        if only is not None:
+            raise pr_queue.board.BoardError("HTTP 403 on second repo")
+        return {}, []
+
+    steps = [1, 2, 3]
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, not steps))
+    monkeypatch.setattr(pr_queue, "queue", lambda only=None: (steps.pop(0), ({}, []))[1] if only is None else fake_queue(only))
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    downs = [(e["op"], e.get("repo")) for e in log if e["op"] == "github_down"]
+    assert downs == [("github_down", "o/second")]
+    assert len(sent) == 1 and "o/Second" in sent[0][2]

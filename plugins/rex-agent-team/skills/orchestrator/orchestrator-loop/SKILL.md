@@ -344,7 +344,10 @@ ten minutes old. A `stale` row means the PR is otherwise done but its
 base has since changed files it changes too: send it back to its seat to rebase, run the tests and push before
 you merge. A bot with no review summary whose checks at the head all ended, with one
 failed or none passed (out of quota, most often), holds nothing up, and nor does one whose summary says its review
-failed: `board ready` lists both under 'did not review'.
+failed: `board ready` lists both under 'did not review'. After consecutive GitHub read failures for a repo,
+`hooks/pr_queue.py` records `github_down` and alerts you once started (and records `github_up` on recovery): on
+`github_down`, check egress, open an `ASK-*` block for affected merges, and keep seats on local work or wind down
+instead of waiting silently.
 
 **Slow review bots (2026-12-26).** Keep the team moving. With no checks, allow five minutes for a review to start.
 A `reviewing` notice comes after twenty minutes and `stalled` after an hour. Act on either notice, or earlier
@@ -418,9 +421,10 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 5. In the same step: `team log`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
    before closing it), the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
-   At each merge, use `team send` to ask the creator to stop services, save needed output and run
-   `board worktree-rm <ticket>` from the root checkout. `board show <ticket>` has the removal; ask for no message
-   about it.
+   Require `board done <ticket>` and `board outcome <ticket>` (`board outcome <ticket> [--repo OWNER/NAME]`, no extra
+   status word) to succeed via `&&` or separate calls before running `team send` to ask the creator to stop services,
+   save needed output and run `board worktree-rm <ticket>` from the root checkout. `board show <ticket>` has the
+   removal; ask for no message about it.
    A merged tree whose creator's session is gone, or that came from an earlier run: run `board worktree-rm <ticket>`
    yourself from the root checkout; it refuses anything not clean at the merged head.
    When a ticket changed hands, run `board worktree-rm` yourself: neither the seat that made the tree nor the one

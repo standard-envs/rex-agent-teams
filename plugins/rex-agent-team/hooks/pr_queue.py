@@ -30,8 +30,9 @@ and nothing is decided by one:
      (board.orchestrator_started: the orchestrator's first message from its person, a seat's or the
      person's event, a comment); the rows are written to the board page all the same.
 
-A read GitHub refuses is asked again at the next minute. One per run; each launcher starts it, and it
-ends when the run's workspace is another run's.
+A read GitHub refuses is asked again at the next minute; after OUTAGE_FAILS consecutive failures for a repo it
+records `github_down` and alerts the orchestrator once started, and records `github_up` when reads answer again. One
+per run; each launcher starts it, and it ends when the run's workspace is another run's.
 """
 
 from __future__ import annotations
@@ -63,6 +64,7 @@ NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has no
 COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
 COMPARED = ("clean", "stale")  # the states a comparison of the base decided
 STALL = 3600  # a review bot never got a runner: 9 h 40 m unnoticed (2026-12-15)
+OUTAGE_FAILS = 3  # consecutive GitHub read failures before alerting: HTTP 403 egress block stalled 4 h 46 m (2026-12-27)
 TRUNK = " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
 PR = (
     " number state headRefName headRefOid baseRefName baseRefOid mergeable mergeStateStatus authorAssociation author { __typename }"
@@ -376,15 +378,67 @@ def ping(run: Path, prs: list[dict[str, Any]], second: bool = False) -> None:
             heads.add((e["pr"], e["head"]))
 
 
+def github_down(run: Path, repo: str, error: Exception) -> None:
+    """Record `github_down` once per outage for `repo` and alert the lead once started."""
+    key = repo.lower()
+    every, mine = ours(run)
+    state = [e for e in mine if e["op"] in ("github_down", "github_up") and e.get("repo") == key]
+    latest = state[-1] if state else None
+    started = board.orchestrator_started(run, every)
+    why = board.secrets_hidden.hide(f"GitHub reads keep failing for {repo}: {' '.join(str(error).split())}")
+    alert = f"{why}. Check GitHub egress, open an ASK-* block for affected merges, and keep seats on local work or wind down."
+    if latest and latest["op"] == "github_down":
+        told = {e.get("key") for e in mine if e["op"] == "pinged"}
+        if started and not latest.get("told") and latest.get("key") not in told:
+            if minder.send(run, lead(run), alert, by="pr-queue"):
+                e = board.event("pr-queue", "pinged", board.NO_TICKET, key=latest["key"], repo=key, text=why)
+                board.change(run, lambda _, e=e: [e])
+        return
+    if started:
+        if not minder.send(run, lead(run), alert, by="pr-queue"):
+            return
+        e = board.event("pr-queue", "github_down", board.NO_TICKET, repo=key, told=True, text=why)
+    else:
+        e = board.event("pr-queue", "github_down", board.NO_TICKET, repo=key, key=uuid.uuid4().hex, text=why)
+    board.change(run, lambda _, e=e: [e])
+
+
+def github_up(run: Path, repo: str) -> None:
+    """Record `github_up` when `repo` answers again after `github_down`, and tell the lead if started."""
+    key = repo.lower()
+    every, mine = ours(run)
+    state = [e for e in mine if e["op"] in ("github_down", "github_up") and e.get("repo") == key]
+    if not state or state[-1]["op"] != "github_down":
+        return
+    text = f"GitHub reads answer again for {repo}"
+    e = board.event("pr-queue", "github_up", board.NO_TICKET, repo=key, text=text)
+    board.change(run, lambda _, e=e: [e])
+    if board.orchestrator_started(run, every):
+        minder.send(run, lead(run), f"{text}.", by="pr-queue")
+
+
 @contextlib.contextmanager
-def asked_again() -> Iterator[None]:
+def asked_again(run: Path | None = None, repo: str | None = None, fails: dict[str, int] | None = None) -> Iterator[None]:
     """Say what a read failed on, and carry on: it is asked again at the next read."""
     try:
         yield
-    except (board.BoardError, board.Refused, pg.PgError, OSError) as e:
-        minder.complain(f"pr_queue: {e}")
+    except (board.BoardError, OSError) as e:
+        minder.complain(board.secrets_hidden.hide(f"pr_queue: {e}"))
+        if run is not None and repo and fails is not None:
+            key = repo.lower()
+            fails[key] = fails.get(key, 0) + 1
+            if fails[key] >= OUTAGE_FAILS:
+                with asked_again():
+                    github_down(run, repo, e)
+    except (board.Refused, pg.PgError) as e:
+        minder.complain(board.secrets_hidden.hide(f"pr_queue: {e}"))
     except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
         minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
+    else:
+        if run is not None and repo and fails is not None:
+            fails[repo.lower()] = 0
+            with asked_again():
+                github_up(run, repo)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -410,6 +464,7 @@ def main(argv: list[str] | None = None) -> int:
             minder.complain(f"pr_queue: no wake pipe, reading every {EVERY}s: {e}")
             rfd = wfd = None
         reads = 0
+        fails: dict[str, int] = {}
         try:
             while run.is_dir():
                 if rfd is not None:
@@ -421,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
                         break
                     if not ended:
                         first = os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
+                if not ended and first:
+                    with asked_again(run, first, fails):
                         ref, prs = queue()
                         seen = prs
                         reads += 1  # before the read: one bad PR on no ticket must not make every read a full one
@@ -430,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
                     with asked_again():
                         others = elsewhere(run, first, seen) if first else {}
                     for repo, numbers in others.items():
-                        with asked_again():  # one repo GitHub refuses does not stop the others
+                        with asked_again(run, repo, fails):  # one repo GitHub refuses does not stop the others
                             os.environ["GH_REPO"] = repo
                             ref, prs = queue(numbers)
                             record(run, ref, prs, False)

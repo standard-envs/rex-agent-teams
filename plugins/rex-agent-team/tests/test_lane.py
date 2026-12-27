@@ -930,12 +930,46 @@ def test_follow_tells_only_this_runs_seats_that_are_still_down(tmp_path, pg_clus
     ]
 
 
+def test_downs_sql_returns_unresolved_pr_queue_github_down_for_current_run(tmp_path, pg_cluster):
+    def sql(dsn, text):
+        return subprocess.run(["psql", "-XqAt", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-d", dsn, "-c", text],
+                              check=True, capture_output=True, text=True).stdout.strip()  # fmt: skip
+
+    name = "mac" + uuid.uuid4().hex[:12]
+    sql(pg_cluster, f"create database {name}")
+    mac = pg_cluster.replace("/postgres?", f"/{name}?")
+    subprocess.run(["psql", "-Xq", "-d", mac, "-f", HERE / "sync/setup.sql"], check=True, capture_output=True)
+    runs = [("run-1", "2026-12-14T10:00:00+00:00"), ("run-2", "2026-12-15T10:00:00+00:00")]
+    events = [
+        (1, "run-1", "pr-queue", "github_down", {"repo": "o/old", "text": "old run down"}),
+        (2, "run-2", "pr-queue", "github_down", {"repo": "o/a", "text": "GitHub reads keep failing for o/a: HTTP 403"}),
+        (3, "run-2", "pr-queue", "github_down", {"repo": "o/b", "text": "GitHub reads keep failing for o/b: HTTP 403"}),
+        (4, "run-2", "pr-queue", "github_up", {"repo": "o/b", "text": "GitHub reads answer again for o/b"}),
+        (5, "run-2", "minder", "down", {"for_seat": "agent4", "text": "agent4 down"}),
+    ]
+    rows = [("runs", run, {"id": run, "started": at}) for run, at in runs] + [
+        ("events", str(n), {"n": n, "run_id": run, "body": {"by": by, "op": op, **extra}})
+        for n, run, by, op, extra in events
+    ]
+    for tbl, key, row in rows:
+        sql(mac, f"insert into record (vm, tbl, key, row) values ('sbx_1', '{tbl}', '{key}', '{json.dumps(row)}')")
+    told = subprocess.run(
+        ["psql", "-XqAt", "-F", "\t", "-v", "vm=sbx_1", "-v", "since=2000-01-01 00:00:00+00", "-d", mac],
+        stdin=(HERE / "sync/downs.sql").open(), check=True, capture_output=True, text=True,
+    ).stdout  # fmt: skip
+    assert [ln.split("\t")[1:] for ln in told.splitlines()] == [
+        ["GitHub reads keep failing for o/a: HTTP 403", "github_down"],
+        ["agent4 down", "down"],
+    ]
+
+
 def test_follow_formats_held_lead_without_proxy_sign_in_suffix(tmp_path):
     lane_in(tmp_path)
     told, sbx_calls = tmp_path / "told", tmp_path / "sbx_calls"
     (tmp_path / "downs").write_text(
         "2999-01-01 00:00:00+00\torchestrator has messages held over 10 minutes; open Rex\theld_lead\n"
         "2999-01-01 00:00:01+00\tagent4's model keeps failing: 503\tdown\n"
+        "2999-01-01 00:00:02+00\tGitHub reads keep failing for o/r: HTTP 403\tgithub_down\n"
     )
     subprocess.run(
         [tmp_path / "lane", "follow", "x", "sbx_1"], check=True, capture_output=True,
@@ -952,8 +986,11 @@ def test_follow_formats_held_lead_without_proxy_sign_in_suffix(tmp_path):
     lines = told.read_text().splitlines()
     [held_msg] = [ln for ln in lines if "messages held over 10 minutes" in ln]
     [down_msg] = [ln for ln in lines if "model keeps failing" in ln]
+    [gh_msg] = [ln for ln in lines if "GitHub reads keep failing" in ln]
     assert "x: orchestrator has messages held over 10 minutes; open Rex" in held_msg
     assert "Sign that CLI in again" not in held_msg
+    assert "x: GitHub reads keep failing for o/r: HTTP 403" in gh_msg
+    assert "Sign that CLI in again" not in gh_msg
     assert "x: agent4's model keeps failing: 503. Sign that CLI in again on your proxy, or restart the seat" in down_msg
 
 
@@ -3215,6 +3252,14 @@ def test_a_repo_is_prepared_where_docker_hands_git_a_setting_in_the_environment(
     repo, env = repo_for_the_hook(tmp_path)
     run = lane_ready(repo, env | {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "include.path", "GIT_CONFIG_VALUE_0": f"{tmp_path}/none"})
     assert run.returncode == 0, run.stderr
+
+
+@pytest.mark.parametrize("args", [("--help",), ("-h",), ("--check", "--help"), ("--check", "-h"), ("--help", "--check"), ("-h", "--check")])
+def test_lane_ready_help_prints_usage_and_exits_zero_without_cd(tmp_path, args):
+    run = lane_ready(tmp_path, {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, *args)
+    assert run.returncode == 0
+    assert run.stdout.strip() == "Usage: lane-ready [--check] [folder]"
+    assert run.stderr == ""
 
 
 def test_a_seats_shell_goes_out_through_dockers_proxy_where_there_is_one(tmp_path):

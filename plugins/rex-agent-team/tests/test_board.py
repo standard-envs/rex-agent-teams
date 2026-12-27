@@ -3671,3 +3671,43 @@ def test_worktree_rm_no_pr_unfinished_names_put_done_for_workers_and_done_for_ch
         assert want in err
         if not_want:
             assert not_want not in err
+
+
+def test_show_single_ticket_prints_ran_sha_dirty_and_norun_across_option_orders(run, tmp_path, capsys):
+    assert board.OP_TEXT["github_down"] == "GitHub reads keep failing"
+    assert board.OP_TEXT["github_up"] == "GitHub reads answer again"
+
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    git = ["git", "-C", str(wt), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+    b(run, "add", "clean run", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "ran", "T1", "true", "--seat", "agent1") == 0
+
+    for argv in (("show", "T1"), ("--seat", "orchestrator", "show", "T1"), ("show", "T1", "--seat", "orchestrator")):
+        capsys.readouterr()
+        assert b(run, *argv) == 0
+        out = capsys.readouterr().out
+        assert f"  - ran " in out and f" agent1 on {head[:10]}: ran `true`: exit 0" in out
+        assert "(dirty)" not in out
+
+    # Dirty worktree run prints (dirty) beside the short commit SHA.
+    (wt / "dirty.txt").write_text("x\n")
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0
+    capsys.readouterr()
+    assert b(run, "show", "T1", "--seat", "orchestrator") == 0
+    out = capsys.readouterr().out
+    assert f" agent1 on {head[:10]} (dirty): ran `true`: exit 0" in out
+
+    # board norun has no commit SHA and prints without "on <sha>", across --seat orders.
+    b(run, "add", "docs only", "--seat", "user")
+    for argv in (("--seat", "orchestrator", "norun", "T2", "docs only"), ("norun", "T2", "docs only", "--seat", "orchestrator")):
+        assert b(run, *argv) == 0
+        capsys.readouterr()
+        assert b(run, "show", "T2") == 0
+        out = capsys.readouterr().out
+        assert "  - ran " in out and " orchestrator: nothing to run: docs only" in out
+        assert " on " not in [ln for ln in out.splitlines() if ln.startswith("  - ran ")][0]

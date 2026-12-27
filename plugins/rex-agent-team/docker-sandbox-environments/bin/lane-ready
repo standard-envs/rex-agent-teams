@@ -13,6 +13,8 @@ set -uo pipefail
 for v in $(compgen -e); do
     case $v in GIT_CONFIG_KEY_*) ;; *TOKEN* | *_KEY* | *SECRET* | *PASSWORD* | *CREDENTIAL*) unset "$v" ;; esac
 done
+case ${1-} in -h|--help) echo "Usage: lane-ready [--check] [folder]"; exit 0 ;; esac
+case ${2-} in -h|--help) echo "Usage: lane-ready [--check] [folder]"; exit 0 ;; esac
 check=
 [[ ${2-} != --check ]] || check=1
 [[ ${1-} != --check ]] || { check=1; shift; }

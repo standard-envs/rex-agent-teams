@@ -69,6 +69,7 @@ Each item here cost a seat a turn or more in an earlier run.
   its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its
   first failure kept. Report the exact interpreter, revision and path each check ran.
 - `GH_REPO` wins over the folder you are in: for any other repo, pass `--repo OWNER/NAME` to `gh` and `board ready`.
+- When fetching GitHub Actions job logs via `gh api .../actions/jobs/<id>/logs`, pass `--allow-escape-sequences` (or redirect to a file): Actions logs contain terminal escape sequences that `gh api` refuses by default.
 - A result that ends `[full output: rtk recall <id>]` was shortened: run that command before you say a file was read
   or a linter's error is unknown.
 - When `team send` prints `queued`, say "queued" in your reply, never "sent" or "delivered".

@@ -603,7 +603,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             if downs=$(psql -XqAt -F $'\t' -v vm="$2" -v since="$downat" -d "$db" <"$here/sync/downs.sql"); then
                 while IFS=$'\t' read -r at text op; do
                     [[ -n $at ]] || continue
-                    if [[ $op == held_lead ]]; then
+                    if [[ $op == held_lead || $op == github_down ]]; then
                         tell "$1: ${text//[\"\\]/}"
                     else
                         tell "$1: ${text//[\"\\]/}. Sign that CLI in again on your proxy, or restart the seat"
