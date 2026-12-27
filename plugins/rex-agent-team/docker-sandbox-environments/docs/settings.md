@@ -10,10 +10,11 @@ The command line wins over `.env`, also when it is empty: `LANE_HOST= ./lane up 
 
 ## Which lane, and who is in it
 
-Read by `./lane up`.
+Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses the staged manifest for size, access and MCP. Docker host, runtime, image, proxy and workflow instructions apply to Docker lanes. Both modes validate `LANE_IMAGE`, `LANE_RUNTIME` and `LANE_HOST` before selecting the provider.
 
 | Setting | What it does | Not set |
 |---|---|---|
+| `LANE_CLOUD` | Choose `docker` or `se` (sandbox service). Any other nonempty value stops `./lane` before dispatch. Keep the same setting for later commands | `docker` |
 | `LANE_HOST` | Where the lane runs: a machine's name in `~/.ssh/config`, or `mac` for [this Mac](own-machine.md#on-a-mac). `./secrets` and `./lane upload` go there too | Docker's cloud (`mac` when `LANE_RUNTIME=docker`) |
 | `LANE_RUNTIME` | `sbx` for Docker sandboxes (cloud or `LANE_HOST`), or `docker` for [plain Docker containers](own-machine.md#plain-docker-containers) without `sbx` | `sbx` |
 | `LANE_ROSTER` | [The team](commands.md#rosters): `b`, `c`, `d`, `e`, or a file of your own in `rosters/` | Roster A |
@@ -23,7 +24,7 @@ Read by `./lane up`.
 | `LANE_MCP` | Tools for every seat on `sbx`, such as `linear,notion`. Empty (`LANE_MCP=`) is none | `linear` |
 | `LANE_MCP_URL` | MCP gateway address for `LANE_RUNTIME=docker`, such as `https://dev.standardenvs.com/api/mcp` | None |
 | `LANE_MCP_KEY` | The key for `LANE_MCP_URL`, which is then `https://`. It is added [beside the lane](own-machine.md#plain-docker-containers), so no agent can read it. Keep it in `.env` | None |
-| `LANE_TTL` | Stops the lane this long after it is made: `8h`. In the cloud only | `23h50m`, the longest there |
+| `LANE_TTL` | Cloud time limit. For `se`, use hours and minutes such as `8h`, `90m` or `1h30m` | `23h50m` |
 | `LANE_SETUP` | A command to run in the fresh clone before the team opens: `"make install"` | Only the tools the repo pins are set up |
 | `LANE_REVIEW` | The command that reviews a ticket's work before its first push | The team's own review |
 | `LANE_SSH_HOSTS` | Machines the lane may ssh to, with spaces: `"build-box other-box"` | None |

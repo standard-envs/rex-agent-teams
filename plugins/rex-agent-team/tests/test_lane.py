@@ -1276,8 +1276,348 @@ def test_lane_linear_copies_the_board_now(tmp_path):
         assert board.read_text() == "reads\n"
 
 
-def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_path):
-    did, run = up(tmp_path, "LANE_REPO=owner/mine\nLANE_IMAGE=img\n")
+SANDBOX = "d212c780-3521-4ec3-890a-e203ed600081"
+
+
+def service_lane(tmp, *args, state="running", answer="", **settings):
+    """Run the launcher with one sandbox and record the local and remote commands."""
+    lane_in(tmp)
+    row = {"name": "x-2", "sandbox_id": SANDBOX, "state": state, "error": None,
+           "ready_at": "2026-12-22T12:30:00Z" if state == "running" else None}
+    created = row | ({"ssh": f"{SANDBOX}.sandbox"} if state == "running" else {})
+    (tmp / "created").write_text(json.dumps(created))
+    (tmp / "rows").write_text(json.dumps([row] if state else []))
+    (tmp / "build").write_text(
+        '#!/bin/bash\necho "stage $*" >> "$HOME/log"\n[[ $1 == stage && -d $2 ]] || exit 1\n'
+        'touch "$2/se.toml"\nprintf %s "$LANE_ROSTER_JSON" > "$HOME/roster"\nexit "${STAGE_STATUS:-0}"\n'
+    )
+    (tmp / "build").chmod(0o755)
+    (tmp / "secrets").write_text('#!/bin/bash\necho secrets >> "$HOME/log"\n')
+    (tmp / "secrets").chmod(0o755)
+    env = fake(
+        tmp,
+        se="""echo "se $*" >> "$HOME/log"
+            case "$*" in
+                "sandbox ls --json") cat "$HOME/rows"; [[ ! -f $HOME/next ]] || mv "$HOME/next" "$HOME/rows" ;;
+                "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
+                "sandbox build "*) test -f "$3/se.toml" ;;
+                "sandbox exec "*) cat >> "$HOME/exec-input"; exit "${EXEC_STATUS:-0}" ;;
+                "sandbox rm "*) [[ ! -f $HOME/after ]] || mv "$HOME/after" "$HOME/rows"; exit "${REMOVE_STATUS:-0}" ;;
+                *) exit 2 ;;
+            esac""",
+        sbx='echo "sbx $*" >> "$HOME/log"; echo "[]"',
+        docker='echo "docker $*" >> "$HOME/log"; exit 1',
+        rex='echo "rex $*" >> "$HOME/log"; [[ $* != "hosts add "* ]] || exit "${REX_STATUS:-0}"',
+        ssh="""echo "ssh $*" >> "$HOME/log"; cat >/dev/null
+            if [[ $1 == -fN ]]; then exit "${BOARD_STATUS:-0}"; fi
+            if [[ -n $DB_STARTING && $* == *psql* ]]; then exit 2; fi
+            if [[ $* == *"bash -s stream" ]]; then
+                sed -i.bak s/running/stopped/ "$HOME/rows"
+                printf 'notes\\tx-2/lane-done\\t{"team":"x-2","key":"lane-done","value":"true","ts":"2026-12-22T12:31:00Z"}\\nend\\t1\\t{}\\n\\n'
+                printf 'notes\\tx-2/status\\t{"team":"x-2","key":"status","value":"finished"}\\nend\\t2\\t{}\\n'
+            fi""",
+        psql="""echo "psql $*" >> "$HOME/log"; q=$(cat)
+            if [[ $* == *mac.sql* ]]; then echo "$q" >> "$HOME/blocks"
+            elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo 2026-12-22T12:31:00Z; fi""",
+        pkill="", sleep="", createdb="",
+        osascript='echo "$*" >> "$HOME/notices"',
+        pgrep='[[ -z $DB_STARTING && -z $CHECK_FOLLOW ]]',
+        nohup='echo "$LANE_CLOUD $*" >&"$FOLLOW_FD"',
+    )
+    read, write = os.pipe()
+    with os.fdopen(read) as started:
+        with os.fdopen(write, "w"):
+            env.update(LANE_CLOUD="se", TMPDIR=str(tmp), FOLLOW_FD=str(write))
+            run = subprocess.run([tmp / "lane", *args], input=answer, text=True, capture_output=True,
+                                 check=False, pass_fds=(write,), env=env | settings)
+        (tmp / "started").write_text(started.read())
+    return run, (tmp / "log").read_text().splitlines() if (tmp / "log").exists() else []
+
+
+@pytest.mark.parametrize("failure, problem", [("REX_STATUS", "Rex"), ("EXEC_STATUS", "sign-in list"), ("BOARD_STATUS", "tunnel")])
+def test_service_up_preserves_the_record_after_setup_failure(tmp_path, failure, problem):
+    """A failed host update, sign-in list or tunnel leaves the follower and recovery instructions."""
+    run, calls = service_lane(tmp_path, "up", "x", "owner/project", CHECK_FOLLOW="1", **{failure: "7"})
+    assert (tmp_path / "started").read_text().startswith(f"se {tmp_path}/lane follow x-2 {SANDBOX} ")
+    assert any("sync/mac.sql" in c for c in calls)
+    assert not any(" rm " in c for c in calls)
+    assert problem in run.stderr
+    assert "LANE_CLOUD=se ./lane rm x-2" in run.stdout + run.stderr
+    assert f"{SANDBOX}.sandbox" in run.stdout + run.stderr
+    assert (run.returncode != 0) == (failure == "BOARD_STATUS")
+
+
+@pytest.mark.parametrize("state", ["", "deleted", "ended", "failed", "stopped", "saving", "stopping", "starting", "resuming"])
+def test_service_follow_revokes_host_keys_only_on_terminal_exit(tmp_path, state):
+    """Remove the original key on each configured host without SSH to the sandbox."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state=state, LANE_SSH_HOSTS="build test")
+    assert run.returncode == 0 and calls[0] == "se sandbox ls --json"
+    cleanup = [c for c in calls if c.startswith("ssh ")]
+    if state in ("", "deleted", "ended", "failed"):
+        assert len(cleanup) == 2
+        assert all(f" {host} f=~/.ssh/authorized_keys" in c for c, host in zip(cleanup, ("build", "test"), strict=True))
+        assert sum(f"rex-lane-{SANDBOX}$" in c for c in calls) == 2
+    else:
+        assert not cleanup
+    assert not any(".sandbox" in c or "se sandbox rm" in c for c in calls)
+
+
+def test_service_up_starts_follow_before_guest_database_is_ready(tmp_path):
+    """The SSH endpoint can be ready while lane-start is still setting up Postgres."""
+    run, calls = service_lane(tmp_path, "up", "x", "owner/project", DB_STARTING="1")
+    assert run.returncode == 0, run.stderr
+    assert any(c.startswith("ssh ") and "psql" in c for c in calls)
+    assert (tmp_path / "started").read_text().startswith(f"se {tmp_path}/lane follow x-2 {SANDBOX} ")
+    assert any(c.startswith("ssh -fN ") and c.endswith(f"{SANDBOX}.sandbox") for c in calls)
+    assert "first copy" in run.stderr and "Board of x-2:" in run.stdout
+
+
+@pytest.mark.parametrize("command", ["sync", "up"])
+def test_service_failed_copy_keeps_explicit_sync_and_stopped_launch_unsuccessful(tmp_path, command):
+    """Defer the first copy only for a new sandbox still listed as running."""
+    if command == "up":
+        (tmp_path / "next").write_text(json.dumps([{"name": "x-2", "sandbox_id": SANDBOX, "state": "stopped"}]))
+    run, calls = service_lane(tmp_path, command, "x-2", DB_STARTING="1", LANE_REPO="owner/repo")
+    assert run.returncode != 0 and "could not copy" in run.stderr
+    assert not (tmp_path / "started").read_text()
+    assert not any(c.startswith("ssh -fN ") for c in calls)
+    if command == "up":
+        assert "LANE_CLOUD=se ./lane sync x-2" in run.stdout + run.stderr
+        assert "LANE_CLOUD=se ./lane rm x-2" in run.stdout + run.stderr
+
+
+def test_service_follow_reports_the_handoff_once(tmp_path):
+    """Tell the Mac to check completion even if the guest never sends its signal."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX)
+    assert run.returncode == 0, run.stderr
+    notices = (tmp_path / "notices").read_text()
+    assert notices.count("x-2 reported completion") == 1
+    assert "se sandbox ls" in notices and "billing" in notices
+    assert sum("sync/mac.sql" in call for call in calls) == 2
+
+
+@pytest.mark.parametrize("after", ["running", "stopped", "saving", "", "ambiguous"])
+def test_service_failed_rm_cancels_shutdown_on_the_same_running_sandbox(tmp_path, after):
+    """Undo a wind-down after failed removal without waking a stopped sandbox."""
+    row = {"sandbox_id": SANDBOX, "name": "x-2", "state": "running"}
+    if after == "ambiguous":
+        other = row | {"sandbox_id": "b212c780-3521-4ec3-890a-e203ed600081"}
+        (tmp_path / "next").write_text(json.dumps([other, row]))
+    else:
+        (tmp_path / "after").write_text(json.dumps([row | {"state": after}] if after else []))
+    run, calls = service_lane(tmp_path, "rm", "x-2", answer="y\n", REMOVE_STATUS="7")
+    assert run.returncode == (1 if after == "ambiguous" else 7)
+    remote = [call for call in calls if call.startswith("ssh ")]
+    request = remote[0].split()[-1]
+    removals = [c for c in calls if " rm " in c]
+    assert removals == ([] if after == "ambiguous" else [f"se sandbox rm --force {SANDBOX}"])
+    if after in ("running", "ambiguous"):
+        assert len(remote) == 2
+        assert remote[1].endswith(f"{SANDBOX}.sandbox bash -s -- --cancel {request}")
+        if after == "running":
+            assert calls.index(remote[1]) > calls.index(f"se sandbox rm --force {SANDBOX}")
+    else:
+        assert len(remote) == 1
+    assert not any(c.startswith(("sbx ", "rex ", "psql ")) for c in calls)
+
+
+def test_service_up_uses_returned_name_and_requested_repo(tmp_path):
+    """A renamed sandbox gets its own Rex entry, SSH destination, record and board."""
+    run, calls = service_lane(tmp_path, "up", "x", "owner/project", LANE_REPO="owner/default", LANE_PROXY="unused")
+    assert run.returncode == 0, run.stderr
+    stage = Path(calls[0].removeprefix("stage stage "))
+    assert calls[1] == f"se sandbox create {stage} --name x --repo owner/project --ttl 1430m --json"
+    assert not stage.exists()
+    assert f"rex hosts add x-2 ssh://{SANDBOX}.sandbox" in calls
+    assert sum("sync/mac.sql" in call and "name=x-2" in call for call in calls) == 1
+    assert "Board of x-2:" in run.stdout and f"x-2,ssh://{SANDBOX}.sandbox," in (tmp_path / "lanes.csv").read_text()
+    assert not any(word in "\n".join(calls) for word in ("sbx ", "carry-out.sql", ".lane-carry", "lane-start", "lane-join"))
+
+
+@pytest.mark.parametrize("command", ["build", "upload"])
+def test_service_build_stages_then_uploads_and_cleans_up(tmp_path, command):
+    """Build passes the staged context to se and removes the temporary folder."""
+    run, calls = service_lane(tmp_path, command)
+    assert run.returncode == 0, run.stderr
+    stage = Path(calls[0].removeprefix("stage stage "))
+    assert calls == [f"stage stage {stage}", f"se sandbox build {stage}"]
+    assert not stage.exists()
+
+
+@pytest.mark.parametrize("state", ["stopped", "stopping", "saving", "failed", ""])
+def test_service_follow_leaves_a_nonrunning_sandbox_alone(tmp_path, state):
+    """Following a stopped or missing sandbox ends before SSH can wake it."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state=state)
+    assert run.returncode == 0, run.stderr
+    assert calls == ["se sandbox ls --json"]
+
+
+def test_service_follow_copies_changes_without_saving_on_done(tmp_path):
+    """A finished team leaves the archive and deletion to the service."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX)
+    assert run.returncode == 0, run.stderr
+    assert calls[0] == "se sandbox ls --json"
+    assert sum("sync/mac.sql" in call and "name=x-2" in call for call in calls) == 2
+    assert "x-2/status" in (tmp_path / "blocks").read_text()
+    assert [c.split()[-1] for c in calls if c.startswith("ssh ")] == ["stream"]
+    assert not any(" rm " in c or c.startswith("sbx ") for c in calls)
+    assert not (tmp_path / "saved").exists()
+
+
+@pytest.mark.parametrize("result", [0, 1])
+def test_service_rm_requests_saving_even_on_failure(tmp_path, result):
+    """A rejected removal never falls through to the local save or discard prompt."""
+    run, calls = service_lane(tmp_path, "rm", "x-2", answer="now\ny\n", REMOVE_STATUS=str(result))
+    assert [c for c in calls if " rm " in c] == [f"se sandbox rm --force {SANDBOX}"]
+    assert run.returncode == result
+    assert not any(c.startswith(("ssh ", "sbx ", "psql ")) for c in calls)
+    assert not (tmp_path / "saved").exists()
+
+
+def test_stage_distinguishes_empty_from_unset_on_system_bash(tmp_path):
+    """The system Bash on a Mac predates the -v test for variable presence."""
+    build = HERE / "build"
+    assert not re.search(r"\[\[\s*!?\s*-v\s", build.read_text())
+    stage = tmp_path / "stage"
+    result = subprocess.run(["/bin/bash", build, "stage", stage], text=True, capture_output=True, check=False,
+                            env={"HOME": str(tmp_path), "PATH": os.environ["PATH"], "LANE_SETUP": ""})
+    assert result.returncode == 0, result.stderr
+    assert (stage / "lane.env").read_text() == "export LANE_SETUP=''\n"
+
+
+def test_service_up_converts_hours_and_uses_default_repo(tmp_path):
+    """The launcher sends whole minutes even when the user sets hours."""
+    run, calls = service_lane(tmp_path, "up", "x", LANE_TTL="8h", LANE_REPO="example/main")
+    assert run.returncode == 0, run.stderr
+    assert any(c.endswith("--name x --repo example/main --ttl 480m --json") for c in calls)
+
+
+def test_service_up_does_not_connect_to_a_stopped_result(tmp_path):
+    """A successful CLI exit can describe a sandbox that has already stopped."""
+    run, calls = service_lane(tmp_path, "up", "x", "example/main", state="stopped")
+    assert any(c.startswith("se sandbox create ") for c in calls)
+    assert run.returncode != 0 and not any(c.startswith(("ssh ", "rex ", "se sandbox exec ")) for c in calls)
+
+
+def test_service_ls_uses_the_service_list(tmp_path):
+    """Listing service sandboxes retrieves their names and states from se."""
+    run, calls = service_lane(tmp_path, "ls", state="stopped")
+    assert run.returncode == 0 and calls == ["se sandbox ls --json"]
+    assert "x-2" in run.stdout and "stopped" in run.stdout
+
+
+def test_service_rtk_executes_inside_the_sandbox(tmp_path):
+    """The rtk report runs through the service command."""
+    run, calls = service_lane(tmp_path, "rtk", "x-2")
+    assert run.returncode == 0 and f"se sandbox exec {SANDBOX} -- bash -lc lane-rtk" in calls
+
+
+def test_service_sign_in_reaches_the_returned_sandbox(tmp_path):
+    """The sign-in command sends the file without including its contents in argv."""
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local/auth-user.json").write_text('{"cookies":[{"name":"example"}]}')
+    run, calls = service_lane(tmp_path, "sign-in", "x-2", "auth-user")
+    assert run.returncode == 0, run.stderr
+    assert any(f"se sandbox exec {SANDBOX} -- " in c and 'cat > $HOME/' in c for c in calls)
+    assert any("auth-user.json is in" in c for c in calls)
+    assert not any("cookies" in c for c in calls)
+    assert json.loads((tmp_path / "exec-input").read_text()) == {"cookies": [{"name": "example"}]}
+
+
+def test_service_follow_does_not_connect_to_a_replacement(tmp_path):
+    """The running row must still have the identity sync started with."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", "b212c780-3521-4ec3-890a-e203ed600081")
+    assert run.returncode == 0 and calls == ["se sandbox ls --json"]
+
+
+def test_service_rm_respects_cancellation(tmp_path):
+    """Declining the existing prompt leaves the sandbox alone."""
+    run, calls = service_lane(tmp_path, "rm", "x-2", answer="n\n")
+    assert run.returncode != 0 and calls == ["se sandbox ls --json"]
+
+
+def test_service_sync_does_not_wake_a_stopped_lane(tmp_path):
+    """An initial sync cannot use SSH to start a stopped sandbox."""
+    run, calls = service_lane(tmp_path, "sync", "x-2", state="stopped")
+    assert run.returncode != 0 and "could not copy" in run.stderr
+    assert not any(c.startswith("ssh ") for c in calls)
+
+
+def test_service_show_ignores_docker_placement(tmp_path):
+    """A Mac's older Docker record cannot change the selected service."""
+    (tmp_path / "lanes.csv").write_text("lane,rex,ssh,board,updated\nx-2,ssh://x-2.mac.lane-docker,,,\n")
+    run, calls = service_lane(tmp_path, "show", "x-2", LANE_RUNTIME="docker", LANE_HOST="mac")
+    assert run.returncode == 0, run.stderr
+    assert f"rex hosts add x-2 ssh://{SANDBOX}.sandbox" in calls
+    assert "lane-docker" not in (tmp_path / "lanes.csv").read_text()
+
+
+@pytest.mark.parametrize("failure", ["STAGE_STATUS", "CREATE_STATUS"])
+def test_service_up_propagates_failure_and_cleans_the_stage(tmp_path, failure):
+    """An incomplete context must never become a paid launch."""
+    run, calls = service_lane(tmp_path, "up", "x", "owner/repo", **{failure: "7"})
+    assert run.returncode == 7
+    assert not Path(calls[0].removeprefix("stage stage ")).exists()
+    if failure == "STAGE_STATUS":
+        assert len(calls) == 1
+    else:
+        assert len(calls) == 2 and calls[1].startswith("se sandbox create ")
+
+
+def test_service_up_stages_the_roster_and_a_compound_duration(tmp_path):
+    """Use the selected roster and parse decimal minutes even with a leading zero."""
+    (tmp_path / "rosters").mkdir()
+    shutil.copy(HERE / "rosters/b.json", tmp_path / "rosters/b.json")
+    run, calls = service_lane(tmp_path, "up", "x", "owner/repo", LANE_ROSTER="b", LANE_TTL="1h08m")
+    assert run.returncode == 0, run.stderr
+    assert calls[1].endswith("--ttl 68m --json")
+    assert json.loads((tmp_path / "roster").read_text()) == json.loads((HERE / "rosters/b.json").read_text())
+
+
+def test_service_follow_rechecks_before_reconnecting(tmp_path):
+    """After the stream disconnects, leave a stopped sandbox asleep."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, DISCONNECT="1")
+    assert run.returncode == 0, run.stderr
+    assert calls[0] == calls[-1] == "se sandbox ls --json"
+    assert len([c for c in calls if c.startswith("ssh ")]) == 1
+    assert "is stopped" in run.stdout
+
+
+@pytest.mark.parametrize("state", ["running", "stopped"])
+def test_service_wind_down_only_contacts_running_lanes(tmp_path, state):
+    """Manual wind-down asks running seats before requesting service removal."""
+    run, calls = service_lane(tmp_path, "rm", "x-2", state=state, answer="y\n")
+    assert run.returncode == 0, run.stderr
+    ssh = [c for c in calls if c.startswith("ssh ")]
+    if state == "running":
+        assert len(ssh) == 1 and f"{SANDBOX}.sandbox bash -s -- " in ssh[0]
+        assert calls.index(ssh[0]) < calls.index(f"se sandbox rm --force {SANDBOX}")
+    else:
+        assert ssh == [] and f"se sandbox rm --force {SANDBOX}" in calls
+
+
+def test_service_rm_leaves_a_replacement_alone(tmp_path):
+    """A recycled name must not receive the old lane's removal request."""
+    (tmp_path / "next").write_text(json.dumps([
+        {"name": "x-2", "sandbox_id": "b212c780-3521-4ec3-890a-e203ed600081", "state": "running"}
+    ]))
+    run, calls = service_lane(tmp_path, "rm", "x-2", answer="now\n")
+    assert run.returncode != 0
+    assert calls == ["se sandbox ls --json", "se sandbox ls --json"]
+
+
+@pytest.mark.parametrize("args", [("up", "x", "owner/repo"), ("build",), ("upload",), ("ls",)])
+def test_service_unknown_cloud_never_dispatches(tmp_path, args):
+    """A provider typo must leave both Docker and the sandbox service untouched."""
+    run, calls = service_lane(tmp_path, *args, LANE_CLOUD="se1")
+    assert calls == []
+    assert run.returncode == 2 and "LANE_CLOUD" in run.stderr
+    assert "docker" in run.stderr and "se" in run.stderr.split()
+
+
+@pytest.mark.parametrize("given", [{}, {"LANE_CLOUD": "docker"}])
+def test_up_without_a_setting_asks_for_the_longest_time_limit_docker_allows(tmp_path, given):
+    did, run = up(tmp_path, "LANE_REPO=owner/mine\nLANE_IMAGE=img\n", given=given, se="exit 1")
     assert run.returncode == 0, run.stderr
     assert "create --name x -t img-20260101-000000 --static-mcp linear --ttl 23h50m --on-timeout stop" in did
 
@@ -4843,8 +5183,10 @@ def test_every_command_and_roster_is_in_the_usage_and_on_the_commands_page(tmp_p
     usage = subprocess.run([tmp_path / "lane"], env=fake(tmp_path), capture_output=True, text=True).stderr
     page = (HERE / "docs/commands.md").read_text()
     dispatch = (HERE / "lane").read_text().rsplit('case "${1-}" in', 1)[1]
-    commands = set(re.findall(r"^    ([a-z-]+)\)", dispatch, re.M)) - {"follow", "ended"}  # what sync leaves running, and what a failed send prints
-    assert {"up", "sign-in", "rm"} <= commands
+    groups = re.findall(r"^    ([a-z-]+(?: \| [a-z-]+)*)\)", dispatch, re.MULTILINE)
+    commands = {name for group in groups for name in group.split(" | ")}
+    commands -= {"follow", "ended"}  # what sync leaves running, and what a failed send prints
+    assert {"up", "sign-in", "rm", "build", "upload"} <= commands
     for command in commands:
         assert f"  ./lane {command}" in usage and f"./lane {command}" in page, command
     assert usage.splitlines()[-1] == "and every command with examples in docs/commands.md."

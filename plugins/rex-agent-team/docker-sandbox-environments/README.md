@@ -1,5 +1,7 @@
 # Cloud lanes
 
+Choose the [sandbox service](#sandbox-service) with `LANE_CLOUD=se`. The Docker instructions on this page use the default, `LANE_CLOUD=docker`.
+
 A lane is one VM in Docker's cloud (8 CPUs and 16 GB, unless you say otherwise) with one repo in it and the whole agent team open in Rex. The size is fixed when you `./lane upload`, and `./lane up` warns when a lane is smaller than `.env` asks for. The agents don't run on your Mac: you watch their terminals in its Rex app, and it keeps a copy of their record. When the team is finished, it ends its own lane, and your Mac keeps the logs. **A running lane spends Docker credits, working or not.**
 
 ```
@@ -21,6 +23,38 @@ LANE_HOST=build-box LANE_ROSTER=e LANE_RTK=true ./lane up <lane>
 - [Fixing problems](docs/problems.md): what you see, why, and what to do
 
 The Mac locks the stable file `lanes.csv.lock` beside the list while it checks the VM and replaces the rows. Leave it in place. An interrupted writer releases its lock when it exits.
+
+## Sandbox service
+
+On your Mac, use a clone of this repo and run the commands from `plugins/rex-agent-team/docker-sandbox-environments`. Have `se`, SSH, Git, `jq`, Rex and [local Postgres](docs/setup.md#2-postgres-on-the-mac) available. Once per Mac, replace the example API base below with yours and enter your API key at the prompt.
+
+```
+se auth --url https://example.org/api/ge
+se sandbox setup ssh
+```
+
+The [manifest](sandbox.se.toml) requests `GITHUB`, `ANTHROPIC_PROXY` and Linear MCP. Set up that access on the service. Use `LANE_TAILNET` to request a tailnet by name. The launcher skips Docker's `./secrets`, proxy checks and `lane-join`. The staged build omits personal `local/` overlays. Keep secrets out of setup commands and roster files.
+
+Set `LANE_CLOUD=se` in `.env` or put it before each command. Builds and launches can cost money.
+
+```
+LANE_CLOUD=se ./lane up billing owner/repo
+LANE_CLOUD=se ./lane ls
+```
+
+`up` uses `LANE_REPO` when you omit `owner/repo`. It stages the context with `./build stage` and calls `se sandbox create`, which builds the image and starts the sandbox. For a build alone use `LANE_CLOUD=se ./lane build` or `LANE_CLOUD=se ./lane upload`. Both use `se sandbox build`.
+
+Use the returned name, such as `billing-2`, for later commands. If the list shows two sandboxes with that name, `./lane` cannot look one up by name. In Rex, choose **Add Remote Host** and paste the printed `ssh://<id>.sandbox` address. Open the lane and give the orchestrator your task. The team starts with an empty board because the launcher skips the previous board and unpushed work. After creation, `up` needs an SSH address to continue and tries to send available browser sign-ins.
+
+After reading the sandbox name and ID, `up` prints commands to restart copying or request a save and deletion. A failed Rex host registration or sign-in list transfer prints a warning and lets setup continue. If setup fails, check `se sandbox ls` before starting another lane. The first one may still be billing.
+
+For `LANE_SSH_HOSTS`, the follower tries to remove the sandbox key from the configured hosts when the sandbox ID disappears from the list or its state is `ended`, `failed` or `deleted`. It leaves the key in place on a stop so the sandbox can resume. The grant requests a 25-hour expiry in case cleanup misses it.
+
+The Mac copies the record to Postgres. If the first copy fails during `up` and the service still lists that ID as `running`, the follower retries the copy. The board may still be starting. To restart the copy on a running lane, run `LANE_CLOUD=se ./lane sync billing-2`. Before each stream connection the follower checks the sandbox ID and state. It retries a failed lookup and exits when a successful list omits the ID or shows a state other than `running`. A manual SSH connection can wake a stopped sandbox.
+
+`LANE_TTL` defaults to `23h50m` (1430 minutes). With the shipped manifest, a personal launch requests a stop at timeout. A stopped sandbox still costs money. On normal completion, `lane-done` records a note and calls `/opt/se/se-done` if executable. The follower asks macOS to notify you when it sees a new completion timestamp. Check `se sandbox ls` even if you see that notice. The signal asks the service to run the finish command and save `.lane-save.tgz` before deletion.
+
+To request a save and deletion yourself, run `LANE_CLOUD=se ./lane rm billing-2`. Answer `y` to ask seats on a running sandbox to wind down first, `now` to skip the wait, or `N` to cancel. The launcher rechecks the name and requests removal by the original sandbox ID. If the name check or removal fails after wind-down, the launcher tries to cancel that shutdown request when it can confirm the original ID is still running. Check the service for the result and saved files.
 
 ## Set up, once per Mac
 

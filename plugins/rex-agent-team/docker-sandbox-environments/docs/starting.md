@@ -1,5 +1,7 @@
 # Starting a lane
 
+This page describes Docker lanes. For `LANE_CLOUD=se`, see [Sandbox service](../README.md#sandbox-service), including how to open the lane in Rex.
+
 First, the [one-time setup](../README.md#set-up-once-per-mac), step by step in [Setting up a Mac for lanes](setup.md). [Every command](commands.md) is the short list to copy from.
 
 ## Start one

@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Service launches print recovery commands and still try to copy the record after Rex registration or sign-in list errors. The follower tries to remove the sandbox key from `LANE_SSH_HOSTS` when it sees the sandbox end, fail or disappear.
+
+- Set `LANE_CLOUD=se` to build and launch a lane on the sandbox service from a Mac. Service lanes start with an empty board and leave saving and deletion to the service. Docker remains the default. The launcher rejects unknown providers and requests service removal by sandbox ID.
+
 - Service lanes honor `SE_BRANCH` and reuse or create a linked worktree when the clone is on another branch.
 
 - `review.py`: `review_fallback` in `team.toml` names a second review command, which runs when the first one ends on a provider's rate limit. A ticket that was reopened, or whose lost worktree was cleared, gets its first local review again without `--again`.
