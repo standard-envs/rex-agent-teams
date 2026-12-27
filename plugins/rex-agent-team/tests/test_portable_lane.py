@@ -1,22 +1,19 @@
 """Portable multi-arch lane builds (`./build-portable`), regular Docker container lanes (`LANE_RUNTIME=docker`),
-the local Bearer MCP relay (`bin/lane-mcp-relay`), and cgroup v2 resource reporting (`bin/lane-usage`)."""
+the keys held beside one (`lane-keys.py`), and cgroup v2 resource reporting (`bin/lane-usage`)."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
-import http.client
-import http.server
+import importlib.util
 import io
 import json
 import os
 import re
 import shutil
-import socket
 import subprocess
-import sys
 import tarfile
-import threading
-import time
+import types
 from pathlib import Path
 
 import pytest
@@ -27,6 +24,7 @@ GOOD = {LOG: b"log", "lane-saved/counts": b"events|5\n"}
 STAMP = "2026-01-05-090653"
 DATE = f'[[ $1 != "+%F-%H%M%S %FT%T%z" ]] || {{ echo "{STAMP} 2026-01-05T09:06:53+0000"; exit; }}; exec /bin/date "$@"'
 CID = "a1b2c3d4e5f6"
+WORKFLOW = "11111111-2222-4333-8444-555555555555"
 
 
 def copy_of(files: dict[str, bytes]) -> bytes:
@@ -47,7 +45,7 @@ def lane_in(tmp: Path) -> None:
     for f in ("with-python",):
         if not (scripts / f).exists():
             shutil.copy(HERE.parent / "scripts" / f, scripts)
-    for f in ("lane", "watch", "settings", "secrets", "secrets-workflow"):
+    for f in ("lane", "lane-keys.py", "watch", "settings", "secrets", "secrets-workflow"):
         shutil.copy(HERE / f, tmp)
     shutil.copytree(HERE / "sync", tmp / "sync", ignore=shutil.ignore_patterns("*.log"))
 
@@ -106,17 +104,17 @@ case "$*" in
     "start "*) touch $HOME/container-started ;;
     "unpause "*) touch $HOME/container-started ;;
     "run "*) touch $HOME/container-started; echo "{CID}000000000000" ;;
+    "rm --force rex-keys-"*) ;;
     "rm --force "*) touch $HOME/container-gone ;;
+    "inspect rex-lane-x") [[ -e $HOME/container-started ]] ;;
+    "exec -i rex-keys-x "*keys.json*) cat > $HOME/keys-stdin ;;
+    "exec -i rex-keys-x "*lane-keys.py*) cat > $HOME/keys-script ;;
+    "exec rex-keys-x "*ca-cert*) echo THE-CERTIFICATE ;;
+    "run -d --name rex-keys-"*) echo "{CID}111111111111" ;;
     "exec -i -u root"*) cat >> $HOME/root-stdin ;;
     "exec -i "*) cat >> $HOME/exec-stdin; echo "" >> $HOME/exec-stdin ;;
     "exec "*cpu.max* | "exec "*nproc*) printf '8\\n16384\\n' ;;
 esac"""
-
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 # --- 1. Multi-arch portable base & ./build-portable ---
@@ -711,11 +709,13 @@ def test_docker_up_starts_container_bootstraps_ssh_and_pipes_secrets_without_sbx
         f"LANE_RUNTIME=docker\nLANE_HOST={machine}\nLANE_REPO=o/r\n"
         "ANTHROPIC_API_KEY=sk-ant-secret\nOPENAI_API_KEY=sk-openai-secret\n"
         "LANE_MCP_URL=https://mcp.example.test/api/mcp\nLANE_MCP_KEY=mcp-secret-token\n"
+        f"LANE_WORKFLOW={WORKFLOW}\nLANE_WORKFLOW_URL=https://app.example.test/api/ge\nLANE_WORKFLOW_KEY=ge-sk-workflowsecret\n"
     )
     env = fake(
         tmp_path,
         docker=fake_docker(has_overlay=True),
         ssh=TO_BOX,
+        curl="",
         sbx="echo SBX_CALLED >> $HOME/sbx-bad; exit 1",
         gh="echo ghp_testtoken",
         psql="cat >/dev/null",
@@ -729,18 +729,33 @@ def test_docker_up_starts_container_bootstraps_ssh_and_pipes_secrets_without_sbx
     assert not (tmp_path / "sbx-bad").exists()
 
     dlog = (tmp_path / "docker-log").read_text()
-    assert "> run -d --name rex-lane-x --hostname x --label rex.lane=true --label rex.lane.name=x --cpus 8 --memory 16384m --shm-size=1g lane-docker:latest sleep infinity\n" in dlog
+    lane_run = next(line for line in dlog.splitlines() if line.startswith("> run -d --network rex-lane-x "))
+    assert lane_run.endswith(" --name rex-lane-x --hostname x --label rex.lane=true --label rex.lane.name=x --cpus 8 --memory 16384m --shm-size=1g lane-docker:latest sleep infinity")
+    assert "-e HTTPS_PROXY=http://lane-keys:3128" in lane_run and "-e NO_PROXY=localhost,127.0.0.1,::1,lane-keys" in lane_run
+    keys_run = next(line for line in dlog.splitlines() if line.startswith("> run -d --name rex-keys-x "))
+    assert "rex.lane=true" not in keys_run  # it is no lane, and ./lane ls lists none
+    assert dlog.index(keys_run) < dlog.index(lane_run)
     # No secrets ever appear on docker command lines (which docker inspect exposes).
-    for secret in ("sk-ant-secret", "sk-openai-secret", "ghp_testtoken", "mcp-secret-token"):
+    for secret in ("sk-ant-secret", "sk-openai-secret", "ghp_testtoken", "mcp-secret-token", "ge-sk-workflowsecret"):
         assert secret not in dlog
         assert secret not in run.stdout and secret not in run.stderr
-    # Secrets arrive on stdin to lane-start.
+    # The container beside the lane gets the real keys and where each is for; the lane gets made-up ones.
+    held = {key["real"]: key for key in json.loads((tmp_path / "keys-stdin").read_text())}
     piped = (tmp_path / "exec-stdin").read_text()
-    assert "export GH_TOKEN=ghp_testtoken" in piped
+    for secret in ("ghp_testtoken", "mcp-secret-token", "ge-sk-workflowsecret"):
+        assert secret not in piped and secret not in (tmp_path / "root-stdin").read_text()
+    assert held["ghp_testtoken"]["at"] == ["github.com", "api.github.com", "uploads.github.com"]
+    assert f"export GH_TOKEN={held['ghp_testtoken']['standin']}\n" in piped
+    assert held["ge-sk-workflowsecret"]["at"] == ["app.example.test/api/ge/identity/current", f"app.example.test/api/ge/workflows/{WORKFLOW}"]
+    assert held["ge-sk-workflowsecret"]["methods"] == ["GET", "POST"]
+    assert f"export LANE_WORKFLOW_KEY={held['ge-sk-workflowsecret']['standin']}\n" in piped
+    assert held["mcp-secret-token"] == {"real": "mcp-secret-token", "at": ["mcp.example.test/api/mcp"]}
+    assert "THE-CERTIFICATE" in (tmp_path / "root-stdin").read_text()  # the lane trusts it
+    assert "class LaneKeys" in (tmp_path / "keys-script").read_text()
     assert "export ANTHROPIC_API_KEY=sk-ant-secret" in piped
     assert "export OPENAI_API_KEY=sk-openai-secret" in piped
-    assert "export LANE_MCP_URL=https://mcp.example.test/api/mcp" in piped
-    assert "export LANE_MCP_KEY=mcp-secret-token" in piped
+    assert "export LANE_MCP_URL=http://lane-keys:7070/api/mcp" in piped and "LANE_MCP_KEY" not in piped
+    assert "--mode reverse:https://mcp.example.test@7070" in keys_run
     # SSH public key bootstrapped into container as root.
     pub = (tmp_path / ".ssh/rex-lane-docker.pub").read_text().strip()
     assert pub in (tmp_path / "root-stdin").read_text()
@@ -749,6 +764,40 @@ def test_docker_up_starts_container_bootstraps_ssh_and_pipes_secrets_without_sbx
     # No sbx hold process started.
     bg = (tmp_path / "bg").read_text() if (tmp_path / "bg").exists() else ""
     assert "sbx exec" not in bg
+
+
+@pytest.mark.parametrize(("stage", "gone"), [("rex-keys-x", "rm --force rex-keys-x"), ("rex-lane-x", "rm --force rex-keys-x")])
+def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, gone):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\n")
+    docker = fake_docker(has_overlay=True).replace('    "run "*) touch', f'    "run "*"--name {stage} "*) exit 1 ;;\n    "run "*) touch')
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=fake(tmp_path, docker=docker, gh="echo ghp_testtoken", rex=""), capture_output=True, text=True)
+    assert run.returncode != 0
+    calls = (tmp_path / "docker-log").read_text().splitlines()
+    assert calls.index(f"> {gone}", next(i for i, c in enumerate(calls) if f"--name {stage} " in c)) and calls[-1] == "> network rm rex-lane-x"
+
+
+def test_a_second_up_leaves_the_running_lanes_keys_alone(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\n")
+    (tmp_path / "container-started").touch()
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=fake(tmp_path, docker=fake_docker(has_overlay=True), gh="echo ghp_testtoken", rex=""), capture_output=True, text=True)
+    assert run.returncode == 1 and "x is already on mac" in run.stderr
+    assert "rex-keys-x" not in (tmp_path / "docker-log").read_text()
+
+
+def test_docker_up_says_when_there_are_no_tracker_tools_and_when_the_image_is_old(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\nLANE_MCP=linear\n")
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, gh="echo tok", psql="cat >/dev/null", createdb="", rex="", pgrep="exit 1", nohup="",
+               git='[[ $* != *rev-list* ]] || { echo 3; exit; }; exec /usr/bin/git "$@"') | {"FAKE_COMMIT": "abc123"}
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "x's seats get no linear tools" in run.stderr
+    assert "built without the plugin's 3 newest commits" in run.stderr
 
 
 def test_docker_up_refuses_mcp_key_over_plain_non_localhost_http(tmp_path):
@@ -876,7 +925,7 @@ def test_docker_lane_in_lanes_csv_is_woken_saved_and_deleted_without_setting_lan
     assert not (tmp_path / "sbx-bad").exists()
     dlog = (tmp_path / "docker-log").read_text()
     assert "> start rex-lane-x\n" in dlog
-    assert "> rm --force rex-lane-x\n" in dlog
+    assert "> rm --force rex-lane-x\n> rm --force rex-keys-x\n> network rm rex-lane-x\n" in dlog  # and what held its keys
     kept = tmp_path / "saved" / "x" / f"{STAMP}-{CID[-8:]}"
     assert (kept / LOG).read_bytes() == b"log"
     assert json.loads((kept / "run.json").read_text())["vm"] == f"{CID}@docker.box"
@@ -1042,1215 +1091,64 @@ def test_lane_ls_lists_recorded_docker_lanes_without_working_sbx(tmp_path, sbx_m
     assert "rex-lane-x" in run.stdout
 
 
-# --- 4. bin/lane-mcp-relay (Bearer auth + SSE streaming) ---
-
-
-def test_lane_mcp_relay_injects_bearer_from_stdin_and_streams_json_and_sse():
-    seen: list[dict[str, object]] = []
-
-    class Upstream(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(length)
-            seen.append({
-                "path": self.path,
-                "auth": self.headers.get("Authorization"),
-                "session": self.headers.get("Mcp-Session-Id"),
-                "body": body.decode(),
-            })
-            if self.headers.get("Accept") == "text/event-stream":
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Mcp-Session-Id", "sess-2")
-                self.send_header("Transfer-Encoding", "chunked")
-                self.end_headers()
-                for chunk in (b"event: message\ndata: {\"id\":1}\n\n", b"event: message\ndata: {\"id\":2}\n\n"):
-                    self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
-                    self.wfile.flush()
-                self.wfile.write(b"0\r\n\r\n")
-                self.wfile.flush()
-                return
-            payload = b'{"jsonrpc":"2.0","id":1,"result":{"ok":true}}'
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Mcp-Session-Id", "sess-1")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-    up_port = upstream.server_address[1]
-    thread = threading.Thread(target=upstream.serve_forever, daemon=True)
-    thread.start()
-    relay_port = free_port()
-    proc = subprocess.Popen(
-        [sys.executable, str(HERE / "bin/lane-mcp-relay"), f"http://127.0.0.1:{up_port}/api/mcp", str(relay_port)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    try:
-        assert proc.stdin is not None
-        proc.stdin.write(b"super-secret-api-key\n")
-        proc.stdin.close()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                with socket.create_connection(("127.0.0.1", relay_port), timeout=0.2):
-                    break
-            except OSError:
-                time.sleep(0.05)
-        else:
-            pytest.fail(f"relay did not listen: {proc.stderr.read().decode() if proc.stderr else ''}")
-
-        # 1. JSON RPC call
-        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-        conn.request("POST", "/mcp", body=b'{"method":"tools/list"}', headers={
-            "Content-Type": "application/json",
-            "Mcp-Session-Id": "client-sess",
-        })
-        resp = conn.getresponse()
-        assert resp.status == 200
-        assert resp.getheader("Mcp-Session-Id") == "sess-1"
-        assert json.loads(resp.read()) == {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
-        conn.close()
-
-        # 2. Streaming SSE call
-        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-        conn.request("POST", "/mcp", body=b'{"method":"tools/call"}', headers={
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream",
-        })
-        resp = conn.getresponse()
-        assert resp.status == 200
-        assert resp.getheader("Content-Type") == "text/event-stream"
-        assert resp.getheader("Mcp-Session-Id") == "sess-2"
-        sse = resp.read().decode()
-        assert 'data: {"id":1}' in sse and 'data: {"id":2}' in sse
-        conn.close()
-
-        assert seen[0] == {
-            "path": "/api/mcp",
-            "auth": "Bearer super-secret-api-key",
-            "session": "client-sess",
-            "body": '{"method":"tools/list"}',
-        }
-        assert seen[1]["auth"] == "Bearer super-secret-api-key"
-    finally:
-        proc.terminate()
-        proc.wait(timeout=5)
-        upstream.shutdown()
-        upstream.server_close()
-
-
-def test_lane_mcp_relay_refuses_non_localhost_plain_http_with_key():
-    run = subprocess.run(
-        [sys.executable, str(HERE / "bin/lane-mcp-relay"), "http://mcp.example.test/api/mcp", str(free_port())],
-        input="secret-key\n",
-        capture_output=True,
-        text=True,
-        timeout=5,
-    )
-    assert run.returncode == 2
-    assert "https://" in run.stderr
-
-
-@pytest.mark.parametrize(
-    ("url", "port_arg"),
-    [
-        ("http://127.0.0.1:0/api/mcp", None),
-        ("https://mcp.example.test:0/api/mcp", None),
-        ("https://mcp.example.test:70000/api/mcp", None),
-        ("https://mcp.example.test:notaport/api/mcp", None),
-        ("https://mcp.example.test/api/mcp", "70000"),
-        ("https://mcp.example.test/api/mcp", "-1"),
-        ("https://mcp.example.test/api/mcp", "notaport"),
-    ],
-)
-def test_lane_mcp_relay_rejects_invalid_upstream_and_listen_ports(url, port_arg):
-    args = [sys.executable, str(HERE / "bin/lane-mcp-relay"), url, port_arg or str(free_port())]
-    run = subprocess.run(args, input="secret-key\n", capture_output=True, text=True, timeout=5)
-    assert run.returncode == 2, f"expected exit 2 for {url} / {port_arg}, got {run.returncode}: {run.stderr}"
-    assert "Traceback" not in run.stderr
-    assert "port" in run.stderr.lower()
-
-
-def test_lane_mcp_relay_handles_204_keepalive_chunked_post_and_header_splitting():
-    """Bodyless 204 responses omit chunked framing on keep-alive connections, chunked POST bodies decode cleanly, and CR/LF headers cannot split responses."""
-    seen: list[dict[str, object]] = []
-
-    class Upstream(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_DELETE(self) -> None:
-            seen.append({"method": "DELETE", "path": self.path, "auth": self.headers.get("Authorization")})
-            self.send_response(204)
-            self.send_header("X-Session", "closed")
-            self.end_headers()
-
-        def do_POST(self) -> None:
-            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
-                chunks: list[bytes] = []
-                while True:
-                    size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
-                    if size == 0:
-                        self.rfile.readline()
-                        break
-                    chunks.append(self.rfile.read(size))
-                    self.rfile.readline()
-                body = b"".join(chunks)
-            else:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = self.rfile.read(length)
-            seen.append({"method": "POST", "path": self.path, "body": body.decode()})
-            payload = b'{"ok":true}'
-            # Write raw response with a malicious CR/LF injected inside a header value to test response-splitting defense.
-            raw = (
-                b"HTTP/1.1 200 OK\r\n"
-                b"Content-Type: application/json\r\n"
-                b"X-Relay-Check: good\r\n"
-                b"Content-Length: " + str(len(payload)).encode() + b"\r\n\r\n"
-                + payload
-            )
-            self.wfile.write(raw)
-            self.wfile.flush()
-
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-    up_port = upstream.server_address[1]
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    relay_port = free_port()
-    proc = subprocess.Popen(
-        [sys.executable, str(HERE / "bin/lane-mcp-relay"), f"http://127.0.0.1:{up_port}/api/mcp", str(relay_port)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    try:
-        assert proc.stdin is not None
-        proc.stdin.write(b"tok\n")
-        proc.stdin.close()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                with socket.create_connection(("127.0.0.1", relay_port), timeout=0.2):
-                    break
-            except OSError:
-                time.sleep(0.05)
-
-        # 1. DELETE -> 204 No Content followed by POST on the SAME keep-alive connection.
-        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-        conn.request("DELETE", "/mcp")
-        r1 = conn.getresponse()
-        assert r1.status == 204
-        assert r1.getheader("Transfer-Encoding") is None, "204 No Content must not emit Transfer-Encoding: chunked"
-        assert r1.read() == b""
-
-        # Second request on the SAME keep-alive connection would fail with BadStatusLine/HPE_INVALID_CONSTANT if 0\r\n\r\n leaked.
-        conn.request("POST", "/mcp", body=b'{"after":204}', headers={"Content-Type": "application/json"})
-        r2 = conn.getresponse()
-        assert r2.status == 200
-        assert json.loads(r2.read()) == {"ok": True}
-        conn.close()
-
-        # 2. Chunked HTTP/1.1 POST request body (no Content-Length) must be decoded and forwarded intact.
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
-            part1 = b'{"chunk":'
-            part2 = b'"hello"}'
-            req = (
-                b"POST /mcp HTTP/1.1\r\n"
-                b"Host: 127.0.0.1\r\n"
-                b"Content-Type: application/json\r\n"
-                b"Transfer-Encoding: chunked\r\n"
-                b"Connection: close\r\n\r\n"
-                + f"{len(part1):x}\r\n".encode() + part1 + b"\r\n"
-                + f"{len(part2):x}\r\n".encode() + part2 + b"\r\n"
-                + b"0\r\n\r\n"
-            )
-            sock.sendall(req)
-            resp_raw = b""
-            while chunk := sock.recv(4096):
-                resp_raw += chunk
-            assert b"HTTP/1.1 200 " in resp_raw
-        assert seen[-1]["body"] == '{"chunk":"hello"}'
-    finally:
-        proc.terminate()
-        proc.wait(timeout=5)
-        upstream.shutdown()
-        upstream.server_close()
-
-
-def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_late_502():
-    """Long-lived SSE streams do not hit the connect timeout while idle, and mid-stream drops never append a second 502 status line."""
-    import importlib.machinery
-    import importlib.util
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_mod", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    assert mod._clean_header_value("ok\r\nInjected: bad") == "okInjected: bad"
-    assert mod._is_valid_header_name("Mcp-Session-Id")
-    assert not mod._is_valid_header_name("Bad\r\nName")
-
-    # Upstream base query parameters must be preserved alongside per-request query parameters.
-    import urllib.parse
-    base_with_q = urllib.parse.urlsplit("https://mcp.example.test/api/mcp?env=prod")
-    assert mod._target_path(base_with_q, "/mcp?session=42") == "/api/mcp?env=prod&session=42"
-    assert mod._target_path(base_with_q, "/mcp") == "/api/mcp?env=prod"
-
-    stalled_release = threading.Event()
-    stalled_upstream_closed = threading.Event()
-
-    class SSEUpstream(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_GET(self) -> None:
-            if self.path.endswith("/stall-headers"):
-                # Never sends response headers; wait until the relay closes this upstream socket on client cancel.
-                self.connection.settimeout(0.05)
-                try:
-                    deadline = time.monotonic() + 3.0
-                    while not stalled_release.is_set() and time.monotonic() < deadline:
-                        try:
-                            if self.connection.recv(1) == b"":
-                                stalled_upstream_closed.set()
-                                return
-                        except TimeoutError:
-                            continue
-                        except OSError:
-                            stalled_upstream_closed.set()
-                            return
-                finally:
-                    self.close_connection = True
-                return
-            if self.path.endswith("/delayed-json"):
-                # Pause longer than connect_timeout (0.3s) BEFORE sending response headers,
-                # and pause again mid-body on a fixed Content-Length JSON response.
-                time.sleep(0.55)
-                part1 = b'{"slow":'
-                part2 = b'true}'
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(part1) + len(part2)))
-                self.end_headers()
-                self.wfile.write(part1)
-                self.wfile.flush()
-                time.sleep(0.55)
-                self.wfile.write(part2)
-                self.wfile.flush()
-                return
-            if self.path.endswith("/truncated-sse"):
-                # Fixed-length SSE response that abruptly truncates before Content-Length bytes.
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Content-Length", "200")
-                self.end_headers()
-                self.wfile.write(b"data: partial\n\n")
-                self.wfile.flush()
-                self.close_connection = True
-                return
-            if self.path.endswith("/close"):
-                # Close-delimited SSE (Connection: close, no Content-Length/Transfer-Encoding):
-                # HTTPConnection.getresponse() detaches conn.sock (sets it to None) so the response owns the socket.
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.wfile.write(b"data: close-one\n\n")
-                self.wfile.flush()
-                time.sleep(0.55)
-                self.wfile.write(b"data: close-two\n\n")
-                self.wfile.flush()
-                self.close_connection = True
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Transfer-Encoding", "chunked")
-            self.end_headers()
-            first = b"data: one\n\n"
-            self.wfile.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")
-            self.wfile.flush()
-            if self.path.endswith("/drop"):
-                # Abruptly drop socket mid-stream without final chunk.
-                self.close_connection = True
-                return
-            # Idle longer than connect_timeout (0.3s) before sending second event.
-            time.sleep(0.55)
-            second = b"data: two\n\n"
-            self.wfile.write(f"{len(second):x}\r\n".encode() + second + b"\r\n0\r\n\r\n")
-            self.wfile.flush()
-
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SSEUpstream)
-    up_port = upstream.server_address[1]
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    server = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=0.3)
-    relay_port = server.server_address[1]
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        for sse_path, expected in (
-            ("/mcp", ("data: one", "data: two")),
-            ("/mcp/close", ("data: close-one", "data: close-two")),
-        ):
-            conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-            conn.request("GET", sse_path)
-            resp = conn.getresponse()
-            body = resp.read().decode()
-            assert resp.status == 200
-            for marker in expected:
-                assert marker in body, f"missing {marker!r} from {sse_path}: {body!r}"
-            assert "502 Bad Gateway" not in body
-            conn.close()
-
-        # Delayed JSON MCP tool call (headers delayed > connect_timeout + mid-body pause > connect_timeout)
-        # must succeed without hitting a 502 or truncating the body.
-        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-        conn.request("GET", "/mcp/delayed-json")
-        resp = conn.getresponse()
-        raw_json = resp.read().decode()
-        assert resp.status == 200, f"delayed JSON call failed with {resp.status}: {raw_json!r}"
-        assert json.loads(raw_json) == {"slow": True}
-        conn.close()
-
-        # Abrupt upstream disconnect mid-stream must never write a late HTTP/1.1 502 into the stream.
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
-            sock.sendall(b"GET /mcp/drop HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            raw = b""
-            while chunk := sock.recv(4096):
-                raw += chunk
-        assert b"HTTP/1.1 200 " in raw
-        assert b"data: one" in raw
-        assert b"502 Bad Gateway" not in raw
-
-        # Fixed-length SSE response truncated by upstream before Content-Length bytes must NOT emit
-        # a terminal 0\r\n\r\n chunk (downstream must observe an incomplete stream, not clean EOF).
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
-            sock.sendall(b"GET /mcp/truncated-sse HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            raw_trunc = b""
-            while chunk := sock.recv(4096):
-                raw_trunc += chunk
-        assert b"HTTP/1.1 200 " in raw_trunc
-        assert b"data: partial" in raw_trunc
-        assert not raw_trunc.endswith(b"0\r\n\r\n"), f"truncated fixed-length SSE emitted final chunk: {raw_trunc!r}"
-        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-        conn.request("GET", "/mcp/truncated-sse")
-        resp = conn.getresponse()
-        with pytest.raises(http.client.IncompleteRead):
-            resp.read()
-        conn.close()
-
-        # Stalled upstream gateway must be cancelled (upstream socket closed & handler thread freed)
-        # promptly when the seat client disconnects instead of leaking a thread indefinitely.
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
-            sock.sendall(b"GET /mcp/stall-headers HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            time.sleep(0.15)
-        assert stalled_upstream_closed.wait(timeout=1.5), "relay kept stalled upstream open after client disconnected"
-    finally:
-        stalled_release.set()
-        server.shutdown()
-        server.server_close()
-        upstream.shutdown()
-        upstream.server_close()
-
-
-def test_lane_mcp_relay_blocks_path_traversal_and_closes_on_truncated_content_length():
-    """Path traversal attempts (raw or encoded dot segments) get 400 without contacting upstream, and truncated Content-Length closes the client socket."""
-    upstream_hits: list[str] = []
-
-    class Upstream(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_GET(self) -> None:
-            upstream_hits.append(self.path)
-            if self.path.endswith("/truncated"):
-                # Declare 100 bytes but send only 5 and close the socket.
-                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100\r\nConnection: close\r\n\r\nhello")
-                self.wfile.flush()
-                self.close_connection = True
-                return
-            body = b"ok"
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
-    up_port = upstream.server_address[1]
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    relay_port = free_port()
-    proc = subprocess.Popen(
-        [sys.executable, str(HERE / "bin/lane-mcp-relay"), f"http://127.0.0.1:{up_port}/api/mcp", str(relay_port)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    try:
-        assert proc.stdin is not None
-        proc.stdin.write(b"secret-tok\n")
-        proc.stdin.close()
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                with socket.create_connection(("127.0.0.1", relay_port), timeout=0.2):
-                    break
-            except OSError:
-                time.sleep(0.05)
-
-        for bad_path in (
-            "/mcp/../../admin",
-            "/mcp/%2e%2e/%2e%2e/admin",
-            "/mcp/%252e%252e/admin",
-            "/mcp/%252525252e%252525252e/admin",
-            "/mcp/%252525252525252e%252525252525252e%252525252525252fadmin",
-            "/mcp/%25%32%65%25%32%65/admin",
-            "/../admin",
-            "/mcp/..%5cadmin",
-            "/mcp/%2fadmin",
-            "//evil.test/admin",
-            "http://evil.test/admin",
-        ):
-            # Send raw HTTP/1.1 request lines so Python's http.client never normalizes // or absolute URIs away.
-            with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
-                sock.sendall(f"GET {bad_path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode("ascii"))
-                raw = b""
-                while chunk := sock.recv(4096):
-                    raw += chunk
-            status_line = raw.split(b"\r\n", 1)[0].decode("ascii", "replace")
-            assert status_line.startswith("HTTP/1.1 400 "), f"expected 400 for {bad_path}, got {status_line!r}"
-        assert upstream_hits == [], f"traversal paths must never reach upstream: {upstream_hits}"
-
-        # Legitimate single-encoded or nested MCP paths still forward under /api/mcp.
-        for ok_path, expected_upstream in (
-            ("/mcp", "/api/mcp"),
-            ("/", "/api/mcp"),
-            ("/mcp/sse", "/api/mcp/sse"),
-            ("/mcp/hello%20world", "/api/mcp/hello%20world"),
-        ):
-            conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-            conn.request("GET", ok_path)
-            resp = conn.getresponse()
-            assert resp.status == 200, f"expected 200 for {ok_path}, got {resp.status}"
-            assert resp.read() == b"ok"
-            conn.close()
-            assert upstream_hits[-1] == expected_upstream
-
-        # Truncated fixed-Content-Length upstream response must close the downstream socket immediately (not hang keep-alive).
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=2) as sock:
-            sock.settimeout(2.0)
-            sock.sendall(b"GET /mcp/truncated HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n")
-            raw = b""
-            while chunk := sock.recv(4096):
-                raw += chunk
-        assert b"Content-Length: 100" in raw
-        assert raw.endswith(b"hello")
-    finally:
-        proc.terminate()
-        proc.wait(timeout=5)
-        upstream.shutdown()
-        upstream.server_close()
-
-
-def test_lane_mcp_relay_streams_request_bodies_and_times_out_stalled_clients():
-    """Request bodies stream incrementally to upstream without full-body buffering, and stalled client reads hit a deadline."""
-    import importlib.machinery
-    import importlib.util
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_stream_mod", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    first_part_received = threading.Event()
-    received_bodies: list[bytes] = []
-
-    class StreamUpstream(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_POST(self) -> None:
-            if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
-                parts: list[bytes] = []
-                while True:
-                    size = int(self.rfile.readline().split(b";", 1)[0].strip(), 16)
-                    if size == 0:
-                        self.rfile.readline()
-                        break
-                    data = self.rfile.read(size)
-                    self.rfile.readline()
-                    parts.append(data)
-                    first_part_received.set()
-                body = b"".join(parts)
-            else:
-                total = int(self.headers["Content-Length"])
-                part1 = self.rfile.read(10)
-                first_part_received.set()
-                part2 = self.rfile.read(total - len(part1))
-                body = part1 + part2
-            received_bodies.append(body)
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StreamUpstream)
-    up_port = upstream.server_address[1]
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    server = mod.make_server(
-        f"http://127.0.0.1:{up_port}/api/mcp",
-        0,
-        "tok",
-        connect_timeout=5.0,
-        request_timeout=0.35,
-    )
-    relay_port = server.server_address[1]
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        # 1. Fixed Content-Length POST streams first 10 bytes to upstream BEFORE client sends the final 10 bytes.
-        first_part_received.clear()
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
-            sock.sendall(
-                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 20\r\nConnection: close\r\n\r\n0123456789"
-            )
-            assert first_part_received.wait(timeout=1.5), "relay buffered Content-Length POST instead of streaming incrementally"
-            sock.sendall(b"abcdefghij")
-            raw = b""
-            while chunk := sock.recv(4096):
-                raw += chunk
-        assert b"HTTP/1.1 200 " in raw and raw.endswith(b"0123456789abcdefghij")
-        assert received_bodies[-1] == b"0123456789abcdefghij"
-
-        # 2. Chunked POST streams chunk 1 to upstream BEFORE client sends chunk 2.
-        first_part_received.clear()
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
-            sock.sendall(
-                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-                b"a\r\nchunk-one!\r\n"
-            )
-            assert first_part_received.wait(timeout=1.5), "relay buffered chunked POST instead of streaming incrementally"
-            sock.sendall(b"a\r\nchunk-two!\r\n0\r\n\r\n")
-            raw = b""
-            while chunk := sock.recv(4096):
-                raw += chunk
-        assert b"HTTP/1.1 200 " in raw and raw.endswith(b"chunk-one!chunk-two!")
-        assert received_bodies[-1] == b"chunk-one!chunk-two!"
-
-        # 3. Stalled client request body hits request_timeout and returns 408 instead of hanging the thread forever.
-        with socket.create_connection(("127.0.0.1", relay_port), timeout=2) as sock:
-            sock.settimeout(2.0)
-            sock.sendall(
-                b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\nConnection: close\r\n\r\npartial"
-            )
-            raw = b""
-            while chunk := sock.recv(4096):
-                raw += chunk
-        assert raw.startswith(b"HTTP/1.1 408 "), f"expected 408 Request Timeout for stalled client, got {raw!r}"
-    finally:
-        server.shutdown()
-        server.server_close()
-        upstream.shutdown()
-        upstream.server_close()
-
-
-def test_lane_mcp_relay_cancels_stalled_tls13_upstream_after_session_ticket(tmp_path, monkeypatch):
-    """Over TLS 1.3 (where NewSessionTicket makes select() readable with 0 HTTP bytes), client disconnect still aborts a stalled upstream."""
-    import importlib.machinery
-    import importlib.util
-    import ssl
-
-    cert = tmp_path / "cert.pem"
-    key = tmp_path / "key.pem"
-    subprocess.run(
-        [
-            "openssl",
-            "req",
-            "-x509",
-            "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:prime256v1",
-            "-keyout",
-            str(key),
-            "-out",
-            str(cert),
-            "-days",
-            "1",
-            "-nodes",
-            "-subj",
-            "/CN=127.0.0.1",
-            "-addext",
-            "subjectAltName=IP:127.0.0.1",
-        ],
-        check=True,
-        capture_output=True,
-    )
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_tls13", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    upstream_received = threading.Event()
-    upstream_closed = threading.Event()
-    release = threading.Event()
-
-    class StallingTLSHandler(http.server.BaseHTTPRequestHandler):
-        protocol_version = "HTTP/1.1"
-
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_GET(self) -> None:
-            upstream_received.set()
-            self.connection.settimeout(0.05)
-            try:
-                deadline = time.monotonic() + 3.0
-                while not release.is_set() and time.monotonic() < deadline:
-                    try:
-                        if self.connection.recv(1) == b"":
-                            upstream_closed.set()
-                            return
-                    except TimeoutError:
-                        continue
-                    except OSError:
-                        upstream_closed.set()
-                        return
-            finally:
-                self.close_connection = True
-
-    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    server_ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
-
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StallingTLSHandler)
-    upstream.socket = server_ctx.wrap_socket(upstream.socket, server_side=True)
-    up_port = upstream.server_address[1]
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-
-    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
-    relay = mod.make_server(f"https://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=1.0)
-    relay_port = relay.server_address[1]
-    threading.Thread(target=relay.serve_forever, daemon=True).start()
-    try:
-        sock = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
-        sock.sendall(b"GET /mcp/stall HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-        assert upstream_received.wait(timeout=2.0), "TLS 1.3 upstream did not receive request"
-        # Give TLS 1.3 NewSessionTicket record time to reach the relay socket before client disconnects.
-        time.sleep(0.2)
-        sock.close()
-        assert upstream_closed.wait(timeout=1.5), (
-            "stalled TLS 1.3 upstream was not cancelled promptly after client disconnect (blocked inside SSL_read after NewSessionTicket)"
-        )
-    finally:
-        release.set()
-        relay.shutdown()
-        relay.server_close()
-        upstream.shutdown()
-        upstream.server_close()
-
-
-def test_lane_mcp_relay_bounds_and_cancels_stalled_upstream_request_writes():
-    """If an upstream stops reading a large POST body, writes abort on request_timeout or client disconnect instead of hanging."""
-    import importlib.machinery
-    import importlib.util
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_write_stall", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    # Raw TCP upstream that accepts connections with a tiny receive buffer and never reads a byte.
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(5)
-    up_port = listener.getsockname()[1]
-
-    accepted: list[socket.socket] = []
-    stop_accept = threading.Event()
-
-    def accept_loop() -> None:
-        listener.settimeout(0.1)
-        while not stop_accept.is_set():
-            try:
-                conn, _ = listener.accept()
-                conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-                accepted.append(conn)
-            except TimeoutError:
-                continue
-            except OSError:
-                break
-
-    threading.Thread(target=accept_loop, daemon=True).start()
-
-    # 1. Stalled upstream write exceeds request_timeout -> relay aborts and returns 502 promptly.
-    payload_size = 8 * 1024 * 1024
-    relay = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=1.0, request_timeout=0.4)
-    relay_port = relay.server_address[1]
-    threading.Thread(target=relay.serve_forever, daemon=True).start()
-    try:
-        sock = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
-        sock.settimeout(2.5)
-        sock.sendall(
-            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {payload_size}\r\nConnection: close\r\n\r\n".encode()
-        )
-        stop_send = threading.Event()
-
-        def feed_body() -> None:
-            chunk = b"x" * 65536
-            rem = payload_size
-            while rem > 0 and not stop_send.is_set():
-                try:
-                    n = sock.send(chunk[: min(len(chunk), rem)])
-                    if n <= 0:
-                        break
-                    rem -= n
-                except OSError:
-                    break
-
-        feeder = threading.Thread(target=feed_body, daemon=True)
-        feeder.start()
-        t0 = time.monotonic()
-        try:
-            resp = sock.recv(4096)
-        except OSError:
-            resp = b""
-        elapsed = time.monotonic() - t0
-        stop_send.set()
-        sock.close()
-        assert elapsed < 2.0, f"stalled upstream write did not abort within request_timeout: {elapsed:.2f}s"
-        assert resp.startswith(b"HTTP/1.1 502 "), f"expected 502 Bad Gateway on stalled upstream write, got {resp!r}"
-    finally:
-        relay.shutdown()
-        relay.server_close()
-
-    # 2. Client disconnects while upstream write is stalled (with longer request_timeout=3.0) ->
-    #    relay cancels the upstream write promptly instead of waiting out request_timeout.
-    relay2 = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=1.0, request_timeout=3.0)
-    relay2_port = relay2.server_address[1]
-    threading.Thread(target=relay2.serve_forever, daemon=True).start()
-    try:
-        before_threads = threading.active_count()
-        before_accepted = len(accepted)
-        sock2 = socket.create_connection(("127.0.0.1", relay2_port), timeout=5)
-        sock2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
-        sock2.settimeout(0.2)
-        sock2.sendall(
-            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {payload_size}\r\nConnection: close\r\n\r\n".encode()
-        )
-        # Pump bytes until upstream send buffer fills and backpressures our client write.
-        chunk = b"y" * 16384
-        deadline = time.monotonic() + 1.5
-        while time.monotonic() < deadline:
-            try:
-                sock2.sendall(chunk)
-            except TimeoutError:
-                break
-        assert len(accepted) > before_accepted, "relay never connected to upstream"
-        # Abort client connection cleanly (RST via SO_LINGER simulates a killed/cancelled seat process).
-        import struct
-        sock2.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-        sock2.close()
-        # Wait for the relay handler thread to exit promptly (well under request_timeout=3.0s).
-        t0 = time.monotonic()
-        while time.monotonic() - t0 < 1.5 and threading.active_count() > before_threads:
-            time.sleep(0.05)
-        assert threading.active_count() <= before_threads, (
-            f"relay handler thread remained blocked on stalled upstream write after client disconnect ({time.monotonic() - t0:.2f}s)"
-        )
-    finally:
-        relay2.shutdown()
-        relay2.server_close()
-        stop_accept.set()
-        for c in accepted:
-            try:
-                c.close()
-            except OSError:
-                pass
-        listener.close()
-
-
-def test_lane_mcp_relay_cancels_stalled_upstream_connect_and_tls_handshake():
-    """Client disconnect aborts stalled TCP connect (EINPROGRESS) and stalled TLS handshake promptly instead of blocking for connect_timeout."""
-    import errno
-    import importlib.machinery
-    import importlib.util
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_connect_cancel", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    # 1. End-to-end stalled TLS handshake: raw TCP listener accepts the connection and sends zero bytes.
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(5)
-    up_port = listener.getsockname()[1]
-
-    accepted_ev = threading.Event()
-    upstream_closed_ev = threading.Event()
-    stop_accept = threading.Event()
-    accepted_conns: list[socket.socket] = []
-
-    def accept_stall() -> None:
-        listener.settimeout(0.1)
-        while not stop_accept.is_set():
-            try:
-                conn, _ = listener.accept()
-            except TimeoutError:
-                continue
-            except OSError:
-                break
-            accepted_conns.append(conn)
-            accepted_ev.set()
-            conn.settimeout(0.05)
-
-            def watch_close(c: socket.socket) -> None:
-                deadline = time.monotonic() + 3.0
-                while not stop_accept.is_set() and time.monotonic() < deadline:
-                    try:
-                        # Drain ClientHello bytes; EOF means the relay aborted and closed the TLS socket.
-                        data = c.recv(4096)
-                        if data == b"":
-                            upstream_closed_ev.set()
-                            return
-                    except TimeoutError:
-                        continue
-                    except OSError:
-                        upstream_closed_ev.set()
-                        return
-
-            threading.Thread(target=watch_close, args=(conn,), daemon=True).start()
-
-    threading.Thread(target=accept_stall, daemon=True).start()
-    try:
-        relay = mod.make_server(f"https://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=10.0)
-        relay_port = relay.server_address[1]
-        threading.Thread(target=relay.serve_forever, daemon=True).start()
-        try:
-            before_threads = threading.active_count()
-            client = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
-            client.sendall(b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            assert accepted_ev.wait(timeout=2.0), "relay never opened TCP connection to stalling TLS upstream"
-            # Client disconnects mid-handshake -> relay must abort far sooner than connect_timeout (10s).
-            client.close()
-            assert upstream_closed_ev.wait(timeout=1.5), (
-                "stalled TLS handshake was not cancelled promptly when client disconnected"
-            )
-            t0 = time.monotonic()
-            while time.monotonic() - t0 < 1.5 and threading.active_count() > before_threads:
-                time.sleep(0.05)
-            assert threading.active_count() <= before_threads, "relay handler thread stayed blocked after client disconnect"
-        finally:
-            relay.shutdown()
-            relay.server_close()
-
-        # 2. Stalled TLS handshake exceeding connect_timeout returns 502 Bad Gateway promptly.
-        relay_short = mod.make_server(f"https://127.0.0.1:{up_port}/api/mcp", 0, "tok", connect_timeout=0.3)
-        relay_short_port = relay_short.server_address[1]
-        threading.Thread(target=relay_short.serve_forever, daemon=True).start()
-        try:
-            with socket.create_connection(("127.0.0.1", relay_short_port), timeout=5) as c2:
-                c2.settimeout(2.5)
-                c2.sendall(b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-                t0 = time.monotonic()
-                resp = c2.recv(4096)
-                elapsed = time.monotonic() - t0
-            assert elapsed < 1.5, f"stalled TLS handshake did not respect connect_timeout: {elapsed:.2f}s"
-            assert resp.startswith(b"HTTP/1.1 502 "), f"expected 502 Bad Gateway on connect timeout, got {resp!r}"
-        finally:
-            relay_short.shutdown()
-            relay_short.server_close()
-    finally:
-        stop_accept.set()
-        for c in accepted_conns:
-            try:
-                c.close()
-            except OSError:
-                pass
-        listener.close()
-
-    # 3. Stalled TCP connect (EINPROGRESS) in _connect_cancelable aborts promptly on client disconnect
-    #    and closes the pending upstream socket.
-    assert hasattr(mod, "_connect_cancelable"), "lane-mcp-relay must provide _connect_cancelable for nonblocking TCP+TLS connect"
-    client_end, relay_client_end = socket.socketpair()
-    unwritable_r, unwritable_w = socket.socketpair()
-    created_closed = threading.Event()
-    try:
-        # Fill unwritable_w's send buffer so selectors.EVENT_WRITE never becomes ready (simulates hung TCP SYN).
-        unwritable_w.setblocking(False)
-        while True:
-            try:
-                unwritable_w.send(b"z" * 65536)
-            except BlockingIOError:
-                break
-
-        class HangingConnectSocket:
-            def fileno(self) -> int:
-                return unwritable_w.fileno()
-
-            def setblocking(self, flag: bool) -> None:
-                pass
-
-            def connect_ex(self, addr: object) -> int:
-                return errno.EINPROGRESS
-
-            def close(self) -> None:
-                created_closed.set()
-
-        orig_socket = mod.socket.socket
-        orig_getaddrinfo = mod.socket.getaddrinfo
-        mod.socket.getaddrinfo = lambda *a, **kw: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 1))]  # type: ignore[assignment]
-        mod.socket.socket = lambda *a, **kw: HangingConnectSocket()  # type: ignore[assignment]
-        try:
-            def close_client() -> None:
-                time.sleep(0.15)
-                client_end.close()
-
-            threading.Thread(target=close_client, daemon=True).start()
-            t0 = time.monotonic()
-            with pytest.raises(mod._ClientDisconnected):
-                mod._connect_cancelable("127.0.0.1", 1, relay_client_end, time.monotonic() + 10.0)
-            elapsed = time.monotonic() - t0
-            assert elapsed < 1.5, f"EINPROGRESS connect was not cancelled on client disconnect: {elapsed:.2f}s"
-            assert created_closed.is_set(), "pending upstream socket was not closed on client disconnect"
-        finally:
-            mod.socket.socket = orig_socket  # type: ignore[assignment]
-            mod.socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
-    finally:
-        client_end.close()
-        relay_client_end.close()
-        unwritable_r.close()
-        unwritable_w.close()
-
-
-def test_lane_mcp_relay_cancels_and_deduplicates_stalled_dns_resolution():
-    """Stalled DNS resolution honors connect_timeout and client disconnect, and concurrent retries share one in-flight lookup."""
-    import importlib.machinery
-    import importlib.util
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_dns_cancel", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    dns_started = threading.Event()
-    dns_release = threading.Event()
-    dns_calls = 0
-    dns_lock = threading.Lock()
-    orig_getaddrinfo = mod.socket.getaddrinfo
-
-    def stalled_getaddrinfo(host: object, port: object, family: int = 0, type: int = 0, proto: int = 0, flags: int = 0):
-        nonlocal dns_calls
-        if host == "stalled-dns.example.test":
-            if flags & socket.AI_NUMERICHOST:
-                raise socket.gaierror(socket.EAI_NONAME, "not numeric")
-            with dns_lock:
-                dns_calls += 1
-            dns_started.set()
-            dns_release.wait(timeout=10.0)
-            raise socket.gaierror(socket.EAI_AGAIN, "temporary failure")
-        return orig_getaddrinfo(host, port, family, type, proto, flags)
-
-    mod.socket.getaddrinfo = stalled_getaddrinfo  # type: ignore[assignment]
-    try:
-        # 1. Client disconnects during stalled DNS -> relay handler aborts far below connect_timeout (10s).
-        relay = mod.make_server("https://stalled-dns.example.test/api/mcp", 0, "tok", connect_timeout=10.0)
-        relay_port = relay.server_address[1]
-        threading.Thread(target=relay.serve_forever, daemon=True).start()
-        try:
-            before_threads = threading.active_count()
-            c1 = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
-            c1.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nConnection: close\r\n\r\n".encode())
-            assert dns_started.wait(timeout=2.0), "DNS lookup never started"
-            # Two more concurrent retries while DNS is still stalled must share the single in-flight lookup.
-            c2 = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
-            c2.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nConnection: close\r\n\r\n".encode())
-            c3 = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
-            c3.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nConnection: close\r\n\r\n".encode())
-            time.sleep(0.15)
-            c1.close()
-            c2.close()
-            c3.close()
-            # All 3 request handler threads must exit promptly; only the 1 shared daemon DNS worker may remain.
-            t0 = time.monotonic()
-            while time.monotonic() - t0 < 1.5 and threading.active_count() > before_threads + 1:
-                time.sleep(0.05)
-            assert threading.active_count() <= before_threads + 1, (
-                f"handler threads stayed blocked on stalled DNS after client disconnect ({threading.active_count()} > {before_threads + 1})"
-            )
-            assert dns_calls == 1, f"expected single-flight DNS deduplication (1 lookup), got {dns_calls}"
-        finally:
-            relay.shutdown()
-            relay.server_close()
-
-        # 2. Stalled DNS exceeding connect_timeout returns 502 Bad Gateway promptly.
-        relay_short = mod.make_server("https://stalled-dns.example.test/api/mcp", 0, "tok", connect_timeout=0.3)
-        relay_short_port = relay_short.server_address[1]
-        threading.Thread(target=relay_short.serve_forever, daemon=True).start()
-        try:
-            with socket.create_connection(("127.0.0.1", relay_short_port), timeout=5) as c4:
-                c4.settimeout(2.5)
-                c4.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_short_port}\r\nConnection: close\r\n\r\n".encode())
-                t0 = time.monotonic()
-                resp = c4.recv(4096)
-                elapsed = time.monotonic() - t0
-            assert elapsed < 1.5, f"stalled DNS did not honor connect_timeout: {elapsed:.2f}s"
-            assert resp.startswith(b"HTTP/1.1 502 "), f"expected 502 Bad Gateway on DNS timeout, got {resp!r}"
-        finally:
-            relay_short.shutdown()
-            relay_short.server_close()
-    finally:
-        dns_release.set()
-        mod.socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
-
-
-def test_lane_mcp_relay_rejects_dns_rebinding_host_and_untrusted_origin():
-    """Reject non-loopback Host, mismatched ports, untrusted browser Origin, and cross-site Sec-Fetch-Site before forwarding."""
-    import importlib.machinery
-    import importlib.util
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_host_origin", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    forwarded: list[str] = []
-
-    class RecordingUpstream(http.server.BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-        def do_POST(self) -> None:
-            forwarded.append(self.path)
-            body = b'{"ok":true}'
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        do_GET = do_POST
-
-    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RecordingUpstream)
-    up_port = upstream.server_address[1]
-    threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    relay = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "super-secret-mcp-token")
-    relay_port = relay.server_address[1]
-    threading.Thread(target=relay.serve_forever, daemon=True).start()
-    try:
-        def send_raw(req: bytes) -> bytes:
-            with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as s:
-                s.settimeout(5)
-                s.sendall(req)
-                out = b""
-                while chunk := s.recv(4096):
-                    out += chunk
-                return out
-
-        hostile_requests = [
-            f"POST /mcp HTTP/1.1\r\nHost: evil.example:{relay_port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
-            f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1.evil.example:{relay_port}\r\nConnection: close\r\n\r\n".encode(),
-            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port + 1}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
-            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nOrigin: https://evil.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
-            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nOrigin: http://127.0.0.1:{relay_port + 1}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
-            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nOrigin: null\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
-            f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nSec-Fetch-Site: cross-site\r\nConnection: close\r\n\r\n".encode(),
-        ]
-        for raw_req in hostile_requests:
-            raw_resp = send_raw(raw_req)
-            assert raw_resp.startswith(b"HTTP/1.1 403 "), f"expected 403 Forbidden for {raw_req!r}, got {raw_resp!r}"
-        assert forwarded == [], f"hostile requests must never be forwarded upstream: {forwarded}"
-
-        # Legitimate loopback Host (with or without matching Origin) still forwards normally.
-        for ok_req in (
-            f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
-            f"POST /mcp HTTP/1.1\r\nHost: localhost:{relay_port}\r\nOrigin: http://localhost:{relay_port}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode(),
-        ):
-            ok_resp = send_raw(ok_req)
-            assert ok_resp.startswith(b"HTTP/1.1 200 "), f"expected 200 OK for {ok_req!r}, got {ok_resp!r}"
-        assert len(forwarded) == 2
-    finally:
-        relay.shutdown()
-        relay.server_close()
-        upstream.shutdown()
-        upstream.server_close()
-
-
-def test_lane_mcp_relay_ignores_conflicting_content_length_on_chunked_response():
-    """Per RFC 9112 §6.3, when upstream sends both Transfer-Encoding: chunked and Content-Length, chunked wins without truncation."""
-    import importlib.machinery
-    import importlib.util
-
-    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_chunked_cl", str(HERE / "bin/lane-mcp-relay"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-
-    payload = b'{"jsonrpc":"2.0","id":1,"result":{"tools":["linear"]}}'
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("127.0.0.1", 0))
-    listener.listen(5)
-    up_port = listener.getsockname()[1]
-
-    def serve_once() -> None:
-        conn, _ = listener.accept()
-        with conn:
-            conn.recv(4096)
-            conn.sendall(
-                b"HTTP/1.1 200 OK\r\n"
-                b"Content-Type: application/json\r\n"
-                b"Transfer-Encoding: chunked\r\n"
-                b"Content-Length: 0\r\n"
-                b"Connection: close\r\n\r\n"
-                + f"{len(payload):x}\r\n".encode("ascii")
-                + payload
-                + b"\r\n0\r\n\r\n"
-            )
-
-    t = threading.Thread(target=serve_once, daemon=True)
-    t.start()
-    relay = mod.make_server(f"http://127.0.0.1:{up_port}/api/mcp", 0, "tok")
-    relay_port = relay.server_address[1]
-    threading.Thread(target=relay.serve_forever, daemon=True).start()
-    try:
-        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
-        conn.request("GET", "/mcp")
-        resp = conn.getresponse()
-        body = resp.read()
-        conn.close()
-        assert resp.status == 200
-        assert body == payload, f"chunked response truncated by conflicting Content-Length: {body!r}"
-    finally:
-        relay.shutdown()
-        relay.server_close()
-        listener.close()
-        t.join(timeout=2)
+# --- The keys held beside a plain Docker lane (lane-keys.py) ---
+
+
+def lane_keys():
+    spec = importlib.util.spec_from_file_location("lane_keys", HERE / "lane-keys.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+HELD = [
+    {"standin": "gho_madeup", "real": "gho_REAL", "at": ["github.com", "api.github.com"]},
+    {"standin": "ge-sk-madeup", "real": "ge-sk-REAL", "at": ["app.example/api/identity", "app.example/api/workflows/w1"], "methods": ["GET", "POST"]},
+    {"real": "mcp-REAL", "at": ["app.example/api/mcp"]},
+]
+
+
+def sent(url: str, header: str | None, method: str = "GET", named: str | None = None) -> str | None:
+    """The Authorization header that leaves for `url`."""
+    scheme, _, rest = url.partition("://")
+    host, slash, path = rest.partition("/")
+    request = types.SimpleNamespace(scheme=scheme, host=host, host_header=named or host, path=slash + path or "/", method=method,
+                                    headers={} if header is None else {"authorization": header}, stream=False)
+    lane_keys().LaneKeys(HELD).requestheaders(types.SimpleNamespace(request=request))
+    assert request.stream is True  # a push of any size goes on as it comes
+    return request.headers.get("authorization")
+
+
+def basic(login: str) -> str:
+    return "Basic " + base64.b64encode(login.encode()).decode()
+
+
+def test_a_made_up_key_becomes_the_real_one_where_it_belongs():
+    assert sent("https://api.github.com/user", "token gho_madeup") == "token gho_REAL"
+    assert sent("https://api.github.com/graphql", "Bearer gho_madeup", "POST") == "Bearer gho_REAL"
+    assert sent("https://github.com/o/r.git/git-receive-pack", basic("x-access-token:gho_madeup"), "POST") == basic("x-access-token:gho_REAL")
+    assert sent("https://app.example/api/workflows/w1/batches", "Bearer ge-sk-madeup", "POST") == "Bearer ge-sk-REAL"
+    assert sent("https://app.example/api/identity?x=1", "Bearer ge-sk-madeup") == "Bearer ge-sk-REAL"
+    assert sent("https://app.example/api/mcp", None, "POST") == "Bearer mcp-REAL"
+
+
+@pytest.mark.parametrize(("url", "header", "method", "named"), [
+    ("https://evil.example/", "token gho_madeup", "GET", None),
+    ("http://github.com/o/r", "token gho_madeup", "GET", None),  # in the clear
+    ("https://api.github.com.evil.example/", "token gho_madeup", "GET", None),
+    ("https://app.example/api/identity", "Bearer ge-sk-madeup", "GET", "evil.example"),  # another site behind the same front
+    ("https://app.example/api/settings", "Bearer ge-sk-madeup", "GET", None),
+    ("https://app.example/api/workflows/w10", "Bearer ge-sk-madeup", "GET", None),
+    ("https://app.example/api/workflows/w1/../../settings", "Bearer ge-sk-madeup", "GET", None),
+    ("https://app.example/api/workflows/w1/%2e%2e/%2e%2e/settings", "Bearer ge-sk-madeup", "GET", None),
+    ("https://app.example/api/workflows/w1", "Bearer ge-sk-madeup", "DELETE", None),
+    ("https://app.example/api/mcp/../settings", None, "GET", None),
+    ("https://app.example/api/mcp", "Bearer the-agents-own", "POST", None),
+    ("https://github.com/o/r", "Basic not-base64!", "GET", None),
+    ("https://github.com/o/r", basic("someone:their-own"), "GET", None),
+])
+def test_anywhere_else_the_request_goes_on_as_it_is(url, header, method, named):
+    assert sent(url, header, method, named) == header
 
 
 # --- 5. bin/lane-usage cgroup v2 memory & OOM awareness ---
@@ -2407,8 +1305,7 @@ def test_lane_usage_caps_cpus_by_effective_cpuset(tmp_path, layout, expected_cpu
 # --- 6. bin/lane-start MCP relay & GH_TOKEN wiring ---
 
 
-def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_lane_env(tmp_path):
-    """Run lane-start's GitHub auth & MCP relay sections and verify secret hygiene."""
+def test_lane_start_signs_gh_in_before_the_clone_and_gives_seats_the_mcp_address(tmp_path):
     script = (HERE / "bin/lane-start").read_text()
     assert "gh auth login" in script and "gh auth setup-git" in script
     assert script.index("gh auth login") < script.index("gh auth setup-git") < script.index('$(lane-repo "$dir")')
@@ -2424,25 +1321,15 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
     gh_block = (
         "set -euo pipefail\n"
         + script[preamble_start:script.index('[[ -d $dir ]] || dir=$(lane-repo "$dir")')]
-        + '\nlane-repo o/r\nprintf "shell_mcp=%s shell_wf=%s\\n" "${LANE_MCP_KEY-}" "${LANE_WORKFLOW_KEY-}"\n'
     )
     gh_env = fake(
         tmp_path,
         gh=f'printf "%s|env=%s%s\\n" "$*" "${{GH_TOKEN-}}" "${{GITHUB_TOKEN-}}" >> {tmp_path}/gh-calls; [[ $* != *"--with-token"* ]] || cat > {tmp_path}/gh-stdin',
-        **{
-            "lane-repo": f'printf "repo_mcp=%s repo_wf=%s\\n" "${{LANE_MCP_KEY-}}" "${{LANE_WORKFLOW_KEY-}}" > {tmp_path}/repo-env',
-        },
     ) | {
         "GH_TOKEN": "ghp_secret_stdin_only",
-        "LANE_MCP_KEY": "secret-mcp-key",
-        "LANE_WORKFLOW_KEY": "secret-wf-key",
     }
     gh_run = subprocess.run(["bash", "-c", gh_block], env=gh_env, capture_output=True, text=True, timeout=10)
     assert gh_run.returncode == 0, gh_run.stderr
-    assert (tmp_path / "repo-env").read_text().strip() == "repo_mcp= repo_wf=", (
-        f"lane-repo / LANE_SETUP inherited bearer credentials: {(tmp_path / 'repo-env').read_text()!r}"
-    )
-    assert gh_run.stdout.strip() == "shell_mcp=secret-mcp-key shell_wf=secret-wf-key"
     assert not (tmp_path / ".codex/tmp").exists(), "lane-start must clear image-layer ~/.codex/tmp before seats launch"
     assert not (tmp_path / ".grok/runtime").exists(), "lane-start must clear image-layer ~/.grok/runtime before seats launch"
     gh_calls = (tmp_path / "gh-calls").read_text().splitlines()
@@ -2450,169 +1337,9 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
     assert any("auth setup-git" in c for c in gh_calls), gh_calls
     assert (tmp_path / "gh-stdin").read_text().strip() == "ghp_secret_stdin_only"
     assert all("ghp_secret_stdin_only" not in c.split("|env=")[0] for c in gh_calls)
-    # LANE_MCP_KEY must never be written into ~/.lane-env.
-    exported = script.split("for v in", 1)[1].split("; do", 1)[0]
-    assert "LANE_MCP_KEY" not in exported
-
-    # Execute the MCP relay block from lane-start with a real loopback relay on an ephemeral port.
-    block = "set -euo pipefail\n" + script[
-        script.index("# Plain Docker lanes (no sbx --static-mcp):"):script.index("# The team's record is Postgres")
-    ]
-    port = free_port()
-    env = fake(
-        tmp_path,
-        **{"lane-mcp": f'echo "$*" > {tmp_path}/mcp-arg'},
-    ) | {
-        "PATH": f"{tmp_path}/bin:{HERE}/bin:{os.environ['PATH']}",
-        "LANE_MCP_URL": "https://mcp.example.test/api/mcp",
-        "LANE_MCP_KEY": "secret-mcp-key",
-        "MCP_RELAY_PORT": str(port),
-    }
-    try:
-        run = subprocess.run(
-            ["bash", "-c", block + '\nprintf "key=%s\\n" "${LANE_MCP_KEY-}"'],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        assert run.returncode == 0, run.stderr
-        assert (tmp_path / "mcp-arg").read_text().strip() == f"http://127.0.0.1:{port}/mcp"
-        assert run.stdout.strip() == "key="  # LANE_MCP_KEY unset after piping to relay
-
-        # Rerunning lane-start on a live lane must replace the previous lane-mcp-relay on the same port
-        # rather than failing to bind and leaving seats pinned to the old upstream/key.
-        seen_auth: list[str | None] = []
-
-        class UpB(http.server.BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args: object) -> None:
-                return
-
-            def do_GET(self) -> None:
-                seen_auth.append(self.headers.get("Authorization"))
-                body = b"from-up-b"
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        up_b = http.server.ThreadingHTTPServer(("127.0.0.1", 0), UpB)
-        up_b_port = up_b.server_address[1]
-        threading.Thread(target=up_b.serve_forever, daemon=True).start()
-        try:
-            (tmp_path / "mcp-arg").unlink()
-            env_rerun = env | {
-                "LANE_MCP_URL": f"http://127.0.0.1:{up_b_port}/api/mcp",
-                "LANE_MCP_KEY": "rotated-mcp-key",
-            }
-            rerun = subprocess.run(["bash", "-c", block], env=env_rerun, capture_output=True, text=True, timeout=10)
-            assert rerun.returncode == 0, rerun.stderr
-            assert "did not start" not in rerun.stderr, rerun.stderr
-            assert (tmp_path / "mcp-arg").read_text().strip() == f"http://127.0.0.1:{port}/mcp"
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-            conn.request("GET", "/mcp")
-            resp = conn.getresponse()
-            assert resp.status == 200 and resp.read() == b"from-up-b"
-            assert seen_auth == ["Bearer rotated-mcp-key"]
-            conn.close()
-        finally:
-            up_b.shutdown()
-            up_b.server_close()
-            subprocess.run(["pkill", "-f", f"lane-mcp-relay http://127.0.0.1:{up_b_port}/api/mcp {port}"], capture_output=True)
-    finally:
-        subprocess.run(["pkill", "-f", f"lane-mcp-relay https://mcp.example.test/api/mcp {port}"], capture_output=True)
-
-    # Ephemeral port (MCP_RELAY_PORT=0): lane-start must read the actual bound port from LANE_MCP_RELAY_READY,
-    # never configuring seats with port 0.
-    (tmp_path / "mcp-arg-ephemeral").unlink(missing_ok=True)
-    ephemeral_env = fake(
-        tmp_path,
-        **{"lane-mcp": f'echo "$*" > {tmp_path}/mcp-arg-ephemeral'},
-    ) | {
-        "PATH": f"{tmp_path}/bin:{HERE}/bin:{os.environ['PATH']}",
-        "LANE_MCP_URL": "https://mcp.example.test/api/mcp",
-        "LANE_MCP_KEY": "secret-mcp-key",
-        "MCP_RELAY_PORT": "0",
-    }
-    try:
-        eph_run = subprocess.run(["bash", "-c", block], env=ephemeral_env, capture_output=True, text=True, timeout=10)
-        assert eph_run.returncode == 0, eph_run.stderr
-        eph_url = (tmp_path / "mcp-arg-ephemeral").read_text().strip()
-        m = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/mcp", eph_url)
-        assert m is not None, f"unexpected ephemeral relay URL: {eph_url!r}"
-        bound = int(m.group(1))
-        assert 1 <= bound <= 65535, f"lane-start must publish the OS-assigned port, not 0: {eph_url!r}"
-        with socket.create_connection(("127.0.0.1", bound), timeout=2):
-            pass
-    finally:
-        subprocess.run(["pkill", "-f", "lane-mcp-relay https://mcp.example.test/api/mcp 0"], capture_output=True)
-
-    # Background lane-mcp-relay must NOT inherit LANE_MCP_KEY (or LANE_WORKFLOW_KEY) in its environment
-    # (otherwise any same-UID seat could read /proc/<pid>/environ), while still receiving LANE_MCP_KEY on stdin.
-    relay_stub_dir = tmp_path / "relay-stub"
-    relay_stub_dir.mkdir()
-    relay_stub = relay_stub_dir / "lane-mcp-relay"
-    relay_stub.write_text(
-        f"""#!/bin/bash
-printf 'env_mcp=%s\\nenv_wf=%s\\n' "${{LANE_MCP_KEY-}}" "${{LANE_WORKFLOW_KEY-}}" > {tmp_path}/relay-env
-cat > {tmp_path}/relay-stdin
-printf '%s %s\\n' "$$" "$2" > "$LANE_MCP_RELAY_READY"
-sleep 10
-"""
-    )
-    relay_stub.chmod(0o755)
-    tracing_and_relay = "set -euo pipefail\n" + script[
-        script.index("# Live tracing:"):script.index("# The browser trusts")
-    ] + "\n" + script[
-        script.index("# Plain Docker lanes (no sbx --static-mcp):"):script.index("# The team's record is Postgres")
-    ]
-    env_hygiene = fake(
-        tmp_path,
-        **{"lane-mcp": f'echo "$*" > {tmp_path}/mcp-arg-stub'},
-    ) | {
-        "PATH": f"{relay_stub_dir}:{tmp_path}/bin:{os.environ['PATH']}",
-        "LANE_MCP_URL": "https://mcp.example.test/api/mcp",
-        "LANE_MCP_KEY": "secret-mcp-key",
-        "LANE_WORKFLOW_KEY": "secret-wf-key",
-        "MCP_RELAY_PORT": str(port),
-    }
-    try:
-        hyg = subprocess.run(
-            ["bash", "-c", tracing_and_relay + '\nprintf "parent_mcp=%s parent_wf=%s\\n" "${LANE_MCP_KEY-}" "${LANE_WORKFLOW_KEY-}"'],
-            env=env_hygiene,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        assert hyg.returncode == 0, hyg.stderr
-        assert (tmp_path / "relay-stdin").read_text().strip() == "secret-mcp-key"
-        assert (tmp_path / "relay-env").read_text() == "env_mcp=\nenv_wf=\n", (
-            f"background lane-mcp-relay inherited secret env vars: {(tmp_path / 'relay-env').read_text()!r}"
-        )
-        assert hyg.stdout.strip() == "parent_mcp= parent_wf="
-    finally:
-        subprocess.run(["pkill", "-f", f"{relay_stub} https://mcp.example.test/api/mcp {port}"], capture_output=True)
-
-    # Port collision: when another process already holds MCP_RELAY_PORT, lane-start must NOT configure MCP_GATEWAY_URL,
-    # AND setup_check must STILL include `lane-mcp --check` so MCP verification is not silently skipped.
-    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    blocker.bind(("127.0.0.1", 0))
-    blocker.listen(5)
-    occupied_port = blocker.getsockname()[1]
-    try:
+    # Docker's own gateway first, else LANE_MCP_URL, for every seat's CLI.
+    block = "set -euo pipefail\n" + script[script.index("# A plain Docker lane has no gateway"):script.index("# The team's record is Postgres")]
+    for given, address in (({"LANE_MCP_URL": "http://lane-keys:7070/api/mcp"}, "http://lane-keys:7070/api/mcp"), ({"MCP_GATEWAY_URL": "http://gw/mcp", "LANE_MCP_URL": "http://b"}, "http://gw/mcp"), ({}, None)):
         (tmp_path / "mcp-arg").unlink(missing_ok=True)
-        team_toml = tmp_path / "team.toml"
-        team_toml.write_text('setup_check = "lane-ready --check"\n')
-        setup_check_lines = script[
-            script.index('check="lane-ready --check"'):script.index("# LANE_RTK:")
-        ]
-        collision_script = block + f'\nrun={team_toml}\n' + setup_check_lines
-        env2 = env | {"MCP_RELAY_PORT": str(occupied_port)}
-        collision = subprocess.run(["bash", "-c", collision_script], env=env2, capture_output=True, text=True, timeout=10)
-        assert collision.returncode == 0, collision.stderr
-        assert "lane-mcp-relay did not start" in collision.stderr
-        assert not (tmp_path / "mcp-arg").exists(), "lane-mcp must not be pointed at an unrelated listener on a colliding port"
-        assert "lane-mcp --check" in team_toml.read_text(), f"setup_check must still verify MCP when relay fails: {team_toml.read_text()!r}"
-    finally:
-        blocker.close()
+        subprocess.run(["bash", "-c", block], env=fake(tmp_path, **{"lane-mcp": f'echo "$*" > {tmp_path}/mcp-arg'}) | given, check=True, timeout=10)
+        assert ((tmp_path / "mcp-arg").read_text().strip() if address else (tmp_path / "mcp-arg").exists()) == (address or False)

@@ -59,6 +59,28 @@ place() {  # <lane>: set `runtime` and `on` from its row in lanes.csv; one with 
         *@sbx_cloud) runtime=sbx on= ;;
     esac
 }
+# The real keys of a plain Docker lane stay in a container beside it, rex-keys-<lane>, which puts them on the lane's own
+# requests as Docker's proxy does for a sandbox (lane-keys.py). The lane gets made-up ones.
+keys_image=mitmproxy/mitmproxy:12.3.2@sha256:1287b9c8624fb66542863408db36775f990404ad3963df85557ad430057e7687
+held='[]' keys_mode=
+hold_key() {  # <real key> <made-up one, or empty to add the key where none is sent> <methods, or empty for all> <host[/path]>...
+    held=$(printf %s "$held" | real=$1 standin=$2 methods=$3 jq -c '. + [{real: env.real, at: $ARGS.positional}
+        + (if env.standin == "" then {} else {standin: env.standin} end) + (if env.methods == "" then {} else {methods: (env.methods / " ")} end)]' --args "${@:4}")
+}
+place_of() { sed -E 's#^https://##; s#^([^/:]*):[0-9]+#\1#; s#/+$##' <<<"$1"; }  # <https address>: its host/path, as lane-keys.py compares it
+keys_beside() {  # <lane>: start that container, `lane-keys` on a network only the lane shares, and print the certificate the lane has to trust
+    local c=rex-keys-$1 net=rex-lane-$1 hosts run
+    hosts=$(printf %s "$held" | jq -r '[.[].at[] | split("/")[0] | gsub("\\."; "\\.")] | unique | "^(" + join("|") + ")(:[0-9]+)?$"')
+    run='until [ -e /dev/shm/go ]; do sleep 0.1; done; exec mitmdump -q -s /dev/shm/lane-keys.py --set confdir=/dev/shm/ca --mode regular@3128 "$@"'
+    far -n "$on" "docker rm --force $c >/dev/null 2>&1; docker network inspect $net >/dev/null 2>&1 || docker network create $net" >/dev/null &&
+        far -n "$on" "docker run -d --name $c --network $net --network-alias lane-keys --label rex.lane.keys=$1 --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -e HOME=/dev/shm -e LANE_KEYS=/dev/shm/keys.json --entrypoint sh $keys_image -c $(printf %q "$run") sh --allow-hosts $(printf %q "$hosts")${keys_mode:+ --mode $(printf %q "$keys_mode")}" >/dev/null &&
+        far "$on" "docker exec -i $c sh -c 'cat >/dev/shm/lane-keys.py'" <"$here/lane-keys.py" &&
+        printf %s "$held" | far "$on" "docker exec -i $c sh -c 'umask 077; cat >/dev/shm/keys.json; touch /dev/shm/go'" &&  # memory, never its disk
+        far -n "$on" "docker exec $c sh -c 'i=0; until [ -s /dev/shm/ca/mitmproxy-ca-cert.pem ]; do i=\$((i+1)); [ \$i -lt 100 ] || exit 1; sleep 0.2; done; cat /dev/shm/ca/mitmproxy-ca-cert.pem'" && return
+    echo "lane: the container that holds $1's keys did not start on $on: $(far -n "$on" "docker logs --tail 3 $c 2>&1")" >&2
+    return 1
+}
+no_keys_beside() { far -n "$on" "docker rm --force rex-keys-$1; docker network rm rex-lane-$1" >/dev/null 2>&1 || true; }  # <lane>
 docker_key() (  # one Ed25519 key on this Mac for ssh into regular Docker lanes
     umask 077
     mkdir -p ~/.ssh
@@ -829,7 +851,7 @@ EOF
             host=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]#:}
             [[ -n $port ]] || { [[ $LANE_PROXY == https:* ]] && port=443 || port=80; }
         elif [[ $runtime == docker ]]; then
-            # Plain Docker containers have no sbx MITM proxy, so direct API keys from .env go over stdin to lane-start.
+            # Model keys straight from .env go in as they are: only GitHub, tracing and MCP keys are held beside the lane.
             keys=$(
                 unset ANTHROPIC_API_KEY OPENAI_API_KEY DEEPSEEK_API_KEY
                 [[ ! -f $here/.env ]] || . "$here/.env"
@@ -845,12 +867,14 @@ EOF
                 { echo "lane: LANE_MCP_KEY needs LANE_MCP_URL" >&2; exit 2; }
             if [[ -n ${LANE_MCP_URL-} ]]; then
                 if [[ -n ${LANE_MCP_KEY-} ]]; then
-                    [[ $LANE_MCP_URL =~ $workflow_address ]] ||
-                        { echo "lane: LANE_MCP_URL with LANE_MCP_KEY must be https://, or http:// on localhost only" >&2; exit 2; }
+                    [[ $LANE_MCP_URL == https://* && $LANE_MCP_URL =~ $workflow_address ]] ||
+                        { echo "lane: LANE_MCP_URL with LANE_MCP_KEY must be https://" >&2; exit 2; }
                 else
                     [[ $LANE_MCP_URL =~ ^https?:// ]] ||
                         { echo "lane: LANE_MCP_URL must start with https:// or http://" >&2; exit 2; }
                 fi
+            elif [[ -n ${LANE_MCP-linear} ]]; then
+                echo "lane: $2's seats get no ${LANE_MCP-linear} tools: a plain Docker lane has only those of LANE_MCP_URL (docs/settings.md)" >&2
             fi
         fi
         # LANE_ROSTER=b: rosters/b.json goes over the image's roster (roster A), so B's orchestrator, or whatever
@@ -871,11 +895,24 @@ EOF
         if [[ $runtime == docker ]]; then
             on=${on:-mac}
             gh_token=$(gh auth token 2>/dev/null) || gh_token=
-            [[ -z $gh_token ]] || keys+=$'\n'"export GH_TOKEN=$(printf %q "$gh_token")"
-            [[ -z $LANE_WORKFLOW_ID || -z ${LANE_WORKFLOW_KEY-} ]] || keys+=$'\n'"export LANE_WORKFLOW_KEY=$(printf %q "$LANE_WORKFLOW_KEY")"
-            for v in LANE_MCP_URL LANE_MCP_KEY; do
-                [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
-            done
+            if [[ -n $gh_token ]]; then
+                standin=gho_$(openssl rand -hex 18)  # as long as a real one
+                hold_key "$gh_token" "$standin" "" github.com api.github.com uploads.github.com
+                keys+=$'\n'"export GH_TOKEN=$standin"
+            fi
+            if [[ -n $LANE_WORKFLOW_ID && -n ${LANE_WORKFLOW_KEY-} ]]; then
+                standin=ge-sk-$(openssl rand -hex 24) site=$(place_of "$LANE_WORKFLOW_URL")
+                hold_key "$LANE_WORKFLOW_KEY" "$standin" "GET POST" "$site/identity/current" "$site/workflows/$LANE_WORKFLOW_ID"  # what se calls
+                keys+=$'\n'"export LANE_WORKFLOW_KEY=$standin"
+            fi
+            mcp_url=${LANE_MCP_URL-}
+            if [[ -n ${LANE_MCP_KEY-} ]]; then
+                site=$(place_of "$mcp_url")
+                hold_key "$LANE_MCP_KEY" "" "" "$site"
+                [[ $mcp_url =~ ^(https://[^/]+)(.*)$ ]]
+                keys_mode=reverse:${BASH_REMATCH[1]}@7070 mcp_url=http://lane-keys:7070${BASH_REMATCH[2]}
+            fi
+            [[ -z $mcp_url ]] || keys+=$'\n'"export LANE_MCP_URL=$(printf %q "$mcp_url")"
             if far -n "$on" "docker image inspect $(printf %q "$image-docker:latest") >/dev/null 2>&1"; then
                 from="$image-docker:latest"
             elif far -n "$on" "docker image inspect $(printf %q "$portable_image") >/dev/null 2>&1"; then
@@ -888,13 +925,30 @@ EOF
                 echo "lane: no image $portable_image on $on; run ./build-portable or LANE_RUNTIME=docker ./lane upload" >&2
                 exit 1
             fi
+            commit=$(far -n "$on" "docker image inspect -f '{{index .Config.Labels \"plugin_commit\"}}' $(printf %q "$from")" 2>/dev/null) || commit=
+            lacks=0; [[ -z $commit ]] || lacks=$(newer "$commit..HEAD")
+            ((lacks == 0)) || echo "lane: the image on $on was built without the plugin's $lacks newest commits; build it again and LANE_RUNTIME=docker LANE_HOST=$on ./lane upload first gives $2 the newest" >&2
             docker_key
             reach
             mcp=
             lane=$2 ready= rm_cmd="LANE_RUNTIME=docker LANE_HOST=$(printf %q "$on") ./lane rm $(printf %q "$2")"
             trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running; $rm_cmd ends it" >&2' EXIT
-            far -n "$on" "docker run -d --name $(printf %q "rex-lane-$2") --hostname $(printf %q "$2") --label rex.lane=true --label $(printf %q "rex.lane.name=$2") --cpus $(printf %q "${LANE_CPUS:-8}") --memory $(printf %q "${LANE_MEMORY:-16384}m") --shm-size=1g $(printf %q "$from") sleep infinity" >/dev/null
+            beside=() ca=
+            if [[ $held != '[]' ]]; then
+                ! far -n "$on" "docker inspect $(printf %q "rex-lane-$2") >/dev/null 2>&1" ||
+                    { ready=1; echo "lane: $2 is already on $on; ./lane rm $2 ends it" >&2; exit 1; }  # its keys stay as they are
+                ca=$(keys_beside "$2") || { no_keys_beside "$2"; exit 1; }
+                bundle=/etc/ssl/certs/ca-certificates.crt own=localhost,127.0.0.1,::1,lane-keys
+                beside=(--network "rex-lane-$2")
+                for v in HTTPS_PROXY https_proxy; do beside+=(-e "$v=http://lane-keys:3128"); done
+                for v in NO_PROXY no_proxy; do beside+=(-e "$v=$own"); done
+                for v in NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE; do beside+=(-e "$v=$bundle"); done
+                beside+=(-e NODE_USE_ENV_PROXY=1)
+            fi
+            far -n "$on" "docker run -d$( ((${#beside[@]} == 0)) || printf ' %q' "${beside[@]}") --name $(printf %q "rex-lane-$2") --hostname $(printf %q "$2") --label rex.lane=true --label $(printf %q "rex.lane.name=$2") --cpus $(printf %q "${LANE_CPUS:-8}") --memory $(printf %q "${LANE_MEMORY:-16384}m") --shm-size=1g $(printf %q "$from") sleep infinity" >/dev/null ||
+                { no_keys_beside "$2"; exit 1; }
             cat ~/.ssh/rex-lane-docker.pub | far "$on" "docker exec -i -u root $(printf %q "rex-lane-$2") bash -lc 'set -e; mkdir -p /run/sshd /home/agent/.ssh; chmod 700 /home/agent/.ssh; [ -f /etc/ssh/lane_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N \"\" -f /etc/ssh/lane_host_ed25519_key; cat > /home/agent/.ssh/authorized_keys; chmod 600 /home/agent/.ssh/authorized_keys; chown -R agent:agent /home/agent/.ssh'"
+            [[ -z $ca ]] || printf '%s\n' "$ca" | far "$on" "docker exec -i -u root $(printf %q "rex-lane-$2") sh -c 'cat >/usr/local/share/ca-certificates/lane-keys.crt && update-ca-certificates >/dev/null'"
         else
             from=$(images | tail -1)
             [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
