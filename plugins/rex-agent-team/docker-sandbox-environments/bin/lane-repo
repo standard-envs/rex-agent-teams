@@ -27,9 +27,24 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
             echo "lane-repo: GitHub did not give this repo's current name, so origin keeps $now; if it was renamed, run git remote set-url origin <new address>"
         }
     fi
+    reuse=
     if [[ -d $dir/.git ]]; then
         of=$(git -C "$dir" remote get-url origin)
         [[ $(name "$of") == "$(name "$repo")" || $(name "$of") == "$now" ]] || { echo "lane-repo: $dir already holds $of"; exit 1; }
+        reuse=1
+    elif [[ -n $branch ]]; then
+        git clone --branch "$branch" "$repo" "$dir"
+        # Clone also accepts a tag, leaving HEAD detached.
+        [[ $(git -C "$dir" branch --show-current) == "$branch" ]] || { echo "lane-repo: $branch is not a branch"; exit 1; }
+    else
+        git clone "$repo" "$dir"
+    fi
+    # Worktrees and the service save are lane files, not new files of the repo.
+    exclude=$(git -C "$dir" rev-parse --path-format=absolute --git-path info/exclude)
+    for pattern in /.worktrees/ /.claude/worktrees/ /.lane-save.tgz; do
+        grep -qxF -- "$pattern" "$exclude" || printf '%s\n' "$pattern" >> "$exclude"
+    done
+    if [[ -n $reuse ]]; then
         if [[ -z $branch ]]; then
             git -C "$dir" pull --ff-only
         else
@@ -52,18 +67,7 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
             [[ $(git -C "$dir" symbolic-ref -q HEAD) == "$ref" ]] || { echo "lane-repo: $dir is not on $branch"; exit 1; }
             git -C "$dir" pull --ff-only origin "$ref"
         fi
-    elif [[ -n $branch ]]; then
-        git clone --branch "$branch" "$repo" "$dir"
-        # Clone also accepts a tag, leaving HEAD detached.
-        [[ $(git -C "$dir" branch --show-current) == "$branch" ]] || { echo "lane-repo: $branch is not a branch"; exit 1; }
-    else
-        git clone "$repo" "$dir"
     fi
-    # Worktrees and the service save are lane files, not new files of the repo.
-    exclude=$(git -C "$dir" rev-parse --path-format=absolute --git-path info/exclude)
-    for pattern in /.worktrees/ /.claude/worktrees/ /.lane-save.tgz; do
-        grep -qxF -- "$pattern" "$exclude" || printf '%s\n' "$pattern" >> "$exclude"
-    done
     [[ $now == "$(name "$repo")" ]] || git -C "$dir" remote set-url origin "https://github.com/$now.git"
     cd "$dir"
     # Node, mise's tools, Python packages, package managers and the repo's pre-push hook, as the repo pins them. A step that
