@@ -1911,6 +1911,57 @@ def test_lane_usage_supports_cgroup_v1_memory_cpu_and_oom_limits(tmp_path):
     assert unlim_cols[4] == "65536"  # host MemTotal (67108864 kB / 1024)
 
 
+@pytest.mark.parametrize(
+    ("layout", "expected_cpus"),
+    [
+        ("v2-quota-above-cpuset", "4"),
+        ("v2-unlimited-cpuset", "10"),
+        ("v1-unlimited-cpuset", "4"),
+    ],
+)
+def test_lane_usage_caps_cpus_by_effective_cpuset(tmp_path, layout, expected_cpus):
+    """lane-usage bounds reported CPUs by the container's effective cpuset (v2 cpuset.cpus.effective / v1 cpuset.cpus), including multi-digit ranges."""
+    root = tmp_path / "root"
+    (root / "proc/pressure").mkdir(parents=True)
+    (root / "dev/shm").mkdir(parents=True)
+    (root / "proc/loadavg").write_text("0.50 0.40 0.30 1/50 10\n")
+    (root / "proc/meminfo").write_text(
+        "MemTotal:       16777216 kB\nMemAvailable:   12000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
+    )
+    (root / "proc/vmstat").write_text("oom_kill 0\n")
+    if layout == "v2-quota-above-cpuset":
+        (root / "sys/fs/cgroup").mkdir(parents=True)
+        (root / "sys/fs/cgroup/cpu.max").write_text("800000 100000\n")
+        (root / "sys/fs/cgroup/cpuset.cpus.effective").write_text("0-1,4,7\n")
+    elif layout == "v2-unlimited-cpuset":
+        (root / "sys/fs/cgroup").mkdir(parents=True)
+        (root / "sys/fs/cgroup/cpu.max").write_text("max 100000\n")
+        (root / "sys/fs/cgroup/cpuset.cpus.effective").write_text("0-1,8-15\n")
+    else:
+        (root / "sys/fs/cgroup/cpu").mkdir(parents=True)
+        (root / "sys/fs/cgroup/cpuset").mkdir(parents=True)
+        (root / "sys/fs/cgroup/cpu/cpu.cfs_quota_us").write_text("-1\n")
+        (root / "sys/fs/cgroup/cpu/cpu.cfs_period_us").write_text("100000\n")
+        (root / "sys/fs/cgroup/cpuset/cpuset.cpus").write_text("8-11\n")
+
+    env = fake(tmp_path, sleep='kill "$PPID"') | {"LANE_ROOT": str(root)}
+    run = subprocess.run([HERE / "bin/lane-usage"], env=env, capture_output=True, text=True, timeout=5)
+    assert run.returncode in (0, -15), run.stderr
+    cols = (tmp_path / ".local/state/rex-agent-team/usage.tsv").read_text().splitlines()[1].split("\t")
+    assert cols[2] == expected_cpus, f"{layout}: expected cpus={expected_cpus}, got {cols[2]}"
+
+    # Parity check: lane's Docker startup size probe must compute the same cpuset-bounded CPU count.
+    lane_script = (HERE / "lane").read_text()
+    probe = lane_script.split("if [[ $runtime == docker ]]; then\n", 1)[1].split("dock exec \"$2\" bash -lc '", 1)[1].split("') && read", 1)[0]
+    rewritten = (
+        probe.replace("/sys/fs/cgroup", f"{root}/sys/fs/cgroup").replace("/proc/meminfo", f"{root}/proc/meminfo")
+    )
+    probe_run = subprocess.run(["bash", "-lc", rewritten], capture_output=True, text=True, timeout=5)
+    assert probe_run.returncode == 0, probe_run.stderr
+    probe_cpus = probe_run.stdout.splitlines()[0]
+    assert probe_cpus == expected_cpus, f"{layout}: lane probe expected cpus={expected_cpus}, got {probe_cpus}"
+
+
 # --- 6. bin/lane-start MCP relay & GH_TOKEN wiring ---
 
 
@@ -1986,6 +2037,46 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
         assert run.returncode == 0, run.stderr
         assert (tmp_path / "mcp-arg").read_text().strip() == f"http://127.0.0.1:{port}/mcp"
         assert run.stdout.strip() == "key="  # LANE_MCP_KEY unset after piping to relay
+
+        # Rerunning lane-start on a live lane must replace the previous lane-mcp-relay on the same port
+        # rather than failing to bind and leaving seats pinned to the old upstream/key.
+        seen_auth: list[str | None] = []
+
+        class UpB(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_GET(self) -> None:
+                seen_auth.append(self.headers.get("Authorization"))
+                body = b"from-up-b"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        up_b = http.server.ThreadingHTTPServer(("127.0.0.1", 0), UpB)
+        up_b_port = up_b.server_address[1]
+        threading.Thread(target=up_b.serve_forever, daemon=True).start()
+        try:
+            (tmp_path / "mcp-arg").unlink()
+            env_rerun = env | {
+                "LANE_MCP_URL": f"http://127.0.0.1:{up_b_port}/api/mcp",
+                "LANE_MCP_KEY": "rotated-mcp-key",
+            }
+            rerun = subprocess.run(["bash", "-c", block], env=env_rerun, capture_output=True, text=True, timeout=10)
+            assert rerun.returncode == 0, rerun.stderr
+            assert "did not start" not in rerun.stderr, rerun.stderr
+            assert (tmp_path / "mcp-arg").read_text().strip() == f"http://127.0.0.1:{port}/mcp"
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("GET", "/mcp")
+            resp = conn.getresponse()
+            assert resp.status == 200 and resp.read() == b"from-up-b"
+            assert seen_auth == ["Bearer rotated-mcp-key"]
+            conn.close()
+        finally:
+            up_b.shutdown()
+            up_b.server_close()
+            subprocess.run(["pkill", "-f", f"lane-mcp-relay http://127.0.0.1:{up_b_port}/api/mcp {port}"], capture_output=True)
     finally:
         subprocess.run(["pkill", "-f", f"lane-mcp-relay https://mcp.example.test/api/mcp {port}"], capture_output=True)
 

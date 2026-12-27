@@ -37,12 +37,35 @@ cg_limit() {
     [[ -n $ht ]] && awk -v m="$v" -v h="$ht" 'BEGIN { exit !(m > 0 && m / 1048576 < h) }' || return 1
     printf '%s %s\n' "$ver" "$v"
 }
+cpuset_cpus() {
+    local f n
+    for f in "$cgroup/cpuset.cpus.effective" "$cgroup/cpuset/cpuset.cpus"; do
+        [[ -r $f ]] || continue
+        n=$(awk 'BEGIN { RS = ","; FS = "-" }
+            { gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+            NF == 1 && $1 ~ /^[0-9]+$/ { n += 1 }
+            NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && ($2 + 0) >= ($1 + 0) { n += $2 - $1 + 1 }
+            END { if (n > 0) print n }' "$f" 2>/dev/null)
+        if [[ -n $n ]]; then
+            printf '%s' "$n"
+            return 0
+        fi
+    done
+    return 1
+}
 cpus=$(LC_ALL=C awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 > 0 { printf "%.6g", $1 / $2 }' "$cgroup/cpu.max" 2>/dev/null)
 if [[ -z $cpus && -r $cgroup/cpu/cpu.cfs_quota_us && -r $cgroup/cpu/cpu.cfs_period_us ]]; then
     IFS= read -r cg_q 2>/dev/null <"$cgroup/cpu/cpu.cfs_quota_us" || cg_q=
     IFS= read -r cg_p 2>/dev/null <"$cgroup/cpu/cpu.cfs_period_us" || cg_p=
     [[ $cg_q =~ ^[0-9]+$ && $cg_p =~ ^[0-9]+$ ]] &&
         cpus=$(LC_ALL=C awk -v q="$cg_q" -v p="$cg_p" 'BEGIN { if (q > 0 && p > 0) printf "%.6g", q / p }')
+fi
+if cs=$(cpuset_cpus); then
+    if [[ -n $cpus ]]; then
+        cpus=$(LC_ALL=C awk -v q="$cpus" -v s="$cs" 'BEGIN { printf "%.6g", (q + 0 < s + 0) ? (q + 0) : (s + 0) }')
+    else
+        cpus=$cs
+    fi
 fi
 [[ -n $cpus ]] || cpus=$(getconf _NPROCESSORS_ONLN)
 oom_kills() {
