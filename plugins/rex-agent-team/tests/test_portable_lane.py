@@ -785,7 +785,7 @@ def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, 
     ("https://mcp.example.test", "mcp.example.test", "/", "https://mcp.example.test"),
     ("https://mcp.example.test/", "mcp.example.test", "/", "https://mcp.example.test"),
     ("https://mcp.example.test?tenant=a", "mcp.example.test", "/?tenant=a", "https://mcp.example.test"),
-    ("https://mcp.example.test:8443/mcp", "mcp.example.test/mcp", "/mcp", "https://mcp.example.test:8443"),
+    ("https://mcp.example.test:8443/mcp", "mcp.example.test:8443/mcp", "/mcp", "https://mcp.example.test:8443"),
 ])
 def test_the_mcp_key_reaches_an_address_of_any_shape(tmp_path, url, place, way_in, upstream):
     lane_in(tmp_path)
@@ -801,7 +801,7 @@ def test_the_mcp_key_reaches_an_address_of_any_shape(tmp_path, url, place, way_i
     assert given == f"http://lane-keys:7070/{held[0]['standin']}{way_in}"
     # and what a CLI sends there leaves with the key, for the address as it was set
     host, _, path = given.removeprefix("http://lane-keys:7070").partition("/")
-    request = types.SimpleNamespace(scheme="https", host="mcp.example.test", host_header=upstream.removeprefix("https://"), path=f"/{path}", method="POST", headers={}, stream=False)
+    request = types.SimpleNamespace(scheme="https", host="mcp.example.test", port=int(place.partition("/")[0].partition(":")[2] or 443), host_header=upstream.removeprefix("https://"), path=f"/{path}", method="POST", headers={}, stream=False)
     lane_keys().LaneKeys(held).requestheaders(types.SimpleNamespace(request=request, client_conn=types.SimpleNamespace(sni=None)))
     assert (request.headers["authorization"], request.path) == ("Bearer mcp-REAL", way_in)
 
@@ -1135,6 +1135,7 @@ HELD = [
     {"standin": "gho_madeup", "real": "gho_REAL", "at": ["github.com", "api.github.com"]},
     {"standin": "ge-sk-madeup", "real": "ge-sk-REAL", "at": ["app.example/api/identity", "app.example/api/workflows/w1"], "methods": ["GET", "POST"]},
     {"standin": "madeup-mcp", "real": "mcp-REAL", "at": ["app.example/api/mcp"]},
+    {"standin": "madeup-8443", "real": "other-REAL", "at": ["other.example:8443/mcp"]},
 ]
 
 
@@ -1146,8 +1147,9 @@ def sent(url: str, header: str | None, method: str = "GET", named: str | None = 
 def left(url: str, header: str | None, method: str = "GET", named: str | None = None, sni: str | None = None):
     """The request as it leaves for `url`."""
     scheme, _, rest = url.partition("://")
-    host, slash, path = rest.partition("/")
-    request = types.SimpleNamespace(scheme=scheme, host=host, host_header=named or host, path=slash + path or "/", method=method,
+    site, slash, path = rest.partition("/")
+    host, _, port = site.partition(":")
+    request = types.SimpleNamespace(scheme=scheme, host=host, port=int(port or 443), host_header=named or site, path=slash + path or "/", method=method,
                                     headers={} if header is None else {"authorization": header}, stream=False)
     lane_keys().LaneKeys(HELD).requestheaders(types.SimpleNamespace(request=request, client_conn=types.SimpleNamespace(sni=sni or host)))
     assert request.stream is True  # a push of any size goes on as it comes
@@ -1164,6 +1166,7 @@ def test_a_made_up_key_becomes_the_real_one_where_it_belongs():
     assert sent("https://github.com/o/r.git/git-receive-pack", basic("x-access-token:gho_madeup"), "POST") == basic("x-access-token:gho_REAL")
     assert sent("https://app.example/api/workflows/w1/batches", "Bearer ge-sk-madeup", "POST") == "Bearer ge-sk-REAL"
     assert sent("https://app.example/api/identity?x=1", "Bearer ge-sk-madeup") == "Bearer ge-sk-REAL"
+    assert sent("https://other.example:8443/mcp", "Bearer madeup-8443") == "Bearer other-REAL"
 
 
 def test_an_address_that_starts_with_the_made_up_key_gets_the_real_one_and_loses_it():
@@ -1179,6 +1182,8 @@ def test_an_address_that_starts_with_the_made_up_key_gets_the_real_one_and_loses
     ("https://evil.example/", "token gho_madeup", "GET", None),
     ("http://github.com/o/r", "token gho_madeup", "GET", None),  # in the clear
     ("https://api.github.com.evil.example/", "token gho_madeup", "GET", None),
+    ("https://github.com:8443/o/r", "token gho_madeup", "GET", None),  # another service of the same host
+    ("https://other.example/mcp", "Bearer madeup-8443", "GET", None),
     ("https://app.example/api/identity", "Bearer ge-sk-madeup", "GET", "evil.example"),  # another site behind the same front
     ("https://app.example/api/settings", "Bearer ge-sk-madeup", "GET", None),
     ("https://app.example/api/workflows/w10", "Bearer ge-sk-madeup", "GET", None),

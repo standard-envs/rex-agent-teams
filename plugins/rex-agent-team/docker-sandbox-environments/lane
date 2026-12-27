@@ -67,15 +67,15 @@ hold_key() {  # <real key> <made-up one> <methods, or empty for all> <host[/path
     held=$(printf %s "$held" | real=$1 standin=$2 methods=$3 jq -c '. + [{real: env.real, standin: env.standin, at: $ARGS.positional}
         + (if env.methods == "" then {} else {methods: (env.methods / " ")} end)]' --args "${@:4}")
 }
-address_parts() {  # <https address>: sets a_site (with its port), a_path and a_query, the last two maybe empty, and a_place, its host/path as lane-keys.py compares it
+address_parts() {  # <https address>: sets a_site (with its port), a_path and a_query, the last two maybe empty, and a_place, its host[:port]/path as lane-keys.py compares it
     local parts='^https://([A-Za-z0-9.-]+)(:[0-9]+)?(/[^?#]*)?([?][^#]*)?$'
     [[ $1 =~ $parts ]] || return 1
     a_site=${BASH_REMATCH[1]}${BASH_REMATCH[2]-} a_path=${BASH_REMATCH[3]-} a_query=${BASH_REMATCH[4]-}
-    a_place=${BASH_REMATCH[1]}$(sed 's#/*$##' <<<"$a_path")
+    a_place=$a_site$(sed 's#/*$##' <<<"$a_path")
 }
 keys_beside() {  # <lane>: start that container, `lane-keys` on a network only the lane shares, and print the certificate the lane has to trust
     local c=rex-keys-$1 net=rex-lane-$1 hosts run
-    hosts=$(printf %s "$held" | jq -r '[.[].at[] | split("/")[0] | gsub("\\."; "\\.")] | unique | "^(" + join("|") + ")(:[0-9]+)?$"')
+    hosts=$(printf %s "$held" | jq -r '[.[].at[] | split("/")[0] | gsub("\\."; "\\.") | if test(":") then . else . + "(:443)?" end] | unique | "^(" + join("|") + ")$"')
     run='until [ -e /dev/shm/go ]; do sleep 0.1; done; exec mitmdump -q -s /dev/shm/lane-keys.py --set confdir=/dev/shm/ca --mode regular@3128 "$@"'
     far -n "$on" "docker rm --force $c >/dev/null 2>&1; docker network inspect $net >/dev/null 2>&1 || docker network create $net" >/dev/null &&
         far -n "$on" "docker run -d --name $c --network $net --network-alias lane-keys --label rex.lane.keys=$1 --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -e HOME=/dev/shm -e LANE_KEYS=/dev/shm/keys.json --entrypoint sh $keys_image -c $(printf %q "$run") sh --allow-hosts $(printf %q "$hosts")${keys_mode:+ --mode $(printf %q "$keys_mode")}" >/dev/null &&
@@ -908,7 +908,7 @@ EOF
             if [[ -n $LANE_WORKFLOW_ID && -n ${LANE_WORKFLOW_KEY-} ]] && address_parts "$LANE_WORKFLOW_URL"; then  # http:// is this Mac alone, which no lane reaches
                 standin=ge-sk-$(openssl rand -hex 24)
                 hold_key "$LANE_WORKFLOW_KEY" "$standin" "GET POST" "$a_place/identity/current" "$a_place/workflows/$LANE_WORKFLOW_ID"  # what se calls
-                keys+=$'\n'"export LANE_WORKFLOW_KEY=$standin"
+                keys+=$'\n'"export LANE_WORKFLOW_KEY=$standin"  # for any program of the lane: se keeps it for the seats' hooks
             fi
             mcp_url=${LANE_MCP_URL-}
             if [[ -n ${LANE_MCP_KEY-} ]]; then

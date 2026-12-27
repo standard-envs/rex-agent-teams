@@ -5,7 +5,7 @@ its HTTPS through here, where the real one takes its place on the way out, only 
 Anywhere else the made-up value goes on as it is and the site refuses it. Nothing is blocked, and TLS is opened only for
 those sites (mitmdump's allow_hosts): the rest passes through as the lane encrypted it.
 
-LANE_KEYS names a JSON file: [{"standin": ..., "real": ..., "at": ["host" or "host/path", ...], "methods": [...]}].
+LANE_KEYS names a JSON file: [{"standin": ..., "real": ..., "at": ["host[:port][/path]", ...], "methods": [...]}].
 The made-up key is in the Authorization header, or it is the first part of the path, as CLIs take an MCP server as an
 address alone. A web page open in the lane's browser knows neither, so it gets no key.
 """
@@ -23,11 +23,11 @@ from typing import Any
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9/_.~-]*")
 
 
-def covers(place: str, host: str, path: str) -> bool:
-    """Whether `path` on `host` is `place` or below it. Under a path, one that a server could read as another address
+def covers(place: str, site: str, path: str) -> bool:
+    """Whether `path` on `site`, a host:port, is `place` or below it. Under a path, one that a server could read as another address
     (`..`, `//`, an escape) is not: a key for one page must not open the next."""
     where, slash, under = place.partition("/")
-    if host != where:
+    if site != (where if ":" in where else f"{where}:443"):
         return False
     path = path.partition("?")[0]
     if not slash:
@@ -57,7 +57,7 @@ class LaneKeys:
     def requestheaders(self, flow: Any) -> None:
         r = flow.request
         r.stream = True  # a push goes on as it comes, whatever its size
-        # The site is the one connected to. A request whose Host header or TLS names another gets no key: behind a
+        # The site is the one connected to; for one that came to the MCP address, mitmproxy gives the server's own. A request whose Host header or TLS names another gets no key: behind a
         # shared front such as Cloudflare it could be answered by that other site.
         host, named = r.host.lower(), r.host_header or r.host
         if r.scheme != "https" or {(named.rpartition(":")[0] or named).lower(), (flow.client_conn.sni or host).lower()} != {host}:
@@ -66,7 +66,7 @@ class LaneKeys:
             lead = f"/{key['standin']}/"  # an address that starts with the made-up key: the MCP server's
             led = r.path.startswith(lead)
             path = r.path[len(lead) - 1 :] if led else r.path
-            if r.method not in key.get("methods", [r.method]) or not any(covers(p, host, path) for p in key["at"]):
+            if r.method not in key.get("methods", [r.method]) or not any(covers(p, f"{host}:{r.port}", path) for p in key["at"]):
                 continue
             new = f"Bearer {key['real']}" if led else swapped(r.headers.get("authorization", ""), key["standin"], key["real"])
             if new:
