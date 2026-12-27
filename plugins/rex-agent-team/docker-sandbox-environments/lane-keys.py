@@ -6,7 +6,8 @@ Anywhere else the made-up value goes on as it is and the site refuses it. Nothin
 those sites (mitmdump's allow_hosts): the rest passes through as the lane encrypted it.
 
 LANE_KEYS names a JSON file: [{"standin": ..., "real": ..., "at": ["host" or "host/path", ...], "methods": [...]}].
-A key with no `standin` is added to requests that carry none, which is how the MCP address gets its key.
+The made-up key is in the Authorization header, or it is the first part of the path, as CLIs take an MCP server as an
+address alone. A web page open in the lane's browser knows neither, so it gets no key.
 """
 
 from __future__ import annotations
@@ -56,18 +57,20 @@ class LaneKeys:
     def requestheaders(self, flow: Any) -> None:
         r = flow.request
         r.stream = True  # a push goes on as it comes, whatever its size
-        # The site is the one connected to. A request that names another in its Host header gets no key: behind a
+        # The site is the one connected to. A request whose Host header or TLS names another gets no key: behind a
         # shared front such as Cloudflare it could be answered by that other site.
-        named = (r.host_header or r.host).rpartition(":")[0] or (r.host_header or r.host)
-        if r.scheme != "https" or named.lower() != r.host.lower():
+        host, named = r.host.lower(), r.host_header or r.host
+        if r.scheme != "https" or {(named.rpartition(":")[0] or named).lower(), (flow.client_conn.sni or host).lower()} != {host}:
             return
-        header = r.headers.get("authorization", "")
         for key in self.keys:
-            if r.method not in key.get("methods", [r.method]) or not any(covers(p, r.host.lower(), r.path) for p in key["at"]):
+            lead = f"/{key['standin']}/"  # an address that starts with the made-up key: the MCP server's
+            led = r.path.startswith(lead)
+            path = r.path[len(lead) - 1 :] if led else r.path
+            if r.method not in key.get("methods", [r.method]) or not any(covers(p, host, path) for p in key["at"]):
                 continue
-            new = swapped(header, key["standin"], key["real"]) if key.get("standin") else None if header else f"Bearer {key['real']}"
+            new = f"Bearer {key['real']}" if led else swapped(r.headers.get("authorization", ""), key["standin"], key["real"])
             if new:
-                r.headers["authorization"] = new
+                r.path, r.headers["authorization"] = path, new
                 return
 
     def responseheaders(self, flow: Any) -> None:

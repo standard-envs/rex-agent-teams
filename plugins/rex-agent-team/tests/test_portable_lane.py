@@ -708,7 +708,7 @@ def test_docker_up_starts_container_bootstraps_ssh_and_pipes_secrets_without_sbx
     (tmp_path / ".env").write_text(
         f"LANE_RUNTIME=docker\nLANE_HOST={machine}\nLANE_REPO=o/r\n"
         "ANTHROPIC_API_KEY=sk-ant-secret\nOPENAI_API_KEY=sk-openai-secret\n"
-        "LANE_MCP_URL=https://mcp.example.test/api/mcp\nLANE_MCP_KEY=mcp-secret-token\n"
+        "LANE_MCP_URL=https://mcp.example.test/api/mcp?tenant=team\nLANE_MCP_KEY=mcp-secret-token\n"
         f"LANE_WORKFLOW={WORKFLOW}\nLANE_WORKFLOW_URL=https://app.example.test/api/ge\nLANE_WORKFLOW_KEY=ge-sk-workflowsecret\n"
     )
     env = fake(
@@ -749,12 +749,12 @@ def test_docker_up_starts_container_bootstraps_ssh_and_pipes_secrets_without_sbx
     assert held["ge-sk-workflowsecret"]["at"] == ["app.example.test/api/ge/identity/current", f"app.example.test/api/ge/workflows/{WORKFLOW}"]
     assert held["ge-sk-workflowsecret"]["methods"] == ["GET", "POST"]
     assert f"export LANE_WORKFLOW_KEY={held['ge-sk-workflowsecret']['standin']}\n" in piped
-    assert held["mcp-secret-token"] == {"real": "mcp-secret-token", "at": ["mcp.example.test/api/mcp"]}
+    assert held["mcp-secret-token"]["at"] == ["mcp.example.test/api/mcp"]
     assert "THE-CERTIFICATE" in (tmp_path / "root-stdin").read_text()  # the lane trusts it
     assert "class LaneKeys" in (tmp_path / "keys-script").read_text()
     assert "export ANTHROPIC_API_KEY=sk-ant-secret" in piped
     assert "export OPENAI_API_KEY=sk-openai-secret" in piped
-    assert "export LANE_MCP_URL=http://lane-keys:7070/api/mcp" in piped and "LANE_MCP_KEY" not in piped
+    assert f"export LANE_MCP_URL=http://lane-keys:7070/{held['mcp-secret-token']['standin']}/api/mcp\\?tenant=team\n" in piped and "LANE_MCP_KEY" not in piped
     assert "--mode reverse:https://mcp.example.test@7070" in keys_run
     # SSH public key bootstrapped into container as root.
     pub = (tmp_path / ".ssh/rex-lane-docker.pub").read_text().strip()
@@ -778,12 +778,14 @@ def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, 
     assert calls.index(f"> {gone}", next(i for i, c in enumerate(calls) if f"--name {stage} " in c)) and calls[-1] == "> network rm rex-lane-x"
 
 
-def test_a_second_up_leaves_the_running_lanes_keys_alone(tmp_path):
+@pytest.mark.parametrize("gh", ["echo ghp_testtoken", "exit 1"], ids=["with-keys", "with-none"])
+def test_a_second_up_leaves_the_running_lanes_keys_alone(tmp_path, gh):
     lane_in(tmp_path)
     (tmp_path / ".ssh").mkdir()
     (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\n")
     (tmp_path / "container-started").touch()
-    run = subprocess.run([tmp_path / "lane", "up", "x"], env=fake(tmp_path, docker=fake_docker(has_overlay=True), gh="echo ghp_testtoken", rex=""), capture_output=True, text=True)
+    docker = fake_docker(has_overlay=True).replace('    "run "*) touch', '    "run "*) exit 125 ;;\n    "run "*) touch')  # its name is taken
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=fake(tmp_path, docker=docker, gh=gh, rex=""), capture_output=True, text=True)
     assert run.returncode == 1 and "x is already on mac" in run.stderr
     assert "rex-keys-x" not in (tmp_path / "docker-log").read_text()
 
@@ -1104,19 +1106,24 @@ def lane_keys():
 HELD = [
     {"standin": "gho_madeup", "real": "gho_REAL", "at": ["github.com", "api.github.com"]},
     {"standin": "ge-sk-madeup", "real": "ge-sk-REAL", "at": ["app.example/api/identity", "app.example/api/workflows/w1"], "methods": ["GET", "POST"]},
-    {"real": "mcp-REAL", "at": ["app.example/api/mcp"]},
+    {"standin": "madeup-mcp", "real": "mcp-REAL", "at": ["app.example/api/mcp"]},
 ]
 
 
-def sent(url: str, header: str | None, method: str = "GET", named: str | None = None) -> str | None:
+def sent(url: str, header: str | None, method: str = "GET", named: str | None = None, sni: str | None = None) -> str | None:
     """The Authorization header that leaves for `url`."""
+    return left(url, header, method, named, sni).headers.get("authorization")
+
+
+def left(url: str, header: str | None, method: str = "GET", named: str | None = None, sni: str | None = None):
+    """The request as it leaves for `url`."""
     scheme, _, rest = url.partition("://")
     host, slash, path = rest.partition("/")
     request = types.SimpleNamespace(scheme=scheme, host=host, host_header=named or host, path=slash + path or "/", method=method,
                                     headers={} if header is None else {"authorization": header}, stream=False)
-    lane_keys().LaneKeys(HELD).requestheaders(types.SimpleNamespace(request=request))
+    lane_keys().LaneKeys(HELD).requestheaders(types.SimpleNamespace(request=request, client_conn=types.SimpleNamespace(sni=sni or host)))
     assert request.stream is True  # a push of any size goes on as it comes
-    return request.headers.get("authorization")
+    return request
 
 
 def basic(login: str) -> str:
@@ -1129,7 +1136,15 @@ def test_a_made_up_key_becomes_the_real_one_where_it_belongs():
     assert sent("https://github.com/o/r.git/git-receive-pack", basic("x-access-token:gho_madeup"), "POST") == basic("x-access-token:gho_REAL")
     assert sent("https://app.example/api/workflows/w1/batches", "Bearer ge-sk-madeup", "POST") == "Bearer ge-sk-REAL"
     assert sent("https://app.example/api/identity?x=1", "Bearer ge-sk-madeup") == "Bearer ge-sk-REAL"
-    assert sent("https://app.example/api/mcp", None, "POST") == "Bearer mcp-REAL"
+
+
+def test_an_address_that_starts_with_the_made_up_key_gets_the_real_one_and_loses_it():
+    """The CLIs take an MCP server as an address alone, so its made-up key is in there."""
+    request = left("https://app.example/madeup-mcp/api/mcp?x=1", None, "POST")
+    assert (request.headers["authorization"], request.path) == ("Bearer mcp-REAL", "/api/mcp?x=1")
+    for url in ("https://app.example/api/mcp", "https://app.example/guess/api/mcp", "https://app.example/madeup-mcp/api/settings"):  # a web page in the lane's browser
+        request = left(url, None, "POST")
+        assert "authorization" not in request.headers and url.endswith(request.path)
 
 
 @pytest.mark.parametrize(("url", "header", "method", "named"), [
@@ -1142,13 +1157,16 @@ def test_a_made_up_key_becomes_the_real_one_where_it_belongs():
     ("https://app.example/api/workflows/w1/../../settings", "Bearer ge-sk-madeup", "GET", None),
     ("https://app.example/api/workflows/w1/%2e%2e/%2e%2e/settings", "Bearer ge-sk-madeup", "GET", None),
     ("https://app.example/api/workflows/w1", "Bearer ge-sk-madeup", "DELETE", None),
-    ("https://app.example/api/mcp/../settings", None, "GET", None),
-    ("https://app.example/api/mcp", "Bearer the-agents-own", "POST", None),
+    ("https://app.example/madeup-mcp/api/mcp/../settings", None, "GET", None),
     ("https://github.com/o/r", "Basic not-base64!", "GET", None),
     ("https://github.com/o/r", basic("someone:their-own"), "GET", None),
 ])
 def test_anywhere_else_the_request_goes_on_as_it_is(url, header, method, named):
     assert sent(url, header, method, named) == header
+
+
+def test_a_connection_that_names_another_site_in_its_tls_gets_no_key():
+    assert sent("https://app.example/api/identity", "Bearer ge-sk-madeup", sni="evil.example") == "Bearer ge-sk-madeup"
 
 
 # --- 5. bin/lane-usage cgroup v2 memory & OOM awareness ---

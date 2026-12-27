@@ -63,11 +63,11 @@ place() {  # <lane>: set `runtime` and `on` from its row in lanes.csv; one with 
 # requests as Docker's proxy does for a sandbox (lane-keys.py). The lane gets made-up ones.
 keys_image=mitmproxy/mitmproxy:12.3.2@sha256:1287b9c8624fb66542863408db36775f990404ad3963df85557ad430057e7687
 held='[]' keys_mode=
-hold_key() {  # <real key> <made-up one, or empty to add the key where none is sent> <methods, or empty for all> <host[/path]>...
-    held=$(printf %s "$held" | real=$1 standin=$2 methods=$3 jq -c '. + [{real: env.real, at: $ARGS.positional}
-        + (if env.standin == "" then {} else {standin: env.standin} end) + (if env.methods == "" then {} else {methods: (env.methods / " ")} end)]' --args "${@:4}")
+hold_key() {  # <real key> <made-up one> <methods, or empty for all> <host[/path]>...
+    held=$(printf %s "$held" | real=$1 standin=$2 methods=$3 jq -c '. + [{real: env.real, standin: env.standin, at: $ARGS.positional}
+        + (if env.methods == "" then {} else {methods: (env.methods / " ")} end)]' --args "${@:4}")
 }
-place_of() { sed -E 's#^https://##; s#^([^/:]*):[0-9]+#\1#; s#/+$##' <<<"$1"; }  # <https address>: its host/path, as lane-keys.py compares it
+place_of() { sed -E 's#^https://##; s#[?].*##; s#^([^/:]*):[0-9]+#\1#; s#/+$##' <<<"$1"; }  # <https address>: its host/path, as lane-keys.py compares it
 keys_beside() {  # <lane>: start that container, `lane-keys` on a network only the lane shares, and print the certificate the lane has to trust
     local c=rex-keys-$1 net=rex-lane-$1 hosts run
     hosts=$(printf %s "$held" | jq -r '[.[].at[] | split("/")[0] | gsub("\\."; "\\.")] | unique | "^(" + join("|") + ")(:[0-9]+)?$"')
@@ -907,10 +907,10 @@ EOF
             fi
             mcp_url=${LANE_MCP_URL-}
             if [[ -n ${LANE_MCP_KEY-} ]]; then
-                site=$(place_of "$mcp_url")
-                hold_key "$LANE_MCP_KEY" "" "" "$site"
+                standin=$(openssl rand -hex 24)
+                hold_key "$LANE_MCP_KEY" "$standin" "" "$(place_of "$mcp_url")"
                 [[ $mcp_url =~ ^(https://[^/]+)(.*)$ ]]
-                keys_mode=reverse:${BASH_REMATCH[1]}@7070 mcp_url=http://lane-keys:7070${BASH_REMATCH[2]}
+                keys_mode=reverse:${BASH_REMATCH[1]}@7070 mcp_url=http://lane-keys:7070/$standin${BASH_REMATCH[2]}
             fi
             [[ -z $mcp_url ]] || keys+=$'\n'"export LANE_MCP_URL=$(printf %q "$mcp_url")"
             if far -n "$on" "docker image inspect $(printf %q "$image-docker:latest") >/dev/null 2>&1"; then
@@ -934,9 +934,9 @@ EOF
             lane=$2 ready= rm_cmd="LANE_RUNTIME=docker LANE_HOST=$(printf %q "$on") ./lane rm $(printf %q "$2")"
             trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running; $rm_cmd ends it" >&2' EXIT
             beside=() ca=
+            ! far -n "$on" "docker inspect $(printf %q "rex-lane-$2") >/dev/null 2>&1" ||
+                { ready=1; echo "lane: $2 is already on $on; ./lane rm $2 ends it" >&2; exit 1; }  # its keys stay as they are
             if [[ $held != '[]' ]]; then
-                ! far -n "$on" "docker inspect $(printf %q "rex-lane-$2") >/dev/null 2>&1" ||
-                    { ready=1; echo "lane: $2 is already on $on; ./lane rm $2 ends it" >&2; exit 1; }  # its keys stay as they are
                 ca=$(keys_beside "$2") || { no_keys_beside "$2"; exit 1; }
                 bundle=/etc/ssl/certs/ca-certificates.crt own=localhost,127.0.0.1,::1,lane-keys
                 beside=(--network "rex-lane-$2")
