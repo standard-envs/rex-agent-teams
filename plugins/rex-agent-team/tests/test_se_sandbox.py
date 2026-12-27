@@ -238,7 +238,9 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
 
 
 @pytest.mark.parametrize("mounted", [False, True])
-def test_service_resolves_project_before_setup(tmp_path, mounted):
+@pytest.mark.parametrize("branch,other", [("", False), ("work/topic", False), ("work/topic", True),
+                                          ("missing", False), ("tag-only", False)])
+def test_service_resolves_project_before_setup(tmp_path, mounted, branch, other):
     """Resolve the project without moving local changes onto another branch."""
     home = tmp_path / "home"
     home.mkdir()
@@ -254,12 +256,15 @@ def test_service_resolves_project_before_setup(tmp_path, mounted):
         f'[user]\n name = Test\n email = test@example.com\n[url "{source.as_uri()}"]\n insteadOf = https://github.com/org/project.git\n'
     )
     env = {"HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "GIT_CONFIG_NOSYSTEM": "1",
-           "SE_NAME": "lane-a", "SE_REPO": "org/project", "SE_BRANCH": "work/topic"}
+           "SE_NAME": "lane-a", "SE_REPO": "org/project"}
+    if branch:
+        env["SE_BRANCH"] = branch
     subprocess.run(["git", "init", "-q", "-b", "main", source], env=env, check=True)
     (source / "tracked").write_text("base\n")
     subprocess.run(["git", "-C", source, "add", "tracked"], env=env, check=True)
     subprocess.run(["git", "-C", source, "commit", "-qm", "initial"], env=env, check=True)
     subprocess.run(["git", "-C", source, "branch", "work/topic"], env=env, check=True)
+    subprocess.run(["git", "-C", source, "tag", "tag-only"], env=env, check=True)
     workspace = tmp_path / "workspace"
     project = workspace / "project"
     project.mkdir(parents=True)
@@ -271,14 +276,50 @@ def test_service_resolves_project_before_setup(tmp_path, mounted):
         (project / "local").write_text("untracked\n")
     script = (HERE / "bin/lane-start").read_text().split("# Where the work starts")[0]
     script = re.sub(r"(?<![\w}])/workspace/", str(workspace) + "/", script.replace("/opt/lane", str(tmp_path)))
-    result = subprocess.run(["bash", "-s", "--", "lane-a"], check=False, input=script + 'echo "$dir"\n', cwd=project,
-                            env=env, text=True, capture_output=True)
+
+    def start():
+        """Run the service checkout portion of lane-start with a disposable workspace."""
+        return subprocess.run(["bash", "-s", "--", "lane-a"], check=False, input=script + 'echo "$dir"\n', cwd=project,
+                              env=env, text=True, capture_output=True)
+
+    result = start()
+    if branch in {"missing", "tag-only"}:
+        assert result.returncode != 0
+        assert branch in result.stderr
+        assert not (home / "prepared").exists()
+        return
     assert result.returncode == 0, result.stderr
     checkout = home / "workspace/project"
-    assert result.stdout.strip() == str((project if mounted else checkout).resolve())
+    selected = Path(result.stdout.strip())
+    assert (home / "prepared").read_text().strip() == (branch or "main")
+    if mounted and branch:
+        assert selected.parent == project / ".worktrees"
+    else:
+        assert selected == (project if mounted else checkout).resolve()
     assert checkout.is_symlink() == mounted
-    assert (home / "prepared").read_text().strip() == "main"
+    if branch:
+        (home / "prepared").unlink()
+        if other:
+            mirror = tmp_path / "mirror.git"
+            subprocess.run(["git", "clone", "-q", "--bare", source, mirror], env=env, check=True)
+            subprocess.run(["git", "-C", selected, "remote", "add", "-f", "other", mirror], env=env, check=True)
+            subprocess.run(["git", "-C", selected, "branch", "-u", f"other/{branch}"], env=env, check=True)
+        subprocess.run(["git", "-C", source, "switch", "-q", branch], env=env, check=True)
+        (source / "tracked").write_text("advanced\n")
+        subprocess.run(["git", "-C", source, "commit", "-qam", "advance"], env=env, check=True)
+        if mounted:
+            moved = project / ".worktrees/other name"
+            subprocess.run(["git", "-C", project, "worktree", "move", selected, moved], env=env, check=True)
+            selected = moved
+        elif not other:
+            subprocess.run(["git", "-C", selected, "branch", "--unset-upstream"], env=env, check=True)
+        again = start()
+        assert again.returncode == 0, again.stderr
+        assert again.stdout.strip() == str(selected)
+        assert (home / "prepared").read_text().strip() == branch
+        assert (selected / "tracked").read_text() == "advanced\n"
     if mounted:
+        assert subprocess.check_output(["git", "branch", "--show-current"], cwd=project, env=env).strip() == b"main"
         assert subprocess.check_output(["git", "show", ":tracked"], cwd=project, env=env) == b"staged\n"
         assert (project / "tracked").read_text() == "unstaged\n"
         assert (project / "local").read_text() == "untracked\n"
@@ -307,6 +348,32 @@ def test_warning_hook_forwards_actual_service_message(tmp_path, status, expected
         "--run", str(run), "send", "orchestrator", env["SE_WARNING_MESSAGE"], "--from", "minder", "--when-idle",
     ]
     assert "lane-done" not in sent
+
+
+def test_diverged_branch_leaves_main_status_clean(tmp_path):
+    """A failed fast-forward must not expose the linked worktree in the original clone."""
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+    (tmp_path / ".gitconfig").write_text('[user]\n name = Test\n email = test@example.com\n')
+    source = tmp_path / "source/project"
+    clone = tmp_path / "workspace/project"
+
+    def git(folder, *args):
+        """Run Git in the isolated checkout and return its standard output."""
+        return subprocess.check_output(["git", *args], cwd=folder, env=env)
+
+    git(tmp_path, "init", "-q", "-b", "main", source)
+    git(source, "commit", "-qm", "base", "--allow-empty")
+    git(tmp_path, "clone", "-q", source.as_uri(), clone)
+    for repo, message in [(source, "remote"), (clone, "local")]:
+        git(repo, "switch", "-qc", "topic")
+        git(repo, "commit", "-qm", message, "--allow-empty")
+    git(clone, "switch", "-q", "main")
+    result = subprocess.run([HERE / "bin/lane-repo", source.as_uri(), "topic"], env=env, capture_output=True, check=False)
+    assert result.returncode != 0
+    assert b"fast-forward" in result.stderr
+    assert git(clone, "status", "--porcelain") == b""
+    assert git(clone, "branch", "--show-current") == b"main\n"
+    assert git(clone, "log", "-1", "--format=%s", "topic") == b"local\n"
 
 
 def test_existing_clone_gets_save_excludes(tmp_path):
