@@ -2246,12 +2246,21 @@ def on_default(root: Path, commit: str) -> bool:
     return git(root, "merge-base", "--is-ancestor", commit, base) is not None
 
 
+def preserved_detached(root: Path, commit: str, merged_heads: set[str]) -> bool:
+    """Whether detached `commit` matches a merged ticket's outcome head on the board or is under refs/remotes/origin/."""
+    return bool(commit) and (
+        commit in merged_heads
+        or bool(git(root, "for-each-ref", "--contains", commit, "refs/remotes/origin/"))
+    )
+
+
 def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
     """The owner's explicit release of the worktree, including its ignored output. Keep the branch. The
     ticket is done, and its PR merged at the tree's commit, or it never had one and the commit is on the
-    remote's default branch, so nothing of the tree's own is lost. The main checkout is read from the tree,
-    so it runs from any folder outside it, also for a repository inside another; with the tree already
-    gone, the current folder has to be that checkout."""
+    remote's default branch (or, for a detached checkout, matches a merged ticket's recorded outcome head
+    or `refs/remotes/origin/`), so nothing of the tree's own is lost. The main checkout is read from the
+    tree, so it runs from any folder outside it, also for a repository inside another; with the tree
+    already gone, the current folder has to be that checkout."""
     seat = seat_of(args, run)
     root = here = Path.cwd()
     if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
@@ -2272,7 +2281,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
 
     def check_board(
         events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]
-    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path] | None:
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path, set[str]] | None:
         t = ticket(tickets, args.id)
         if not t["worktree"] and any(str(e["id"]) == t["id"] and e.get("worktree_gone") for e in events):
             return None  # asked for again
@@ -2334,9 +2343,15 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         for other in tickets.values():
             if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
                 raise Refused(f"{other['id']} still uses {path}")
-        return t, o, first, path
+        merged_heads = {
+            m["head"]
+            for other in tickets.values()
+            for m in other["merged_prs"].values()
+            if m.get("head")
+        }
+        return t, o, first, path, merged_heads
 
-    def read_state() -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path] | None:
+    def read_state() -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path, set[str]] | None:
         with locked(run):
             if ended_marker(run).exists():
                 raise Refused("the team has ended (`board left --end` ran): the board takes no more changes")
@@ -2349,7 +2364,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
     if state is None:
         print(f"{args.id}: its worktree was already removed")
         return 0
-    t, o, first, path = state
+    t, o, first, path, _ = state
 
     if not os.path.lexists(path):
         # A full store can lose the receipt after Git succeeds. A retry verifies both absences
@@ -2362,7 +2377,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             checked = check_board(events, tickets)
             if checked is None:
                 return []
-            _, o2, first2, path2 = checked
+            _, o2, first2, path2, _ = checked
             branch2 = "refs/heads/" + o2["merged_branch"] if o2 else None
             trees = linked()
             if trees.get(path2) is None and not os.path.lexists(path2) and (
@@ -2391,7 +2406,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if state is None:
             print(f"{args.id}: its worktree was already removed")
             return 0
-        t, o, first, path = state
+        t, o, first, path, merged_heads = state
         if path != locked_path:
             raise Refused(f"{args.id}: its worktree changed to {path}; retry `board worktree-rm {args.id}`")
         branch = "refs/heads/" + o["merged_branch"] if o else None
@@ -2406,7 +2421,10 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         # any seat's server keeps the tree: one from an earlier owner, or an earlier run
         if holds.left_running(str(path), None, run):
             raise Refused(f"stop the servers in {path} first")
-        if not o and not on_default(root, row["HEAD"]):
+        if not o and not (
+            on_default(root, row["HEAD"])
+            or ("branch" not in row and preserved_detached(root, row["HEAD"], merged_heads))
+        ):
             raise Refused(f"keep {path}: its commit {row['HEAD'][:10]} is not on the remote's default branch")
         if (o and (row.get("HEAD") != o["head"] or row.get("branch") != branch or worktree_identity(path) != o["tree_identity"])
                 or git(path, "rev-parse", "--show-toplevel") != str(path)

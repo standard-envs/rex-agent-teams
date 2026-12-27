@@ -142,7 +142,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
    ticket at or below its rung is on the board or can be added from the tracker: the minder's count is
-   the cue. When one seat or none is working and
+   the cue. While the critical path's end-to-end proof is open, leave seats idle rather than inventing
+   overlapping offline mock probes or side work. When one seat or none is working and
    every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,
    what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
    In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
@@ -183,7 +184,9 @@ ticket: a new ticket clears the seat into a full onboarding.
 
 Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"` and then
-`team assign <seat> <ticket>`, which sends it the spec.
+`team assign <seat> <ticket>`, which sends it the spec. Before reusing the worktree or closing a taken-over
+ticket, check `pgrep` with a bracketed ticket/worktree pattern (`pgrep -af` on Linux/lane, `pgrep -fl` on
+macOS) to verify the previous owner's test or server processes have exited.
 
 ## Claims
 
@@ -224,6 +227,9 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   passed until every required pass criterion is met.
 - Verify remote branches and PR state directly in this turn before reporting them as confirmed, instead of
   relaying a seat's report as your own check.
+- Name the last observed execution boundary in progress and readiness updates: never treat an intercepted
+  request, saved config, or fallback runner path as proof of downstream execution parity. Publish user-facing
+  traces or architecture docs to the tracker rather than linking local sandbox file paths.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -271,6 +277,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - Never tell a worker seat to run `board done`: workers close a ticket with `board put <id> --done` (or wait for
   the orchestrator to run `board done <id>`). When reassigning a ticket with an existing worktree, tell the new
   seat that the orchestrator removes that inherited worktree after merge.
+- Assign `build`, `hard`, `database`, `qa`, and `research` tickets to qualified worker seats; never take or
+  author build PRs as the orchestrator while a qualified worker seat exists (only explicit user-ordered
+  emergency cleanup or wind-down is exempt). Keep medium and weak seats off core architecture and
+  multi-surface feature PRs. Never run `git pull`, `git merge`, or `git checkout` in the shared root checkout.
 
 ## The two stops
 
@@ -281,7 +291,10 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
   `max_pr_lines` is split first; it counts changed lines outside tests and lockfiles, not files, so a
-  plan that touches many files is split too). Never approve a change that alters a user's task or eval
+  plan that touches many files is split too). Before fanning out parallel build PRs on a new integration
+  or launch flow, trace an existing working path end-to-end and prove one thin vertical slice against the
+  actual downstream consumer (confirming the old path cannot also pass the check) before scaling out
+  parallel PRs or speculative mapping or test suites. Never approve a change that alters a user's task or eval
   behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
   a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
   masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
@@ -294,7 +307,8 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   sign-in, account or test data QA will need. Refuse a plan whose "What I read" names no doc of the repo and does
   not say where it looked.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff. Check the recorded run scope, revision and edits against the proposed head. At that same head,
+  diff. Split a PR instead of approving it when actual non-test size exceeds `max_pr_lines` or doubles the
+  Stop 1 estimate without an approved scope expansion. Check the recorded run scope, revision and edits against the proposed head. At that same head,
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
   Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
   Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate

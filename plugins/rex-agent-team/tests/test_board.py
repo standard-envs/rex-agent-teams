@@ -3190,6 +3190,87 @@ def test_a_no_pr_tree_is_judged_by_the_default_branch_the_remote_names(run, no_p
 
 
 @pytest.mark.parametrize("argv", [
+    ["--seat", "agent4", "worktree-rm", "T2"],
+    ["worktree-rm", "--seat", "agent4", "T2"],
+    ["worktree-rm", "T2", "--seat", "agent4"],
+    ["--seat", "orchestrator", "worktree-rm", "T2"],
+    ["worktree-rm", "T2", "--seat", "orchestrator"],
+])
+def test_worktree_rm_removes_clean_detached_no_pr_tree_at_merged_outcome_head(run, cleanup_tree, tmp_path, monkeypatch, argv):
+    repo = Path.cwd()
+    git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    git(cleanup_tree, "commit", "--allow-empty", "-qm", "pr head")
+    pr_head = git(cleanup_tree, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": pr_head, "branch": "feature",
+    })
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    qa_tree = tmp_path / "qa-detached"
+    git(repo, "worktree", "add", "-q", "--detach", str(qa_tree), pr_head)
+    assert b(run, "add", "qa check", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    assert b(run, "note", "T2", "checkout", "--worktree", str(qa_tree), "--seat", "agent4") == 0
+    assert b(run, "put", "T2", "--done", "--seat", "agent4") == 0
+    assert b(run, *argv) == 0
+    assert not qa_tree.exists() and tickets(run)["T2"]["worktree"] is None
+
+
+@pytest.mark.parametrize("argv", [
+    ["--seat", "agent1", "worktree-rm", "T1"],
+    ["worktree-rm", "T1", "--seat", "agent1"],
+])
+def test_worktree_rm_removes_clean_detached_no_pr_tree_at_origin_ref(run, tmp_path, monkeypatch, argv):
+    repo, tree = tmp_path / "repo", tmp_path / "detached"
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    git(repo, "commit", "--allow-empty", "-qm", "base")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "checkout", "-qb", "side")
+    git(repo, "commit", "--allow-empty", "-qm", "on remote branch")
+    side_head = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "update-ref", "refs/remotes/origin/side", side_head)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "-D", "side")
+    git(repo, "worktree", "add", "-q", "--detach", str(tree), side_head)
+    monkeypatch.chdir(repo)
+    assert b(run, "add", "verify", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "checkout", "--worktree", str(tree), "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    assert b(run, *argv) == 0
+    assert not tree.exists() and tickets(run)["T1"]["worktree"] is None
+
+
+@pytest.mark.parametrize("case", ["local_branch", "dirty_detached", "unpushed_detached"])
+def test_worktree_rm_still_refuses_branched_dirty_or_unpushed_no_pr_trees(run, cleanup_tree, tmp_path, monkeypatch, capsys, case):
+    repo = Path.cwd()
+    git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    git(cleanup_tree, "commit", "--allow-empty", "-qm", "pr head")
+    pr_head = git(cleanup_tree, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": pr_head, "branch": "feature",
+    })
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    tree = tmp_path / f"tree-{case}"
+    if case == "local_branch":
+        git(repo, "worktree", "add", "-qb", "local-qa", str(tree), pr_head)
+    else:
+        git(repo, "worktree", "add", "-q", "--detach", str(tree), pr_head)
+    if case == "dirty_detached":
+        (tree / "untracked").write_text("keep")
+    elif case == "unpushed_detached":
+        git(tree, "commit", "--allow-empty", "-qm", "local only")
+    assert b(run, "add", "qa check", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    assert b(run, "note", "T2", "checkout", "--worktree", str(tree), "--seat", "agent4") == 0
+    assert b(run, "put", "T2", "--done", "--seat", "agent4") == 0
+    capsys.readouterr()
+    assert b(run, "worktree-rm", "T2", "--seat", "agent4") == 1
+    assert tree.exists() and tickets(run)["T2"]["worktree"] == str(tree)
+
+
+@pytest.mark.parametrize("argv", [
     ["--seat", "agent1", "worktree-rm", "T1"],
     ["worktree-rm", "--seat", "agent1", "T1"],
     ["worktree-rm", "T1", "--seat", "agent1"],

@@ -867,6 +867,38 @@ def test_a_search_of_the_project_folder_passes(run, command, tmp_path, monkeypat
     assert guard(bash(command, str(tmp_path / "work")), run) is None
 
 
+def test_searching_lane_unpushed_is_allowed_while_other_home_folders_stay_refused(run, checkout, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    for folder in (".lane-unpushed/repo", ".cache", "workspace", ".ssh"):
+        (home / folder).mkdir(parents=True)
+    (home / ".lane-unpushed" / "to-home").symlink_to(home)
+    (home / ".lane-unpushed" / "to-ssh").symlink_to(home / ".ssh")
+    monkeypatch.setenv("HOME", str(home))
+    for command in (
+        "find $HOME/.lane-unpushed -name commits.bundle",
+        "rg foo $HOME/.lane-unpushed",
+        "fd commits $HOME/.lane-unpushed",
+    ):
+        assert guard(bash(command, str(checkout)), run) is None, command
+    grep_ok = {"tool_name": "Grep", "cwd": str(checkout), "tool_input": {"pattern": "commits", "path": str(home / ".lane-unpushed")}}
+    assert guard(grep_ok, run) is None
+    for command in (
+        "find $HOME -name x",
+        "find $HOME/.cache -name x",
+        "find $HOME/workspace -name x",
+        "rg foo $HOME/.cache",
+        "rg foo $HOME/workspace",
+        "find .worktrees -name x",
+        "find $HOME/.lane-unpushed/to-home -name x",
+        "find $HOME/.lane-unpushed/to-ssh -name x",
+    ):
+        got = guard(bash(command, str(checkout)), run)
+        assert got and got["permissionDecision"] == "deny", command
+    for bad_path in (home, home / ".cache", home / "workspace", home / ".lane-unpushed" / "to-home", home / ".lane-unpushed" / "to-ssh"):
+        got = guard({"tool_name": "Grep", "cwd": str(checkout), "tool_input": {"pattern": "x", "path": str(bad_path)}}, run)
+        assert got and got["permissionDecision"] == "deny", bad_path
+
+
 @pytest.mark.parametrize("command", ["rm -rf $HOME/.cache/T1", f"rm -rf {Path.home()}/.cache/T1"])
 def test_a_seat_deletes_its_own_scratch_by_its_typed_path(run, checkout, command):
     board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])

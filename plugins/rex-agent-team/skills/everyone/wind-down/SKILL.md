@@ -102,6 +102,9 @@ Its first line names the previous run's Pick-up-here issue on this board, and th
 linking forward to the new one when you open it. Never post this run's handoff on an earlier run's issue.
 
 **The teardown list is yours.** Check it before you clear a seat and before you say "done" or "restart".
+When taking over or reassigning a quiet or stuck seat's ticket, run the bracketed `pgrep` check (`pgrep -af`
+on Linux/lane, `pgrep -fl` on macOS) for that ticket and worktree before reusing the worktree or closing the
+ticket, and stop only a confirmed PID matching that ticket/worktree.
 
 **RCA in the same turn.** When a regression or a failed ticket shows, write its root cause then, in the
 first person: what happened, why, and the fix that stops it happening again, marked as in place, in a PR,

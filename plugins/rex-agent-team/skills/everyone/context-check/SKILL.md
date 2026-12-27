@@ -9,11 +9,12 @@ Record each observation as you go under "What I read". Pair the claim with file 
 endpoints, the revision, command and observed verdict. Label skipped, inferred and unverified results
 separately. A plan without this gets no approval, and planning blind is a deduction (`no-context`).
 
-1. **The ticket:** its text, every comment, its last handoff line, any branch already started
-   (`git ls-remote origin '*<ticket id>*'`, with the id in lower case for a Linear ticket, as its branch
-   names it: `*eng-42*`). On a ticket whose spec or ruling says offline or no remote access, list local
-   refs instead (`git branch -a --list '*<ticket id>*'`) and say so in "What I read". Read any branch it
-   finds before you plan, and build on it.
+1. **The ticket:** read the ticket text, every comment, its last handoff line, its spec, and this run's
+   rulings first. Only when neither the spec nor the rulings mark the ticket offline or local-only (or
+   forbid remote access), check remote branches with `git ls-remote origin '*<ticket id>*'` (with the id
+   in lower case for a Linear ticket, as its branch names it: `*eng-42*`); otherwise list local refs
+   instead (`git branch -a --list '*<ticket id>*'`) and record that under "What I read". Read any branch
+   it finds before you plan, and build on it.
 2. **The rulings, then the repo's own docs:** this run's rulings and the repo rules that apply to the files you'll
    touch. Then, before the code, its architecture notes, decision records and runbooks for the area, found through
    its index or docs graph when it has one. Name each note, what it decides for this ticket, and whether the code
