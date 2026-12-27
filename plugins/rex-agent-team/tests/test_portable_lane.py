@@ -98,6 +98,7 @@ case "$*" in
     "load"*) cat >/dev/null; touch $HOME/loaded ;;
     "save "*) echo "saved-image" ;;
     "start "*) touch $HOME/container-started ;;
+    "unpause "*) touch $HOME/container-started ;;
     "run "*) touch $HOME/container-started; echo "{CID}000000000000" ;;
     "rm --force "*) touch $HOME/container-gone ;;
     "exec -i -u root"*) cat >> $HOME/root-stdin ;;
@@ -334,6 +335,28 @@ stage="${{@: -1}}"
     assert untracked_plugin.returncode == 2
     assert "untracked-skill.md" in untracked_plugin.stderr
     assert not (tmp_path / "docker").exists()
+    stray_skill.unlink()
+
+    # 5. Pushing from a private/non-GitHub remote must not leak internal hostnames or SSH userinfo
+    # into lane.json or OCI image labels.
+    for private_remote in (
+        "ssh://alice@git.corp.internal:2222/team/repo.git",
+        "corp@internal.example:team/repo.git",
+    ):
+        (tmp_path / "docker").unlink(missing_ok=True)
+        subprocess.run(["git", "-C", str(here.parent), "remote", "set-url", "origin", private_remote], check=True)
+        priv_docker = f"""echo "$*" >> {tmp_path}/docker
+stage="${{@: -1}}"
+cp "$stage/lane.json" {tmp_path}/staged-lane.json"""
+        priv_env = fake(tmp_path, docker=priv_docker) | {"TMPDIR": str(tmp_path)}
+        priv_run = subprocess.run([here / "build-portable", "--push"], env=priv_env, capture_output=True, text=True)
+        assert priv_run.returncode == 0, priv_run.stderr
+        cmd_text = (tmp_path / "docker").read_text()
+        staged_json = json.loads((tmp_path / "staged-lane.json").read_text())
+        assert "org.opencontainers.image.source" not in cmd_text, f"private remote leaked into OCI label: {cmd_text}"
+        assert "plugin_repo" not in staged_json, f"private remote leaked into lane.json: {staged_json}"
+        for leak in ("git.corp.internal", "internal.example", "alice"):
+            assert leak not in cmd_text and leak not in json.dumps(staged_json)
 
 
 def test_build_portable_with_local_includes_local_only_on_local_load(tmp_path):
@@ -724,6 +747,40 @@ def test_docker_rm_with_yes_on_stopped_container_skips_wind_down_and_saves(tmp_p
     assert (tmp_path / "lanes.csv").read_text().splitlines()[1:] == []
 
 
+def test_docker_rm_unpauses_paused_container_before_saving(tmp_path):
+    """A paused Docker lane is unpaused (not started) before packing so ./lane rm saves it cleanly."""
+    lane_in(tmp_path)
+    (tmp_path / "lanes.csv").write_text(
+        "lane,rex,ssh,board,updated\n"
+        "x,ssh://x.box.lane-docker,ssh x.box.lane-docker,http://127.0.0.1:20001/,t\n"
+    )
+    (tmp_path / "tgz").write_bytes(copy_of(GOOD))
+    # Match real Docker: `docker start` fails on a paused container; `docker unpause` resumes it.
+    docker = fake_docker(status="paused").replace(
+        '"start "*) touch $HOME/container-started ;;',
+        '"start "*) echo "Error: cannot start a paused container, try unpause instead" >&2; exit 1 ;;',
+    )
+    ssh = TO_BOX + f'echo "$*" >> {tmp_path}/reached; [[ $* != *"bash -s" ]] || cat {tmp_path}/tgz; cat >/dev/null'
+    env = fake(
+        tmp_path,
+        docker=docker,
+        ssh=ssh,
+        sbx="echo SBX_CALLED >> $HOME/sbx-bad; exit 1",
+        psql='q=$(cat); [[ $q != *"count(*)"* ]] || echo 5',
+        createdb="",
+        rex="",
+        pkill="",
+        date=DATE,
+    )
+    run = subprocess.run([tmp_path / "lane", "rm", "x"], input="y\n", env=env, capture_output=True, text=True, timeout=15)
+    assert run.returncode == 0, run.stderr
+    dlog = (tmp_path / "docker-log").read_text()
+    assert "> unpause rex-lane-x\n" in dlog
+    assert "> start rex-lane-x\n" not in dlog
+    assert "> rm --force rex-lane-x\n" in dlog
+    assert (tmp_path / "lanes.csv").read_text().splitlines()[1:] == []
+
+
 def test_lane_ls_lists_docker_hosts_alongside_sbx(tmp_path):
     lane_in(tmp_path)
     (tmp_path / "lanes.csv").write_text(
@@ -1027,6 +1084,15 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
     assert mod._is_valid_header_name("Mcp-Session-Id")
     assert not mod._is_valid_header_name("Bad\r\nName")
 
+    # Upstream base query parameters must be preserved alongside per-request query parameters.
+    import urllib.parse
+    base_with_q = urllib.parse.urlsplit("https://mcp.example.test/api/mcp?env=prod")
+    assert mod._target_path(base_with_q, "/mcp?session=42") == "/api/mcp?env=prod&session=42"
+    assert mod._target_path(base_with_q, "/mcp") == "/api/mcp?env=prod"
+
+    stalled_release = threading.Event()
+    stalled_upstream_closed = threading.Event()
+
     class SSEUpstream(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -1034,6 +1100,24 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
             return
 
         def do_GET(self) -> None:
+            if self.path.endswith("/stall-headers"):
+                # Never sends response headers; wait until the relay closes this upstream socket on client cancel.
+                self.connection.settimeout(0.05)
+                try:
+                    deadline = time.monotonic() + 3.0
+                    while not stalled_release.is_set() and time.monotonic() < deadline:
+                        try:
+                            if self.connection.recv(1) == b"":
+                                stalled_upstream_closed.set()
+                                return
+                        except TimeoutError:
+                            continue
+                        except OSError:
+                            stalled_upstream_closed.set()
+                            return
+                finally:
+                    self.close_connection = True
+                return
             if self.path.endswith("/delayed-json"):
                 # Pause longer than connect_timeout (0.3s) BEFORE sending response headers,
                 # and pause again mid-body on a fixed Content-Length JSON response.
@@ -1121,7 +1205,15 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
         assert b"HTTP/1.1 200 " in raw
         assert b"data: one" in raw
         assert b"502 Bad Gateway" not in raw
+
+        # Stalled upstream gateway must be cancelled (upstream socket closed & handler thread freed)
+        # promptly when the seat client disconnects instead of leaking a thread indefinitely.
+        with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
+            sock.sendall(b"GET /mcp/stall-headers HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            time.sleep(0.15)
+        assert stalled_upstream_closed.wait(timeout=1.5), "relay kept stalled upstream open after client disconnected"
     finally:
+        stalled_release.set()
         server.shutdown()
         server.server_close()
         upstream.shutdown()
@@ -1355,7 +1447,7 @@ def test_lane_usage_prefers_cgroup_v2_limits_and_oom_kills_inside_container(tmp_
     (root / "sys/fs/cgroup/memory.stat").write_text(f"inactive_file {1000 * 1024 * 1024}\n")
     (root / "sys/fs/cgroup/memory.swap.current").write_text(str(128 * 1024 * 1024) + "\n")
     (root / "sys/fs/cgroup/memory.events").write_text("low 0\nhigh 0\nmax 0\noom 2\noom_kill 2\n")
-    (root / "sys/fs/cgroup/cpu.max").write_text("800000 100000\n")
+    (root / "sys/fs/cgroup/cpu.max").write_text("50000 100000\n")
 
     env = fake(tmp_path, sleep='kill "$PPID"') | {"LANE_ROOT": str(root)}
     run = subprocess.run([HERE / "bin/lane-usage"], env=env, capture_output=True, text=True, timeout=5)
@@ -1364,7 +1456,7 @@ def test_lane_usage_prefers_cgroup_v2_limits_and_oom_kills_inside_container(tmp_
     assert len(lines) == 2
     cols = lines[1].split("\t")
     # time, load1, cpus, mem_available_mib, mem_total_mib, swap_used_mib, oom_kills, mem_wait_avg10
-    assert cols[2] == "8"
+    assert cols[2] == "0.5"
     assert cols[3] == "11384"  # 16384 - 6000 + 1000
     assert cols[4] == "16384"
     assert cols[5] == "128"
@@ -1506,7 +1598,8 @@ sleep 10
     finally:
         subprocess.run(["pkill", "-f", f"{relay_stub} https://mcp.example.test/api/mcp {port}"], capture_output=True)
 
-    # Port collision: when another process already holds MCP_RELAY_PORT, lane-start must NOT configure MCP_GATEWAY_URL.
+    # Port collision: when another process already holds MCP_RELAY_PORT, lane-start must NOT configure MCP_GATEWAY_URL,
+    # AND setup_check must STILL include `lane-mcp --check` so MCP verification is not silently skipped.
     blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     blocker.bind(("127.0.0.1", 0))
@@ -1514,10 +1607,17 @@ sleep 10
     occupied_port = blocker.getsockname()[1]
     try:
         (tmp_path / "mcp-arg").unlink(missing_ok=True)
+        team_toml = tmp_path / "team.toml"
+        team_toml.write_text('setup_check = "lane-ready --check"\n')
+        setup_check_lines = script[
+            script.index('check="lane-ready --check"'):script.index("# LANE_RTK:")
+        ]
+        collision_script = block + f'\nrun={team_toml}\n' + setup_check_lines
         env2 = env | {"MCP_RELAY_PORT": str(occupied_port)}
-        collision = subprocess.run(["bash", "-c", block], env=env2, capture_output=True, text=True, timeout=10)
+        collision = subprocess.run(["bash", "-c", collision_script], env=env2, capture_output=True, text=True, timeout=10)
         assert collision.returncode == 0, collision.stderr
         assert "lane-mcp-relay did not start" in collision.stderr
         assert not (tmp_path / "mcp-arg").exists(), "lane-mcp must not be pointed at an unrelated listener on a colliding port"
+        assert "lane-mcp --check" in team_toml.read_text(), f"setup_check must still verify MCP when relay fails: {team_toml.read_text()!r}"
     finally:
         blocker.close()

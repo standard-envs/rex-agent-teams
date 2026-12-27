@@ -317,8 +317,13 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         say "$(date '+%F %T') saving $lane ($vm)"
         if [[ $runtime == docker ]]; then
             st=$(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) || st=
-            [[ $st == running ]] || far -n "${on:-mac}" "docker start $(printf %q "rex-lane-$lane")" >/dev/null ||
-                keep "Docker would not start the stopped lane to save it"
+            if [[ $st == paused ]]; then
+                far -n "${on:-mac}" "docker unpause $(printf %q "rex-lane-$lane")" >/dev/null ||
+                    keep "Docker would not unpause the lane to save it"
+            elif [[ $st != running ]]; then
+                far -n "${on:-mac}" "docker start $(printf %q "rex-lane-$lane")" >/dev/null ||
+                    keep "Docker would not start the stopped lane to save it"
+            fi
         fi
         for ((try = 0; ; try++)); do
             { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$lane" "$vm")" bash -s <"$here/sync/pack.sh" |

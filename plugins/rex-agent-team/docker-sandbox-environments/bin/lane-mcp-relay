@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import http.client
 import http.server
+import io
 import os
 import posixpath
 import re
+import selectors
 import signal
+import socket
 import ssl
 import sys
 import time
@@ -59,6 +62,136 @@ def _clean_header_value(value: str) -> str:
 
 class _ClientReadTimeout(Exception):
     pass
+
+
+class _ClientDisconnected(Exception):
+    pass
+
+
+def _wait_for_upstream(up_sock: socket.socket, client_sock: socket.socket) -> None:
+    """Wait until up_sock has bytes ready, aborting immediately if client_sock closes."""
+    if isinstance(up_sock, ssl.SSLSocket) and up_sock.pending() > 0:
+        return
+    if client_sock.fileno() < 0:
+        raise _ClientDisconnected()
+    with selectors.DefaultSelector() as sel:
+        sel.register(up_sock, selectors.EVENT_READ, "up")
+        try:
+            sel.register(client_sock, selectors.EVENT_READ, "client")
+        except (OSError, ValueError) as exc:
+            raise _ClientDisconnected() from exc
+        while True:
+            try:
+                events = sel.select()
+            except OSError as exc:
+                if client_sock.fileno() < 0:
+                    raise _ClientDisconnected() from exc
+                raise
+            if any(key.data == "up" for key, _ in events):
+                return
+            if any(key.data == "client" for key, _ in events):
+                try:
+                    if len(client_sock.recv(1, socket.MSG_PEEK)) == 0:
+                        raise _ClientDisconnected()
+                except OSError as exc:
+                    raise _ClientDisconnected() from exc
+                # Client has unread pipelined bytes rather than EOF; stop polling client_sock
+                # for this response so select() does not busy-loop.
+                sel.unregister(client_sock)
+
+
+class _CancelableReader:
+    """Buffered reader over up_sock that checks client_sock for disconnect before every blocking recv."""
+
+    def __init__(self, raw: io.RawIOBase, up_sock: socket.socket, client_sock: socket.socket) -> None:
+        self._raw = raw
+        self._up_sock = up_sock
+        self._client_sock = client_sock
+        self._buf = bytearray()
+
+    def _fill(self, max_bytes: int = STREAM_CHUNK_SIZE) -> bool:
+        _wait_for_upstream(self._up_sock, self._client_sock)
+        chunk = self._raw.read(max_bytes)
+        if not chunk:
+            return False
+        self._buf.extend(chunk)
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        if size is None or size < 0:
+            while self._fill():
+                pass
+            out = bytes(self._buf)
+            self._buf.clear()
+            return out
+        while len(self._buf) < size:
+            if not self._fill(max(STREAM_CHUNK_SIZE, size - len(self._buf))):
+                break
+        out = bytes(self._buf[:size])
+        del self._buf[:size]
+        return out
+
+    def read1(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        if size is None or size < 0:
+            size = STREAM_CHUNK_SIZE
+        if not self._buf:
+            _wait_for_upstream(self._up_sock, self._client_sock)
+            return self._raw.read(size) or b""
+        out = bytes(self._buf[:size])
+        del self._buf[:size]
+        return out
+
+    def readline(self, limit: int = -1) -> bytes:
+        if limit == 0:
+            return b""
+        while True:
+            search_end = len(self._buf) if limit < 0 else min(len(self._buf), limit)
+            nl = self._buf.find(b"\n", 0, search_end)
+            if nl != -1:
+                end = nl + 1
+                out = bytes(self._buf[:end])
+                del self._buf[:end]
+                return out
+            if limit > 0 and len(self._buf) >= limit:
+                out = bytes(self._buf[:limit])
+                del self._buf[:limit]
+                return out
+            if not self._fill():
+                out = bytes(self._buf)
+                self._buf.clear()
+                return out
+
+    def flush(self) -> None:
+        return
+
+    def fileno(self) -> int:
+        return self._raw.fileno()
+
+    def close(self) -> None:
+        self._buf.clear()
+        self._raw.close()
+
+    @property
+    def closed(self) -> bool:
+        return self._raw.closed
+
+
+class _CancelableResponse(http.client.HTTPResponse):
+    def __init__(
+        self,
+        sock: socket.socket,
+        client_sock: socket.socket,
+        debuglevel: int = 0,
+        method: str | None = None,
+        url: str | None = None,
+    ) -> None:
+        super().__init__(sock, debuglevel=debuglevel, method=method, url=url)
+        self.fp.close()
+        self.fp = _CancelableReader(sock.makefile("rb", buffering=0), sock, client_sock)  # type: ignore[assignment]
 
 
 def _validate_upstream(url: str, token: str) -> tuple[urllib.parse.SplitResult, int]:
@@ -135,7 +268,9 @@ def _target_path(base: urllib.parse.SplitResult, req_path: str) -> str:
             raise ValueError("request path escapes configured MCP base path")
 
     path = f"{base_path}{_strip_mcp_prefix(raw_path)}" or "/"
-    query = req.query or base.query
+    query = "&".join(q for q in (base.query, req.query) if q)
+    if _has_control_chars(query):
+        raise ValueError("invalid character in request query")
     return f"{path}?{query}" if query else path
 
 
@@ -314,6 +449,8 @@ def make_server(
                 conn.endheaders()
 
                 self._stream_request_body(conn, is_chunked, content_length)
+                client_sock = self.connection
+                conn.response_class = lambda sock, *a, **kw: _CancelableResponse(sock, client_sock, *a, **kw)  # type: ignore[assignment]
                 resp = conn.getresponse()
 
                 no_body = self.command == "HEAD" or (100 <= resp.status < 200) or resp.status in (204, 304)
@@ -371,6 +508,9 @@ def make_server(
                     self.wfile.flush()
                     if sent != parsed_len:
                         self.close_connection = True
+            except _ClientDisconnected:
+                self.close_connection = True
+                return
             except _ClientReadTimeout as exc:
                 self.close_connection = True
                 if not headers_sent:

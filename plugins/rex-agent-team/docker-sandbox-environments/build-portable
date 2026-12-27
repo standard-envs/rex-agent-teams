@@ -68,8 +68,16 @@ fi
 mkdir "$stage/plugin"
 git -C "$here/.." archive HEAD "${plugin_spec[@]}" | tar -x -C "$stage/plugin"
 origin=$(git -C "$here/.." remote get-url origin 2>/dev/null) || origin=
-origin=$(sed -E -e 's#^(https?://)[^/@]*@#\1#' -e 's#^(ssh://)?git@github\.com[:/]#https://github.com/#' <<<"$origin")
+origin=$(sed -E \
+    -e 's#^((https?|ssh)://)[^/@]*@#\1#' \
+    -e 's#^ssh://github\.com(:[0-9]+)?/#https://github.com/#' \
+    -e 's#^git@github\.com:#https://github.com/#' <<<"$origin")
 commit=$(git -C "$here/.." rev-parse HEAD)
+# On --push, only publish remote metadata for recognized public GitHub HTTPS URLs so
+# pushing from a private forge or internal SSH remote never bakes private hosts/userinfo into the image.
+if ((push)) && [[ ! $origin =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(\.git)?$ ]]; then
+    origin=
+fi
 if [[ -n $origin ]]; then
     path=$(git -C "$here/.." rev-parse --show-prefix)
     jq --arg r "$origin" --arg c "$commit" --arg p "$path" '.plugin_repo = $r | .plugin_commit = $c | .plugin_path = $p' \
@@ -89,7 +97,8 @@ df_dir=$here
 } > "$stage/portable.dockerfile"
 ((!push)) || rm -f "$stage/portable-base.dockerfile" "$stage/lane.dockerfile"
 
-source_url=${origin%.git}
+source_url=
+[[ ! $origin =~ ^https:// ]] || source_url=${origin%.git}
 args=(buildx build --pull --progress=plain -f "$stage/portable.dockerfile" --target lane --label "plugin_commit=$commit")
 [[ -z $source_url ]] || args+=(--label "org.opencontainers.image.source=$source_url")
 
