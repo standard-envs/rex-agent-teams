@@ -97,9 +97,11 @@ for item in panes session; do
     [[ ! -e $keep/$item ]] || cp -R "$keep/$item" "$stage/lane-saved/"
 done
 keep=$stage/lane-saved
-save_repo() (  # <checkout> <destination>: one bundle and a pass over all its worktrees
+save_repo() (  # <checkout> <destination> [logical checkout]: one bundle and a pass over its worktrees
     set -e
     repo=$1 out=$2
+    physical=$(cd -- "$repo" && pwd -P)
+    logical=${3:-${repo%/}}
     # A linked checkout may turn up again as an untracked directory inside another tree.
     key=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir | sha256sum)
     [[ ! -e $stage/seen-${key%% *} ]] || return 0
@@ -119,12 +121,16 @@ save_repo() (  # <checkout> <destination>: one bundle and a pass over all its wo
         [[ $field == "worktree "* ]] || continue
         tree=${field#worktree }
         [[ -d $tree ]] || continue
+        logical_tree=$tree
+        if [[ $tree == "$physical" || $tree == "$physical/"* ]]; then
+            logical_tree=$logical${tree#"$physical"}
+        fi
         # Work inside a submodule is not saved, so a lane that has any is kept (not-saved).
         new=$(git -C "$tree" submodule foreach -q --recursive 'git status --porcelain && git rev-list -n 1 --all --not --remotes')
         [[ -z $new ]] || { echo "a submodule of $tree has work that is not on GitHub"; exit 1; }
         new=$(git -C "$tree" status --porcelain)
         [[ -n $new ]] || continue
-        name=$out/${tree#"$HOME/"}
+        name=$out/${logical_tree#"$HOME/"}
         mkdir -p "$(dirname "$name")"
         base=$(git -C "$tree" rev-parse -q --verify HEAD || git hash-object -t tree /dev/null)  # or it has no commits yet
         git -C "$tree" diff --binary "$base" > "$name.patch"
@@ -132,7 +138,7 @@ save_repo() (  # <checkout> <destination>: one bundle and a pass over all its wo
         # would include its .git and ignored files. Save independent repositories separately.
         git -C "$tree" ls-files -oz --exclude-standard | while IFS= read -r -d '' file; do
             if [[ $file == */ ]]; then
-                save_repo "$tree/${file%/}" "$out/nested/${tree#"$HOME/"}/${file%/}" </dev/null >&2
+                save_repo "$tree/${file%/}" "$out/nested/${logical_tree#"$HOME/"}/${file%/}" "$logical_tree/${file%/}" </dev/null >&2
             else
                 printf '%s\0' "$file"
             fi
@@ -165,6 +171,12 @@ select 'events', count(*) from events union all select 'ledger', count(*) from l
 union all select 'messages', count(*) from messages union all select 'logbook', count(*) from logbook
 union all select 'comments', count(*) from comments;
 SQL
+if [[ -n ${SE_NAME-} ]]; then
+    pg_dump -d "postgresql:///rex_agent_team?port=5433" > "$keep/board.sql" || {
+        rm -f "$keep/board.sql"
+        echo "the board database could not be dumped" >> "$keep/not-saved"
+    }
+fi
 # A ./lane that was following this lane before an update knows nothing of not-saved, and keeps a lane with no counts.
 [[ ! -e $keep/not-saved ]] || rm -f "$keep/counts"
 
@@ -217,5 +229,6 @@ printf 'lane-saved/files.sha256\0' >> lane-shm
 # tar's 1 is "a file changed as I read it", which the checksums catch, and its 2 a file it could not read, which has
 # zeros on the list. A tar cut short is caught by the Mac, whose own tar fails.
 tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || (($? <= 2))
+[[ -z ${SE_NAME-} || ! -s $keep/not-saved ]] || return 1
 }
 main </dev/null

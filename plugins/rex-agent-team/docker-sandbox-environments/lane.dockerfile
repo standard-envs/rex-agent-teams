@@ -89,6 +89,11 @@ COPY --chown=agent:agent lane.json /opt/lane/lane.json
 COPY --chown=agent:agent sandbox.md /opt/lane/sandbox.md
 COPY --chown=agent:agent carry-in.sql /opt/lane/carry-in.sql
 COPY etc/ /etc/
+# Only service builds stage lane.env; the other build contexts do not have it.
+USER root
+RUN --mount=type=bind,source=.,target=/mnt/lane-build \
+    if [ -f /mnt/lane-build/lane.env ]; then cp /mnt/lane-build/lane.env /opt/lane/lane.env && chown agent:agent /opt/lane/lane.env; fi
+USER agent
 # Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugins when it starts, the
 # extra ones from TEAM_PLUGINS_ROOT (orchestra.py).
 RUN mkdir -p "$HOME/.agents/skills" && for s in /opt/lane/plugin/skills/*/SKILL.md /opt/lane/plugin/skills/*/*/SKILL.md \
@@ -116,3 +121,8 @@ RUN lane-versions > /home/agent/versions.txt && cat /home/agent/versions.txt && 
 # ./build check only; never part of the image.
 FROM lane AS check
 RUN --mount=type=bind,source=check,target=/tmp/check bash /tmp/check
+
+FROM lane AS sandbox
+USER root
+RUN mkdir -p /workspace && chown agent:agent /workspace
+USER agent

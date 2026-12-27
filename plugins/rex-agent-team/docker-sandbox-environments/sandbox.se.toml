@@ -1,0 +1,20 @@
+[sandbox]
+name = "rex-agent-teams"
+dockerfile = "lane.dockerfile"
+size = "large"
+disk_gb = 100
+stop_after = "24h"
+
+[sandbox.start]
+command = "lane-start {name} # $SE_PROMPT"
+
+[sandbox.finish]
+when = "signal"
+command = "lane-pack > .lane-save.tgz"
+save = [".lane-save.tgz"]
+
+[sandbox.access]
+secrets = ["GITHUB", "ANTHROPIC_PROXY"]
+mcp = ["linear"]
+tailnet = "home"
+network = "open"

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Forward the service's expiry notice to the active team's orchestrator.
+set -euo pipefail
+[[ -r /dev/shm/lane-usage.run ]] || exit 0
+IFS= read -r run < /dev/shm/lane-usage.run || exit 0
+[[ -n $run && -n ${SE_WARNING_MESSAGE-} ]] || exit 0
+exec /opt/lane/plugin/bin/team --run "$run" send orchestrator "$SE_WARNING_MESSAGE" --from minder --when-idle

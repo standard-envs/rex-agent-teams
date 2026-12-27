@@ -36,4 +36,9 @@ SQL
     fi
     exit 1
 fi
-echo "Signalled. The Mac will save everything and delete this lane in a couple of minutes. Stop here."
+if [[ -x /opt/se/se-done ]]; then
+    /opt/se/se-done
+    echo "Signalled. The service will save everything and delete this lane. Stop here."
+else
+    echo "Signalled. The Mac will save everything and delete this lane in a couple of minutes. Stop here."
+fi
