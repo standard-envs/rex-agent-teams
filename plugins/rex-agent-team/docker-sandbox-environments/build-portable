@@ -130,9 +130,22 @@ if ((push)); then
         driver=$(awk '/^Driver:/ { print $2; exit }' <<<"$inspect_out")
     fi
     if [[ $driver == docker ]]; then
-        builder=lane-portable
-        docker buildx inspect "$builder" >/dev/null 2>&1 ||
-            docker buildx create --name "$builder" --driver docker-container >/dev/null
+        builder=
+        for cand in lane-portable lane-portable-container; do
+            if builder_out=$(docker buildx inspect "$cand" 2>/dev/null); then
+                cand_driver=$(awk '/^Driver:/ { print $2; exit }' <<<"$builder_out")
+                [[ $cand_driver != docker ]] || continue
+                builder=$cand
+                break
+            fi
+            docker buildx create --name "$cand" --driver docker-container >/dev/null
+            builder=$cand
+            break
+        done
+        if [[ -z $builder ]]; then
+            echo "build-portable: buildx builders 'lane-portable' and 'lane-portable-container' both use the 'docker' driver; select a docker-container builder via BUILDX_BUILDER" >&2
+            exit 2
+        fi
         args=(buildx build --builder "$builder" "${args[@]:2}")
     fi
     repo=${portable_image%:*}

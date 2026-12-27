@@ -404,6 +404,32 @@ fi"""
     build3 = [c for c in calls3 if c.startswith("buildx build ")]
     assert len(build3) == 1 and "--builder" not in build3[0], build3
 
+    # Collision: if `lane-portable` already exists with the `docker` driver, do NOT reuse it — create/use a
+    # docker-container builder (`lane-portable-container`) instead without touching the user's `lane-portable`.
+    docker_collision = f"""echo "$*" >> {tmp_path}/docker-collision
+if [[ $1 == buildx && $2 == inspect ]]; then
+    if [[ -z ${{3-}} || $3 == lane-portable ]]; then
+        printf 'Name:          %s\\nDriver:        docker\\n' "${{3:-default}}"
+        exit 0
+    fi
+    [[ -f {tmp_path}/has-fallback ]] && printf 'Name:          %s\\nDriver:        docker-container\\n' "$3" && exit 0
+    exit 1
+fi
+if [[ $1 == buildx && $2 == create ]]; then
+    touch {tmp_path}/has-fallback
+    exit 0
+fi"""
+    env_col = fake(tmp_path, docker=docker_collision) | {"TMPDIR": str(tmp_path)}
+    run4 = subprocess.run([here / "build-portable", "--push"], env=env_col, capture_output=True, text=True)
+    assert run4.returncode == 0, run4.stderr
+    calls4 = (tmp_path / "docker-collision").read_text().splitlines()
+    assert any(
+        c.startswith("buildx create ") and "--name lane-portable-container" in c and "--driver docker-container" in c
+        for c in calls4
+    ), calls4
+    build4 = [c for c in calls4 if c.startswith("buildx build ")]
+    assert len(build4) == 1 and "--builder lane-portable-container" in build4[0], build4
+
 
 def test_build_portable_push_rejects_dirty_or_untracked_inputs_and_stages_from_head(tmp_path):
     """--push refuses uncommitted or untracked image inputs and stages strictly from HEAD (excluding gitignored stray files)."""
@@ -2018,6 +2044,88 @@ def test_lane_mcp_relay_cancels_stalled_upstream_connect_and_tls_handshake():
         relay_client_end.close()
         unwritable_r.close()
         unwritable_w.close()
+
+
+def test_lane_mcp_relay_cancels_and_deduplicates_stalled_dns_resolution():
+    """Stalled DNS resolution honors connect_timeout and client disconnect, and concurrent retries share one in-flight lookup."""
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("lane_mcp_relay_dns_cancel", str(HERE / "bin/lane-mcp-relay"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+
+    dns_started = threading.Event()
+    dns_release = threading.Event()
+    dns_calls = 0
+    dns_lock = threading.Lock()
+    orig_getaddrinfo = mod.socket.getaddrinfo
+
+    def stalled_getaddrinfo(host: object, port: object, family: int = 0, type: int = 0, proto: int = 0, flags: int = 0):
+        nonlocal dns_calls
+        if host == "stalled-dns.example.test":
+            if flags & socket.AI_NUMERICHOST:
+                raise socket.gaierror(socket.EAI_NONAME, "not numeric")
+            with dns_lock:
+                dns_calls += 1
+            dns_started.set()
+            dns_release.wait(timeout=10.0)
+            raise socket.gaierror(socket.EAI_AGAIN, "temporary failure")
+        return orig_getaddrinfo(host, port, family, type, proto, flags)
+
+    mod.socket.getaddrinfo = stalled_getaddrinfo  # type: ignore[assignment]
+    try:
+        # 1. Client disconnects during stalled DNS -> relay handler aborts far below connect_timeout (10s).
+        relay = mod.make_server("https://stalled-dns.example.test/api/mcp", 0, "tok", connect_timeout=10.0)
+        relay_port = relay.server_address[1]
+        threading.Thread(target=relay.serve_forever, daemon=True).start()
+        try:
+            before_threads = threading.active_count()
+            c1 = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
+            c1.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nConnection: close\r\n\r\n".encode())
+            assert dns_started.wait(timeout=2.0), "DNS lookup never started"
+            # Two more concurrent retries while DNS is still stalled must share the single in-flight lookup.
+            c2 = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
+            c2.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nConnection: close\r\n\r\n".encode())
+            c3 = socket.create_connection(("127.0.0.1", relay_port), timeout=5)
+            c3.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_port}\r\nConnection: close\r\n\r\n".encode())
+            time.sleep(0.15)
+            c1.close()
+            c2.close()
+            c3.close()
+            # All 3 request handler threads must exit promptly; only the 1 shared daemon DNS worker may remain.
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < 1.5 and threading.active_count() > before_threads + 1:
+                time.sleep(0.05)
+            assert threading.active_count() <= before_threads + 1, (
+                f"handler threads stayed blocked on stalled DNS after client disconnect ({threading.active_count()} > {before_threads + 1})"
+            )
+            assert dns_calls == 1, f"expected single-flight DNS deduplication (1 lookup), got {dns_calls}"
+        finally:
+            relay.shutdown()
+            relay.server_close()
+
+        # 2. Stalled DNS exceeding connect_timeout returns 502 Bad Gateway promptly.
+        relay_short = mod.make_server("https://stalled-dns.example.test/api/mcp", 0, "tok", connect_timeout=0.3)
+        relay_short_port = relay_short.server_address[1]
+        threading.Thread(target=relay_short.serve_forever, daemon=True).start()
+        try:
+            with socket.create_connection(("127.0.0.1", relay_short_port), timeout=5) as c4:
+                c4.settimeout(2.5)
+                c4.sendall(f"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:{relay_short_port}\r\nConnection: close\r\n\r\n".encode())
+                t0 = time.monotonic()
+                resp = c4.recv(4096)
+                elapsed = time.monotonic() - t0
+            assert elapsed < 1.5, f"stalled DNS did not honor connect_timeout: {elapsed:.2f}s"
+            assert resp.startswith(b"HTTP/1.1 502 "), f"expected 502 Bad Gateway on DNS timeout, got {resp!r}"
+        finally:
+            relay_short.shutdown()
+            relay_short.server_close()
+    finally:
+        dns_release.set()
+        mod.socket.getaddrinfo = orig_getaddrinfo  # type: ignore[assignment]
 
 
 def test_lane_mcp_relay_rejects_dns_rebinding_host_and_untrusted_origin():
