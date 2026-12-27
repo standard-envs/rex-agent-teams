@@ -83,6 +83,8 @@ To update, pull the clone and update both plugins (`/plugin`, or `claude plugin 
 
 ## Start a team
 
+For a cloud lane, run `./lane up billing owner/repo` from `plugins/rex-agent-team/docker-sandbox-environments` on your Mac. Docker is the default. To use the [sandbox service](plugins/rex-agent-team/docker-sandbox-environments/README.md#sandbox-service), set `LANE_CLOUD=se` for each lane command and use the name the service returns.
+
 Each team is one lineup file and one launcher. Teams with different sessions and board ports run side by side on the same machine. Run the launcher in a Rex terminal, from the root of your clone, then type the command in the team's `orchestrator` terminal:
 
 | Team | Lineup | Rex session | Board | In the orchestrator tab |

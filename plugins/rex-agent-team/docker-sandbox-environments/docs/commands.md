@@ -2,6 +2,14 @@
 
 Run these on your Mac, in `plugins/rex-agent-team/docker-sandbox-environments` of your clone. In the examples, `billing` is a lane and `build-box` is a Linux machine of yours. A Mac that has never run a lane needs [the setup](setup.md) first, and a Linux machine needs [its own](own-machine.md).
 
+## Sandbox service
+
+Follow [service setup](../README.md#sandbox-service) first. Keep `LANE_CLOUD=se` for each command. `LANE_CLOUD=se ./lane build` builds without launching. `./lane upload` does the same with this setting.
+
+Run `LANE_CLOUD=se ./lane up billing owner/repo` to build and start a new lane with an empty board. If you get `billing-2`, use that name in `LANE_CLOUD=se ./lane show billing-2`, `board`, `sync`, `rtk`, `sign-in` and `rm`. `LANE_CLOUD=se ./lane ls` lists names, states and IDs. Confirming `rm` requests a service save and deletion.
+
+The remaining examples use Docker, the default.
+
 ## Start a lane
 
 ```

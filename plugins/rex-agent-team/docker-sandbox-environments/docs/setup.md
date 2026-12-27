@@ -1,5 +1,7 @@
 # Setting up a Mac for lanes
 
+This walkthrough covers Docker. For `LANE_CLOUD=se`, use [Sandbox service](../README.md#sandbox-service).
+
 Every step you do once, in order, from a clean Mac to a running lane. Each has what it is for, the commands, and a check that shows it worked. Do the checks: a step that fails quietly shows up later as a lane that is up and billing but cannot copy its record, reach the proxy or push.
 
 Run every command from `plugins/rex-agent-team/docker-sandbox-environments` in your clone, in a terminal that has the `rex` command ([step 1](#1-install-the-tools)).

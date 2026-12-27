@@ -1,5 +1,7 @@
 # Cloud lanes
 
+Choose the [sandbox service](#sandbox-service) with `LANE_CLOUD=se`. The Docker instructions on this page use the default, `LANE_CLOUD=docker`.
+
 A lane is one VM in Docker's cloud (8 CPUs and 16 GB, unless you say otherwise) with one repo in it and the whole agent team open in Rex. The size is fixed when you `./lane upload`, and `./lane up` warns when a lane is smaller than `.env` asks for. The agents don't run on your Mac: you watch their terminals in its Rex app, and it keeps a copy of their record. When the team is finished, it ends its own lane, and your Mac keeps the logs. **A running lane spends Docker credits, working or not.**
 
 ```
@@ -21,6 +23,32 @@ LANE_HOST=build-box LANE_ROSTER=e LANE_RTK=true ./lane up <lane>
 - [Fixing problems](docs/problems.md): what you see, why, and what to do
 
 The Mac locks the stable file `lanes.csv.lock` beside the list while it checks the VM and replaces the rows. Leave it in place. An interrupted writer releases its lock when it exits.
+
+## Sandbox service
+
+On your Mac, use a clone of this repo and run the commands from `plugins/rex-agent-team/docker-sandbox-environments`. Have `se`, SSH, Git, `jq`, Rex and [local Postgres](docs/setup.md#2-postgres-on-the-mac) available. Once per Mac, replace the example API base below with yours and enter your API key at the prompt.
+
+```
+se auth --url https://example.org/api/ge
+se sandbox setup ssh
+```
+
+The [manifest](sandbox.se.toml) requests `GITHUB`, `ANTHROPIC_PROXY` and Linear MCP. Set up that access on the service. Use `LANE_TAILNET` to request a tailnet by name. The launcher skips Docker's `./secrets`, proxy checks and `lane-join`. The staged build omits personal `local/` overlays. Keep secrets out of setup commands and roster files.
+
+Set `LANE_CLOUD=se` in `.env` or put it before each command. Builds and launches can cost money.
+
+```
+LANE_CLOUD=se ./lane up billing owner/repo
+LANE_CLOUD=se ./lane ls
+```
+
+`up` uses `LANE_REPO` when you omit `owner/repo`. It stages the context with `./build stage` and calls `se sandbox create`, which builds the image and starts the sandbox. For a build alone use `LANE_CLOUD=se ./lane build` or `LANE_CLOUD=se ./lane upload`. Both use `se sandbox build`.
+
+Use the returned name, such as `billing-2`, for later commands. In Rex, choose **Add Remote Host** and paste the printed `ssh://<id>.sandbox` address. Open the lane and give the orchestrator your task. The service starts the team on an empty board. The launcher sends available browser sign-ins after creation. It skips the previous board and unpushed work.
+
+The Mac copies the record to Postgres. To restart the copy, run `LANE_CLOUD=se ./lane sync billing-2`. The follower checks the sandbox ID and state before each stream connection and exits if the sandbox is missing or outside `running`. A manual SSH connection can wake a stopped sandbox.
+
+`LANE_TTL` defaults to `23h50m` (1430 minutes). With the shipped manifest, a personal launch stops and keeps the sandbox at timeout. A stopped sandbox still costs money. On normal completion `lane-done` signals the service, which runs the finish command to pack `.lane-save.tgz` for saving before deletion. To request a save and deletion yourself, run `LANE_CLOUD=se ./lane rm billing-2`. Answer `y` to ask running seats to wind down first, `now` to skip the wait, or `N` to cancel. Check the service for the result and saved files.
 
 ## Set up, once per Mac
 
