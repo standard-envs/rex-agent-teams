@@ -84,7 +84,10 @@ jobs:
             -t "${image}:${sha}" \
             "${image}:${sha}-amd64" \
             "${image}:${sha}-arm64"
-          # Recheck heads/main immediately before promoting :latest so login/manifest latency or reruns cannot roll :latest back.
+          # Best-effort stale-publish guard: OCI/GHCR tag writes have no atomic CAS/If-Match
+          # against git refs, and both this manual workflow and manual ./build-portable --push
+          # are maintainer-run; rechecking heads/main immediately before :latest prevents stale
+          # reruns and builds superseded while compiling.
           main_sha=$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${GHCR_TOKEN}" \

@@ -1034,6 +1034,22 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
             return
 
         def do_GET(self) -> None:
+            if self.path.endswith("/delayed-json"):
+                # Pause longer than connect_timeout (0.3s) BEFORE sending response headers,
+                # and pause again mid-body on a fixed Content-Length JSON response.
+                time.sleep(0.55)
+                part1 = b'{"slow":'
+                part2 = b'true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(part1) + len(part2)))
+                self.end_headers()
+                self.wfile.write(part1)
+                self.wfile.flush()
+                time.sleep(0.55)
+                self.wfile.write(part2)
+                self.wfile.flush()
+                return
             if self.path.endswith("/close"):
                 # Close-delimited SSE (Connection: close, no Content-Length/Transfer-Encoding):
                 # HTTPConnection.getresponse() detaches conn.sock (sets it to None) so the response owns the socket.
@@ -1085,6 +1101,16 @@ def test_lane_mcp_relay_sse_survives_idle_past_connect_timeout_and_never_sends_l
                 assert marker in body, f"missing {marker!r} from {sse_path}: {body!r}"
             assert "502 Bad Gateway" not in body
             conn.close()
+
+        # Delayed JSON MCP tool call (headers delayed > connect_timeout + mid-body pause > connect_timeout)
+        # must succeed without hitting a 502 or truncating the body.
+        conn = http.client.HTTPConnection("127.0.0.1", relay_port, timeout=5)
+        conn.request("GET", "/mcp/delayed-json")
+        resp = conn.getresponse()
+        raw_json = resp.read().decode()
+        assert resp.status == 200, f"delayed JSON call failed with {resp.status}: {raw_json!r}"
+        assert json.loads(raw_json) == {"slow": True}
+        conn.close()
 
         # Abrupt upstream disconnect mid-stream must never write a late HTTP/1.1 502 into the stream.
         with socket.create_connection(("127.0.0.1", relay_port), timeout=5) as sock:
@@ -1408,6 +1434,31 @@ def test_lane_start_wires_gh_setup_git_and_mcp_relay_without_leaking_mcp_key_to_
         assert run.stdout.strip() == "key="  # LANE_MCP_KEY unset after piping to relay
     finally:
         subprocess.run(["pkill", "-f", f"lane-mcp-relay https://mcp.example.test/api/mcp {port}"], capture_output=True)
+
+    # Ephemeral port (MCP_RELAY_PORT=0): lane-start must read the actual bound port from LANE_MCP_RELAY_READY,
+    # never configuring seats with port 0.
+    (tmp_path / "mcp-arg-ephemeral").unlink(missing_ok=True)
+    ephemeral_env = fake(
+        tmp_path,
+        **{"lane-mcp": f'echo "$*" > {tmp_path}/mcp-arg-ephemeral'},
+    ) | {
+        "PATH": f"{tmp_path}/bin:{HERE}/bin:{os.environ['PATH']}",
+        "LANE_MCP_URL": "https://mcp.example.test/api/mcp",
+        "LANE_MCP_KEY": "secret-mcp-key",
+        "MCP_RELAY_PORT": "0",
+    }
+    try:
+        eph_run = subprocess.run(["bash", "-c", block], env=ephemeral_env, capture_output=True, text=True, timeout=10)
+        assert eph_run.returncode == 0, eph_run.stderr
+        eph_url = (tmp_path / "mcp-arg-ephemeral").read_text().strip()
+        m = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/mcp", eph_url)
+        assert m is not None, f"unexpected ephemeral relay URL: {eph_url!r}"
+        bound = int(m.group(1))
+        assert 1 <= bound <= 65535, f"lane-start must publish the OS-assigned port, not 0: {eph_url!r}"
+        with socket.create_connection(("127.0.0.1", bound), timeout=2):
+            pass
+    finally:
+        subprocess.run(["pkill", "-f", "lane-mcp-relay https://mcp.example.test/api/mcp 0"], capture_output=True)
 
     # Background lane-mcp-relay must NOT inherit LANE_MCP_KEY (or LANE_WORKFLOW_KEY) in its environment
     # (otherwise any same-UID seat could read /proc/<pid>/environ), while still receiving LANE_MCP_KEY on stdin.

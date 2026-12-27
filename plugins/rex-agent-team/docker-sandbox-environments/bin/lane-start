@@ -125,9 +125,10 @@ if [[ -z ${MCP_GATEWAY_URL-} && -n ${LANE_MCP_URL-} ]]; then
         relay_ready=$(mktemp "${TMPDIR:-/tmp}/lane-mcp-relay.ready.XXXXXX")
         printf '%s\n' "$LANE_MCP_KEY" | env -u LANE_MCP_KEY -u LANE_WORKFLOW_KEY LANE_MCP_RELAY_READY="$relay_ready" nohup lane-mcp-relay "$LANE_MCP_URL" "$relay_port" >/tmp/lane-mcp-relay.log 2>&1 &
         relay_pid=$!
-        relay_ok=0
+        relay_ok=0 bound_port=
         for _ in {1..30}; do
-            if [[ -s $relay_ready ]] && kill -0 "$relay_pid" 2>/dev/null; then
+            if [[ -s $relay_ready ]] && kill -0 "$relay_pid" 2>/dev/null &&
+                read -r _ bound_port < "$relay_ready" && [[ $bound_port =~ ^[1-9][0-9]*$ ]] && ((bound_port <= 65535)); then
                 relay_ok=1
                 break
             fi
@@ -136,7 +137,7 @@ if [[ -z ${MCP_GATEWAY_URL-} && -n ${LANE_MCP_URL-} ]]; then
         done
         rm -f "$relay_ready"
         if ((relay_ok)); then
-            MCP_GATEWAY_URL="http://127.0.0.1:${relay_port}/mcp"
+            MCP_GATEWAY_URL="http://127.0.0.1:${bound_port}/mcp"
         else
             kill "$relay_pid" 2>/dev/null || true
             echo "lane-start: lane-mcp-relay did not start; seats have no MCP servers" >&2

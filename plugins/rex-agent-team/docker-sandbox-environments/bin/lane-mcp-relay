@@ -292,6 +292,13 @@ def make_server(
             headers_sent = False
             resp: http.client.HTTPResponse | None = None
             try:
+                conn.connect()
+                # connect_timeout bounds TCP/TLS establishment only; clear the upstream socket
+                # timeout right after connect so slow MCP tool calls (delayed JSON headers,
+                # slow fixed-length responses, and idle keep-alive or close-delimited SSE
+                # streams) never hit a spurious 502 or truncate.
+                if conn.sock is not None:
+                    conn.sock.settimeout(None)
                 conn.putrequest(self.command, target, skip_host=True, skip_accept_encoding=True)
                 conn.putheader("Host", _clean_header_value(host_header))
                 for name in FORWARD_REQ_HEADERS:
@@ -305,9 +312,6 @@ def make_server(
                 if token:
                     conn.putheader("Authorization", f"Bearer {_clean_header_value(token)}")
                 conn.endheaders()
-                # Capture the live upstream socket before getresponse(), because Connection: close
-                # and HTTP/1.0 close-delimited responses detach conn.sock (leaving it None).
-                up_sock = conn.sock
 
                 self._stream_request_body(conn, is_chunked, content_length)
                 resp = conn.getresponse()
@@ -345,9 +349,6 @@ def make_server(
                     self.send_header("Transfer-Encoding", "chunked")
                     self.end_headers()
                     self.wfile.flush()
-                    # Long-lived SSE streams can stay idle past connect_timeout.
-                    if up_sock is not None:
-                        up_sock.settimeout(None)
                     while True:
                         chunk = resp.read1(8192)
                         if not chunk:
