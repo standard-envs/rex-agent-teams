@@ -30,7 +30,10 @@ chain it with `&&`. Your own state is `board show <id>` and `board handoff --sea
    `board bg <id> -- git push origin HEAD:refs/heads/<branch>-held`. Wait for the result and verify
    the remote SHA against local HEAD. Record the branch and SHA in the handoff. If blocked or the push
    fails, leave the worktree intact and report the local commits and edits for the lane save.
-   Try the push first, whatever the save will hold. The next lane of this name gets the save in
+   Try the push first, whatever the save will hold. When a repo's pre-push hook refuses an unreviewed
+   `*-held` recovery push (such as requiring a review receipt) and `--no-verify` is not authorized, do not
+   retry; leave the clean worktree intact for the lane save and record the branch name and full commit SHA
+   in `board handoff`. The next lane of this name gets the save in
    `$HOME/.lane-unpushed`, but nobody else does. Name the branch and the full commit id in the handoff, so it can
    be found there.
    Never upload a bundle or patch to the tracker.

@@ -2203,7 +2203,7 @@ def test_open_threads_are_said_once_per_count_and_anything_else_every_time(run, 
     one, two = "1 open review thread", "2 open review threads"
     assert [says(one), says(one), says(two), says(two)] == [f"PR 7 (T1) has {one}", None, f"PR 7 (T1) has {two}", None]
     both = f"{two}, a conflict with its base"
-    assert says(both) == says(both) == f"PR 7 (T1) has {both}"
+    assert [says(both), says(both)] == [f"PR 7 (T1) has {both}", None]
     assert says("failing checks") == says("failing checks") == "PR 7 (T1) has failing checks"
     assert says(two) == f"PR 7 (T1) has {two}"  # the threads had closed: these are new
     assert says(None) is None and says(two) == f"PR 7 (T1) has {two}"
@@ -2228,6 +2228,27 @@ def test_a_base_conflict_is_said_once_per_state_and_reminds_to_use_board_bg(run,
     assert "board bg <id> -- <command>" in team_stop.keep_going_text(f"PR 7 (T1) has {conflict}")
     assert "board bg" not in team_stop.keep_going_text("mistake 1 has no answer (bad)")
     assert "board bg" not in team_stop.keep_going_text("PR 7 (T1) has 2 open review threads")
+
+
+def test_combined_open_threads_and_base_conflict_are_said_once_per_state(run, monkeypatch):
+    started(run, pr=7)
+
+    def says(needs):
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: needs)
+        return team_stop.unfinished(run, "agent2")
+
+    one_both = "1 open review thread, a conflict with its base"
+    two_both = "2 open review threads, a conflict with its base"
+    assert [says(one_both), says(one_both)] == [f"PR 7 (T1) has {one_both}", None]
+    assert [says(two_both), says(two_both)] == [f"PR 7 (T1) has {two_both}", None]
+    # Ticket state change (review -> taken) fires once for the new state, then suppresses repeat.
+    assert b(run, "reopen", "T1", "fix conflict", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0
+    assert [says(two_both), says(two_both)] == [f"PR 7 (T1) has {two_both}", None]
+    # Failing checks still repeats every turn, alone or combined.
+    failing = f"{one_both}, failing checks"
+    assert says(failing) == says(failing) == f"PR 7 (T1) has {failing}"
+    conflict_failing = "a conflict with its base, failing checks"
+    assert says(conflict_failing) == says(conflict_failing) == f"PR 7 (T1) has {conflict_failing}"
 
 
 def test_two_repos_prs_of_one_number_are_each_said(run, monkeypatch):

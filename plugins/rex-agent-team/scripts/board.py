@@ -187,6 +187,7 @@ import contextlib
 import fcntl
 import functools
 import html
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -1561,8 +1562,8 @@ def before_take(run: Path, seat: str, t: dict[str, Any] | None, hold: bool = Tru
     """Refused when a PR comes before `seat` starting `t` (None: nothing is free to take): one of its
     own that needs work, or, unless `t` has a PR to carry on with, one that needs work and has no
     seat. A PR that cannot move is blocked (`board block`), which clears the way. Its own PR holds
-    the seat, and the hold ends once that is fixed; with `hold` False (minder.py's count) it only
-    refuses, so a count never holds or releases a seat."""
+    the seat, and the hold ends once that is fixed; with `hold` False (minder.py's count, `team assign`,
+    `board reassign`) it only refuses, so it never holds or releases a seat."""
     tickets = tickets_now(run)
     for x in tickets.values():
         if unmerged(x) and x["state"] == "review" and x["owner"] == seat and (needs := pr_checked(run, x)):
@@ -3407,7 +3408,7 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     chief(seat, "reassigns tickets")
     now = tickets_now(run).get(args.id)
     if now and now["state"] == "open":
-        before_take(run, args.to, now)
+        before_take(run, args.to, now, hold=False)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
@@ -3845,27 +3846,92 @@ def watched_ticket(tickets: Iterable[dict[str, Any]], pr: Any, repo: str, home: 
 POINTS = re.compile(r"[A-Z][\w-]*(?: [\w-]+){0,3} (?:comments|findings):")  # a line that heads a part of a review's text
 
 
+class _AdditionalComments(HTMLParser):
+    """Extract `<li>` items from HTML `<details>` blocks whose `<summary>` names `Additional comments`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.details: list[bool] = []
+        self.summary: list[str] | None = None
+        self.li_depth = 0
+        self.buf: list[str] = []
+        self.items: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "details":
+            self.details.append(False)
+        elif tag == "summary" and self.details and self.summary is None:
+            self.summary = []
+        elif self.summary is not None:
+            for k, v in attrs:
+                if k in ("alt", "title", "aria-label") and v:
+                    self.summary.append(v)
+        if any(self.details):
+            if tag == "li":
+                if self.li_depth == 0:
+                    self.buf = []
+                self.li_depth += 1
+            elif self.li_depth > 0 and tag in ("br", "p", "div", "pre", "tr", "td", "th"):
+                self.buf.append(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "summary" and self.summary is not None:
+            if "additional comments" in " ".join(self.summary).lower():
+                self.details[-1] = True
+            self.summary = None
+        elif tag == "li" and self.li_depth > 0:
+            self.li_depth -= 1
+            if self.li_depth == 0:
+                if item := " ".join("".join(self.buf).split()):
+                    self.items.append(item)
+                self.buf = []
+        elif tag == "details" and self.details:
+            self.summary = None
+            was = self.details.pop()
+            if was and not any(self.details) and self.li_depth > 0:
+                if item := " ".join("".join(self.buf).split()):
+                    self.items.append(item)
+                self.buf, self.li_depth = [], 0
+        elif self.li_depth > 0 and tag in ("p", "div", "pre", "tr", "td", "th"):
+            self.buf.append(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self.summary is not None:
+            self.summary.append(data)
+        if self.li_depth > 0:
+            self.buf.append(data)
+
+
 def review_points(pr: dict[str, Any], head: str | None = None) -> list[dict[str, Any]]:
     """What the review bots wrote only in the text of their reviews of `pr`, on any commit or on `head` alone:
     each headed part, with its bot, commit and link and the `count` of points in it. The bot heads them in the
-    block it means for an agent; the part `Inline comments:` is threads already."""
+    block it means for an agent or in an HTML `Additional comments` `<details>` block; the part `Inline comments:`
+    is threads already."""
     out = []
     for r in (pr.get("reviews") or {}).get("nodes") or []:
         a, oid = r.get("author") or {}, str((r.get("commit") or {}).get("oid") or "")
         if a.get("__typename") != "Bot" or head not in (None, oid):
             continue
+        body = str(r.get("body") or "")
         parts: list[list[str]] = []
         part: list[str] | None = None
-        for line in str(r.get("body") or "").splitlines():
+        for line in body.splitlines():
             if POINTS.fullmatch(line.strip()):
                 parts.append(part := [line.strip()])
             elif line.startswith("```"):
                 part = None
             elif part is not None:
                 part.append(line)
+        if not any(p[0].lower() == "additional comments:" for p in parts):
+            parser = _AdditionalComments()
+            parser.feed(body)
+            parser.close()
+            if parser.items:
+                parts.append(["Additional comments:", *(f"- {item}" for item in parser.items)])
         for text in ("\n".join(p).strip() for p in parts if p[0] != "Inline comments:"):
+            text = secrets_hidden.hide(text)
             count = max(1, len(re.findall(r"^- ", text, re.M)))
-            out.append({"bot": a["login"], "commit": oid, "url": str(r.get("url")), "text": text, "count": count})
+            out.append({"bot": a["login"], "commit": oid, "url": secrets_hidden.hide(str(r.get("url"))), "text": text, "count": count})
     return out
 
 

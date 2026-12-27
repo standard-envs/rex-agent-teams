@@ -4,8 +4,8 @@
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
 for. A seat on any CLI but Claude Code is kept going to read the messages queued in its inbox, the
 orchestrator too. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
-a ticket in review still runs, or it has not answered a mistake. Open review threads alone or a
-base conflict alone are said once per state. A held seat may always stop. A PR's needs, and a server in the ticket's folder,
+a ticket in review still runs, or it has not answered a mistake. Open review threads, a
+base conflict, or both together are said once per state. A held seat may always stop. A PR's needs, and a server in the ticket's folder,
 wait while a `board bg` or `board ran --bg` the seat started for its ticket still runs.
 """
 
@@ -88,7 +88,10 @@ def unfinished(run: Path, seat: str) -> str | None:
             needs = None
         elif needs and lead == "ruling":  # leave its threads; a redesign is still the seat's
             needs = ", ".join(n for n in needs.split(", ") if "open review thread" not in n)
-        once_only = bool(needs and (re.fullmatch(r"\d+ open review threads?", needs) or needs == "a conflict with its base"))
+        once_only = bool(needs) and all(
+            re.fullmatch(r"\d+ open review threads?", part) or part == "a conflict with its base"
+            for part in needs.split(", ")
+        )
         key = f"{t['state']}:{needs}"
         if once_only and last.is_file() and last.read_text() == key:
             needs = None  # it was told, and waits for the round or its rebase/test run (2026-12-22, 2026-12-25)

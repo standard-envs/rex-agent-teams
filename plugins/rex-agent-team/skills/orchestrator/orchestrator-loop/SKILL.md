@@ -280,7 +280,12 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
   a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
   masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
-  rather than patching drift across review rounds. Name what will be checked after release, and ask the user now for any
+  rather than patching drift across review rounds. Split independent API/client-layer changes from stateful
+  interactive UI controls and live-subscription lifecycle logic into separate tickets at Stop 1 rather than
+  after a second redesign. Reject committed mock-database semantics, exact mock call-ledger or
+  transport-payload assertions, and synthetic malformed-state/exception test matrices at Stop 1 and Stop 2
+  (keep stress/wire matrices in scratch proof if needed; commit practical feature-behavior tests only). Name
+  what will be checked after release, and ask the user now for any
   sign-in, account or test data QA will need. Refuse a plan whose "What I read" names no doc of the repo and does
   not say where it looked.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
@@ -360,7 +365,9 @@ Only a PR on one of the run's tickets comes with the reviewers' words. A message
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
 
-**You resolve the threads,** after reading the replies; a seat does only with your yes. The queue's message and
+**You resolve the threads,** after reading the replies; a seat does only with your yes. Resolve answered
+review threads on GitHub before running `team assign` for that seat's next ticket so the seat does not
+bounce on its own PR. The queue's message and
 `board ready` name each open thread's id, so never look the ids up again, and never feed another command's output
 into this: on a rate limit that output is the error text.
 `gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=<PRRT_...>`

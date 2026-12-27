@@ -25,7 +25,9 @@ patch opened the edge the next round found. This is the way a round goes instead
    title claims, and show it red on each break the finding names. A break that no code path, data or library call can
    produce is invalid: write down which one you tried.
    Validate each distinct claim or branch of a multi-part review finding separately: disproving one never marks
-   the rest invalid, and an unhandled exception from a probe proves that claim valid. Disclose any surviving
+   the rest invalid, and an unhandled exception from a probe proves that claim valid. Before marking a review
+   finding invalid on multi-path code, exercise every distinct caller path named by the finding rather than a
+   single happy path. Disclose any surviving
    mutation check immediately before committing or starting local review; never commit or send to review with an
    undisclosed surviving mutant.
    `references/code-quality.md` has how to tell.
@@ -50,7 +52,8 @@ patch opened the edge the next round found. This is the way a round goes instead
    thread for the orchestrator to resolve. A class already answered on the PR gets a one-line reply pointing at the first answer. A
    round of replies alone needs no push.
 7. **Fix every valid finding in one push**, run the tests again after the last edit, then reply on
-   each thread with what changed. Where the repo wants a note at a flagged line, it goes with the next
+   each thread with what changed. Commit practical feature-behavior tests rather than synthetic
+   crash/malformed-state matrices or mock call-ledger assertions. Where the repo wants a note at a flagged line, it goes with the next
    real fix, never in a push of its own. When declining a bot finding that will otherwise be re-raised on
    later pushes (such as a suggested cap or guard the architecture intentionally omits), record a one-line
    comment at the flagged line on the next real push (or explain why in the PR reply when no push is needed)

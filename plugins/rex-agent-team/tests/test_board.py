@@ -3671,3 +3671,24 @@ def test_worktree_rm_no_pr_unfinished_names_put_done_for_workers_and_done_for_ch
         assert want in err
         if not_want:
             assert not_want not in err
+
+
+@pytest.mark.parametrize("argv", [
+    ("--seat", "orchestrator", "reassign", "T2", "agent1", "it is free"),
+    ("reassign", "T2", "agent1", "it is free", "--seat", "orchestrator"),
+    ("reassign", "--seat", "orchestrator", "T2", "agent1", "it is free"),
+])
+def test_reassign_refusal_on_own_pr_records_no_hold_in_every_option_order(run, monkeypatch, capsys, argv):
+    assert b(run, "add", "first", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent1") == 0
+    assert b(run, "add", "second", "--seat", "orchestrator") == 0
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread" if t["pr"] == 7 else None)
+    capsys.readouterr()
+    assert b(run, *argv) == 1
+    assert "PR 7 (T1) is agent1's and has 1 open review thread: finish it before another ticket" in capsys.readouterr().err
+    assert [e for e in board.read_events(run)[0] if e["op"] == "hold"] == []
+    assert tickets(run)["T2"]["state"] == "open"
+    # Worker's own take still records the own-pr hold.
+    assert b(run, "take", "T2", "--seat", "agent1") == 1
+    assert [e["rule"] for e in board.read_events(run)[0] if e["op"] == "hold"] == ["own-pr"]

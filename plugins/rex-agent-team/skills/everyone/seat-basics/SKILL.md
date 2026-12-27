@@ -91,6 +91,9 @@ Each item here cost a seat a turn or more in an earlier run.
   never `find /`, and put the path on the ticket with `board note`.
 - Before writing a scratch database seed or probe script, inspect the ORM models or table schema (`\d <table>`)
   once for required columns and `NOT NULL` constraints instead of guessing.
+- Any local proof harness that spawns a child server or sync process with redirected stdout/stderr must
+  drain its output streams and wait for an explicit readiness probe rather than marking ready on spawn.
+- Run `<cmd> --help` before guessing an unfamiliar `board` or repo CLI subcommand.
 - Keep your worktree and ignored run output through review. When the lead confirms the merge, stop your
   services and save any needed output outside the tree. Before `board worktree-rm <ID>`, run
   `cd <root checkout>` as a standalone command (not inside `(cd ...)` and not chained with `| grep -c`, which

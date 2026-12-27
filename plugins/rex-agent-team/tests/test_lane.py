@@ -3173,6 +3173,93 @@ def test_a_venv_that_does_not_match_the_lock_is_named(tmp_path):
     assert "does not match uv.lock" in run.stderr
 
 
+@pytest.mark.parametrize("cache_hit", [True, False], ids=["offline-cache-hit", "offline-miss-online-fallback"])
+def test_lane_ready_uv_tries_offline_before_online(tmp_path, cache_hit):
+    uv_script = f"""echo "$*" >> "{tmp_path}/uv-calls"
+case "$*" in
+    "sync --all-packages --frozen --check --offline") [[ -f "{tmp_path}/uv-ready" ]];;
+    "sync --all-packages --frozen --offline")
+        if [[ -f "{tmp_path}/warm-cache" ]]; then touch "{tmp_path}/uv-ready"; exit 0; fi
+        echo "cache miss" >&2; exit 1;;
+    "sync --all-packages --frozen")
+        if [[ -f "{tmp_path}/warm-cache" ]]; then echo "HTTP 403 Forbidden" >&2; exit 1; fi
+        touch "{tmp_path}/uv-ready"; exit 0;;
+    *) exit 1;;
+esac"""
+    repo, env = repo_for_the_hook(tmp_path, packages={"uv.lock": ""}, uv=uv_script)
+    if cache_hit:
+        (tmp_path / "warm-cache").touch()
+    # --check never installs
+    chk = lane_ready(repo, env, "--check")
+    assert chk.returncode == 1
+    assert (tmp_path / "uv-calls").read_text().splitlines() == ["sync --all-packages --frozen --check --offline"]
+    (tmp_path / "uv-calls").unlink()
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    calls = (tmp_path / "uv-calls").read_text().splitlines()
+    if cache_hit:
+        assert calls == ["sync --all-packages --frozen --offline", "sync --all-packages --frozen --check --offline"]
+    else:
+        assert calls == [
+            "sync --all-packages --frozen --offline",
+            "sync --all-packages --frozen",
+            "sync --all-packages --frozen --check --offline",
+        ]
+
+
+@pytest.mark.parametrize("cache_hit", [True, False], ids=["offline-cache-hit", "offline-miss-online-fallback"])
+def test_lane_ready_standalone_pnpm_tries_offline_before_online(tmp_path, cache_hit):
+    repo, env = locked_checkout(tmp_path, "tool/")
+    (tmp_path / "bin/pnpm").write_text(f"""#!/bin/bash
+echo "$*" >> "$HOME/pnpm-calls"
+case "$*" in
+    --version) echo 10.1.0;;
+    "--config.verify-deps-before-run=error exec true") [[ -f ready ]];;
+    "install --frozen-lockfile --offline")
+        if [[ -f "{tmp_path}/warm-cache" ]]; then touch ready; exit 0; fi
+        echo "ERR_PNPM_NO_OFFLINE_META" >&2; exit 1;;
+    "install --frozen-lockfile")
+        if [[ -f "{tmp_path}/warm-cache" ]]; then echo "HTTP 403 Forbidden" >&2; exit 1; fi
+        touch ready; exit 0;;
+    *) exit 1;;
+esac
+""")
+    if cache_hit:
+        (tmp_path / "warm-cache").touch()
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    calls = [c for c in (tmp_path / "pnpm-calls").read_text().splitlines() if c.startswith("install ")]
+    assert calls == (
+        ["install --frozen-lockfile --offline"]
+        if cache_hit
+        else ["install --frozen-lockfile --offline", "install --frozen-lockfile"]
+    )
+
+
+@pytest.mark.parametrize("cache_hit", [True, False], ids=["offline-cache-hit", "offline-miss-online-fallback"])
+def test_lane_ready_npm_tries_offline_before_online(tmp_path, cache_hit):
+    npm_script = f"""case "$*" in
+    "ci --offline --no-fund --no-audit")
+        if [[ -f "{tmp_path}/warm-cache" ]]; then mkdir -p node_modules && touch node_modules/.package-lock.json; exit 0; fi
+        echo "ENOTCACHED" >&2; exit 1;;
+    "ci --no-fund --no-audit")
+        if [[ -f "{tmp_path}/warm-cache" ]]; then echo "HTTP 403 Forbidden" >&2; exit 1; fi
+        mkdir -p node_modules && touch node_modules/.package-lock.json; exit 0;;
+    *) exit 1;;
+esac"""
+    repo, env = npm_checkout(tmp_path, npm_script, **{"tool/package.json": "{}", "tool/package-lock.json": NPM_LOCK})
+    if cache_hit:
+        (tmp_path / "warm-cache").touch()
+    run = lane_ready(repo, env)
+    assert run.returncode == 0, run.stderr
+    calls = [line.split(" ", 1)[1].rsplit(" auth=", 1)[0] for line in (tmp_path / "calls").read_text().splitlines()]
+    assert calls == (
+        ["ci --offline --no-fund --no-audit"]
+        if cache_hit
+        else ["ci --offline --no-fund --no-audit", "ci --no-fund --no-audit"]
+    )
+
+
 def test_a_hooks_path_that_holds_the_hook_is_left_alone(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
     subprocess.run(["git", "-C", repo, "config", "core.hooksPath", ".githooks"], check=True, env=env)
@@ -4333,7 +4420,7 @@ case "$*" in
     --dir*) exit 0;;
     --version) echo "${VERSION-10.1.0}";;
     "--config.verify-deps-before-run=error exec true") [[ -f ready ]];;
-    'install --frozen-lockfile')
+    'install --frozen-lockfile --offline'|'install --frozen-lockfile')
         echo opaque >&2
         case $FAIL in install) exit 1;; stale) exit 0;; esac
         touch ready;;
@@ -4432,7 +4519,7 @@ def test_an_npm_folder_is_installed_once_and_again_when_its_lockfile_is_newer(tm
         result = lane_ready(repo, env)
         assert result.returncode == 0, result.stderr
     calls = tmp_path / "calls"
-    assert calls.read_text() == f"{(repo / folder).resolve()} ci --no-fund --no-audit auth=\n"
+    assert calls.read_text() == f"{(repo / folder).resolve()} ci --offline --no-fund --no-audit auth=\n"
     os.utime(repo / folder / "node_modules/.package-lock.json", (1, 1))
     assert lane_ready(repo, env).returncode == 0 and calls.read_text().count(" ci ") == 2
 
@@ -4476,7 +4563,7 @@ def test_an_npm_folder_whose_node_modules_git_would_list_is_left_alone(tmp_path,
     for args in ((), ("--check",)):
         result = lane_ready(repo, env, *args)
         assert result.returncode == 0, result.stderr
-    assert (tmp_path / "calls").read_text() == f"{(repo / 'tool').resolve()} ci --no-fund --no-audit auth=\n"
+    assert (tmp_path / "calls").read_text() == f"{(repo / 'tool').resolve()} ci --offline --no-fund --no-audit auth=\n"
     assert subprocess.run(["git", "-C", repo, "status", "--porcelain"], env=env, capture_output=True, text=True).stdout == ""
 
 

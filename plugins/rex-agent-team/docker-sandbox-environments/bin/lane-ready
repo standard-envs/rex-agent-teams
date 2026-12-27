@@ -68,7 +68,9 @@ fi
 
 # Each worktree has its own virtualenv; a hook that runs `uv run` in one without it makes it with the default packages only.
 if [[ -f uv.lock ]]; then
-    fix uv sync --all-packages --frozen
+    if [[ -z $check ]]; then
+        uv sync --all-packages --frozen --offline >&2 || fix uv sync --all-packages --frozen
+    fi
     # A .venv can exist without the packages the lock names; uv itself says whether they match, offline.
     uv sync --all-packages --frozen --check --offline >/dev/null 2>&1 || bad "the .venv in $here does not match uv.lock; run lane-ready there"
 fi
@@ -207,7 +209,7 @@ npm_ready() {  # npm writes node_modules/.package-lock.json at the end of an ins
     [[ -f ${1}node_modules/.package-lock.json && ! ${1}package-lock.json -nt ${1}node_modules/.package-lock.json ]]
 }
 npm_install() {  # npm writes that record before the project's own install scripts run, so one that failed takes it away
-    (cd -- "$1" && npm ci --no-fund --no-audit) >/dev/null 2>&1 </dev/null || { rm -f -- "${1}node_modules/.package-lock.json"; return 1; }
+    (cd -- "$1" && { npm ci --offline --no-fund --no-audit || npm ci --no-fund --no-audit; }) >/dev/null 2>&1 </dev/null || { rm -f -- "${1}node_modules/.package-lock.json"; return 1; }
 }
 while IFS= read -r -d '' file; do
     case ${file##*/} in
@@ -260,7 +262,7 @@ while IFS= read -r -d '' file; do
     elif [[ ! $version =~ ^[0-9]+[.] ]]; then
         bad "${file} needs pnpm 10 or newer"
     elif ! pnpm_ready; then
-        if [[ -n $check ]] || ! (cd -- "$dir" && pnpm install --frozen-lockfile) >/dev/null 2>&1 || ! pnpm_ready; then
+        if [[ -n $check ]] || ! (cd -- "$dir" && { pnpm install --frozen-lockfile --offline || pnpm install --frozen-lockfile; }) >/dev/null 2>&1 || ! pnpm_ready; then
             bad "${file} is not installed as its pnpm-lock.yaml says. Run lane-ready"
         fi
     fi
