@@ -11,6 +11,14 @@ It runs in four setups:
 | Issue lanes | your Mac | a window of one Rex session, `lanes` | `launch/lanes` (with the rex-issue-lanes plugin) |
 | Cloud lane | a VM in Docker's cloud, viewed in the Mac's Rex app | a pane of one Rex tab, named after the lane | `./lane up` ([cloud lanes](docker-sandbox-environments/README.md)) |
 
+For the sandbox service, `docker-sandbox-environments/build stage <dir>` prepares `se.toml` and an image context using the Ubuntu base from `./build-portable`. It leaves a nonempty target directory unchanged and runs no image build. It stages the set values of `LANE_SETUP`, `LANE_REVIEW`, `LANE_WITHOUT`, `LANE_ROSTER_JSON` and `LANE_RTK`, and leaves out `local/` overlays. Set `LANE_REPO` to include a repository in the manifest. Set `LANE_TAILNET` to request a tailnet in the manifest.
+
+With `SE_NAME` and `SE_REPO` set, `lane-start` runs `lane-repo <repo>` before setup. It links a service clone with a `.git` directory under `~/workspace` if that path is free. For an existing checkout, `lane-repo` pulls the current branch with `--ff-only`. A new clone uses the repository's default branch. `lane-start` does not switch branches based on `SE_BRANCH`.
+
+Of the service's `SE_*` variables, `lane-start` saves only `SE_NAME`, `SE_REPO`, `SE_BRANCH` and `SE_WORKFLOW_*` in `~/.lane-env`. It removes `SE_PROMPT` from the environment before starting the team. After a successful launch, it makes one attempt to send a nonempty prompt to the orchestrator on standard input and reports the result. The `se-on-warning` hook forwards the service's expiry notice to the active run. Both scripts treat an unconfirmed or unlogged send as successful.
+
+On finish, `lane-pack` includes a board dump when `SE_NAME` is set and saves unpushed work from workspace clones. A failed board dump, checkout save, trace listing or archive command makes the service finish fail so it can retry.
+
 One more team, Alert Triage, is the issue-lanes engine with its own lineup (`launch/alert-triage`).
 
 The deeper setup pages are [docs/mac.md](docs/mac.md), [docs/server.md](docs/server.md) and [cloud lanes](docker-sandbox-environments/README.md).

@@ -32,9 +32,12 @@ name() { grep -oE '[^/:]+/[^/:]+$' <<<"${1%.git}"; }  # owner/name, however the 
         git -C "$dir" pull --ff-only
     else
         git clone "$repo" "$dir"
-        # Worktrees inside the repo are not new files of it: sync/pack.sh saves each one by itself.
-        printf '%s\n' /.worktrees/ /.claude/worktrees/ >> "$dir/.git/info/exclude"
     fi
+    # Worktrees and the service save are lane files, not new files of the repo.
+    exclude=$(git -C "$dir" rev-parse --path-format=absolute --git-path info/exclude)
+    for pattern in /.worktrees/ /.claude/worktrees/ /.lane-save.tgz; do
+        grep -qxF -- "$pattern" "$exclude" || printf '%s\n' "$pattern" >> "$exclude"
+    done
     [[ $now == "$(name "$repo")" ]] || git -C "$dir" remote set-url origin "https://github.com/$now.git"
     cd "$dir"
     # Node, mise's tools, Python packages, package managers and the repo's pre-push hook, as the repo pins them. A step that

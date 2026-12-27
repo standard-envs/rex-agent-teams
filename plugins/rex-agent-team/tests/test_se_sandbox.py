@@ -1,0 +1,478 @@
+"""Service sandbox staging and lane hooks."""
+
+import io
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tomllib
+from pathlib import Path
+
+import pytest
+from test_lane import single_list_pack
+
+HERE = Path(__file__).resolve().parents[1] / "docker-sandbox-environments"
+
+
+def test_stage_writes_context_without_building_or_including_credentials(tmp_path):
+    """Staging creates a context without invoking Docker or copying the supplied key."""
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    docker = commands / "docker"
+    docker.write_text('#!/bin/bash\ntouch "$HOME/docker-called"\n')
+    docker.chmod(0o755)
+    stage = tmp_path / "stage"
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": f"{commands}:{os.environ['PATH']}",
+        "TMPDIR": str(tmp_path),
+        "LANE_SETUP": "printf '%s' 'hello world'",
+        "ANTHROPIC_API_KEY": "credential-marker-123",
+    }
+    result = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "docker-called").exists()
+    assert (stage / "se.toml").is_file()
+    image = tomllib.loads((stage / "se.toml").read_text())["sandbox"]["dockerfile"]
+    dockerfile = (stage / image).read_text()
+    assert dockerfile.startswith((HERE / "portable-base.dockerfile").read_text())
+    assert "FROM portable-base AS lane\n" in dockerfile
+    assert "ARG BASE_IMAGE=" not in dockerfile and "FROM ${BASE_IMAGE}" not in dockerfile
+    assert dockerfile.split("FROM ")[-1].startswith("lane AS sandbox\n")
+    assert (stage / "bin/lane-pack").is_file()
+    lane_env = (stage / "lane.env").read_text()
+    assert "LANE_SETUP=" in lane_env
+    assert "credential-marker-123" not in lane_env
+
+
+def test_stage_quotes_repo_and_settings_without_executing_them(tmp_path):
+    """Quotes and shell metacharacters survive staging as data."""
+    stage = tmp_path / "stage"
+    repo = 'example/repo "quoted" \\path'
+    setup = 'echo "hi"; $(touch unexpected)'
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": os.environ["PATH"],
+        "TMPDIR": str(tmp_path),
+        "LANE_REPO": repo,
+        "LANE_SETUP": setup,
+    }
+    result = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    manifest = tomllib.loads((stage / "se.toml").read_text())
+    assert manifest["sandbox"]["repo"] == repo
+    loaded = subprocess.run(
+        ["bash", "-c", '. "$1"; printf %s "$LANE_SETUP"', "bash", stage / "lane.env"],
+        check=False, cwd=tmp_path, env=env, text=True, capture_output=True,
+    )
+    assert loaded.returncode == 0
+    assert loaded.stdout == setup
+    assert not (tmp_path / "unexpected").exists()
+
+
+@pytest.mark.parametrize("tailnet", [None, 'team"\\example'])
+def test_stage_tailnet_is_opt_in_and_quoted(tmp_path, tailnet):
+    """The staged setup requests a tailnet only when the caller supplies one."""
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)}
+    if tailnet is not None:
+        env["LANE_TAILNET"] = tailnet
+    result = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    access = tomllib.loads((stage / "se.toml").read_text())["sandbox"]["access"]
+    assert access.get("tailnet") == tailnet
+
+
+def test_stage_does_not_copy_personal_local_overlays(tmp_path):
+    """A staged service image does not include credentials from local home overlays."""
+    here = tmp_path / "lane"
+    shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env"))
+    local_home = here / "local/home"
+    local_home.mkdir(parents=True)
+    (local_home / ".credentials.json").write_text("private-marker-456")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    git = commands / "git"
+    git.write_text('#!/bin/bash\ncase "$*" in *archive*) tar -cf - -T /dev/null;; *remote*) exit 1;; *) echo abc;; esac\n')
+    git.chmod(0o755)
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}", "TMPDIR": str(tmp_path)}
+    result = subprocess.run([here / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert not (stage / "home/.credentials.json").exists()
+
+
+def test_stage_rejects_nonempty_directory_before_changing_it(tmp_path):
+    """Repeating a stage leaves its existing context untouched and says why."""
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)}
+    first = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert first.returncode == 0, first.stderr
+    marker = stage / "marker"
+    marker.write_text("preserve me")
+    lane_json = stage / "lane.json"
+    lane_json.write_text('{"marker": "preserve"}')
+    second = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert second.returncode != 0
+    assert "staging directory must be empty" in second.stderr
+    assert marker.read_text() == "preserve me"
+    assert lane_json.read_text() == '{"marker": "preserve"}'
+    assert not (stage / "home/home").exists()
+
+
+@pytest.mark.parametrize("name", [".hidden", "..hidden", "broken-link"])
+def test_stage_rejects_hidden_files_and_broken_links(tmp_path, name):
+    """Every kind of existing directory entry prevents staging."""
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    entry = stage / name
+    if name == "broken-link":
+        entry.symlink_to("missing")
+    else:
+        entry.write_text("keep")
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)}
+    result = subprocess.run([HERE / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
+    assert result.returncode == 2
+    assert "staging directory must be empty" in result.stderr
+    assert list(stage.iterdir()) == [entry]
+
+
+def test_sandbox_is_the_final_image_stage():
+    """A plain Docker build selects sandbox rather than the check stage."""
+    stages = [line for line in (HERE / "lane.dockerfile").read_text().splitlines() if line.startswith("FROM ")]
+    assert stages[-1] == "FROM lane AS sandbox"
+
+
+@pytest.mark.parametrize(
+    "prompt,launcher_exit,team_exit",
+    [("", 0, 0), ("-", 0, 0), ("--help", 0, 0), ('do this; $(touch unexpected)\nnext line', 0, 0),
+     ("prompt", 9, 0), ("prompt", 0, 3), ("prompt", 0, 4), ("prompt", 0, 1), ("prompt", 0, 2), ("prompt", 0, 17)],
+)
+def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_path, prompt, launcher_exit, team_exit):
+    """A service launch preserves its environment and attempts a nonempty prompt."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".claude.json").write_text("{}")
+    (home / ".lane-env").write_text("")
+    (home / ".lane-env").chmod(0o644)
+    root = tmp_path / "opt/lane"
+    (root / "plugin/launch").mkdir(parents=True)
+    (root / "plugin/bin").mkdir()
+    (root / "plugin/server").mkdir()
+    (root / "plugin/templates/team-run").mkdir(parents=True)
+    roster = tmp_path / "roster.json"
+    roster.write_text('{"rungs": {}}')
+    (root / "lane.json").write_text('{"roster": "' + str(roster) + '", "rungs": {}}')
+    (root / "lane.env").write_text('export LANE_SETUP="service setup"\n')
+    (root / "plugin/templates/team-run/team.toml").write_text('setup_check = ""\n')
+    run = tmp_path / "runs/this-run"
+    run.mkdir(parents=True)
+    launcher = root / "plugin/launch/mac"
+    launcher.write_text(
+        '#!/bin/bash\nif [[ ${SE_PROMPT+x} || ${launch_prompt+x} ]]; then touch "$HOME/inherited"; fi\n'
+        f'printf "%s\\n" "{run}" "session: fake"\nexit {launcher_exit}\n'
+    )
+    launcher.chmod(0o755)
+    team = root / "plugin/bin/team"
+    team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "$HOME/team-args"\ncat > "$HOME/prompt"\necho "delivery {team_exit}"\nexit {team_exit}\n')
+    team.chmod(0o755)
+    setup_db = root / "plugin/server/setup-db"
+    setup_db.write_text("#!/bin/bash\nexit 0\n")
+    setup_db.chmod(0o755)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for name, body in {
+        "lane-commits": "exit 0",
+        "lane-plugin": "exit 0",
+        "lane-roster": f'printf "%s\\n" "{roster}"',
+        "lane-usage": "exit 0",
+        "lane-mcp": "exit 0",
+        "rex": "exit 0",
+        "lane-repo": '[[ -e $HOME/gh-ready ]] || exit 23; umask > "$HOME/repo-umask"; printf "%s\\n" "$HOME/workspace/project"',
+        "gh": 'if [[ $* == "auth setup-git" ]]; then touch "$HOME/gh-ready"; else cat >/dev/null; fi',
+    }.items():
+        path = commands / name
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+    workspace = tmp_path / "workspace"
+    (workspace / "project/.git").mkdir(parents=True)
+    persistent = tmp_path / "persistent.sh"
+    persistent.touch()
+    marker = tmp_path / "lane-usage.run"
+    script = (HERE / "bin/lane-start").read_text()
+    script = script.replace("/opt/lane", str(root))
+    script = re.sub(r"(?<![\w}])/workspace/", str(workspace) + "/", script)
+    script = script.replace("/etc/sandbox-persistent.sh", str(persistent)).replace("/dev/shm/lane-usage.run", str(marker))
+    env = {
+        "HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "SE_NAME": "lane-a",
+        "SE_REPO": "org/project", "SE_PROMPT": prompt, "ANTHROPIC_BASE_URL": "http://proxy.test",
+        "SE_BRANCH": "work/topic", "SE_WORKFLOW_ID": "trace", "SE_UNRELATED": "extra",
+        "ANTHROPIC_AUTH_TOKEN": "proxy-token", "MCP_GATEWAY_URL": "http://mcp.test", "GH_REPO": "org/project",
+        "SSL_CERT_FILE": "/test/ca.pem",
+        "GH_TOKEN": "synthetic-token",
+    }
+    result = subprocess.run(["bash", "-c", 'umask 022; exec bash -s -- "$@"', "bash", "lane-a"], check=False,
+                            input=script, cwd=tmp_path, env=env, text=True, capture_output=True)
+    expected = launcher_exit or (team_exit if prompt and team_exit not in (3, 4) else 0)
+    assert result.returncode == expected, result.stderr
+    assert (home / "repo-umask").read_text().strip() == "0022"
+    assert (home / ".lane-env").stat().st_mode & 0o777 == 0o600
+    assert (home / "workspace/project").is_symlink()
+    assert result.stdout.splitlines() == [str(run), "session: fake"]
+    if prompt and not launcher_exit:
+        assert (home / "team-args").read_text().splitlines() == ["--run", str(run), "send", "orchestrator", "-", "--from", "launcher"]
+        assert (home / "prompt").read_text() == prompt
+        assert f"delivery {team_exit}" in result.stderr
+    else:
+        assert not (home / "team-args").exists()
+    assert not (tmp_path / "unexpected").exists()
+    saved = (home / ".lane-env").read_text()
+    assert "LANE_PROXY=" in saved and "LANE_PROXY_KEY=" in saved
+    assert "MCP_GATEWAY_URL=" in saved and "SSL_CERT_FILE=" in saved and "SE_NAME=" in saved
+    service = {line for line in saved.splitlines() if line.startswith("export SE_")}
+    assert service == {
+        "export SE_NAME=lane-a", "export SE_REPO=org/project", "export SE_BRANCH=work/topic", "export SE_WORKFLOW_ID=trace",
+    }
+    assert not (home / "inherited").exists()
+
+
+@pytest.mark.parametrize("mounted", [False, True])
+def test_service_resolves_project_before_setup(tmp_path, mounted):
+    """Resolve the project without moving local changes onto another branch."""
+    home = tmp_path / "home"
+    home.mkdir()
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    shutil.copy(HERE / "bin/lane-repo", commands)
+    for name, body in {"gh": "echo org/project", "lane-ready": 'git branch --show-current > "$HOME/prepared"'}.items():
+        command = commands / name
+        command.write_text(f"#!/bin/bash\n{body}\n")
+        command.chmod(0o755)
+    source = tmp_path / "org/project.git"
+    (home / ".gitconfig").write_text(
+        f'[user]\n name = Test\n email = test@example.com\n[url "{source.as_uri()}"]\n insteadOf = https://github.com/org/project.git\n'
+    )
+    env = {"HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "GIT_CONFIG_NOSYSTEM": "1",
+           "SE_NAME": "lane-a", "SE_REPO": "org/project", "SE_BRANCH": "work/topic"}
+    subprocess.run(["git", "init", "-q", "-b", "main", source], env=env, check=True)
+    (source / "tracked").write_text("base\n")
+    subprocess.run(["git", "-C", source, "add", "tracked"], env=env, check=True)
+    subprocess.run(["git", "-C", source, "commit", "-qm", "initial"], env=env, check=True)
+    subprocess.run(["git", "-C", source, "branch", "work/topic"], env=env, check=True)
+    workspace = tmp_path / "workspace"
+    project = workspace / "project"
+    project.mkdir(parents=True)
+    if mounted:
+        subprocess.run(["git", "clone", "-q", source.as_uri(), project], env=env, check=True)
+        (project / "tracked").write_text("staged\n")
+        subprocess.run(["git", "add", "tracked"], cwd=project, env=env, check=True)
+        (project / "tracked").write_text("unstaged\n")
+        (project / "local").write_text("untracked\n")
+    script = (HERE / "bin/lane-start").read_text().split("# Where the work starts")[0]
+    script = re.sub(r"(?<![\w}])/workspace/", str(workspace) + "/", script.replace("/opt/lane", str(tmp_path)))
+    result = subprocess.run(["bash", "-s", "--", "lane-a"], check=False, input=script + 'echo "$dir"\n', cwd=project,
+                            env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    checkout = home / "workspace/project"
+    assert result.stdout.strip() == str((project if mounted else checkout).resolve())
+    assert checkout.is_symlink() == mounted
+    assert (home / "prepared").read_text().strip() == "main"
+    if mounted:
+        assert subprocess.check_output(["git", "show", ":tracked"], cwd=project, env=env) == b"staged\n"
+        assert (project / "tracked").read_text() == "unstaged\n"
+        assert (project / "local").read_text() == "untracked\n"
+
+
+@pytest.mark.parametrize("status,expected", [(0, 0), (3, 0), (4, 0), (1, 1), (2, 2), (17, 17)])
+def test_warning_hook_forwards_actual_service_message(tmp_path, status, expected):
+    """Forward the service warning once and distinguish sent notices from failures."""
+    hook = HERE / "bin/se-on-warning"
+    assert hook.is_file()
+    root = tmp_path / "plugin/bin"
+    root.mkdir(parents=True)
+    team = root / "team"
+    team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" >> "$HOME/team-args"\nexit {status}\n')
+    team.chmod(0o755)
+    run = tmp_path / "runs/current"
+    run.mkdir(parents=True)
+    marker = tmp_path / "usage.run"
+    marker.write_text(str(run) + "\n")
+    script = hook.read_text().replace("/opt/lane/plugin", str(root.parent)).replace("/dev/shm/lane-usage.run", str(marker))
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "SE_WARNING_MESSAGE": "Expires soon. It is stopped then and its files are kept.", "SE_ON_TIMEOUT": "stop"}
+    result = subprocess.run(["bash", "-s"], check=False, input=script, env=env, text=True, capture_output=True)
+    assert result.returncode == expected, result.stderr
+    sent = (tmp_path / "team-args").read_text()
+    assert sent.splitlines() == [
+        "--run", str(run), "send", "orchestrator", env["SE_WARNING_MESSAGE"], "--from", "minder", "--when-idle",
+    ]
+    assert "lane-done" not in sent
+
+
+def test_existing_clone_gets_save_excludes(tmp_path):
+    """An existing clone pulls its upstream and ignores the save archive and lane worktrees."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text('[user]\n name = Test\n email = test@example.com\n')
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+    source = tmp_path / "source/project"
+    source.parent.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", source], env=env, check=True)
+    subprocess.run(["git", "-C", source, "commit", "-q", "--allow-empty", "-m", "initial"], env=env, check=True)
+    clone = home / "workspace/project"
+    clone.parent.mkdir()
+    subprocess.run(["git", "clone", "-q", f"file://{source}", clone], env=env, check=True)
+    (source / "update").write_text("from origin")
+    subprocess.run(["git", "add", "update"], cwd=source, env=env, check=True)
+    subprocess.run(["git", "commit", "-qm", "advance main"], cwd=source, env=env, check=True)
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    script = commands / "lane-repo"
+    shutil.copy(HERE / "bin/lane-repo", script)
+    ready = commands / "lane-ready"
+    ready.write_text('#!/bin/bash\ncat update >> "$HOME/prepared"\n')
+    ready.chmod(0o755)
+    for _ in range(2):
+        result = subprocess.run([script, f"file://{source}"], check=False, env=env, text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+    assert (home / "prepared").read_text() == "from origin" * 2
+    exclude = (clone / ".git/info/exclude").read_text().splitlines()
+    for item in ("/.worktrees/", "/.claude/worktrees/", "/.lane-save.tgz"):
+        assert exclude.count(item) == 1
+
+
+def test_service_done_requests_finish_after_board_and_record(tmp_path):
+    """A successful lane-done asks the service to finish after recording the end."""
+    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    plugin = tmp_path / "plugin/bin"
+    plugin.mkdir(parents=True)
+    board = plugin / "board"
+    board.write_text('#!/bin/bash\necho board >> "$HOME/order"\n')
+    board.chmod(0o755)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for name in ("psql", "lane-commits"):
+        path = commands / name
+        path.write_text(f'#!/bin/bash\necho {name} >> "$HOME/order"\n')
+        path.chmod(0o755)
+    done = tmp_path / "se-done"
+    done.write_text('#!/bin/bash\necho se-done >> "$HOME/order"\n')
+    done.chmod(0o755)
+    script = (HERE / "bin/lane-done").read_text().replace("/opt/se/se-done", str(done))
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}", "TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(plugin.parent), "SE_NAME": "example"}
+    result = subprocess.run(["bash", "-s"], check=False, input=script, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "order").read_text().splitlines() == ["board", "lane-commits", "psql", "se-done"]
+    assert "service" in result.stdout.lower()
+
+
+def test_service_save_archives_linked_clone_and_board_dump(tmp_path):
+    """A service save keeps linked checkout changes and its board dump."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".gitconfig").write_text('[user]\n name = Test\n email = test@example.com\n')
+    (home / ".lane-env").write_text("")
+    log = home / ".claude/projects/example/session.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("trace")
+    repo = tmp_path / "external/project"
+    repo.parent.mkdir()
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    env = {"HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "SE_NAME": "example", "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "init", "-q", "-b", "main", repo], env=env, check=True)
+    (repo / "tracked").write_text("before\n")
+    subprocess.run(["git", "-C", repo, "add", "tracked"], env=env, check=True)
+    subprocess.run(["git", "-C", repo, "commit", "-qm", "base"], env=env, check=True)
+    (repo / "tracked").write_text("after\n")
+    (home / "workspace").mkdir()
+    (home / "workspace/project").symlink_to(repo, target_is_directory=True)
+    for name, body in {"flock": "exit 0", "pg_isready": "exit 0", "psql": "cat >/dev/null; echo events\\|1", "pg_dump": "echo board-dump"}.items():
+        path = commands / name
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+    shm = tmp_path / "shm"
+    shm.mkdir()
+    script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
+    script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
+    result = subprocess.run(["bash", "-s"], check=False, input=script.encode(), env=env, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        assert b"+after" in archive.extractfile("lane-saved/unpushed/project/workspace/project.patch").read()
+        assert archive.extractfile("lane-saved/board.sql").read() == b"board-dump\n"
+
+
+@pytest.mark.parametrize("failure,service", [("dump", True), ("repo", True), ("repo", False)])
+def test_incomplete_service_save_fails_after_writing_archive(tmp_path, failure, service):
+    """The service can retry incomplete saves; the existing Mac save still returns success."""
+    (tmp_path / ".lane-env").write_text("")
+    trace = tmp_path / ".claude/projects/example/session.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("trace")
+    if failure == "repo":
+        (tmp_path / "workspace/broken/.git").mkdir(parents=True)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for name, body in {
+        "flock": "exit 0", "pg_isready": "exit 0", "psql": "cat >/dev/null; echo events\\|1",
+        "pg_dump": "exit 1" if failure == "dump" else "echo board-dump",
+    }.items():
+        command = commands / name
+        command.write_text(f"#!/bin/bash\n{body}\n")
+        command.chmod(0o755)
+    shm = tmp_path / "shm"
+    shm.mkdir()
+    script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
+    script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}"}
+    if service:
+        env["SE_NAME"] = "example"
+    result = subprocess.run(["bash", "-s"], check=False, input=single_list_pack(script).encode(), env=env, capture_output=True)
+    assert result.returncode == (1 if service else 0), result.stderr
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        assert archive.extractfile(".claude/projects/example/session.jsonl").read() == b"trace"
+        assert archive.extractfile("lane-saved/not-saved").read()
+
+
+def archive_fixture(tmp_path, **overrides):
+    """Prepare a save with isolated home, fake service commands and no seat shutdown."""
+    (tmp_path / ".lane-env").write_text("")
+    trace = tmp_path / ".claude/projects/example/session.jsonl"
+    trace.parent.mkdir(parents=True)
+    trace.write_text("trace")
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    fake = {"flock": "exit 0", "pg_isready": "exit 0", "psql": "cat >/dev/null; echo events\\|1", "pg_dump": "echo board-dump"}
+    for name, body in (fake | overrides).items():
+        command = commands / name
+        command.write_text(f"#!/bin/bash\n{body}\n")
+        command.chmod(0o755)
+    shm = tmp_path / "shm"
+    shm.mkdir()
+    script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
+    script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
+    return script, {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("service,tar_status", [(True, 0), (True, 1), (True, 2), (False, 1), (False, 2)])
+def test_service_propagates_archive_failure_and_mac_keeps_existing_behavior(tmp_path, service, tar_status):
+    """Service returns tar errors; Mac retains its tolerated tar statuses."""
+    script, env = archive_fixture(tmp_path, tar=f'printf "archive"; exit {tar_status}')
+    if service:
+        env["SE_NAME"] = "example"
+    result = subprocess.run(["bash", "-s"], check=False, input=script.encode(), env=env, capture_output=True)
+    assert result.stdout == b"archive"
+    assert result.returncode == (tar_status if service else 0)
+
+
+@pytest.mark.parametrize("service", [True, False])
+def test_service_rejects_incomplete_file_listing_after_archive(tmp_path, service):
+    """A failed trace listing makes a service save fail, while Mac keeps its archive."""
+    find = shutil.which("find")
+    script, env = archive_fixture(tmp_path, find=f'''"{find}" "$@"; code=$?; [[ $* != *antigravity-oauth-token* ]] || exit 1; exit "$code"''')
+    if service:
+        env["SE_NAME"] = "example"
+    result = subprocess.run(["bash", "-s"], check=False, input=script.encode(), env=env, capture_output=True)
+    assert result.returncode == (1 if service else 0), result.stderr
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        assert b"a folder that could not be listed" in archive.extractfile("lane-saved/files.sha256").read()

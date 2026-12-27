@@ -105,14 +105,9 @@ fi
 find "$stage" -name .DS_Store -delete
 chmod -R a+rX "$stage/etc"
 
-# Compose portable-base.dockerfile + lane.dockerfile so CLI versions and plugin setup keep one source of truth.
 df_dir=$here
 ((!push)) || df_dir=$stage
-{
-    cat "$df_dir/portable-base.dockerfile"
-    printf '\n'
-    sed -E -e '/^ARG BASE_IMAGE=/d' -e 's/^FROM \$\{BASE_IMAGE\} AS lane$/FROM portable-base AS lane/' "$df_dir/lane.dockerfile"
-} > "$stage/portable.dockerfile"
+portable_dockerfile "$df_dir" > "$stage/portable.dockerfile"
 ((!push)) || rm -f "$stage/portable-base.dockerfile" "$stage/lane.dockerfile"
 
 source_url=

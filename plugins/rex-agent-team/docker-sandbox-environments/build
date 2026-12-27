@@ -2,20 +2,38 @@
 # Build the lane image. Starts nothing.
 #   ./build            the image, tagged lane:latest (or LANE_IMAGE:latest)
 #   ./build check      the image, then open the team in it once and print every seat's screen
+#   ./build stage <dir> prepare the context for the sandbox service without building an image
 # LANE_PLATFORM=<platform> on either builds for that processor, under a tag of its own (README.md, Other processors).
 # What goes in is listed here and nowhere else: the files named in `cp` below, the team plugin as last committed, and,
 # over them, your own home/, bin/ and etc/ files in local/, if you have any, and the plugins in local/plugins/. Never logins.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
-stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-build.XXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/lane.dockerfile" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
-for own in home bin etc; do
-    [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
-done
+if [[ ${1-} == stage ]]; then
+    stage=${2:?usage: ./build stage <dir>}
+    if [[ -d $stage ]]; then
+        for item in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+            [[ -e $item || -L $item ]] || continue
+            echo "build: staging directory must be empty: $stage" >&2
+            exit 2
+        done
+    fi
+    mkdir -p "$stage"
+else
+    stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-build.XXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+fi
+cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
 mkdir "$stage/plugins"
-[[ ! -d $here/local/plugins ]] || cp -R "$here/local/plugins/." "$stage/plugins/"
+if [[ ${1-} == stage ]]; then
+    portable_dockerfile "$here" > "$stage/lane.dockerfile"
+else
+    cp "$here/lane.dockerfile" "$stage/"
+    for own in home bin etc; do
+        [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
+    done
+    [[ ! -d $here/local/plugins ]] || cp -R "$here/local/plugins/." "$stage/plugins/"
+fi
 mkdir "$stage/plugin"
 # git archive packs the folder it runs in, here the plugin's, and none of what git ignores. A lane does not need this one.
 git -C "$here/.." archive HEAD . ':!docker-sandbox-environments' | tar -x -C "$stage/plugin"
@@ -31,6 +49,25 @@ if [[ -n $origin ]]; then
         "$here/lane.json" > "$stage/lane.json"
 fi
 find "$stage" -name .DS_Store -delete
+
+if [[ ${1-} == stage ]]; then
+    for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK; do
+        [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
+    done > "$stage/lane.env"
+    { printf '#!/usr/bin/env bash\n'; cat "$here/sync/pack.sh"; } > "$stage/bin/lane-pack"
+    chmod 755 "$stage/bin/lane-pack"
+    if [[ -n ${LANE_REPO-} ]]; then
+        repo=$(jq -n --arg repo "$LANE_REPO" '$repo')
+        { IFS= read -r first; printf '%s\nrepo = %s\n' "$first" "$repo"; cat; } < "$here/sandbox.se.toml" > "$stage/se.toml"
+    else
+        cp "$here/sandbox.se.toml" "$stage/se.toml"
+    fi
+    if [[ -n ${LANE_TAILNET-} ]]; then
+        tailnet=$(jq -n --arg tailnet "$LANE_TAILNET" '$tailnet')
+        printf 'tailnet = %s\n' "$tailnet" >> "$stage/se.toml"
+    fi
+    exit 0
+fi
 
 tag=latest  # what ./lane upload sends, so a build for another processor (LANE_PLATFORM) takes a tag of its own
 [[ -z ${LANE_PLATFORM-} ]] || tag=${LANE_PLATFORM//\//-}
