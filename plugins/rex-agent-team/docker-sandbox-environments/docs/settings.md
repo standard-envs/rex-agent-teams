@@ -14,7 +14,7 @@ Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses th
 
 | Setting | What it does | Not set |
 |---|---|---|
-| `LANE_CLOUD` | `se` selects the sandbox service for `./lane`. Keep the same setting for later commands | `docker` |
+| `LANE_CLOUD` | Choose `docker` or `se` (sandbox service). Any other nonempty value stops `./lane` before dispatch. Keep the same setting for later commands | `docker` |
 | `LANE_HOST` | Where the lane runs: a machine's name in `~/.ssh/config`, or `mac` for [this Mac](own-machine.md#on-a-mac). `./secrets` and `./lane upload` go there too | Docker's cloud (`mac` when `LANE_RUNTIME=docker`) |
 | `LANE_RUNTIME` | `sbx` for Docker sandboxes (cloud or `LANE_HOST`), or `docker` for [plain Docker containers](own-machine.md#plain-docker-containers) without `sbx` | `sbx` |
 | `LANE_ROSTER` | [The team](commands.md#rosters): `b`, `c`, `d`, `e`, or a file of your own in `rosters/` | Roster A |

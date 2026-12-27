@@ -50,7 +50,7 @@ The Mac copies the record to Postgres. If the first copy fails during `up` and t
 
 `LANE_TTL` defaults to `23h50m` (1430 minutes). With the shipped manifest, a personal launch requests a stop at timeout. A stopped sandbox still costs money. On normal completion, `lane-done` records a note and calls `/opt/se/se-done` if executable. The follower asks macOS to notify you when it sees a new completion timestamp. Check `se sandbox ls` even if you see that notice. The signal asks the service to run the finish command and save `.lane-save.tgz` before deletion.
 
-To request a save and deletion yourself, run `LANE_CLOUD=se ./lane rm billing-2`. Answer `y` to ask seats on a running sandbox to wind down first, `now` to skip the wait, or `N` to cancel. If the name check or removal fails after wind-down, the launcher tries to cancel that shutdown request when it can confirm the original ID is still running. Check the service for the result and saved files.
+To request a save and deletion yourself, run `LANE_CLOUD=se ./lane rm billing-2`. Answer `y` to ask seats on a running sandbox to wind down first, `now` to skip the wait, or `N` to cancel. The launcher rechecks the name and requests removal by the original sandbox ID. If the name check or removal fails after wind-down, the launcher tries to cancel that shutdown request when it can confirm the original ID is still running. Check the service for the result and saved files.
 
 ## Set up, once per Mac
 

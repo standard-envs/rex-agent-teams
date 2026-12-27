@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- Set `LANE_CLOUD=se` to build and launch a lane on the sandbox service from a Mac. Service lanes start with an empty board and leave saving and deletion to the service. Docker remains the default.
+- Set `LANE_CLOUD=se` to build and launch a lane on the sandbox service from a Mac. Service lanes start with an empty board and leave saving and deletion to the service. Docker remains the default. The launcher rejects unknown providers and requests service removal by sandbox ID.
 
 - Service lanes honor `SE_BRANCH` and reuse or create a linked worktree when the clone is on another branch.
 

@@ -1377,12 +1377,13 @@ def test_service_failed_rm_cancels_shutdown_on_the_same_running_sandbox(tmp_path
     assert run.returncode == (1 if after == "ambiguous" else 7)
     remote = [call for call in calls if call.startswith("ssh ")]
     request = remote[0].split()[-1]
-    assert ("se sandbox rm --force x-2" in calls) == (after != "ambiguous")
+    removals = [c for c in calls if " rm " in c]
+    assert removals == ([] if after == "ambiguous" else [f"se sandbox rm --force {SANDBOX}"])
     if after in ("running", "ambiguous"):
         assert len(remote) == 2
         assert remote[1].endswith(f"{SANDBOX}.sandbox bash -s -- --cancel {request}")
         if after == "running":
-            assert calls.index(remote[1]) > calls.index("se sandbox rm --force x-2")
+            assert calls.index(remote[1]) > calls.index(f"se sandbox rm --force {SANDBOX}")
     else:
         assert len(remote) == 1
     assert not any(c.startswith(("sbx ", "rex ", "psql ")) for c in calls)
@@ -1435,7 +1436,7 @@ def test_service_follow_copies_changes_without_saving_on_done(tmp_path):
 def test_service_rm_requests_saving_even_on_failure(tmp_path, result):
     """A rejected removal never falls through to the local save or discard prompt."""
     run, calls = service_lane(tmp_path, "rm", "x-2", answer="now\ny\n", REMOVE_STATUS=str(result))
-    assert [c for c in calls if " rm " in c] == ["se sandbox rm --force x-2"]
+    assert [c for c in calls if " rm " in c] == [f"se sandbox rm --force {SANDBOX}"]
     assert run.returncode == result
     assert not any(c.startswith(("ssh ", "sbx ", "psql ")) for c in calls)
     assert not (tmp_path / "saved").exists()
@@ -1558,9 +1559,9 @@ def test_service_wind_down_only_contacts_running_lanes(tmp_path, state):
     ssh = [c for c in calls if c.startswith("ssh ")]
     if state == "running":
         assert len(ssh) == 1 and f"{SANDBOX}.sandbox bash -s -- " in ssh[0]
-        assert calls.index(ssh[0]) < calls.index("se sandbox rm --force x-2")
+        assert calls.index(ssh[0]) < calls.index(f"se sandbox rm --force {SANDBOX}")
     else:
-        assert ssh == [] and "se sandbox rm --force x-2" in calls
+        assert ssh == [] and f"se sandbox rm --force {SANDBOX}" in calls
 
 
 def test_service_rm_leaves_a_replacement_alone(tmp_path):
@@ -1571,6 +1572,15 @@ def test_service_rm_leaves_a_replacement_alone(tmp_path):
     run, calls = service_lane(tmp_path, "rm", "x-2", answer="now\n")
     assert run.returncode != 0
     assert calls == ["se sandbox ls --json", "se sandbox ls --json"]
+
+
+@pytest.mark.parametrize("args", [("up", "x", "owner/repo"), ("build",), ("upload",), ("ls",)])
+def test_service_unknown_cloud_never_dispatches(tmp_path, args):
+    """A provider typo must leave both Docker and the sandbox service untouched."""
+    run, calls = service_lane(tmp_path, *args, LANE_CLOUD="se1")
+    assert calls == []
+    assert run.returncode == 2 and "LANE_CLOUD" in run.stderr
+    assert "docker" in run.stderr and "se" in run.stderr.split()
 
 
 @pytest.mark.parametrize("given", [{}, {"LANE_CLOUD": "docker"}])
