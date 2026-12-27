@@ -22,7 +22,7 @@ Read by `./lane up`.
 | `LANE_REPO` | The repo to work in, as `owner/name`. `./lane up billing owner/other` wins over it | You name it each time |
 | `LANE_MCP` | Tools for every seat on `sbx`, such as `linear,notion`. Empty (`LANE_MCP=`) is none | `linear` |
 | `LANE_MCP_URL` | MCP gateway address for `LANE_RUNTIME=docker`, such as `https://dev.standardenvs.com/api/mcp` | None |
-| `LANE_MCP_KEY` | Optional Bearer API key for `LANE_MCP_URL` (`https://` or localhost only; served via loopback `lane-mcp-relay`). Keep it in `.env` | None |
+| `LANE_MCP_KEY` | The key for `LANE_MCP_URL`, which is then `https://`. It is added [beside the lane](own-machine.md#plain-docker-containers), so no agent can read it. Keep it in `.env` | None |
 | `LANE_TTL` | Stops the lane this long after it is made: `8h`. In the cloud only | `23h50m`, the longest there |
 | `LANE_SETUP` | A command to run in the fresh clone before the team opens: `"make install"` | Only the tools the repo pins are set up |
 | `LANE_REVIEW` | The command that reviews a ticket's work before its first push | The team's own review |

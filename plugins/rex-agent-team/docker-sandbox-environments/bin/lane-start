@@ -4,13 +4,10 @@
 set -euo pipefail
 lane=${1:?usage: lane-start <lane> [owner/name | git URL | folder]}
 dir=${2:-$PWD}
-# Keep bearer credentials unexported so child setup helpers (gh, lane-repo / LANE_SETUP, etc.) never
-# inherit them; lane-start retains their shell values solely for later stdin handoffs to se and lane-mcp-relay.
-declare +x LANE_MCP_KEY LANE_WORKFLOW_KEY 2>/dev/null || true
 # Clear any image-layer scratch/runtime dirs that CLIs rename at startup: on Linux overlayfs,
 # rename(2) on a lowerdir directory fails with EXDEV (Cross-device link), crashing Grok and warning Codex.
 rm -rf ~/.codex/tmp ~/.grok/runtime
-# Plain Docker lanes pass GH_TOKEN directly (no sbx proxy): store it via gh (0600 ~/.config/gh/hosts.yml) and
+# Plain Docker lanes pass a made-up GH_TOKEN (lane-keys.py has the real one): store it via gh and
 # configure git's credential helper before lane-repo clones, so git fetches inside lane-ready (which clears *TOKEN*
 # env vars, e.g. uv sync of private GitHub dependencies) can still authenticate.
 if [[ -n ${GH_TOKEN-}${GITHUB_TOKEN-} ]]; then
@@ -70,7 +67,7 @@ se_connect() {  # [--cli <name>]: in a folder that is deleted after, as se write
     printf '%s\n' "$LANE_WORKFLOW_KEY" | (cd "$dir_se" && timeout 10 se workflow connect "$LANE_WORKFLOW_ID" --key-stdin "$@") >/dev/null 2>&1
 }
 if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
-    # LANE_WORKFLOW_KEY is Docker's proxy stand-in for the set-custom secret; ./lane does not forward it.
+    # LANE_WORKFLOW_KEY is a made-up one in every lane: Docker's proxy has the real key, or lane-keys.py beside a plain Docker lane.
     if ! command -v se >/dev/null 2>&1; then
         echo "lane-start: se is not installed, so live tracing is off" >&2
     elif [[ -z ${LANE_WORKFLOW_KEY-} || -z ${LANE_WORKFLOW_URL-} ]]; then
@@ -121,54 +118,8 @@ fi
 grep -qxF "$src" "$persist" || printf '%s\n' "$src" >> "$persist"
 shims='case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$PATH:$HOME/.local/share/mise/shims" ;; esac'
 grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
-# Plain Docker lanes (no sbx --static-mcp): connect to LANE_MCP_URL directly, or through a local Bearer relay when LANE_MCP_KEY is set.
-if [[ -z ${MCP_GATEWAY_URL-} ]]; then
-    relay_pidfile=$HOME/.local/state/rex-agent-team/lane-mcp-relay.pid
-    # Stop any previous lane-mcp-relay started by this script (verified by PID + exact command line)
-    # so rerunning lane-start on a live lane picks up updated LANE_MCP_URL/LANE_MCP_KEY without port conflicts.
-    if [[ -s $relay_pidfile ]] && { IFS= read -r old_pid && IFS= read -r old_cmd; } <"$relay_pidfile" &&
-        [[ $old_pid =~ ^[1-9][0-9]*$ && -n $old_cmd ]] &&
-        [[ $(ps -p "$old_pid" -o args= 2>/dev/null) == "$old_cmd" ]]; then
-        kill "$old_pid" 2>/dev/null || true
-        for _ in {1..20}; do
-            kill -0 "$old_pid" 2>/dev/null || break
-            sleep 0.1
-        done
-    fi
-    rm -f "$relay_pidfile"
-    if [[ -n ${LANE_MCP_URL-} ]]; then
-        if [[ -n ${LANE_MCP_KEY-} ]]; then
-            relay_port=${MCP_RELAY_PORT:-7070}
-            relay_ready=$(mktemp "${TMPDIR:-/tmp}/lane-mcp-relay.ready.XXXXXX")
-            printf '%s\n' "$LANE_MCP_KEY" | env -u LANE_MCP_KEY -u LANE_WORKFLOW_KEY LANE_MCP_RELAY_READY="$relay_ready" nohup lane-mcp-relay "$LANE_MCP_URL" "$relay_port" >/tmp/lane-mcp-relay.log 2>&1 &
-            relay_pid=$!
-            relay_ok=0 ready_pid= bound_port=
-            for _ in {1..30}; do
-                if [[ -s $relay_ready ]] && kill -0 "$relay_pid" 2>/dev/null &&
-                    read -r ready_pid bound_port < "$relay_ready" &&
-                    [[ $ready_pid =~ ^[1-9][0-9]*$ && $bound_port =~ ^[1-9][0-9]*$ ]] && ((bound_port <= 65535)); then
-                    relay_ok=1
-                    break
-                fi
-                kill -0 "$relay_pid" 2>/dev/null || break
-                sleep 0.1
-            done
-            rm -f "$relay_ready"
-            if ((relay_ok)); then
-                mkdir -p "${relay_pidfile%/*}"
-                printf '%s\n%s\n' "$ready_pid" "$(ps -p "$ready_pid" -o args= 2>/dev/null)" > "$relay_pidfile"
-                MCP_GATEWAY_URL="http://127.0.0.1:${bound_port}/mcp"
-            else
-                kill "$relay_pid" 2>/dev/null || true
-                echo "lane-start: lane-mcp-relay did not start; seats have no MCP servers" >&2
-            fi
-            unset LANE_MCP_KEY
-        else
-            MCP_GATEWAY_URL=$LANE_MCP_URL
-        fi
-    fi
-fi
-unset LANE_MCP_KEY
+# A plain Docker lane has no gateway of Docker's: its tools are at LANE_MCP_URL, whose key is added beside the lane.
+[[ -n ${MCP_GATEWAY_URL-} ]] || MCP_GATEWAY_URL=${LANE_MCP_URL-}
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
 # The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
@@ -193,7 +144,7 @@ fi
 # tools and what the repo's pre-push hook lacks, and fails if either finds a gap. A lane made with no MCP
 # servers (LANE_MCP=) has no gateway, and only the hook is checked.
 check="lane-ready --check"
-[[ -z ${MCP_GATEWAY_URL-}${LANE_MCP_URL-} ]] || check="lane-mcp --check; m=\$?; $check && [ \$m = 0 ]"
+[[ -z ${MCP_GATEWAY_URL-} ]] || check="lane-mcp --check; m=\$?; $check && [ \$m = 0 ]"
 set=$(c=$check awk '/^setup_check = / { print "setup_check = \"" ENVIRON["c"] "\""; next } 1' "$run")
 printf '%s\n' "$set" > "$run"
 # LANE_RTK: rtk's hooks, before any seat starts. A lane whose setup fails still starts, without rtk: with LANE_RTK gone
