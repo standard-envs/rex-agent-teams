@@ -24,6 +24,7 @@ Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses th
 | `LANE_MCP` | Tools for every seat on `sbx`, such as `linear,notion`. Empty (`LANE_MCP=`) is none | `linear` |
 | `LANE_MCP_URL` | MCP gateway address for `LANE_RUNTIME=docker`, such as `https://dev.standardenvs.com/api/mcp` | None |
 | `LANE_MCP_KEY` | The key for `LANE_MCP_URL`, which is then `https://`. It is added [beside the lane](own-machine.md#plain-docker-containers), so no agent can read it. Keep it in `.env` | None |
+| `LANE_APP_KEYS` | Plain Docker lanes: keys of your app's own services, as `NAME=host[/path][,host...]` with spaces between keys. Each is added [beside the lane](own-machine.md#plain-docker-containers) and only at those addresses, so no agent can read it. Set the key itself by its name in `.env`. `sbx` lanes take theirs from [`local/secrets`](starting.md#app-keys), and the sandbox service from its credentials page | None |
 | `LANE_TTL` | Cloud time limit. For `se`, use hours and minutes such as `8h`, `90m` or `1h30m` | `23h50m` |
 | `LANE_SETUP` | A command to run in the fresh clone before the team opens: `"make install"` | Only the tools the repo pins are set up |
 | `LANE_REVIEW` | The command that reviews a ticket's work before its first push | The team's own review |

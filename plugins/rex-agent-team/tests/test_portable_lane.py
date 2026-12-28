@@ -767,6 +767,32 @@ def test_docker_up_starts_container_bootstraps_ssh_and_pipes_secrets_without_sbx
     assert "sbx exec" not in bg
 
 
+def test_docker_up_holds_app_keys_beside_the_lane_at_their_addresses_only(tmp_path):
+    """The lane gets a made-up value and the list of what it is for; one that is not set or not readable is left out, and said."""
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text(
+        "LANE_RUNTIME=docker\nLANE_HOST=box\nLANE_REPO=o/r\nCLOUDFLARE_API_TOKEN=cf-secret\nSTRIPE_SECRET_KEY=stripe-secret\n"
+        'LANE_APP_KEYS="CLOUDFLARE_API_TOKEN=api.cloudflare.com/client/v4/graphql,api.cloudflare.com/client/v4/zones'
+        ' STRIPE_SECRET_KEY=api.stripe.com UNSET_KEY=api.example.test bad=entry"\n'
+    )
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, curl="", gh="exit 1", psql="cat >/dev/null",
+               createdb="", rex="", pgrep="exit 1", nohup="")
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    held = {key["real"]: key for key in json.loads((tmp_path / "keys-stdin").read_text())}
+    assert {real: key["at"] for real, key in held.items()} == {
+        "cf-secret": ["api.cloudflare.com/client/v4/graphql", "api.cloudflare.com/client/v4/zones"],
+        "stripe-secret": ["api.stripe.com"],
+    }
+    piped = (tmp_path / "exec-stdin").read_text()
+    assert f"export CLOUDFLARE_API_TOKEN={held['cf-secret']['standin']}\n" in piped
+    assert "CLOUDFLARE_API_TOKEN api.cloudflare.com/client/v4/graphql api.cloudflare.com/client/v4/zones\nSTRIPE_SECRET_KEY api.stripe.com\n" in piped
+    for text in (piped, run.stdout, run.stderr, (tmp_path / "docker-log").read_text()):
+        assert "cf-secret" not in text and "stripe-secret" not in text
+    assert "UNSET_KEY, but it is not set" in run.stderr and "not: bad=entry" in run.stderr
+
+
 @pytest.mark.parametrize(("stage", "gone"), [("rex-keys-x", "rm --force rex-keys-x"), ("rex-lane-x", "rm --force rex-keys-x")])
 def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, gone):
     lane_in(tmp_path)

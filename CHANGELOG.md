@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Plain Docker lanes can use your app's own keys without reading them: `LANE_APP_KEYS="CLOUDFLARE_API_TOKEN=api.cloudflare.com/client/v4/graphql"` names a key in `.env` and the only addresses it works at.
 - Lanes on the sandbox service get your scripts in `local/bin/`, such as `lane-setup` and `lane-review`, as Docker lanes do. The rest of `local/` still stays on your Mac.
 - On the sandbox service, the shells a seat opens keep the seat's own run and name for tracing. They read the machine's, `sandbox-<id>` and `sandbox`, from the lane's settings file.
 - `LANE_CLOUD=se ./lane up` and `./lane build` no longer fail with "The build failed.": the stage's empty `plugins/` folder was lost in the upload, and the image copies it.
