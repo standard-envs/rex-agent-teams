@@ -12,7 +12,7 @@ python3 -I bootstrap.py
 
 Preflight runs the native setup and checks that the captured world can be restored. Start the paid team separately with `./start.sh`. The default run directory is the parent of this task. The launcher reads settings there, installs dependencies in its own virtual environment and stores results under `jobs/`.
 
-The Git history is committed as four parts under `environment/initial_state/`. The launcher joins them locally, verifies their combined SHA-256 against the frozen opening, and reuses the checked pack on later runs. A normal Git checkout and an SE task download both include the bytes. No historical repository credentials or Git LFS setup are needed.
+The Git history is committed as four parts under `environment/initial_state/`. Each run joins them in a temporary folder outside the task and verifies their combined SHA-256 against the frozen opening. A normal Git checkout and an SE task download both include the bytes. No historical repository credentials or Git LFS setup are needed.
 
 ## Public replay data
 

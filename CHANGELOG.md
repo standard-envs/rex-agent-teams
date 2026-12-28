@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The startup and Sprint evals start each agent on the CLI, model and effort its row in `task.toml` names, and record each agent's role and effort. A run no longer changes its own task folder.
+
 - Service launches print recovery commands and still try to copy the record after Rex registration or sign-in list errors. The follower tries to remove the sandbox key from `LANE_SSH_HOSTS` when it sees the sandbox end, fail or disappear.
 
 - Set `LANE_CLOUD=se` to build and launch a lane on the sandbox service from a Mac. Service lanes start with an empty board and leave saving and deletion to the service. Docker remains the default. The launcher rejects unknown providers and requests service removal by sandbox ID.

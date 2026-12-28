@@ -32,6 +32,7 @@ JUDGE_ROUTES = {
     }
 }
 
+sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("REX_RUN_DIR", HERE.parent)).expanduser().resolve()
 FIELDS = {
@@ -85,7 +86,8 @@ def base_env():
         "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
         "http_proxy", "https_proxy", "no_proxy",
     }
-    return {k: os.environ[k] for k in names if k in os.environ}
+    # Harbor imports a team's adapter from the task, whose digest must not change by being run.
+    return {**{k: os.environ[k] for k in names if k in os.environ}, "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 DOCKER_FIELDS = {"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"}

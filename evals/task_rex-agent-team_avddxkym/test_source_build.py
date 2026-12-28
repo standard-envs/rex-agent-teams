@@ -108,7 +108,7 @@ class StartingState(unittest.TestCase):
             root = Path(tmp)
             (root / "opening.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "manifest.json"):
-                validate(root)
+                validate(root, root)
 
     def test_missing_or_changed_inputs_fail_before_start(self):
         import hashlib
@@ -126,16 +126,16 @@ class StartingState(unittest.TestCase):
                 (state / name).write_text("original")
             (root / "opening.json").write_text(json.dumps(dict.fromkeys(names, digest)))
             with self.assertRaisesRegex(ValueError, "history.pack"):
-                validate(root)
+                validate(root, root)
             (state / "history.pack").write_text("original")
-            validate(root)
+            validate(root, root)
             (state / "board.json").write_text("changed")
             with self.assertRaisesRegex(ValueError, "board.json"):
-                validate(root)
+                validate(root, root)
             (state / "board.json").unlink()
             (state / "board.json").symlink_to("history.pack")
             with self.assertRaisesRegex(ValueError, "board.json"):
-                validate(root)
+                validate(root, root)
 
 
 class TrackerRoster(unittest.TestCase):

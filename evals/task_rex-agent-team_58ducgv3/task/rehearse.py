@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
-import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -27,31 +26,31 @@ def members(task):
     return [row["name"] for row in team["members"]]
 
 
-def restore_history(target, expected):
-    """Join Git-sized parts once. Concurrent launches only see a complete pack."""
+def restore_history(target, expected, folder):
+    """The history as one file. Git-sized parts are joined in the run's own folder: a run
+    never changes its task, whose digest says which version ran."""
     if target.exists() or target.is_symlink():
-        return
+        return target
     parts = sorted(target.parent.glob(target.name + ".[0-9][0-9][0-9]"))
     if not parts:
         raise ValueError(f"Missing starting input: {target.name}")
-    with tempfile.NamedTemporaryFile(dir=target.parent) as tmp:
+    joined = folder / target.name
+    with joined.open("xb+") as whole:
         for part in parts:
             if part.is_symlink() or not part.is_file():
                 raise ValueError(f"Invalid history part: {part.name}")
             with part.open("rb") as stream:
-                shutil.copyfileobj(stream, tmp)
-        tmp.seek(0)
-        if hashlib.file_digest(tmp, "sha256").hexdigest() != expected:
+                shutil.copyfileobj(stream, whole)
+        whole.seek(0)
+        if hashlib.file_digest(whole, "sha256").hexdigest() != expected:
             raise ValueError(f"Incomplete or changed {target.name} parts")
-        try:
-            os.link(tmp.name, target)
-        except FileExistsError:
-            # validate() checks the winning launch's file before using it.
-            pass
+    return joined
 
 
-def validate(root):
-    """Check the packaged bytes before creating containers or exposing credentials."""
+def validate(root, folder):
+    """Check the packaged bytes before creating containers or exposing credentials.
+
+    Returns the files a trial starts from. *folder* is the run's own and outlives them."""
     paths = []
     seed = root / "initial_state"
     manifest = json.loads((root / "opening.json").read_text())
@@ -74,9 +73,9 @@ def validate(root):
         )
     if seed.is_symlink() or not seed.is_dir():
         raise ValueError("Missing or linked initial_state directory")
-    restore_history(seed / "history.pack", manifest["history.pack"])
+    history = restore_history(seed / "history.pack", manifest["history.pack"], folder)
     for name, digest in manifest.items():
-        path = seed / name
+        path = history if name == "history.pack" else seed / name
         if (
             Path(name).name != name
             or seed.is_symlink()
@@ -253,7 +252,8 @@ def image_platform(image):
 @contextmanager
 def opened(prefix, platform):
     """Own the lane and its sidecar until all probes finish, including on failure."""
-    paths = validate(ENV)
+    folder = tempfile.TemporaryDirectory()
+    paths = validate(ENV, Path(folder.name))
     seed = ENV / "initial_state"
     state = json.loads((seed / "initial-state.json").read_text())
     repo = json.loads((seed / "manifest.json").read_text())["work_repo"].split("/")[-1]
@@ -261,7 +261,7 @@ def opened(prefix, platform):
         raise ValueError("Invalid work repository")
     trial = "rex-" + secrets.token_hex(8)
     print("Trial", trial, flush=True)
-    with ExitStack() as cleanup:
+    with folder, ExitStack() as cleanup:
 
         def create(role, *args):
             cid = (
