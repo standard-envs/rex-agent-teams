@@ -94,13 +94,21 @@ def test_stage_tailnet_is_opt_in_and_quoted(tmp_path, tailnet):
     assert access.get("tailnet") == tailnet
 
 
-def test_stage_does_not_copy_personal_local_overlays(tmp_path):
-    """A staged service image does not include credentials from local home overlays."""
+def test_stage_takes_your_scripts_and_nothing_else_of_local(tmp_path):
+    """The service gets local/bin, links followed, and none of the folders and files that can hold a login."""
     here = tmp_path / "lane"
     shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env"))
     local_home = here / "local/home"
     local_home.mkdir(parents=True)
     (local_home / ".credentials.json").write_text("private-marker-456")
+    for private in ("etc/codex/config.toml", "plugins/mine/notes", "auth-admin.json", "secrets", "sign-in"):
+        (here / "local" / private).parent.mkdir(parents=True, exist_ok=True)
+        (here / "local" / private).write_text("private-marker-456")
+    (here / "local/bin").mkdir()
+    (here / "local/bin/lane-review").write_text("#!/bin/sh\necho mine\n")
+    (here / "local/bin/lane-review").chmod(0o755)
+    (tmp_path / "elsewhere").write_text("#!/bin/sh\necho linked\n")
+    (here / "local/bin/lane-setup").symlink_to(tmp_path / "elsewhere")
     commands = tmp_path / "bin"
     commands.mkdir()
     git = commands / "git"
@@ -110,7 +118,9 @@ def test_stage_does_not_copy_personal_local_overlays(tmp_path):
     env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}", "TMPDIR": str(tmp_path)}
     result = subprocess.run([here / "build", "stage", stage], check=False, env=env, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
-    assert not (stage / "home/.credentials.json").exists()
+    assert (stage / "bin/lane-review").read_text() == "#!/bin/sh\necho mine\n" and os.access(stage / "bin/lane-review", os.X_OK)
+    assert (stage / "bin/lane-setup").read_text() == "#!/bin/sh\necho linked\n" and not (stage / "bin/lane-setup").is_symlink()
+    assert [p for p in stage.rglob("*") if p.is_file() and b"private-marker-456" in p.read_bytes()] == []
 
 
 def test_stage_rejects_nonempty_directory_before_changing_it(tmp_path):
