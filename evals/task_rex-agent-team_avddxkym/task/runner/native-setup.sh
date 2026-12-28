@@ -18,7 +18,7 @@ export GH_HOST=forge.test GH_ENTERPRISE_TOKEN="$(cat /tmp/gym-token)" GH_NO_UPDA
 export SSL_CERT_FILE=/tmp/lab.crt GIT_SSL_CAINFO=/tmp/lab.crt PGHOST=/tmp PGPORT=5433
 ENV
 # lane-start takes this reading in a real lane; the lead's closing report compares against it.
-lane-commits start "$(readlink -f /workspace)" >/dev/null || true
+lane-commits start "$(readlink -f /workspace)" >/dev/null || echo "Where the repo started could not be recorded; the closing report will lack it." >&2
 rex ls >/dev/null
 /opt/lane/plugin/launch/mac /home/agent/workspace/general-environments --workspace gym --run probe >"$HOME/launch.log" 2>&1 || { tail -5 "$HOME/launch.log";exit 1; }
 psql rex_agent_team -Atc 'select count(*) from seats'
