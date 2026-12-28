@@ -44,6 +44,8 @@ LANE_CLOUD=se ./lane ls
 
 `up` uses `LANE_REPO` when you omit `owner/repo`. It stages the context with `./build stage` and calls `se sandbox create`, which builds the image and starts the sandbox. For a build alone use `LANE_CLOUD=se ./lane build` or `LANE_CLOUD=se ./lane upload`. Both use `se sandbox build`.
 
+The service traces each lane into a workflow of its own, named after the setup, with no `LANE_WORKFLOW` to set ([how](docs/starting.md)). An image built before this was added starts untraced lanes: `up` builds a new one, and a setup you launch from the service's page needs `LANE_CLOUD=se ./lane build` once.
+
 Use the returned name, such as `billing-2`, for later commands. If the list shows two sandboxes with that name, `./lane` cannot look one up by name. In Rex, choose **Add Remote Host** and paste the printed `ssh://<id>.sandbox` address. Open the lane and give the orchestrator your task. The team starts with an empty board because the launcher skips the previous board and unpushed work. After creation, `up` needs an SSH address to continue and tries to send available browser sign-ins.
 
 After reading the sandbox name and ID, `up` prints commands to restart copying or request a save and deletion. A failed Rex host registration or sign-in list transfer prints a warning and lets setup continue. If setup fails, check `se sandbox ls` before starting another lane. The first one may still be billing.

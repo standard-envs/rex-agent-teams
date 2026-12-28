@@ -476,7 +476,7 @@ def test_service_start_adds_the_tracing_hooks_without_connecting(tmp_path, broke
     for path, body in {
         commands / "uv": f'[[ $* == "tool dir" ]] && echo {tmp_path}/tools',
         commands / "se": f"touch {tmp_path}/se-called",
-        python: f'grep -q "_INSTALLERS\\[sys.argv\\[1\\]\\]" && echo "$2" >> {tmp_path}/added && [[ $2 != "{broken}" ]]',
+        python: f'grep -q "_INSTALLERS\\[sys.argv\\[1\\]\\]" && [[ $1 == -I ]] && echo "$3" >> {tmp_path}/added && [[ $3 != "{broken}" ]]',
         **{commands / cli: "exit 0" for cli in ("codex", "agy", "pi", "cursor-agent")},
     }.items():
         path.write_text(f"#!/bin/bash\n{body}\n")

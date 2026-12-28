@@ -44,7 +44,7 @@ RUN file --version && uvx --version && uv tool run --help >/dev/null
 # /opt/lane/plugins, which every Claude seat loads: lane-start puts it there on a lane connected to a workflow.
 RUN uv tool install standardenvs==0.2.4
 # What lane-start's se_add_hooks uses of se: a release without it stops the build here, not a lane's tracing.
-RUN "$(uv tool dir)/standardenvs/bin/python" -c 'from ge_cli._workflow import _INSTALLERS, _replace_settings'
+RUN "$(uv tool dir)/standardenvs/bin/python" -I -c 'from ge_cli._workflow import _INSTALLERS, _replace_settings'
 RUN git clone -q https://github.com/standard-envs/live-traces ~/.local/share/live-traces \
  && git -C ~/.local/share/live-traces checkout -q e0ce33b8f1418a52fb8e6cf9aed1226b012b1572
 RUN curl -fsSL https://claude.ai/install.sh -o /tmp/i && bash /tmp/i 2.1.354 && rm /tmp/i

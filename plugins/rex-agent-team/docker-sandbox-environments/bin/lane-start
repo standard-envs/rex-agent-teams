@@ -88,9 +88,10 @@ se_connect() {  # [--cli <name>]: in a folder that is deleted after, as se write
 }
 se_connect_cli() { se_connect --cli "$1"; }
 # The sandbox service names the workflow itself and lets nothing in the lane read it, so `se workflow connect` cannot run there:
-# se's own installer adds the hooks, from the release that lane.dockerfile pins.
+# se's own installer adds the hooks, from the release that lane.dockerfile pins. -I keeps Python from loading a file of
+# the repo in its place, as this runs in the lane's working folder.
 se_add_hooks() {
-    "$(uv tool dir)/standardenvs/bin/python" - "$1" >/dev/null 2>&1 <<'PY'
+    "$(uv tool dir)/standardenvs/bin/python" -I - "$1" >/dev/null 2>&1 <<'PY'
 import sys
 from ge_cli import _workflow
 _workflow._replace_settings(*_workflow._INSTALLERS[sys.argv[1]]())
