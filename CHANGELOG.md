@@ -4,6 +4,16 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Over Rex, a seat that is not Claude is read as busy or idle from its screen, so one whose own report was stuck on "working" after a network error is woken again. An open prompt is still taken from any CLI's report.
+- The minder raises an alarm when the orchestrator, or another seat, has had messages waiting unread in its inbox for more than ten minutes, such as behind a stuck background command.
+- `board add`, `note` and `put` accept `--repo OWNER/NAME` and keep the repo of a ticket's PR, so `board left`, `outcome` and `backfill` still find a PR in a second repo once its worktree is gone. It is filled in from the worktree when its remotes name one repo; a fork with an `upstream` is not guessed.
+- `board ran` and `board bg` write a bracketed `[::1]` in `NO_PROXY` as `::1`, which `httpx` needs.
+- `board worktree-rm` removes a clean detached worktree of a ticket with no PR when its commit is on the remote or is a merged ticket's head.
+- Saving a lane keeps every seat's screen when Rex lists a block with no window.
+- A search of `$HOME/.lane-unpushed` is no longer refused.
+- Codex runs in a lane without its own sandbox when no flag says otherwise, as that sandbox cannot start inside a plain Docker lane. Needs `./build && ./lane upload`, or `./build-portable` and an upload for plain Docker lanes.
+- Skills: prove one thin end-to-end slice before parallel PRs; `max_pr_lines` is a ceiling, not a target; order tickets that edit the same file; read a check's own log before naming its result or cause; list tests that were skipped; never report a review that could not read the diff as passed; check that a previous owner's processes ended before reusing a worktree; stage files by name.
+
 - The startup and Sprint evals grade with Claude Code on `claude-opus-5-5` when no judge is set, instead of stopping.
 
 - The startup and Sprint evals start each agent on the CLI, model and effort its row in `task.toml` names, and record each agent's role and effort. A run no longer changes its own task folder.

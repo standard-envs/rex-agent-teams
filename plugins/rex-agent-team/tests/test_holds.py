@@ -3229,7 +3229,7 @@ def test_the_minder_sends_a_claude_without_the_hooks_its_messages_in_one(run, cl
 @pytest.mark.parametrize("change", [{"waiter": 4242}, {"fg": None}])
 def test_the_minder_leaves_a_claude_with_the_hooks_or_back_at_its_shell(run, claude_seat, change):
     claude_seat.update(change)
-    assert minder.next_wait(run, [], {}, True, 600.0) == 600.0
+    assert minder.next_wait(run, [], {}, True, 600.0) == pytest.approx(float(minder.LATE), abs=5.0)
     minder.wake(run)
     assert claude_seat["sent"] == [] and states(run) == ["queued"] * 3
 
@@ -3794,3 +3794,108 @@ def test_a_hung_job_is_its_own_tickets_when_one_id_is_the_other_with_bg(run, mon
     os.utime(path, (1, 1))
     monkeypatch.setattr(holds, "processes", lambda: f"sh -c x > {path}")
     assert set(holds.hung(run, {"fix", "fix-bg"}, 1200)) == {ticket}
+
+
+def test_minder_stale_queued_inbox_records_held_lead_and_waits_for_both_to_clear(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: set())
+
+    def held_events():
+        return [e for e in board.read_events(run)[0] if e["op"] in ("held_lead", "held_lead_clear")]
+
+    def write_inbox(seat, mid, state, age_sec, *, created_at=True):
+        d = inbox.seat_dir(run, seat)
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"20261227T000000000000-{mid}.json"
+        ts = time.time() - age_sec
+        msg = {"id": mid, "from": "agent1", "to": seat, "body": "status", "state": state}
+        if created_at:
+            msg["created_at"] = datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        path.write_text(json.dumps(msg) + "\n")
+        os.utime(path, (ts, ts))
+        return path
+
+    # Delivered/read messages older than LATE do not trigger held_lead.
+    write_inbox("orchestrator", "m-del", "delivered", minder.LATE + 60)
+    write_inbox("orchestrator", "m-read", "read", minder.LATE + 60)
+    minder.held_lead(run)
+    assert held_events() == []
+
+    # Queued message just under LATE does not alert, and next_wait schedules LATE - age.
+    qpath = write_inbox("orchestrator", "m-q1", "queued", minder.LATE - 1)
+    minder.held_lead(run)
+    assert held_events() == []
+    wait = minder.next_wait(run, [], {}, started=False, nag_in=minder.NAG)
+    assert 0 < wait <= 2.0
+
+    # Queued message past LATE while in StopFailure cooldown is suppressed.
+    qpath.unlink()
+    qpath = write_inbox("orchestrator", "m-q2", "queued", minder.LATE + 30)
+    down_marker = run / "locks" / "down-orchestrator.json"
+    down_marker.parent.mkdir(parents=True, exist_ok=True)
+    down_marker.write_text(json.dumps({"seat": "orchestrator", "until": time.time() + 300}))
+    minder.held_lead(run)
+    assert held_events() == []
+    down_marker.unlink()
+
+    # Outside cooldown, stale queued inbox message triggers held_lead with distinct wording (redacted) and excludes lead from late counts.
+    monkeypatch.setenv("EXAMPLE_TOKEN", "stuck background task")
+    minder.held_lead(run)
+    minder.held_lead(run)  # idempotent
+    got = held_events()
+    assert [(e["op"], e["by"], e.get("for_seat")) for e in got] == [("held_lead", "minder", "orchestrator")]
+    assert "draft or open prompt" not in got[0]["text"]
+    assert "queued" in got[0]["text"].lower()
+    assert "[secret hidden]" in got[0]["text"] and "stuck background task" not in got[0]["text"]
+    assert minder.named(run)["late"] == []
+
+    # When a when-idle file clears while a queued inbox message still exists, held_lead_clear does not emit.
+    held_file = run / team.WHEN_IDLE / "orchestrator" / "1.json"
+    held_file.parent.mkdir(parents=True)
+    held_file.write_text("{}")
+    held_file.unlink()
+    minder.held_lead(run)
+    assert len(held_events()) == 1
+
+    # Once the queued inbox message is claimed (no queued inbox files and no when-idle files), held_lead_clear emits.
+    assert inbox.claim(run, "orchestrator")
+    minder.held_lead(run)
+    minder.held_lead(run)
+    assert [(e["op"], e.get("for_seat")) for e in held_events()] == [
+        ("held_lead", "orchestrator"),
+        ("held_lead_clear", "orchestrator"),
+    ]
+
+
+def test_minder_stale_queued_inbox_reports_workers_skips_cooldown_and_schedules_next_wait(run, monkeypatch):
+    monkeypatch.setattr(minder, "ready", lambda run_: set())
+
+    def write_inbox(seat, mid, state, age_sec, *, created_at=True):
+        d = inbox.seat_dir(run, seat)
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"20261227T000000000000-{mid}.json"
+        ts = time.time() - age_sec
+        msg = {"id": mid, "from": "orchestrator", "to": seat, "body": "go", "state": state}
+        if created_at:
+            msg["created_at"] = datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        path.write_text(json.dumps(msg) + "\n")
+        os.utime(path, (ts, ts))
+        return path
+
+    # Fallback to mtime when created_at is absent: worker past LATE appears in named()["late"].
+    write_inbox("agent2", "m1", "queued", minder.LATE + 10, created_at=False)
+    # Worker in StopFailure cooldown is skipped.
+    write_inbox("agent3", "m2", "queued", minder.LATE + 20)
+    marker = run / "locks" / "down-agent3.json"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"seat": "agent3", "until": time.time() + 300}))
+    # Worker with delivered message older than LATE is skipped.
+    write_inbox("agent1", "m3", "delivered", minder.LATE + 30)
+
+    assert minder.named(run)["late"] == ["agent2"]
+
+    # Boundary: worker queued message at LATE - 1s is not late yet, and next_wait wakes in ~1s.
+    (inbox.seat_dir(run, "agent2") / "20261227T000000000000-m1.json").unlink()
+    write_inbox("agent1", "m4", "queued", minder.LATE - 1)
+    assert minder.named(run)["late"] == []
+    wait = minder.next_wait(run, [], {}, started=True, nag_in=minder.NAG)
+    assert 0 < wait <= 2.0

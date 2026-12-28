@@ -26,7 +26,8 @@ fi
 mkdir -p ~/.pi/agent
 (umask 077; jq -n '{providers: {deepseek: {baseUrl: "\(env.LANE_PROXY)/v1", apiKey: env.LANE_PROXY_KEY}}}' > ~/.pi/agent/models.json)
 # Codex reads its provider from /etc, as the headless review skips ~/.codex.
-printf '%s\n' '# Your own CLI API proxy, for every codex run here.' 'model_provider = "lane"' '' '[model_providers.lane]' \
+printf '%s\n' '# Your own CLI API proxy, for every codex run here.' 'approval_policy = "never"' \
+    'sandbox_mode = "danger-full-access"' 'model_provider = "lane"' '' '[model_providers.lane]' \
     'name = "lane"' "base_url = \"$LANE_PROXY/v1\"" 'env_key = "LANE_PROXY_KEY"' 'wire_api = "responses"' |
     sudo tee /etc/codex/config.toml >/dev/null
 # Antigravity calls it as the Gemini API, which knows a model only by its gemini-api:// name.

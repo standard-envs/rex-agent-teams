@@ -2,11 +2,13 @@
 """board: the team's ticket board, kept in the run folder and changed only through this tool.
 
   board.py [--run RUN_DIR] add TITLE [--id ID] [--needs IDS] [--prio N] [--spec PATH]
-                                     [--branch B] [--worktree PATH] [--pr N] [--followup-of ID]
+                                     [--branch B] [--worktree PATH] [--pr N] [--repo OWNER/NAME]
+                                     [--followup-of ID]
   board.py [--run RUN_DIR] import-epic FOLDER
   board.py [--run RUN_DIR] take [ID]
   board.py [--run RUN_DIR] note ID [TEXT] [--spec PATH] [--branch B] [--worktree PATH] [--pr N]
-  board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--done]
+                                      [--repo OWNER/NAME]
+  board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--repo OWNER/NAME] [--done]
   board.py [--run RUN_DIR] drop ID WHY
   board.py [--run RUN_DIR] block ID WHY [--human [--keep]]
   board.py [--run RUN_DIR] done ID [NOTE]
@@ -189,6 +191,7 @@ import fcntl
 import functools
 import html
 from html.parser import HTMLParser
+import ipaddress
 import json
 import os
 import re
@@ -501,6 +504,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "branch": e.get("branch"),
                 "worktree": e.get("worktree"),
                 "pr": e.get("pr"),
+                "repo": e.get("repo"),
                 "class": e.get("class"),
                 "followup_of": e.get("followup_of"),
                 "followup_pr": outcome_pr(tickets.get(str(e.get("followup_of")))),
@@ -546,7 +550,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 t.update(correction=e.get("correction"), handed_off=False)
             if implementation(e):
                 t.update(worked=True, correction=None)
-        for key in ("spec", "spec_text", "branch", "worktree", "pr", "class"):
+        for key in ("spec", "spec_text", "branch", "worktree", "pr", "repo", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
         if e.get("pr") and (t["ran"] or {}).get("scratch"):  # a run in the scratch is no run of the PR's code,
@@ -1199,7 +1203,7 @@ def event(seat: str, op: str, tid: str, **fields: Any) -> dict[str, Any]:
 
 
 def where(args: argparse.Namespace) -> dict[str, Any]:
-    """--branch, --worktree and --pr as event fields (a worktree as an absolute path)."""
+    """--branch, --worktree, --pr and --repo as event fields (a worktree as an absolute path)."""
     out: dict[str, Any] = {}
     if getattr(args, "branch", None):
         out["branch"] = one_line(args.branch, "branch", 200)
@@ -1207,6 +1211,8 @@ def where(args: argparse.Namespace) -> dict[str, Any]:
         out["worktree"] = str(Path(args.worktree).expanduser().resolve())
     if getattr(args, "pr", None) is not None:
         out["pr"] = args.pr
+    if (repo := repo_of(args)) is not None:
+        out["repo"] = repo
     return out
 
 
@@ -1241,6 +1247,9 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
         if (wt := w.get("worktree")) and Path(wt).is_dir():
             with using_directory(wt):
                 pass
+        if w.get("pr") is not None and not w.get("repo"):
+            if inferred := origin_repo(w.get("worktree")):
+                w["repo"] = inferred
         return [
             event(
                 seat,
@@ -1503,12 +1512,12 @@ def wanted_skills(tickets: dict[str, dict[str, Any]], seat: str) -> list[str]:
     return roles.skills(t["class"]) if t else []
 
 
-def open_threads(number: int, cwd: str | None) -> list[str]:
+def open_threads(number: int, cwd: str | None, repo: str | None = None) -> list[str]:
     """The id of each unresolved review thread on PR `number`, read to the last page."""
     out: list[str] = []
     after: dict[str, str] = {}
     while True:
-        got = gh_graphql({"number": number, **after}, cwd, None, THREADS)
+        got = gh_graphql({"number": number, **after}, cwd, repo, THREADS)
         pr = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
         if not pr:
             raise BoardError(f"GitHub has no PR {number} in that repo")
@@ -1522,15 +1531,16 @@ def open_threads(number: int, cwd: str | None) -> list[str]:
 def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
     """What ticket `t`'s open PR still needs from its seat, read from GitHub (`cwd` is in its repo),
     which works out whether a PR conflicts only once asked: an unknown is asked again."""
+    repo = t.get("repo")
     for wait in (2, 2, 0):
-        got = gh_graphql({"number": int(t["pr"])}, cwd, None, PR_NOW)
+        got = gh_graphql({"number": int(t["pr"])}, cwd, repo, PR_NOW)
         p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
         if not p or p["state"] != "OPEN":
             return None
         if p["mergeable"] != "UNKNOWN":
             break
         time.sleep(wait)
-    threads = len(open_threads(int(t["pr"]), cwd))
+    threads = len(open_threads(int(t["pr"]), cwd, repo))
     tips = p["commits"]["nodes"]
     needs = [f"{plural(threads, 'open review thread')}"] if threads else []
     needs += ["a conflict with its base"] if p["mergeable"] == "CONFLICTING" else []
@@ -1561,12 +1571,13 @@ def left_prs(
 
 def pr_checked(run: Path, t: dict[str, Any]) -> str | None:
     """pr_needs, or None with a warning when GitHub cannot be read. The repo is the ticket's
-    worktree's, else the one the run's seats were started in, never that of whatever folder the
-    caller is in."""
+    recorded `repo`, else its worktree's, else the one the run's seats were started in, never that
+    of whatever folder the caller is in."""
+    repo = t.get("repo")
     home = str(roster_file(run).get("dir") or "")
-    cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
+    cwd = workdir(t) or (home if not repo and home and Path(home).is_dir() else None)
     try:
-        if cwd is None and not os.environ.get("GH_REPO"):
+        if cwd is None and not (repo or os.environ.get("GH_REPO")):
             raise BoardError("its worktree is not on this machine; set GH_REPO")
         return pr_needs(t, cwd)
     except BoardError as e:
@@ -1684,7 +1695,7 @@ def print_taken(run: Path, seat: str, tid: str) -> int:
     tickets = fold(events)
     t = tickets[tid]
     print(f"{seat} took {t['id']}: {t['title']}")
-    for key in ("spec", "branch", "worktree", "pr"):
+    for key in ("spec", "branch", "worktree", "pr", "repo"):
         if t.get(key):
             print(f"  {key}: {t[key]}")
     if t["waits_on"]:
@@ -1824,14 +1835,21 @@ def unlisted_pr(run: Path, tid: str, text: str) -> None:
 def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     clear_tree = args.worktree == ""
-    if args.text is None and not args.spec and not clear_tree:
+    repo = repo_of(args)
+    if args.text is None and not args.spec and not clear_tree and not repo:
         raise BoardError("say what: board note ID TEXT, or board note ID --spec PATH")
     if args.spec:  # the spec sets what the ticket is, so only a chief changes it
         chief(seat, "re-specs a ticket")
     if clear_tree:
         chief(seat, "clear a ticket's worktree")
     spec = spec_fields(args.spec)
-    default_text = f"re-specced: {spec.get('spec')}" if args.spec else "cleared missing worktree"
+    default_text = (
+        f"re-specced: {spec.get('spec')}"
+        if args.spec
+        else "cleared missing worktree"
+        if clear_tree
+        else f"repo: {repo}"
+    )
     text = kept(run, args.text if args.text is not None else default_text, "note", args.id)
     fields = where(args) | {"class": step_class(run, args.cls)} | spec
     if clear_tree:
@@ -1845,10 +1863,18 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
         t = ticket(tickets, args.id)
         if clear_tree and t["worktree"] and Path(t["worktree"]).exists():
             raise Refused(f"{t['id']}'s worktree still exists on disk; use board worktree-rm")
+        if repo and t.get("repo") and t["repo"].lower() != repo.lower():
+            chief(seat, "change a ticket's repo")
         if (wt := fields.get("worktree")) and Path(wt).is_dir():
             with using_directory(wt):
                 pass
-        note = event(seat, "note", args.id, text=text, **fields)
+        rec_fields = dict(fields)
+        if args.pr is not None and not rec_fields.get("repo") and not t.get("repo"):
+            wt_dir = fields.get("worktree") if not clear_tree else None
+            wt_dir = wt_dir if wt_dir and Path(wt_dir).is_dir() else (None if clear_tree else workdir(t))
+            if inferred := origin_repo(wt_dir):
+                rec_fields["repo"] = inferred
+        note = event(seat, "note", args.id, text=text, **rec_fields)
         if args.cls:
             chief(seat, "set a ticket's class")
             holder = t["seat"]
@@ -1859,7 +1885,7 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
                 })
         up = args.pr is not None and t["state"] == "taken" and (fields["class"] or t["class"]) != "qa"
         if up and (seat == t["seat"] or seat in chiefs()):  # its PR is up: in review
-            return [event(seat, "put", args.id, pr=args.pr), note]
+            return [event(seat, "put", args.id, pr=args.pr, repo=rec_fields.get("repo")), note]
         return [note]
 
     new = change(run, build)
@@ -1938,13 +1964,41 @@ def using_directory(path: str | Path, *, removing: bool = False) -> Iterator[int
 LANE_TRACE_ENV = ("SE_WORKFLOW_ID", "SE_WORKFLOW_LANE", "SE_WORKFLOW_RUN", "SE_WORKFLOW_SEAT")
 
 
+def _clean_no_proxy(value: str) -> str:
+    """Strip surrounding brackets from bare IPv6 host literals (such as `[::1]`) and deduplicate
+    entries while preserving order and all other bypass entries."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in value.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        if item.startswith("[") and item.endswith("]"):
+            inner = item[1:-1]
+            try:
+                ipaddress.IPv6Address(inner.split("%", 1)[0])
+            except ValueError:
+                pass
+            else:
+                item = inner
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return ",".join(out)
+
+
 def child_env(run: Path, seat: str) -> dict[str, str]:
     """Environment for `board ran` / `board bg` children: keeps TEAM_RUN and TEAM_SEAT while
-    stripping lane workflow-tracing variables so target-repo hooks and tests never inherit them."""
-    return {k: v for k, v in os.environ.items() if k not in LANE_TRACE_ENV} | {
+    stripping lane workflow-tracing variables so target-repo hooks and tests never inherit them,
+    and normalizing bracketed IPv6 host literals in NO_PROXY/no_proxy."""
+    env = {k: v for k, v in os.environ.items() if k not in LANE_TRACE_ENV} | {
         "TEAM_RUN": str(run),
         "TEAM_SEAT": seat,
     }
+    for key in ("NO_PROXY", "no_proxy"):
+        if key in env:
+            env[key] = _clean_no_proxy(env[key])
+    return env
 
 
 def cmd_ran(run: Path, args: argparse.Namespace) -> int:
@@ -2246,12 +2300,21 @@ def on_default(root: Path, commit: str) -> bool:
     return git(root, "merge-base", "--is-ancestor", commit, base) is not None
 
 
+def preserved_detached(root: Path, commit: str, merged_heads: set[str]) -> bool:
+    """Whether detached `commit` matches a merged ticket's outcome head on the board or is under refs/remotes/origin/."""
+    return bool(commit) and (
+        commit in merged_heads
+        or bool(git(root, "for-each-ref", "--contains", commit, "refs/remotes/origin/"))
+    )
+
+
 def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
     """The owner's explicit release of the worktree, including its ignored output. Keep the branch. The
     ticket is done, and its PR merged at the tree's commit, or it never had one and the commit is on the
-    remote's default branch, so nothing of the tree's own is lost. The main checkout is read from the tree,
-    so it runs from any folder outside it, also for a repository inside another; with the tree already
-    gone, the current folder has to be that checkout."""
+    remote's default branch (or, for a detached checkout, matches a merged ticket's recorded outcome head
+    or `refs/remotes/origin/`), so nothing of the tree's own is lost. The main checkout is read from the
+    tree, so it runs from any folder outside it, also for a repository inside another; with the tree
+    already gone, the current folder has to be that checkout."""
     seat = seat_of(args, run)
     root = here = Path.cwd()
     if any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
@@ -2272,7 +2335,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
 
     def check_board(
         events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]
-    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path] | None:
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path, set[str]] | None:
         t = ticket(tickets, args.id)
         if not t["worktree"] and any(str(e["id"]) == t["id"] and e.get("worktree_gone") for e in events):
             return None  # asked for again
@@ -2334,9 +2397,15 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         for other in tickets.values():
             if other["state"] != "done" and other["worktree"] and Path(other["worktree"]).resolve().is_relative_to(path):
                 raise Refused(f"{other['id']} still uses {path}")
-        return t, o, first, path
+        merged_heads = {
+            m["head"]
+            for other in tickets.values()
+            for m in other["merged_prs"].values()
+            if m.get("head")
+        }
+        return t, o, first, path, merged_heads
 
-    def read_state() -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path] | None:
+    def read_state() -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, Path, set[str]] | None:
         with locked(run):
             if ended_marker(run).exists():
                 raise Refused("the team has ended (`board left --end` ran): the board takes no more changes")
@@ -2349,7 +2418,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
     if state is None:
         print(f"{args.id}: its worktree was already removed")
         return 0
-    t, o, first, path = state
+    t, o, first, path, _ = state
 
     if not os.path.lexists(path):
         # A full store can lose the receipt after Git succeeds. A retry verifies both absences
@@ -2362,7 +2431,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
             checked = check_board(events, tickets)
             if checked is None:
                 return []
-            _, o2, first2, path2 = checked
+            _, o2, first2, path2, _ = checked
             branch2 = "refs/heads/" + o2["merged_branch"] if o2 else None
             trees = linked()
             if trees.get(path2) is None and not os.path.lexists(path2) and (
@@ -2391,7 +2460,7 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         if state is None:
             print(f"{args.id}: its worktree was already removed")
             return 0
-        t, o, first, path = state
+        t, o, first, path, merged_heads = state
         if path != locked_path:
             raise Refused(f"{args.id}: its worktree changed to {path}; retry `board worktree-rm {args.id}`")
         branch = "refs/heads/" + o["merged_branch"] if o else None
@@ -2406,7 +2475,10 @@ def cmd_worktree_rm(run: Path, args: argparse.Namespace) -> int:
         # any seat's server keeps the tree: one from an earlier owner, or an earlier run
         if holds.left_running(str(path), None, run):
             raise Refused(f"stop the servers in {path} first")
-        if not o and not on_default(root, row["HEAD"]):
+        if not o and not (
+            on_default(root, row["HEAD"])
+            or ("branch" not in row and preserved_detached(root, row["HEAD"], merged_heads))
+        ):
             raise Refused(f"keep {path}: its commit {row['HEAD'][:10]} is not on the remote's default branch")
         if (o and (row.get("HEAD") != o["head"] or row.get("branch") != branch or worktree_identity(path) != o["tree_identity"])
                 or git(path, "rev-parse", "--show-toplevel") != str(path)
@@ -2576,6 +2648,7 @@ def cmd_wrong(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_put(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
+    repo = repo_of(args)
     text = kept(run, args.note, "note", args.id) if args.note else None
 
     def in_review(t: dict[str, Any]) -> bool:
@@ -2597,11 +2670,14 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
+        if repo and t.get("repo") and t["repo"].lower() != repo.lower():
+            chief(seat, "change a ticket's repo")
+        rec_repo = repo or (origin_repo(workdir(t)) if args.pr is not None and not t.get("repo") else None)
         if in_review(t):
             if args.done:
-                return [event(seat, "done", t["id"], text=text, pr=args.pr)]
-            return [event(seat, "note", t["id"], text=text or OP_TEXT["put"], pr=args.pr)]
-        return [event(seat, "put", t["id"], text=text, done=args.done, pr=args.pr)]
+                return [event(seat, "done", t["id"], text=text, pr=args.pr, repo=rec_repo)]
+            return [event(seat, "note", t["id"], text=text or OP_TEXT["put"], pr=args.pr, repo=rec_repo)]
+        return [event(seat, "put", t["id"], text=text, done=args.done, pr=args.pr, repo=rec_repo)]
 
     change(run, build)
     if not args.done:
@@ -2742,9 +2818,20 @@ def chief(seat: str, what: str) -> None:
 
 def repo_of(args: argparse.Namespace) -> str | None:
     """--repo when it is OWNER/NAME, None when it was not given, else BoardError."""
-    if args.repo is not None and not REPO.match(args.repo):
-        raise BoardError(f"--repo {args.repo!r} is not OWNER/NAME")
-    return args.repo
+    repo = getattr(args, "repo", None)
+    if repo is not None and not REPO.match(repo):
+        raise BoardError(f"--repo {repo!r} is not OWNER/NAME")
+    return repo
+
+
+def origin_repo(cwd: str | None) -> str | None:
+    """OWNER/NAME of `cwd`'s `origin` remote when that is the only repo its remotes name, else None: a
+    fork's PR may be in `origin` or in `upstream`."""
+    url = git(cwd, "remote", "get-url", "origin") if cwd else None
+    if not url or len(remotes(cwd)) != 1:
+        return None
+    m = re.search(r"(?<!file)(?:://|@)\S*?[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url.strip())
+    return m.group(1) if m and REPO.match(m.group(1)) else None
 
 
 def workdir(t: dict[str, Any]) -> str | None:
@@ -2753,9 +2840,9 @@ def workdir(t: dict[str, Any]) -> str | None:
 
 
 def repos_of(t: dict[str, Any]) -> frozenset[str]:
-    """The repos (owner/name) the remotes of the ticket's worktree name; none when they are unknown,
-    such as a worktree that is not on this machine."""
-    return remotes(workdir(t))
+    """The repos (owner/name) of the ticket: its recorded `repo` and those the remotes of its worktree
+    name, so a wrong `--repo` never takes it out of its own repo's checks; none when neither is known."""
+    return remotes(workdir(t)) | ({str(t["repo"]).lower()} if t.get("repo") else set())
 
 
 def remotes(cwd: str | None) -> frozenset[str]:
@@ -2890,7 +2977,12 @@ def pr_facts(pr: int, cwd: str | None, repo: str | None) -> dict[str, Any]:
 
 
 def outcome_event(
-    seat: str, t: dict[str, Any], pr: int, facts: dict[str, Any], parent: str | None
+    seat: str,
+    t: dict[str, Any],
+    pr: int,
+    facts: dict[str, Any],
+    parent: str | None,
+    repo: str | None = None,
 ) -> dict[str, Any]:
     """The merged PR's facts, credited to the seat that put the ticket back and its model then."""
     return event(
@@ -2900,6 +2992,7 @@ def outcome_event(
         # the grade's count (rounds_of); `rounds` stays GitHub's
         text=f"PR {pr} merged: {plural(max(1 + len(recorded(t, pr)), facts['rounds']), 'round')}, {facts['lines']} lines",
         pr=pr,
+        repo=repo,
         head=facts.get("head"),
         merged_branch=facts.get("branch"),
         merged_tree=t["worktree"],
@@ -2922,13 +3015,14 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
     pr = args.pr if args.pr is not None else t["pr"]
     if pr is None:
         raise BoardError(f"{t['id']} has no PR on the board: pass --pr N")
-    if not repo and not in_repo(t, os.environ.get("GH_REPO")):  # gh reads it before the worktree
+    use_repo = repo or t.get("repo")
+    if not use_repo and not in_repo(t, os.environ.get("GH_REPO")):  # gh reads it before the worktree
         raise BoardError(f"GH_REPO is not the repo of {t['id']}: pass --repo OWNER/NAME")
     parent = on_board(args.followup_of or t["followup_of"], tickets)
     if parent == t["id"]:
         raise BoardError(f"{t['id']} cannot follow itself up")
     attempt = (t["pr"], t["owner"], t["taken_at"])
-    facts = pr_facts(int(pr), workdir(t), repo)  # outside the lock: GitHub may be slow
+    facts = pr_facts(int(pr), workdir(t), use_repo)  # outside the lock: GitHub may be slow
     if not facts["merged"]:
         raise Refused(f"PR {pr} is not merged; record its outcome once it merges")
 
@@ -2939,7 +3033,7 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
                 f"{t['id']} changed while PR {pr} was read (now PR {t['pr']}, "
                 f"{t['owner']}); run outcome again"
             )
-        return [outcome_event(seat, t, int(pr), facts, parent)]
+        return [outcome_event(seat, t, int(pr), facts, parent, use_repo)]
 
     change(run, build)
     got = fold(read_events(run)[0])[args.id]
@@ -2985,22 +3079,23 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
         if t["pr"] is None:
             skipped.append(f"{t['id']} (no PR)")
             continue
-        if not in_repo(t, repo or os.environ.get("GH_REPO")):
+        use_repo = repo or t.get("repo")
+        if not in_repo(t, use_repo or os.environ.get("GH_REPO")):
             skipped.append(f"{t['id']} (PR {t['pr']} is in another repo)")
             continue
         try:
-            facts = pr_facts(int(t["pr"]), workdir(t), repo)
+            facts = pr_facts(int(t["pr"]), workdir(t), use_repo)
         except BoardError as e:
             skipped.append(f"{t['id']} (PR {t['pr']}: {e})")
             continue
         if facts["merged"]:
-            found[t["id"]] = (int(t["pr"]), (t["owner"], t["taken_at"]), facts)
+            found[t["id"]] = (int(t["pr"]), (t["owner"], t["taken_at"]), facts, use_repo)
         else:
             skipped.append(f"{t['id']} (PR {t['pr']} not merged)")
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         out = []
-        for tid, (pr, attempt, facts) in found.items():
+        for tid, (pr, attempt, facts, use_repo) in found.items():
             t = tickets[tid]
             if merged_pr(t) or t["state"] not in ("review", "done"):
                 continue
@@ -3010,7 +3105,7 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
             if (t["owner"], t["taken_at"]) != attempt:
                 skipped.append(f"{tid} (retaken by {t['owner']} during the read)")
                 continue
-            out.append(outcome_event(seat, t, pr, facts, t["followup_of"]))
+            out.append(outcome_event(seat, t, pr, facts, t["followup_of"], use_repo))
         return out
 
     new = change(run, build) if found else []
@@ -3150,7 +3245,7 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
         raise Refused(f"nobody has held {t['id']}")
     pr, head, attempt = t["pr"], None, (t["pr"], t["owner"], t["taken_at"])
     try:
-        head = pr_facts(int(pr), workdir(t), None)["head"]  # outside the lock: GitHub may be slow
+        head = pr_facts(int(pr), workdir(t), t.get("repo"))["head"]  # outside the lock: GitHub may be slow
     except BoardError as e:
         print(f"warning: recorded without PR {pr}'s head ({e})", file=sys.stderr)
 
@@ -3266,17 +3361,18 @@ def pick_up_here(run: Path) -> str:
 
 def pr_state(run: Path, t: dict[str, Any]) -> str | None:
     """GitHub's state of ticket `t`'s PR (OPEN, CLOSED or MERGED), or None when it cannot be read.
-    The repo is the ticket's worktree's, else the run's home for a ticket that never named one; a
-    named worktree that is gone leaves the repo unknown (the PR may be in another repo), and with
-    none known gh would read whatever repo the caller stands in, so both are unreadable."""
-    if t["worktree"] and not workdir(t):
+    The repo is the ticket's recorded `repo`, else its worktree's, else the run's home for a ticket
+    that never named one; a named worktree that is gone with no recorded `repo` leaves the repo
+    unknown, and with none known gh would read whatever repo the caller stands in, so both are unreadable."""
+    repo = t.get("repo")
+    if not repo and t["worktree"] and not workdir(t):
         return None
     home = str(roster_file(run).get("dir") or "")
-    cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
-    if cwd is None and not os.environ.get("GH_REPO"):
+    cwd = workdir(t) or (home if not repo and home and Path(home).is_dir() else None)
+    if cwd is None and not (repo or os.environ.get("GH_REPO")):
         return None
     try:
-        got = gh_graphql({"number": int(t["pr"])}, cwd, None, PR_NOW)
+        got = gh_graphql({"number": int(t["pr"])}, cwd, repo, PR_NOW)
     except (BoardError, ValueError):
         return None
     p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
@@ -3865,12 +3961,12 @@ def ticket_of_pr(
 
 def watched_ticket(tickets: Iterable[dict[str, Any]], pr: Any, repo: str, home: str) -> dict[str, Any] | None:
     """The ticket on PR number `pr` of `repo` (OWNER/NAME), as hooks/pr_queue.py tells the orchestrator
-    of it: one whose worktree has a remote in `repo`, or, for a ticket that never had a worktree, the
-    run's folder `home` has. A ticket in another repo with that number is not it, nor one whose worktree
-    is gone."""
+    of it: one whose recorded `repo` or worktree remote matches `repo`, or, for a ticket that never had
+    either, the run's folder `home` has. A ticket in another repo with that number is not it, nor one
+    whose worktree is gone with no recorded `repo`."""
     want = repo.lower()
     same = (t for t in tickets if str(t["pr"]) == str(pr))
-    return next((t for t in same if want in (repos_of(t) if t["worktree"] else remotes(home))), None)
+    return next((t for t in same if want in (repos_of(t) if (t.get("repo") or t["worktree"]) else remotes(home))), None)
 
 
 POINTS = re.compile(r"[A-Z][\w-]*(?: [\w-]+){0,3} (?:comments|findings):")  # a line that heads a part of a review's text
@@ -4030,9 +4126,10 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if t:
         must_have_run(run, by, t, args.pr)
     cwd = workdir(t) if t else None
-    if cwd is None and not (repo or os.environ.get("GH_REPO")):
+    use_repo = repo or (t.get("repo") if t else None)
+    if cwd is None and not (use_repo or os.environ.get("GH_REPO")):
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
-    r, p, tip = whole_pr(args.pr, cwd, repo)
+    r, p, tip = whole_pr(args.pr, cwd, use_repo)
     unresolved = [n["id"] for n in p["reviewThreads"]["nodes"] if not n["isResolved"]]
     checks = blocking(p, tip)
     base = r.get("defaultBranchRef") or {}
@@ -4055,7 +4152,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
                 f"--without {', '.join(unknown)}: not a known bot on PR {args.pr}"
                 f" (known bots: {', '.join(sorted(bots)) or 'none'})"
             )
-    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
+    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, use_repo))
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
     if args.without:
         pending = [w for w in pending if w != NO_REVIEWER and pending_bot(w) not in args.without]
@@ -5230,7 +5327,7 @@ def round_gaps(prs: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]) ->
             github = reviewed(t, p["pr"])
         elif p["state"] == "open":
             try:
-                github = pr_facts(int(p["pr"]), workdir(t), None)["rounds"]
+                github = pr_facts(int(p["pr"]), workdir(t), t.get("repo"))["rounds"]
             except BoardError as e:
                 unread.append(f"Not compared with GitHub: PR {p['pr']} ({e})")
         n = unrecorded(t, p["pr"], github)
@@ -5615,6 +5712,7 @@ def build_parser() -> argparse.ArgumentParser:
         c.add_argument("--branch")
         c.add_argument("--worktree")
         c.add_argument("--pr", type=int)
+        c.add_argument("--repo", help="OWNER/NAME of the PR's repository")
 
     c = command("watch", "keep the seats and the views in step with the open tabs")
     c.add_argument("--every", type=float, default=10)
@@ -5653,6 +5751,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("note", nargs="?")
     c.add_argument("--pr", type=int)
+    c.add_argument("--repo", help="OWNER/NAME of the PR's repository")
     c.add_argument("--done", action="store_true")
     c = command("drop", "put a taken ticket back unfinished")
     c.add_argument("id")

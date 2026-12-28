@@ -119,7 +119,10 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
    the handoff as merged but not released. Nothing is done until every released change passed QA or has
    a recorded reason that nothing runs to check (the `live-qa` skill).
-5. Nothing is running.
+5. Nothing is running, and every root checkout is clean: run `git status --short` in the main root checkout
+   as well as every companion repository root before `lane-commits end` and `lane-done`, cleaning any
+   untracked test or cache artifacts (such as `.vitest/`) created during the run so the root checkout ends
+   clean.
 6. Tell the user what merged, what is released and what is not, what QA passed or remains open and who
    holds it, and what went wrong, with the "Pick up here" link. When a seat wrote the tracker handoff,
    open the comment and description it names and compare them with `board handoff`. Restore any blocker,

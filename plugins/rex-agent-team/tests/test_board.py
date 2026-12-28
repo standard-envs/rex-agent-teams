@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -21,6 +22,8 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
 import board
 import rexstub
+
+PR_NEEDS = board.pr_needs  # conftest.py stands in for it
 
 SID = "session:0000-team"
 ROSTER = {
@@ -3190,6 +3193,87 @@ def test_a_no_pr_tree_is_judged_by_the_default_branch_the_remote_names(run, no_p
 
 
 @pytest.mark.parametrize("argv", [
+    ["--seat", "agent4", "worktree-rm", "T2"],
+    ["worktree-rm", "--seat", "agent4", "T2"],
+    ["worktree-rm", "T2", "--seat", "agent4"],
+    ["--seat", "orchestrator", "worktree-rm", "T2"],
+    ["worktree-rm", "T2", "--seat", "orchestrator"],
+])
+def test_worktree_rm_removes_clean_detached_no_pr_tree_at_merged_outcome_head(run, cleanup_tree, tmp_path, monkeypatch, argv):
+    repo = Path.cwd()
+    git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    git(cleanup_tree, "commit", "--allow-empty", "-qm", "pr head")
+    pr_head = git(cleanup_tree, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": pr_head, "branch": "feature",
+    })
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    qa_tree = tmp_path / "qa-detached"
+    git(repo, "worktree", "add", "-q", "--detach", str(qa_tree), pr_head)
+    assert b(run, "add", "qa check", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    assert b(run, "note", "T2", "checkout", "--worktree", str(qa_tree), "--seat", "agent4") == 0
+    assert b(run, "put", "T2", "--done", "--seat", "agent4") == 0
+    assert b(run, *argv) == 0
+    assert not qa_tree.exists() and tickets(run)["T2"]["worktree"] is None
+
+
+@pytest.mark.parametrize("argv", [
+    ["--seat", "agent1", "worktree-rm", "T1"],
+    ["worktree-rm", "T1", "--seat", "agent1"],
+])
+def test_worktree_rm_removes_clean_detached_no_pr_tree_at_origin_ref(run, tmp_path, monkeypatch, argv):
+    repo, tree = tmp_path / "repo", tmp_path / "detached"
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    git(repo, "commit", "--allow-empty", "-qm", "base")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "checkout", "-qb", "side")
+    git(repo, "commit", "--allow-empty", "-qm", "on remote branch")
+    side_head = git(repo, "rev-parse", "HEAD").strip()
+    git(repo, "update-ref", "refs/remotes/origin/side", side_head)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "-D", "side")
+    git(repo, "worktree", "add", "-q", "--detach", str(tree), side_head)
+    monkeypatch.chdir(repo)
+    assert b(run, "add", "verify", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "note", "T1", "checkout", "--worktree", str(tree), "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    assert b(run, *argv) == 0
+    assert not tree.exists() and tickets(run)["T1"]["worktree"] is None
+
+
+@pytest.mark.parametrize("case", ["local_branch", "dirty_detached", "unpushed_detached"])
+def test_worktree_rm_still_refuses_branched_dirty_or_unpushed_no_pr_trees(run, cleanup_tree, tmp_path, monkeypatch, capsys, case):
+    repo = Path.cwd()
+    git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    git(cleanup_tree, "commit", "--allow-empty", "-qm", "pr head")
+    pr_head = git(cleanup_tree, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(board, "pr_facts", lambda *a: {
+        "merged": True, "rounds": 0, "lines": 1, "head": pr_head, "branch": "feature",
+    })
+    assert b(run, "done", "T1", "--seat", "user") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    tree = tmp_path / f"tree-{case}"
+    if case == "local_branch":
+        git(repo, "worktree", "add", "-qb", "local-qa", str(tree), pr_head)
+    else:
+        git(repo, "worktree", "add", "-q", "--detach", str(tree), pr_head)
+    if case == "dirty_detached":
+        (tree / "untracked").write_text("keep")
+    elif case == "unpushed_detached":
+        git(tree, "commit", "--allow-empty", "-qm", "local only")
+    assert b(run, "add", "qa check", "--seat", "user") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    assert b(run, "note", "T2", "checkout", "--worktree", str(tree), "--seat", "agent4") == 0
+    assert b(run, "put", "T2", "--done", "--seat", "agent4") == 0
+    capsys.readouterr()
+    assert b(run, "worktree-rm", "T2", "--seat", "agent4") == 1
+    assert tree.exists() and tickets(run)["T2"]["worktree"] == str(tree)
+
+
+@pytest.mark.parametrize("argv", [
     ["--seat", "agent1", "worktree-rm", "T1"],
     ["worktree-rm", "--seat", "agent1", "T1"],
     ["worktree-rm", "T1", "--seat", "agent1"],
@@ -3624,6 +3708,68 @@ def test_ran_and_bg_strip_lane_trace_env_in_every_option_order(run, tmp_path, mo
     assert os.environ["SE_WORKFLOW_LANE"] == "val-SE_WORKFLOW_LANE"
 
 
+def test_clean_no_proxy_and_child_env_normalize_bracketed_ipv6(run, monkeypatch):
+    assert board._clean_no_proxy("localhost,127.0.0.1,::1,[::1],lane-keys") == "localhost,127.0.0.1,::1,lane-keys"
+    assert board._clean_no_proxy("[::1],::1,[fd7a::20],[::1]:8080,172.17.0.0/16") == "::1,fd7a::20,[::1]:8080,172.17.0.0/16"
+    assert board._clean_no_proxy("localhost,127.0.0.1,172.17.0.0/16,lane-keys") == "localhost,127.0.0.1,172.17.0.0/16,lane-keys"
+    assert board._clean_no_proxy("") == ""
+
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    env_unset = board.child_env(run, "agent1")
+    assert "NO_PROXY" not in env_unset and "no_proxy" not in env_unset
+
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1],lane-keys,172.17.0.0/16")
+    monkeypatch.setenv("no_proxy", "[::1],localhost,[fd7a::20],[::1]:8080,proxy.internal")
+    env_set = board.child_env(run, "agent1")
+    assert env_set["NO_PROXY"] == "localhost,127.0.0.1,::1,lane-keys,172.17.0.0/16"
+    assert env_set["no_proxy"] == "::1,localhost,fd7a::20,[::1]:8080,proxy.internal"
+
+
+@pytest.mark.parametrize("order", [
+    ["--run", "R", "--seat", "agent1", "ran", "T1", "--", "CMD"],
+    ["ran", "T1", "--run", "R", "--seat", "agent1", "--", "CMD"],
+    ["ran", "T1", "--", "CMD", "--run", "R", "--seat", "agent1"],
+    ["--run", "R", "--seat", "agent1", "bg", "T1", "--", "CMD"],
+    ["bg", "T1", "--seat", "agent1", "--run", "R", "--", "CMD"],
+    ["bg", "T1", "--", "CMD", "--seat", "agent1", "--run", "R"],
+    ["ran", "--bg", "T1", "--", "CMD", "--seat", "agent1", "--run", "R"],
+])
+def test_ran_and_bg_normalize_no_proxy_ipv6_in_every_option_order(run, tmp_path, monkeypatch, order):
+    wt = tmp_path / "wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "one")
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    raw_upper = "localhost,127.0.0.1,::1,[::1],lane-keys,172.17.0.0/16,custom.proxy"
+    raw_lower = "[::1],localhost,127.0.0.1,::1,[fd7a::20],[::1]:8080,lane-keys"
+    monkeypatch.setenv("NO_PROXY", raw_upper)
+    monkeypatch.setenv("no_proxy", raw_lower)
+    out = tmp_path / "proxy.txt"
+    cmd = f'printf "%s\\n%s\\n" "${{NO_PROXY-}}" "${{no_proxy-}}" > {out}'
+    stub = tmp_path / "team_stub.py"
+    stub.write_text("")
+    real = subprocess.Popen
+
+    def foreground(argv, **kw):
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        p.wait()
+        return p
+
+    if "bg" in order or "--bg" in order:
+        monkeypatch.setattr(board.subprocess, "Popen", foreground)
+    argv = [str(run) if w == "R" else cmd if w == "CMD" else w for w in order]
+    assert board.main(argv) == 0
+    assert out.read_text().splitlines() == [
+        "localhost,127.0.0.1,::1,lane-keys,172.17.0.0/16,custom.proxy",
+        "::1,localhost,127.0.0.1,fd7a::20,[::1]:8080,lane-keys",
+    ]
+    assert os.environ["NO_PROXY"] == raw_upper
+    assert os.environ["no_proxy"] == raw_lower
+
+
 def test_bg_prints_pgid_and_warns_without_refusing_when_another_job_runs(run, tmp_path, monkeypatch, capsys):
     wt = tmp_path / "wt"
     wt.mkdir()
@@ -3819,3 +3965,148 @@ def test_show_single_ticket_prints_ran_sha_dirty_and_norun_across_option_orders(
         out = capsys.readouterr().out
         assert "  - ran " in out and " orchestrator: nothing to run: docs only" in out
         assert " on " not in [ln for ln in out.splitlines() if ln.startswith("  - ran ")][0]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("repo_first", [True, False])
+def test_repo_option_on_add_note_and_put_across_all_option_orders(run, capsys, order, repo_first):
+    # Invalid --repo exits 2 on add, note, and put.
+    assert board.main(ORDERS[order]("add", ["bad", "--repo", "not-a-repo"], ["--seat", "orchestrator"], ["--run", str(run)])) == 2
+    assert "is not OWNER/NAME" in capsys.readouterr().err
+
+    # add with --repo before or after --pr and positional title.
+    add_pos = ["--repo", "org/alpha", "--pr", "11", "first"] if repo_first else ["first", "--pr", "11", "--repo", "org/alpha"]
+    assert board.main(ORDERS[order]("add", add_pos, ["--seat", "orchestrator"], ["--run", str(run)])) == 0
+    assert tickets(run)["T1"]["repo"] == "org/alpha"
+
+    # note with invalid --repo exits 2; non-chief cannot overwrite an existing repo; chief can via standalone --repo.
+    assert board.main(ORDERS[order]("note", ["T1", "--repo", "bad"], ["--seat", "orchestrator"], ["--run", str(run)])) == 2
+    assert board.main(ORDERS[order]("note", ["T1", "--repo", "org/beta"], ["--seat", "agent1"], ["--run", str(run)])) == 1
+    assert tickets(run)["T1"]["repo"] == "org/alpha"
+    note_pos = ["--repo", "org/beta", "T1"] if repo_first else ["T1", "--repo", "org/beta"]
+    assert board.main(ORDERS[order]("note", note_pos, ["--seat", "orchestrator"], ["--run", str(run)])) == 0
+    assert tickets(run)["T1"]["repo"] == "org/beta"
+
+    # Non-chief can set --repo on a ticket that has none yet, via note or put, in every option order.
+    assert b(run, "add", "second", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+    assert board.main(ORDERS[order]("put", ["T2", "--repo", "bad"], ["--seat", "agent1"], ["--run", str(run)])) == 2
+    put_pos = ["--repo", "org/gamma", "--pr", "22", "T2"] if repo_first else ["T2", "--pr", "22", "--repo", "org/gamma"]
+    assert board.main(ORDERS[order]("put", put_pos, ["--seat", "agent1"], ["--run", str(run)])) == 0
+    assert (tickets(run)["T2"]["pr"], tickets(run)["T2"]["repo"]) == (22, "org/gamma")
+
+    # print_taken includes recorded repo.
+    assert b(run, "add", "third", "--repo", "org/delta", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "take", "T3", "--seat", "agent4") == 0
+    assert "  repo: org/delta" in capsys.readouterr().out
+
+
+def test_repo_auto_captured_from_worktree_origin_and_survives_worktree_removal(run, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GH_REPO", raising=False)
+    wt = tmp_path / "secondary-wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "init")
+    git(wt, "remote", "add", "origin", "git@github.com:org/secondary.git")
+
+    # Auto-infer repo from worktree origin when --pr is recorded without explicit --repo.
+    assert b(run, "add", "sec work", "--worktree", str(wt), "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["repo"] is None
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "ran", "T1", "true", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "42", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["repo"] == "org/secondary"
+
+    # Explicit --repo is preserved even when the worktree's origin points elsewhere.
+    other_wt = tmp_path / "primary-wt"
+    git(tmp_path, "init", "-q", str(other_wt))
+    git(other_wt, "remote", "add", "origin", "https://github.com/org/primary.git")
+    assert b(run, "add", "explicit wins", "--worktree", str(other_wt), "--repo", "org/override", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    assert b(run, "put", "T2", "--pr", "99", "--seat", "agent4") == 0
+    assert tickets(run)["T2"]["repo"] == "org/override"
+    assert "org/override" in board.repos_of(tickets(run)["T2"])
+
+    # Delete T1's worktree and clear it; pr_state, board left, pr_checked, repos_of, and outcome still resolve org/secondary.
+    shutil.rmtree(wt)
+    assert b(run, "note", "T1", "--worktree", "", "--seat", "orchestrator") == 0
+    t1 = tickets(run)["T1"]
+    assert t1["worktree"] is None and t1["repo"] == "org/secondary"
+    assert board.repos_of(t1) == frozenset({"org/secondary"})
+
+    seen_repos = []
+
+    def fake_graphql(variables, cwd, repo, query=board.PR_QUERY):
+        seen_repos.append((variables.get("number"), cwd, repo))
+        if query == board.PR_NOW:
+            return {"data": {"repository": {"pullRequest": {
+                "state": "OPEN", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
+            }}}}
+        if query == board.THREADS:
+            return {"data": {"repository": {"pullRequest": {
+                "reviewThreads": {"nodes": [{"id": "PRRT_1", "isResolved": False}], "pageInfo": {"hasNextPage": False}},
+            }}}}
+        return {"data": {"repository": {"pullRequest": {
+            "merged": True, "headRefOid": "deadbeef", "headRefName": "sec",
+            "reviews": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+            "files": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+        }}}}
+
+    monkeypatch.setattr(board, "gh_graphql", fake_graphql)
+    assert board.pr_state(run, t1) == "OPEN"
+    assert seen_repos[-1] == (42, None, "org/secondary")
+
+    # pr_checked resolves open threads via t["repo"] without a worktree.
+    monkeypatch.setattr(board, "pr_needs", PR_NEEDS)
+    assert board.pr_checked(run, t1) == "1 open review thread"
+    assert seen_repos[-1] == (42, None, "org/secondary")
+
+    # board outcome resolves merged PR via stored repo without --repo or worktree, and records repo on outcome event.
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert seen_repos[-1] == (42, None, "org/secondary")
+    out_ev = [e for e in board.read_events(run)[0] if e["op"] == "outcome" and e["id"] == "T1"][-1]
+    assert out_ev["repo"] == "org/secondary"
+
+    # board left succeeds on a done ticket whose secondary-repo PR is CLOSED even after its worktree is gone.
+    shutil.rmtree(other_wt)
+    assert b(run, "note", "T2", "--worktree", "", "--seat", "orchestrator") == 0
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "norun", "T2", "closed unmerged", "--seat", "orchestrator") == 0
+    assert b(run, "done", "T2", "--seat", "orchestrator") == 0
+    monkeypatch.setattr(
+        board,
+        "gh_graphql",
+        lambda variables, cwd, repo, query=board.PR_QUERY: {
+            "data": {"repository": {"pullRequest": {"state": "CLOSED"}}}
+        } if repo == "org/override" else pytest.fail(f"unexpected repo {repo}"),
+    )
+    capsys.readouterr()
+    assert b(run, "left") == 0
+    assert "nothing left" in capsys.readouterr().out
+
+
+def test_a_forks_pr_repo_is_not_guessed_and_a_recorded_one_needs_no_option(run, tmp_path, monkeypatch):
+    fork = tmp_path / "fork"
+    git(tmp_path, "init", "-q", str(fork))
+    git(fork, "remote", "add", "origin", "https://github.com/me/app.git")
+    git(fork, "remote", "add", "upstream", "https://github.com/org/app.git")
+    b(run, "add", "one", "--worktree", str(fork), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent1") == 0
+    t = tickets(run)["T1"]
+    assert t["repo"] is None and board.watched_ticket([t], 7, "org/app", str(tmp_path))["id"] == "T1"
+
+    assert b(run, "note", "T1", "--repo", "org/app", "--seat", "agent1") == 0
+    monkeypatch.setenv("GH_REPO", "org/other")
+    read = []
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: read.append(repo) or {
+        "merged": True, "rounds": 0, "lines": 1, "head": "a" * 40, "branch": "feature"})
+    assert b(run, "backfill", "--seat", "orchestrator") == 0
+    assert read == ["org/app"] and tickets(run)["T1"]["grade"]
+
+    b(run, "add", "two", "--worktree", str(fork), "--seat", "user")
+    b(run, "take", "T2", "--seat", "agent1")
+    assert b(run, "put", "T2", "--pr", "8", "--repo", "org/typo", "--seat", "agent1") == 0
+    t = tickets(run)["T2"]  # a wrong repo leaves the ticket under its own repo's checks
+    assert board.ticket_of_pr({"T2": t}, 8, "org/app") is t and board.watched_ticket([t], 8, "org/app", "")["id"] == "T2"
