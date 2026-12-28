@@ -38,9 +38,12 @@ def test_eval_images_are_built_for_the_chip_docker_runs_on(tmp_path, chip):
     assert (tmp_path / "built").read_text().split() == [chip, chip]
 
 
-def started(edits):
-    """The roll call's roster before and after its task.toml rows, with *edits*, are applied."""
-    task = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_58ducgv3/task"
+STARTUP, SPRINT = "task_rex-agent-team_58ducgv3", "task_rex-agent-team_avddxkym"
+
+
+def started(edits, name=STARTUP):
+    """An eval's roster before and after its task.toml rows, with *edits*, are applied."""
+    task = Path(__file__).resolve().parents[3] / "evals" / name / "task"
     before = json.loads((task / "environment/plugin/lineups/mac-roster.json").read_text())
     rows = tomllib.loads((task / "task.toml").read_text())["metadata"]["team"]["members"]
     picks = {r["name"]: {k: r.get(k, "") for k in ("cli", "model", "reasoning")} | edits.get(r["name"], {}) for r in rows}
@@ -52,6 +55,23 @@ def started(edits):
 def test_the_authored_rows_start_the_roster_as_it_is():
     before, after, changed = started({})
     assert after == before and changed == {}
+
+
+def test_the_sprint_moves_only_its_claude_agents_to_their_model():
+    before, after, changed = started({}, SPRINT)
+    assert changed == {name: {"cli": "claude", "model": "deepseek-flash"} for name in ("orchestrator", "agent1", "agent2", "agent3")}
+    assert after["seats"][3:] == before["seats"][3:]
+    assert all("--effort" not in seat["command"] for seat in (after["orchestrator"], *after["seats"][:3]))
+
+
+@pytest.mark.parametrize("name", [STARTUP, SPRINT])
+@pytest.mark.parametrize("agent", ["agent7", "agent8", "agent6"])
+def test_an_effort_changed_alone_reaches_the_start_line(name, agent):
+    before, after, changed = started({agent: {"reasoning": "low"}}, name)
+    old, new = (roster["seats"][int(agent[5:]) - 1] for roster in (before, after))
+    line = new["command"].replace("{model}", new["model"]).replace("{reasoning}", new["reasoning"])
+    assert agent in changed and new["reasoning"] == "low" != old["reasoning"]
+    assert "low" in line and old["reasoning"] not in line
 
 
 def test_one_pick_changes_only_its_own_agent():

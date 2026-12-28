@@ -25,7 +25,7 @@ def pick(roster, picks):
         own = seat.get("reasoning") or ""
         same = (cli, model) == (seat["cli"], seat["model"].replace("{reasoning}", own))
         # A task row that names no effort keeps the lineup's.
-        if same and (effort in ("", own) or "{reasoning}" in seat["model"]):
+        if same and effort in ("", own):
             continue
         # An agent that stays on its CLI keeps its own start line.
         row = (starts | {program(seat["cli"]): seat}).get(program(cli))
@@ -34,7 +34,8 @@ def pick(roster, picks):
         command = row["command"]
         # The effort goes where this CLI's own row has it: in the model's name or in an option.
         if effort and "{reasoning}" in row["model"]:
-            model = model.removesuffix("-" + effort) + "-{reasoning}"
+            # Changed alone, it leaves the lineup's own effort in the name.
+            model = seat["model"] if same else model.removesuffix("-" + effort) + "-{reasoning}"
         elif not effort:
             command = re.sub(r" -\S+[ =]('[^']*\{reasoning\}[^']*'|\S*\{reasoning\}\S*)", "", command)
         # A model that already names the command's provider would name it twice.
