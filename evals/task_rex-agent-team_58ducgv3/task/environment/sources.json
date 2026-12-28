@@ -11,8 +11,8 @@
     "required_approving_review_count": 0
   },
   "review": {
-    "model": "gpt-6.3-astra",
-    "effort": "medium",
+    "model": "gpt-6-luna",
+    "effort": "high",
     "workflow": ".github/workflows/open-code-review.yml",
     "job": "review"
   }
