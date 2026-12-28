@@ -60,6 +60,8 @@ fi
 # Rex gives its terminals none of this environment, so every shell reads it from a file: the image's
 # settings, the logins, the certificates Docker's proxy needs trusted and, on a machine of your own, the way to that proxy:
 # there it adds a key only to a request sent through it.
+# SE_WORKFLOW_RUN and SE_WORKFLOW_SEAT stay out: the sandbox service's name the machine, and every shell a seat opens reads
+# this file, so they would replace the names its launch line gave it.
 (umask 077; touch "$HOME/.lane-env")
 chmod 600 "$HOME/.lane-env"
 for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
@@ -70,7 +72,7 @@ for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
     CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GITHUB_TOKEN NODE_EXTRA_CA_CERTS NODE_USE_ENV_PROXY SSL_CERT_FILE \
     REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO MCP_GATEWAY_URL LANE_MCP_URL LANE_MCP_KEY \
     ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN LANE_PROXY LANE_PROXY_KEY NPM_CONFIG_PREFIX GH_REPO TEAM_PLUGINS_ROOT LANE_RTK \
-    SE_NAME SE_REPO SE_BRANCH ${!SE_WORKFLOW_@}; do
+    SE_NAME SE_REPO SE_BRANCH SE_WORKFLOW_ID SE_WORKFLOW_URL SE_WORKFLOW_KEY; do
     [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
 done > ~/.lane-env
 # board ready and board outcome read the PR's repo from GH_REPO when a carried worktree is gone.
