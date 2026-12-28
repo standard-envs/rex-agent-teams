@@ -94,6 +94,17 @@ def test_stage_tailnet_is_opt_in_and_quoted(tmp_path, tailnet):
     assert access.get("tailnet") == tailnet
 
 
+@pytest.mark.parametrize(("asked", "servers"), [(None, ["linear"]), ("", ["linear"]), ("linear, cloudflare", ["linear", "cloudflare"]), ('a"]\nx = ["b', ['a"]\nx', "=", '["b'])])
+def test_stage_names_the_mcp_servers_of_one_lane(tmp_path, asked, servers):
+    """LANE_MCP replaces the manifest's servers as data, and an unset or empty one keeps them."""
+    stage = tmp_path / "stage"
+    env = {k: v for k, v in os.environ.items() if k != "LANE_MCP"} | ({} if asked is None else {"LANE_MCP": asked})
+    subprocess.run([HERE / "build", "stage", stage], check=True, env=env, text=True, capture_output=True)
+    sandbox = tomllib.loads((stage / "se.toml").read_text())["sandbox"]
+    assert sandbox["access"]["mcp"] == servers and sandbox["access"]["secrets"] == ["GITHUB", "ANTHROPIC_PROXY"]
+    assert sorted(p.name for p in stage.glob("se.toml*")) == ["se.toml"]
+
+
 def test_stage_takes_your_scripts_and_nothing_else_of_local(tmp_path):
     """The service gets local/bin, links followed, and none of the folders and files that can hold a login."""
     here = tmp_path / "lane"

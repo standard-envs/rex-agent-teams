@@ -21,7 +21,7 @@ Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses th
 | `LANE_WITHOUT` | Seats to leave out, by [name](#seat-names), with commas: `neon,grok` | Every seat |
 | `LANE_RTK` | [rtk](../../README.md#cloud-lane), which shortens the shell output a seat reads: `true`, or some seats, `opus,terra` | Off |
 | `LANE_REPO` | The repo to work in, as `owner/name`. `./lane up billing owner/other` wins over it | You name it each time |
-| `LANE_MCP` | Tools for every seat on `sbx`, such as `linear,notion`. Empty (`LANE_MCP=`) is none | `linear` |
+| `LANE_MCP` | Tools for every seat on `sbx`, such as `linear,notion`. Empty (`LANE_MCP=`) is none. On the sandbox service, the servers this lane gets of those you connected there, such as `linear,cloudflare`; empty keeps the manifest's | `linear` |
 | `LANE_MCP_URL` | MCP gateway address for `LANE_RUNTIME=docker`, such as `https://dev.standardenvs.com/api/mcp` | None |
 | `LANE_MCP_KEY` | The key for `LANE_MCP_URL`, which is then `https://`. It is added [beside the lane](own-machine.md#plain-docker-containers), so no agent can read it. Keep it in `.env` | None |
 | `LANE_APP_KEYS` | Plain Docker lanes: keys of your app's own services, as `NAME=host[/path][,host...]` with spaces between keys. Each is added [beside the lane](own-machine.md#plain-docker-containers) and only at those addresses, so no agent can read it. Set the key itself by its name in `.env`. `sbx` lanes take theirs from [`local/secrets`](starting.md#app-keys), and the sandbox service from its credentials page | None |
