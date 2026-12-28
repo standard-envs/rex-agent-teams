@@ -95,3 +95,15 @@ def test_one_pick_changes_only_its_own_agent():
 def test_a_cli_the_lane_does_not_have_is_refused_by_name():
     with pytest.raises(SystemExit, match="agent3: this lane has no start command for opencode"):
         started({"agent3": {"cli": "opencode", "model": "gpt-6-luna", "reasoning": ""}})
+
+
+@pytest.mark.parametrize("name", [STARTUP, SPRINT])
+def test_a_run_with_no_judge_set_grades_with_the_evals_own(name):
+    script = Path(__file__).resolve().parents[3] / "evals" / name / "task/run_team.py"
+    pick = runpy.run_path(str(script))["pick_judge"]
+    unset = {}
+    assert pick(unset) == "claude-code"
+    assert unset == {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-opus-5-5", "CLAUDE_CODE_MODEL_EFFORT": "medium"}
+    chosen = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-6-luna"}
+    assert pick(chosen) == "codex"
+    assert chosen == {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-6-luna"}

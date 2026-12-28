@@ -24,7 +24,7 @@ Rex's own database starts empty, and the packaged plugin creates it. Harbor and 
 Docker, uv and Python 3.
 
 ```sh
-cp -n .env.example ../.env   # Set LANE_PROXY, LANE_PROXY_KEY and REWARDKIT_JUDGE in it.
+cp -n .env.example ../.env   # Set LANE_PROXY and LANE_PROXY_KEY in it. REWARDKIT_JUDGE picks another judge.
 ./start.sh --setup           # Build the images.
 ./start.sh --preflight       # Open the lane and services with no models.
 ./start.sh                   # Run it live, which uses model accounts.

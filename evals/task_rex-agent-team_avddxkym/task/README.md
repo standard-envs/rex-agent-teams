@@ -5,7 +5,7 @@ Start here with Docker, Python 3.11 or later, Git and uv. Allow internet access 
 ```sh
 python3 -I bootstrap.py
 ./start.sh --setup
-# Set the shared model proxy and judge in ../.env.
+# Set the shared model proxy in ../.env. REWARDKIT_JUDGE there picks another judge.
 ./start.sh --check
 ./start.sh --preflight
 ```
