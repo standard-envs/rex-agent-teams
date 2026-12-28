@@ -1,8 +1,12 @@
-"""The eval launchers set up only in their own folder and build for the chip they run on."""
+"""The eval launchers set up only in their own folder, build for the chip they run on and start the agents a run picks."""
+import copy
+import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+import tomllib
 
 import pytest
 
@@ -32,3 +36,34 @@ def test_eval_images_are_built_for_the_chip_docker_runs_on(tmp_path, chip):
     script = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_58ducgv3/task/build.py"
     subprocess.run([sys.executable, "-I", script], env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}, check=True)
     assert (tmp_path / "built").read_text().split() == [chip, chip]
+
+
+def started(edits):
+    """The roll call's roster before and after its task.toml rows, with *edits*, are applied."""
+    task = Path(__file__).resolve().parents[3] / "evals/task_rex-agent-team_58ducgv3/task"
+    before = json.loads((task / "environment/plugin/lineups/mac-roster.json").read_text())
+    rows = tomllib.loads((task / "task.toml").read_text())["metadata"]["team"]["members"]
+    picks = {r["name"]: {k: r.get(k, "") for k in ("cli", "model", "reasoning")} | edits.get(r["name"], {}) for r in rows}
+    after = copy.deepcopy(before)
+    changed = runpy.run_path(str(task / "runner/lineup.py"))["pick"](after, picks)
+    return before, after, changed
+
+
+def test_the_authored_rows_start_the_roster_as_it_is():
+    before, after, changed = started({})
+    assert after == before and changed == {}
+
+
+def test_one_pick_changes_only_its_own_agent():
+    before, after, changed = started({"agent3": {"cli": "codex", "model": "gpt-6-luna", "reasoning": "low"}})
+    seat = after["seats"].pop(2)
+    before["seats"].pop(2)
+    assert after == before
+    assert changed == {"agent3": {"cli": "codex", "model": "gpt-6-luna"}}
+    line = seat["command"].replace("{model}", seat["model"]).replace("{reasoning}", seat["reasoning"])
+    assert line.startswith("codex ") and "gpt-6-luna" in line and "low" in line and "claude" not in line
+
+
+def test_a_cli_the_lane_does_not_have_is_refused_by_name():
+    with pytest.raises(SystemExit, match="agent3: this lane has no start command for opencode"):
+        started({"agent3": {"cli": "opencode", "model": "gpt-6-luna", "reasoning": ""}})
