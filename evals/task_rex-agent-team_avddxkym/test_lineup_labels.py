@@ -34,6 +34,14 @@ class LineupLabels(unittest.TestCase):
         assert names == ["opus", "sonnet", "opus2", "neon"]
         assert rungs["HIGH"] == ["opus", "neon", "opus2"]
 
+    def test_a_name_nobody_uses_leaves_the_rungs(self):
+        """The only Sonnet moves to Opus, so no rung may still offer a Sonnet."""
+        names, rungs = self.relabel(
+            ["claude-opus-5-5", "claude-opus-5-5", "claude-haiku-5-5", "gemini-4-neon-high"], ["agent2"]
+        )
+        assert names == ["opus", "opus2", "haiku", "neon"]
+        assert rungs == {"HIGH": ["opus", "neon", "opus2"], "MEDIUM": [], "LOW": ["haiku"]}
+
     def test_an_unknown_model_or_an_unchanged_agent_keeps_its_name(self):
         """Helium has no rung in this lineup, and nobody touched the others."""
         models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gemini-helium-high"]

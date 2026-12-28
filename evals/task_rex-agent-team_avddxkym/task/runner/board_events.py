@@ -11,6 +11,10 @@ import sys
 import time
 
 
+# The command a real lane's lead runs last.
+LANE_DONE = Path("/home/agent/.local/bin/lane-done")
+
+
 def board_writes(lock):
     """Watch the nearest existing parent before launch, then the team's board.lock."""
     libc = ctypes.CDLL(None, use_errno=True)
@@ -23,9 +27,8 @@ def board_writes(lock):
     try:
         # Bash closes the script after its final statement. Earlier opens (e.g.
         # reading help) can also wake us, so the host always verifies the note.
-        command = Path("/opt/plugin/docker-sandbox-environments/bin/lane-done")
         signoff = libc.inotify_add_watch(
-            fd, os.fsencode(command), 16
+            fd, os.fsencode(LANE_DONE), 16
         )  # IN_CLOSE_NOWRITE
         if signoff < 0:
             raise OSError(ctypes.get_errno(), "watching lane-done")

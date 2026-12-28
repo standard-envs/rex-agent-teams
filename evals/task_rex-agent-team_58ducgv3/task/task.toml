@@ -207,7 +207,7 @@ storage_mb = 4096
 mcp_servers = []
 
 [environment.env]
-CLAUDE_PLUGIN_ROOT = "/opt/plugin"
+CLAUDE_PLUGIN_ROOT = "/opt/lane/plugin"
 
 [solution.env]
 

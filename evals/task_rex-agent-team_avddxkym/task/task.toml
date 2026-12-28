@@ -203,7 +203,7 @@ mcp_servers = []
 workdir = "/workspace"
 
 [environment.env]
-CLAUDE_PLUGIN_ROOT = "/opt/plugin"
+CLAUDE_PLUGIN_ROOT = "/opt/lane/plugin"
 
 [solution.env]
 

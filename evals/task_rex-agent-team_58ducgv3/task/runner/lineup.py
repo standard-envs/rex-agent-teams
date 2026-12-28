@@ -56,6 +56,7 @@ def label(roster, group, changed):
     known = sorted((s["model_window"] for s in seats.values()), key=len, reverse=True)
     runs = {name: next((k for k in known if k in seats[name]["model"]), None)
             for name in changed if name in seats}
+    before = {seat["model_window"] for seat in seats.values()}
     taken = {seat["model_window"] for name, seat in seats.items() if not runs.get(name)}
     for name, family in runs.items():
         if not family:
@@ -69,6 +70,9 @@ def label(roster, group, changed):
         for rung in group.get("rungs", {}).values():
             if family in rung and window not in rung:
                 rung.append(window)
+    gone = before - {seat["model_window"] for seat in seats.values()}
+    for rung in group.get("rungs", {}).values():
+        rung[:] = [window for window in rung if window not in gone]
 
 
 def started_effort(seat):
@@ -77,7 +81,7 @@ def started_effort(seat):
 
 
 if __name__ == "__main__":
-    lineups = Path("/opt/plugin/lineups")
+    lineups = Path("/opt/lane/plugin/lineups")
     group = json.loads((lineups / "mac.json").read_text())
     base = json.loads((lineups / group["roster"]).read_text())
     group["roster"] = "trial-roster.json"

@@ -167,9 +167,28 @@ def verify(environment, logs):
         lane,
         "bash",
         "-ec",
-        "export LANE_PLUGIN=/opt/plugin PGHOST=/tmp PGPORT=5433 TEAM_RUNS_ROOT=$HOME/runs TEAM_TRANSPORT=rex AGENT_TEAM_MAC_LINEUP=/tmp/trial-lineup.json; cd /workspace; /opt/plugin/launch/mac --dry-run /home/agent/workspace/$1 --workspace gym --run probe >/tmp/effective-roster",
+        "export LANE_PLUGIN=/opt/lane/plugin PGHOST=/tmp PGPORT=5433 TEAM_RUNS_ROOT=$HOME/runs TEAM_TRANSPORT=rex AGENT_TEAM_MAC_LINEUP=/tmp/trial-lineup.json; cd /workspace; /opt/lane/plugin/launch/mac --dry-run /home/agent/workspace/$1 --workspace gym --run probe >/tmp/effective-roster",
         "--",
         repo,
+    )
+    from board_events import LANE_DONE
+
+    # The lane must be a real one: one plugin, the lane's own section in the brief, and the
+    # lane-done that a seat's shell finds is the one the launcher waits for.
+    docker(
+        "exec",
+        "-u",
+        "agent",
+        lane,
+        "bash",
+        "-lc",
+        "fail() { echo \"The lane differs from a real one: $1\" >&2; exit 1; }; "
+        "test ! -e /opt/plugin || fail 'a second plugin in /opt/plugin'; "
+        "grep -q '^## This is a temporary sandbox' /opt/lane/plugin/templates/team-run/brief.md"
+        " || fail 'the brief lacks the sandbox section'; "
+        "test \"$(command -v lane-done)\" = \"$1\" || fail 'lane-done is not the one watched'",
+        "--",
+        str(LANE_DONE),
     )
     print(
         "Verified native roster, opening delivery arguments, MCP attachment, OCR flags, local review app and API health.",

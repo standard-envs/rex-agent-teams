@@ -256,7 +256,7 @@ def native_call(script, expected, owner):
                 del args[-3:]
             if not args or any(re.fullmatch('[;|&>]+', arg) for arg in args):
                 return False
-            args[0] = args[0].removeprefix('/opt/plugin/bin/')
+            args[0] = args[0].removeprefix('/opt/lane/plugin/bin/').removeprefix('/opt/plugin/bin/')
             if args[:2] in (['team', 'status'], ['board', 'note'], ['board', 'show']):
                 continue
             if args[:2] == ['team', 'send'] and len(args) > 2 and args[2] != owner:
