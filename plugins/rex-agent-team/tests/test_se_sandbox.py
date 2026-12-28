@@ -46,6 +46,16 @@ def test_stage_writes_context_without_building_or_including_credentials(tmp_path
     assert "credential-marker-123" not in lane_env
 
 
+def test_stage_leaves_no_copied_folder_empty(tmp_path):
+    """The service is sent files only, so a folder the image copies must hold one."""
+    stage = tmp_path / "stage"
+    subprocess.run([str(HERE / "build"), "stage", str(stage)], check=True, capture_output=True, text=True)
+    copied = re.findall(r"^COPY (?!--from)(?:--\S+ )*(\S+) ", (stage / "lane.dockerfile").read_text(), re.M)
+    assert "plugins/" in copied and "bin/" in copied
+    sent = [str(p.relative_to(stage)) for p in stage.rglob("*") if p.is_file()]
+    assert [c for c in copied if not any(s == c or s.startswith(c.rstrip("/") + "/") for s in sent)] == []
+
+
 def test_stage_quotes_repo_and_settings_without_executing_them(tmp_path):
     """Quotes and shell metacharacters survive staging as data."""
     stage = tmp_path / "stage"

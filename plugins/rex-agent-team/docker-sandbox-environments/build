@@ -27,6 +27,7 @@ cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" 
 mkdir "$stage/plugins"
 if [[ ${1-} == stage ]]; then
     portable_dockerfile "$here" > "$stage/lane.dockerfile"
+    touch "$stage/plugins/.keep"  # se uploads files only, and the image's COPY fails on a folder that is not there
 else
     cp "$here/lane.dockerfile" "$stage/"
     for own in home bin etc; do

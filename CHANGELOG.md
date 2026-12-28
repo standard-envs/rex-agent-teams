@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `LANE_CLOUD=se ./lane up` and `./lane build` no longer fail with "The build failed.": the stage's empty `plugins/` folder was lost in the upload, and the image copies it.
 - Lanes on the sandbox service are traced: `lane-start` adds the tracing hooks to every CLI there and names the lane, run and seat, and `lane-done` sends the event that the run ended. Needs `LANE_CLOUD=se ./lane build`.
 - Over Rex, a seat that is not Claude is read as busy or idle from its screen, so one whose own report was stuck on "working" after a network error is woken again. An open prompt is still taken from any CLI's report.
 - The minder raises an alarm when the orchestrator, or another seat, has had messages waiting unread in its inbox for more than ten minutes, such as behind a stuck background command.
