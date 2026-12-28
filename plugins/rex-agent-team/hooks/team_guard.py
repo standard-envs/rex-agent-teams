@@ -413,7 +413,9 @@ def too_wide(path: Path, copies: bool, out: Iterable[str] = ()) -> bool:
     if "$" in str(path):
         return False
     home, path = Path.home().resolve(), path.resolve()
-    if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
+    if home.is_relative_to(path) or (
+        path.parent == home and path != home / ".lane-unpushed" and path.is_dir() and not (path / ".git").exists()
+    ):
         return True
     return copies and any(((path / d).is_dir() and not {*out} & {*Path(d).parts}) or path.match(d) for d in TREES)
 

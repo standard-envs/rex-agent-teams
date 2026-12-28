@@ -1055,13 +1055,14 @@ def pane_state(tmux: Tmux | Cmux | Rex, agent: Agent) -> str:
     if text is None:
         return "missing"
     if isinstance(tmux, Rex):
-        # Claude reports its own state to Rex; a seat with no report falls back to its screen
         reported = tmux.program_state(agent.target)
-        if reported == "working":
-            return "busy"
         if reported == "blocked":  # a permission, question or sign-in prompt is open
             return "blocked"
-        if reported in ("idle", "done", "error"):
+        # Only Claude's report says busy or idle: an Antigravity seat's still said "working" 10 hours
+        # after a network error (2026-12-28). Every other seat, and one with no report, is read from its screen.
+        if agent.harness == "claude" and reported == "working":
+            return "busy"
+        if agent.harness == "claude" and reported in ("idle", "done", "error"):
             return "idle"
     shape = BUSY_LINE.get(agent.harness)
     tail = nonblank(text)[-BUSY_TAIL:]

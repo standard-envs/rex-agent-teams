@@ -23,7 +23,10 @@ there is no code and no PR.
 2. **The list.** Start from each PR's "not verified" list and the ticket's goal. Before you write a check, search
    `origin/main` for each page it names: one run's list asked for a page that no longer existed. Before sweeping a
    production list across sign-ins, try one sign-in and one small page first.
-3. **Check the released app.** Merged, green and mocked are not QA.
+3. **Check the released app.** Merged, green and mocked are not QA. Offline scratch probes under
+   `$HOME/.cache` never substitute for verifying the live or real execution path: record what was actually
+   exercised separately from what remains unverified, and stop rather than stacking overlapping offline
+   scratch probes when the real environment is blocked.
 4. **Before you name a cause,** list every source you counted from and any you didn't.
 5. **Write it on the ticket and in the project:** the release, what you did, what happened, what you
    couldn't check. Every spec item marked `NOT CHECKED` or `FAIL` in `plans/<QA>.md` must also appear in the

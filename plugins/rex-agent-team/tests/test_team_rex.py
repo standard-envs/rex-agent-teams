@@ -137,6 +137,32 @@ def test_status_reads_claude_from_program_status_and_codex_from_its_screen(env, 
     assert "orchestrator  idle" in out and "opus1         busy" in out and "codex1        busy" in out
 
 
+def test_non_claude_rex_seats_ignore_stale_program_status_and_wake_from_error_prompt(env, monkeypatch, capsys):
+    with_agy(env)
+    status(env, B["opus1"], "working")
+    status(env, "block:0000-agy1", "working")
+    status(env, B["codex1"], "working")
+    err_prompt = "⚠ There was a network issue connecting to the server, please try again.\n" + AGY_PROMPT
+    (env.state / "screens" / "block:0000-agy1.txt").write_text(err_prompt)
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(IDLE)
+    assert team(env, "status") == 0
+    out = capsys.readouterr().out
+    assert "opus1         busy" in out and "agy1          idle" in out and "codex1        idle" in out
+
+    monkeypatch.setenv("FAKE_REX_BUSY", "⣾  Reading file...\n" + AGY_PROMPT)
+    (env.state / "starts").write_text("block:0000-agy1")
+    assert team(env, "send", "agy1", "continue T1", "--from", "orchestrator") == 0
+    assert "(typed, started)" in capsys.readouterr().out
+    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] continue T1", "enter"]
+    assert inbox.listing(env.run, "agy1") == []
+
+    # Boundary: an active agy seat is still busy from its screen even when program_status says idle
+    status(env, "block:0000-agy1", "idle")
+    (env.state / "screens" / "block:0000-agy1.txt").write_text("⣾  Reading file...\n" + AGY_PROMPT)
+    assert team(env, "status") == 0
+    assert "agy1          busy" in capsys.readouterr().out
+
+
 def test_a_prompt_open_in_a_claude_seat_shows_as_blocked(env, capsys):
     status(env, B["opus1"], "blocked")
     team(env, "status")
@@ -676,8 +702,9 @@ def test_the_minder_reads_failing_models_before_it_wakes_any_seat(env, monkeypat
 
 
 @pytest.mark.parametrize("order", ORDERS)
-def test_an_idle_agy_seat_is_still_typed_to(env, order):
+def test_an_idle_agy_seat_is_still_typed_to(env, monkeypatch, order):
     with_agy(env)
+    monkeypatch.setenv("FAKE_REX_BUSY", "⣾  Reading file...\n" + AGY_PROMPT)
     (env.state / "screens" / "block:0000-agy1.txt").write_text(AGY_PROMPT)
     (env.state / "starts").write_text("block:0000-agy1")
     assert ht.main(order(str(env.run), "agy1", f"hello {KEY_LIKE}"), sleep=lambda s: None) == 0

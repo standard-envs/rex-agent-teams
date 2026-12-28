@@ -2084,7 +2084,12 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
     assert "export DEEPSEEK_BASE_URL=https://box.example.ts.net:8317/v1\n" in shell
     assert (tmp_path / "sudo").read_text() == "tee /etc/codex/config.toml\n"
     codex = (tmp_path / "etc-codex").read_text()
-    assert 'base_url = "https://box.example.ts.net:8317/v1"\nenv_key = "LANE_PROXY_KEY"\n' in codex
+    codex_cfg = tomllib.loads(codex)
+    assert codex_cfg["approval_policy"] == "never"
+    assert codex_cfg["sandbox_mode"] == "danger-full-access"
+    assert codex_cfg["model_provider"] == "lane"
+    assert codex_cfg["model_providers"]["lane"]["base_url"] == "https://box.example.ts.net:8317/v1"
+    assert codex_cfg["model_providers"]["lane"]["env_key"] == "LANE_PROXY_KEY"
     assert json.loads(agy.read_text()) == {"colorScheme": "dark", "modelProvider": "gemini"}
     grok = (tmp_path / ".grok/config.toml").read_text()
     assert grok.startswith("[network]\n") and "[ui]\nscroll_speed = 50\n" in grok
@@ -2098,6 +2103,13 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
         moved = "gemini-api://{model}" if was["cli"] == "agy" else "{model}"
         assert now == was | {"command": was["command"].replace("{model}", moved)}
     assert any(s["cli"] == "agy" for s in after["seats"])
+
+
+def test_etc_codex_config_disables_sandbox_for_headless_reviews():
+    codex_cfg = tomllib.loads((HERE / "etc/codex/config.toml").read_text())
+    assert codex_cfg["approval_policy"] == "never"
+    assert codex_cfg["sandbox_mode"] == "danger-full-access"
+    assert codex_cfg["model_provider"] == "lane"
 
 
 @pytest.mark.parametrize(
@@ -4424,6 +4436,44 @@ def test_a_record_the_lane_cannot_count_never_keeps_its_traces_back(tmp_path):
     sent, _ = packed(tmp_path, psql="cat >/dev/null; exit 1")
     assert sent[LOG] == b"trace"
     assert not {"lane-saved/counts", "lane-saved/not-saved"} & set(sent)
+
+
+def test_pack_panes_captures_detached_blocks_with_null_window_id(tmp_path):
+    fake_rex = """case "$1" in
+  --autostart=false) echo "sess-1" ;;
+  window) echo '{"windows":[{"window_id":"w-1","label":"agent 1/main"},{"window_id":null,"label":"orphan"},{"window_id":"w-2","label":null}]}' ;;
+  block) echo '{"blocks":[{"block_id":"block:1-aaa","window_id":"w-1"},{"block_id":"block:1-bbb","window_id":null},{"block_id":"block:1-ccc","window_id":"w-2"}]}' ;;
+  capture) printf '<html>%s</html>\\n' "$3" ;;
+  *) exit 1 ;;
+esac"""
+    env = fake(tmp_path, rex=fake_rex)
+    pack = (HERE / "sync/pack.sh").read_text()
+    panes_fn = pack[pack.index("panes() {"):pack.index("\npanes ||")]
+    keep = tmp_path / "keep"
+    script = f"set -euo pipefail\nkeep={shlex.quote(str(keep))}\n{panes_fn}\npanes\n"
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    assert run.returncode == 0, run.stderr
+    files = {p.name: p.read_text() for p in (keep / "panes").glob("*.html")}
+    assert files == {
+        "agent_1_main-aaa.html": "<html>block:1-aaa</html>\n",
+        "pane-bbb.html": "<html>block:1-bbb</html>\n",
+        "pane-ccc.html": "<html>block:1-ccc</html>\n",
+    }
+
+    # Boundary: empty blocks list still exits 0 without errors
+    empty_tmp = tmp_path / "empty"
+    empty_tmp.mkdir()
+    empty_env = fake(
+        empty_tmp,
+        rex='case "$1" in --autostart=false) echo "sess-1" ;; window) echo \'{"windows":[]}\' ;; block) echo \'{"blocks":[]}\' ;; *) exit 1 ;; esac',
+    )
+    empty_keep = empty_tmp / "keep"
+    empty_run = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail\nkeep={shlex.quote(str(empty_keep))}\n{panes_fn}\npanes\n"],
+        capture_output=True, text=True, env=empty_env,
+    )
+    assert empty_run.returncode == 0, empty_run.stderr
+    assert list((empty_keep / "panes").glob("*.html")) == []
 
 
 def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):

@@ -429,9 +429,49 @@ def down(run: Path, started: bool = True) -> None:
             record(run, "up", f"{seat}'s model answers again", for_seat=seat)
 
 
+def _queued_ages(run: Path, seat: str, now_ts: float) -> list[float]:
+    """Ages (seconds) of `seat`'s queued inbox messages, from `created_at` or file mtime."""
+    ages: list[float] = []
+    for p, m in inbox.messages(run, seat):
+        if m.get("state") != "queued":
+            continue
+        dt = board.parse_ts(str(m.get("created_at") or ""))
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            ages.append(now_ts - dt.timestamp())
+        else:
+            try:
+                ages.append(now_ts - p.stat().st_mtime)
+            except OSError:
+                continue
+    return ages
+
+
+def _queued_late(run: Path, seat: str, now_ts: float | None = None) -> bool:
+    """Whether `seat` has any queued inbox message at least LATE seconds old outside cooldown."""
+    now_ts = time.time() if now_ts is None else now_ts
+    if inbox.in_cooldown(run, seat, now_ts):
+        return False
+    return any(age >= LATE for age in _queued_ages(run, seat, now_ts))
+
+
+def _queued_seats(run: Path) -> list[str]:
+    """Roster seats plus any extra inbox subdirectories."""
+    seats = list(board.roster(run))
+    seen = {inbox.safe_name(s) for s in seats}
+    root = run / "inbox"
+    if root.is_dir():
+        for d in sorted(root.iterdir()):
+            if d.is_dir() and d.name not in seen:
+                seats.append(d.name)
+                seen.add(d.name)
+    return seats
+
+
 def held_lead(run: Path) -> None:
-    """Record when messages held for the lead pass LATE, once per spell, and when none remain
-    (for Mac `downs.sql`). Like the lead's own `down`, this records even before `started`."""
+    """Record when messages held or queued in the inbox for the lead pass LATE, once per spell,
+    and when none remain (for Mac `downs.sql`). Like the lead's own `down`, this records even before `started`."""
     boss = lead(run)
     mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
     events = [
@@ -442,21 +482,30 @@ def held_lead(run: Path) -> None:
     was = [e["op"] for e in events]
     now_ts = time.time()
     held = list((run / team.WHEN_IDLE / team.safe_name(boss)).glob("*.json"))
-    late = False
+    held_late = False
     for p in held:
         try:
             if now_ts - p.stat().st_mtime >= LATE:
-                late = True
+                held_late = True
                 break
         except OSError:
             continue
-    if late and was[-1:] != ["held_lead"]:
-        text = (
-            f"{boss} has messages held over {LATE // 60} minutes because a draft or open prompt blocks delivery; "
-            f"open Rex on {boss} and submit or clear its prompt"
-        )
-        record(run, "held_lead", text, for_seat=boss)
-    elif not held and was[-1:] == ["held_lead"]:
+    queued = [m for _, m in inbox.messages(run, boss) if m.get("state") == "queued"]
+    queued_late = _queued_late(run, boss, now_ts)
+    if (held_late or queued_late) and was[-1:] != ["held_lead"]:
+        if held_late:
+            text = (
+                f"{boss} has messages held over {LATE // 60} minutes because a draft or open prompt blocks delivery; "
+                f"open Rex on {boss} and submit or clear its prompt"
+            )
+        else:
+            text = (
+                f"{boss} has queued inbox messages unread over {LATE // 60} minutes "
+                f"(likely blocked by a stuck background task or busy CLI); "
+                f"check {boss}'s running tasks in Rex"
+            )
+        record(run, "held_lead", secrets_hidden.hide(text), for_seat=boss)
+    elif not held and not queued and was[-1:] == ["held_lead"]:
         record(run, "held_lead_clear", f"{boss}'s held messages cleared", for_seat=boss)
 
 
@@ -479,13 +528,16 @@ def named(run: Path) -> dict[str, list[str]]:
     in_review = {t["id"]: t["owner"] for t in tickets.values() if t["state"] == "review" and t["owner"] and t["owner"] not in leads}
     stalled = [f"{tid} ({in_review[tid]})" for tid in holds.hung(run, set(in_review), max_idle)]
     lead_dirs = {team.safe_name(s) for s in leads}
-    late = sorted(
-        {
-            p.parent.name
-            for p in (run / team.WHEN_IDLE).glob("*/*.json")
-            if p.parent.name not in lead_dirs and time.time() - p.stat().st_mtime >= LATE
-        }
-    )
+    now_ts = time.time()
+    late_seats = {
+        p.parent.name
+        for p in (run / team.WHEN_IDLE).glob("*/*.json")
+        if p.parent.name not in lead_dirs and now_ts - p.stat().st_mtime >= LATE
+    }
+    for s in _queued_seats(run):
+        if s not in leads and team.safe_name(s) not in lead_dirs and _queued_late(run, s, now_ts):
+            late_seats.add(s)
+    late = sorted(late_seats)
     return {"free": free, "idle": empty, "quiet": quiet, "late": late, "stalled": stalled}
 
 
@@ -637,9 +689,15 @@ def next_wait(
     if waiting or held or _has_queued_takes(run, now_ts) or _has_untold(run, events) or _has_running_hold(run, events):
         deadlines.append(float(EVERY))
     deadlines.extend(_cooldown_deadlines(run, now_ts))
+    leads = {s for s, r in board.roster(run).items() if r.get("role") == "orchestrator"} or {"orchestrator"}
+    lead_dirs = {team.safe_name(s) for s in leads}
+    for seat in _queued_seats(run):
+        if (started or seat in leads or team.safe_name(seat) in lead_dirs) and not inbox.in_cooldown(run, seat, now_ts):
+            for age in _queued_ages(run, seat, now_ts):
+                if age < LATE:
+                    deadlines.append(max(1.0, LATE - age))
     if started:
         q_sec = board.quiet_min() * 60.0
-        leads = {s for s, r in board.roster(run).items() if r.get("role") == "orchestrator"} or {"orchestrator"}
         review_ids: set[str] = set()
         for t in tickets.values():
             if t["state"] == "review" and t["owner"] and t["owner"] not in leads:

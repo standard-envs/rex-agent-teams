@@ -78,7 +78,7 @@ Before the first assignment:
 
 The board's "Needs attention" lists most of it. A seat held by a rule fixes its own hold; you step in
 when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays stopped until you
-`board release <seat> "<why>"`.
+`board release <seat> "<why>"`. Never chain unrelated shell globs or log reads (such as `tail $(ls ...)`) onto `board` or `team` calls: an unmatched glob leaves `tail` hanging on stdin and blocks inbox delivery. Cancel any quick read that unexpectedly backgrounds right away, and check your running task list whenever queued inbox messages stop arriving.
 
 1. **What the user asked for.** Every new ask from the user (work, research, a fix) goes on the board in this
    turn with `board add`, or into the Pick-up-here issue as an open item, quoting the user's words. A remark
@@ -142,7 +142,8 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
    ticket at or below its rung is on the board or can be added from the tracker: the minder's count is
-   the cue. When one seat or none is working and
+   the cue. While the critical path's end-to-end proof is open, leave seats idle rather than inventing
+   overlapping offline mock probes or side work. When one seat or none is working and
    every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,
    what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
    In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
@@ -168,8 +169,10 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    never the reason to skip it.
    When a ticket with an open PR is dropped (`board drop`), immediately `board reassign` or `board block` it in
    the same turn so an unowned open PR does not block subsequent assignments.
-   When a seat you stopped has answered the mistake, check it and `board release` the seat, or give its ticket
-   to another, in that same turn.
+   When a seat you stopped has answered the mistake, read both its `board answer` and the cited file or command
+   output lines uncut (checking for `Partial read ... byte limit` truncation) yourself before running
+   `board release <seat>` — never release a hold or claim verification from a seat's relay alone — or give its
+   ticket to another, in that same turn.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
@@ -183,7 +186,9 @@ ticket: a new ticket clears the seat into a full onboarding.
 
 Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"` and then
-`team assign <seat> <ticket>`, which sends it the spec.
+`team assign <seat> <ticket>`, which sends it the spec. Before reusing the worktree or closing a taken-over
+ticket, check `pgrep` with a bracketed ticket/worktree pattern (`pgrep -af` on Linux/lane, `pgrep -fl` on
+macOS) to verify the previous owner's test or server processes have exited.
 
 ## Claims
 
@@ -217,6 +222,7 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - 'Live' and 'deployed' name the commit in that deploy's own log: a run's title can name another. Merged is not live,
   and a tag is not a published version. Say 'nothing needs you' or 'everything is done' only with this turn's
   `board show` listing no ticket blocked on the user and none open.
+- Never attribute multiple deploy or CI runs to one failure cause until you have read each named run's own log.
 - The user's guess about a state (lost, broken, already done) is a lead. Check it before you write it on a ticket or
   act on it.
 - Distinguish local pre-push hook results from GitHub checks: a passing local hook is not a GitHub check pass.
@@ -224,6 +230,16 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   passed until every required pass criterion is met.
 - Verify remote branches and PR state directly in this turn before reporting them as confirmed, instead of
   relaying a seat's report as your own check.
+- Open and read the actual `ran/` log file (never `ls` alone) before calling a `board ran` or `board bg` check
+  verified, citing only counts shown in that log.
+- Copy GitHub review thread IDs (`PRRT_...`) verbatim from the `pr-queue` or `gh` output read in the current
+  turn, never from memory.
+- Name the last observed execution boundary in progress and readiness updates: never treat an intercepted
+  request, saved config, or fallback runner path as proof of downstream execution parity. Publish user-facing
+  traces or architecture docs to the tracker rather than linking local sandbox file paths.
+- Copy a merged PR's letter grade and round count directly from `board outcome`'s output read in this turn; never
+  write a grade before reading it.
+- Never label a failing check in `gh pr checks` a "timeout" from its elapsed duration without reading its job log.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -237,6 +253,7 @@ board? Call a test a flake only after measured repeat runs on main.
   of your own naming. `board scratch-rm` and the guard accept only ticket ids.
 - Run a check in a seat's worktree in a subshell, `(cd <worktree> && …)`, or with `git -C`, so your shell is not
   left in a folder the seat removes.
+- For a carried-over ticket, read `board show <id>` for its recorded worktree path instead of guessing or interpolating `$RUN-<slug>`.
 
 ## Assigning
 
@@ -256,7 +273,9 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   whoever is free. Before you pass one of its findings on, open the code behind it.
 - Viewer privacy, permission pools, shared-reader visibility, races, filesystem/symlink/archive security boundaries,
   and async cache/draft invalidation state machines are `hard` class, whatever their size.
-- A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
+- `board add` has no `--why` flag (`board add "<title>" --id <ID> --class <class> --spec <path>`): its title is at
+  most 200 characters, while `why` (at most 300 characters) belongs to `board block`, `board drop`, `board reopen`,
+  and `board reassign`; put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
 - A ticket holds one PR, one worktree and one outcome. A second PR, in another repo too, is a ticket of its own
   (`board add ... --needs <the first>`) before its branch is pushed: on the first ticket its review reaches nobody
@@ -271,6 +290,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - Never tell a worker seat to run `board done`: workers close a ticket with `board put <id> --done` (or wait for
   the orchestrator to run `board done <id>`). When reassigning a ticket with an existing worktree, tell the new
   seat that the orchestrator removes that inherited worktree after merge.
+- Assign `build`, `hard`, `database`, `qa`, and `research` tickets to qualified worker seats; never take or
+  author build PRs as the orchestrator while a qualified worker seat exists (only explicit user-ordered
+  emergency cleanup or wind-down is exempt). Keep medium and weak seats off core architecture and
+  multi-surface feature PRs. Never run `git pull`, `git merge`, or `git checkout` in the shared root checkout.
 
 ## The two stops
 
@@ -279,9 +302,13 @@ while a mistake persists, `board release` after verification or `board wrong` wi
 Reject failure behavior that conflicts with the brief. Ask what still works if an optional service fails.
 
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
-  against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
-  `max_pr_lines` is split first; it counts changed lines outside tests and lockfiles, not files, so a
-  plan that touches many files is split too). Never approve a change that alters a user's task or eval
+  against the seat's, the seat's card for that class, and the planned size (`board size`; `max_pr_lines` is a
+  ceiling, not a target: split a multi-surface plan whose parts can merge on their own, and split anything bigger
+  first; it counts changed lines outside tests and lockfiles, not files, so a plan that touches many files is split
+  too). Order parallel tickets that edit the same shared seed or index file with `--needs`. Before fanning out
+  parallel build PRs on a new integration or launch flow, trace an existing working path end-to-end and prove one
+  thin vertical slice against the actual downstream consumer (confirming the old path cannot also pass the check)
+  before scaling out parallel PRs or speculative mapping or test suites. Never approve a change that alters a user's task or eval
   behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
   a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
   masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
@@ -294,11 +321,13 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   sign-in, account or test data QA will need. Refuse a plan whose "What I read" names no doc of the repo and does
   not say where it looked.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff. Check the recorded run scope, revision and edits against the proposed head. At that same head,
+  diff. Split a PR instead of approving it when actual non-test size exceeds `max_pr_lines` or
+  the diff holds work the approved plan did not. Check the recorded run scope, revision and edits against the proposed head. At that same head,
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
   Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
   Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate
-  it. A 'truncated output' warning means that part is unread. Never pipe a diff read through `cut -c` or `head -c`,
+  it. A 'truncated output' warning means that part is unread. Never pipe a `git diff` or `git range-diff` read through `cut -c`, `head -c`, `head -n`, or `tail`,
+  never cite a prior round's diff read in place of unread lines of a new round's diff,
   and never claim a line range or full read when any slice returned a saved-output preview without opening and
   reading the saved file; for long-line JSON or doc diffs, use `git diff --word-diff=plain` or `Read` with
   `offset`/`limit`. Verify `board show <id>`'s recorded `board ran` SHA matches the proposed head (or `board norun`
@@ -308,6 +337,8 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   receipt is read whole the same way, never as one field printed by a one-liner. Require every open rule violation
   in the local review receipt to be fixed or explicitly answered before Stop 2 approval.
   Refuse a diff that changes prose about code without `context-check`'s line for each sentence.
+  Inspect every skipped test reported at Stop 2 when a diff touches firewall, kernel, systemd, or boot/deploy
+  scripts, and require companion-host validation (when `Where things are` lists one) before merge.
   When the repo's pre-push hook runs its whole test suite, clear one push or full suite at a time on a machine:
   approve the next as "approved, push when I say", and send the word when the one before it reports its push. A hook
   that takes under a minute needs no turn.
@@ -340,7 +371,10 @@ Record each round as it ends (the `report-cards` skill). A seat says a PR is rea
 `board ready <pr>`'s output pasted in; refuse one without it. Configure `review_fallback` in `team.toml` so
 `review.py` falls back automatically on provider HTTP 429 rate limits; when `review.py` fails with a provider rate
 limit (HTTP 429) and no fallback is set, switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
-instructing a seat to run a headless reviewer CLI directly (which `team_guard` refuses).
+instructing a seat to run a headless reviewer CLI directly (which `team_guard` refuses). Never accept or normalize
+a local review whose receipt or transcript shows the reviewer could not inspect the diff (such as a `bwrap` or
+sandbox error); fix or switch `review_command`/`review_commands` or set `review_fallback` in `team.toml` in the
+same turn.
 
 **The PR queue reports results and delays.** `hooks/pr_queue.py`, started with the run, reads the repo's
 open PRs (`$TEAM_REPO`, else the run's repo), and those on the run's tickets in each other repo one of them has
@@ -429,7 +463,7 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    prohibits it with the approval given) is never merged with `--admin` on that ruling: ask about that rule. Before you
    recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
    it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
-5. In the same step: `team log`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
+5. In the same step: `team log orchestrator "<event>" "<detail>"`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
    before closing it), the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
    At each merge, once `board done <ticket>` and `board outcome <ticket> [--repo OWNER/NAME]` (no extra status word)

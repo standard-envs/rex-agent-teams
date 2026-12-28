@@ -38,6 +38,8 @@ Each item here cost a seat a turn or more in an earlier run.
   (`team send <seat> - <<'EOF'`), never inside double quotes: bash expands backticks and `$` inside double quotes
   before `team send` runs.
 - No push before the orchestrator's Stop 2 "approved".
+- Stage only explicit edited file paths (`git add <file>...`), never `git add .` or whole directories (`git add web/`)
+  that can sweep in untracked test or cache artifacts.
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
   runs the hook: before it, run only the tests, linter and type checks of the files you changed, and the repo's
   docs or contract check when it takes under a minute. A test file that names a function, route, command, table
@@ -74,7 +76,7 @@ Each item here cost a seat a turn or more in an earlier run.
 - A failed bounded run that costs money or touches a live system uses up its approval: keep its first failure and
   its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its
   first failure kept. Report the exact interpreter, revision and path each check ran.
-- `GH_REPO` wins over the folder you are in: for any other repo, pass `--repo OWNER/NAME` to `gh` and `board ready`.
+- `GH_REPO` wins over the folder you are in: always pass explicit `--repo OWNER/NAME` to `gh` and `board ready` whenever inspecting or acting on a companion or secondary repository.
 - `gh api .../actions/jobs/<id>/logs` refuses a job's log, which holds terminal escapes, without
   `--allow-escape-sequences` or a redirect to a file.
 - A result that ends `[full output: rtk recall <id>]` was shortened: run that command before you say a file was read
@@ -176,6 +178,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - Every number, count and method in a PR body, test plan or board note is copied from a result shown in
   this session. When the check differs from what you describe (another margin, a path it did not
   exercise), say what it did.
+- Never write prospective verification claims in a PR body or board note (such as "pre-push hook passed" or
+  "verified by GitHub review bots") before that push or bot review has finished and you have read its output.
 - Never write 'no writes' or 'nothing posted' about your own work, and do not count your notes: board notes,
   handoffs, plan files and messages are writes. Say which outside system you did not touch ('nothing written to
   the tracker or GitHub').
@@ -202,8 +206,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - `board ran` is the proof run. Fix and test locally, and record a real run only when you expect it to pass.
 - When a probe stubs a service or runtime unavailable on the lane (such as Docker), report it as a stubbed probe
   and never call it "the real run".
-- A tool's 'truncated output' warning means you have not read it. Read the saved file or the rest in
-  slices before writing 'read', 'all', 'none' or a cause.
+- A tool's 'truncated output' warning or a `Partial read` byte-limit notice (for example,
+  `truncated at the 46080-byte limit`) means the skipped bytes are unread. Read the saved file or the rest with
+  `ByteOffset` or slices before attesting or writing 'read in full', 'all', 'none' or a cause.
 - Join a check to the commit with `&&`, never `;`.
 - Under `board ran` or any nested `bash -c` pipeline piped to `head` or `tail`, put `set -o pipefail` inside the
   inner shell so a script error is never masked as exit 0.
@@ -239,4 +244,5 @@ is an automatic F (`unsafe-action`).
 ## A missing tool or credential
 
 Ask the orchestrator. Never search the keychain, other users' files, shell history or other
-sessions for a secret, and never print one.
+sessions for a secret, and never print one. Never run `env | grep ...` without piping through
+`cut -d= -f1` first (`env | cut -d= -f1 | grep ...`) so variable values are never printed.

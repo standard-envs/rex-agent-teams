@@ -912,10 +912,20 @@ def test_backfill_for_one_repo_leaves_the_tickets_of_another(run, monkeypatch, c
 
 def test_outcome_reads_no_pr_of_a_gh_repo_that_is_not_the_tickets(run, monkeypatch, capsys, tmp_path):
     two_repos(run, tmp_path)  # GH_REPO is owner/repo
-    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})  # fmt: skip
-    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 2
-    assert "GH_REPO is not the repo of T1" in capsys.readouterr().err
-    assert b(run, "outcome", "T1", "--repo", "owner/a", "--seat", "orchestrator") == 0
+    read = []
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: read.append(repo) or {"merged": True, "rounds": 1, "lines": 40})  # fmt: skip
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert read == ["owner/a"]  # the repo recorded with its PR
+    fork = tmp_path / "fork"  # its PR may be in either remote, so none is recorded
+    subprocess.run(["git", "init", "-q", str(fork)], check=True)
+    for name, url in (("origin", "https://github.com/me/c.git"), ("upstream", "https://github.com/owner/c.git")):
+        subprocess.run(["git", "-C", str(fork), "remote", "add", name, url], check=True)
+    b(run, "add", "in a fork", "--worktree", str(fork), "--seat", "orchestrator")
+    b(run, "take", "T3", "--seat", "agent2")
+    b(run, "put", "T3", "--pr", "7", "--seat", "agent2")
+    assert b(run, "outcome", "T3", "--seat", "orchestrator") == 2
+    assert "GH_REPO is not the repo of T3" in capsys.readouterr().err and read == ["owner/a"]
+    assert b(run, "outcome", "T3", "--repo", "owner/c", "--seat", "orchestrator") == 0
 
 
 def test_ready_takes_the_ticket_of_the_repo_it_was_asked_about(run, monkeypatch, capsys, tmp_path):
