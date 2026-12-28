@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -21,6 +22,8 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
 import board
 import rexstub
+
+PR_NEEDS = board.pr_needs  # conftest.py stands in for it
 
 SID = "session:0000-team"
 ROSTER = {
@@ -3819,3 +3822,122 @@ def test_show_single_ticket_prints_ran_sha_dirty_and_norun_across_option_orders(
         out = capsys.readouterr().out
         assert "  - ran " in out and " orchestrator: nothing to run: docs only" in out
         assert " on " not in [ln for ln in out.splitlines() if ln.startswith("  - ran ")][0]
+
+
+@pytest.mark.parametrize("order", ORDERS)
+@pytest.mark.parametrize("repo_first", [True, False])
+def test_repo_option_on_add_note_and_put_across_all_option_orders(run, capsys, order, repo_first):
+    # Invalid --repo exits 2 on add, note, and put.
+    assert board.main(ORDERS[order]("add", ["bad", "--repo", "not-a-repo"], ["--seat", "orchestrator"], ["--run", str(run)])) == 2
+    assert "is not OWNER/NAME" in capsys.readouterr().err
+
+    # add with --repo before or after --pr and positional title.
+    add_pos = ["--repo", "org/alpha", "--pr", "11", "first"] if repo_first else ["first", "--pr", "11", "--repo", "org/alpha"]
+    assert board.main(ORDERS[order]("add", add_pos, ["--seat", "orchestrator"], ["--run", str(run)])) == 0
+    assert tickets(run)["T1"]["repo"] == "org/alpha"
+
+    # note with invalid --repo exits 2; non-chief cannot overwrite an existing repo; chief can via standalone --repo.
+    assert board.main(ORDERS[order]("note", ["T1", "--repo", "bad"], ["--seat", "orchestrator"], ["--run", str(run)])) == 2
+    assert board.main(ORDERS[order]("note", ["T1", "--repo", "org/beta"], ["--seat", "agent1"], ["--run", str(run)])) == 1
+    assert tickets(run)["T1"]["repo"] == "org/alpha"
+    note_pos = ["--repo", "org/beta", "T1"] if repo_first else ["T1", "--repo", "org/beta"]
+    assert board.main(ORDERS[order]("note", note_pos, ["--seat", "orchestrator"], ["--run", str(run)])) == 0
+    assert tickets(run)["T1"]["repo"] == "org/beta"
+
+    # Non-chief can set --repo on a ticket that has none yet, via note or put, in every option order.
+    assert b(run, "add", "second", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+    assert board.main(ORDERS[order]("put", ["T2", "--repo", "bad"], ["--seat", "agent1"], ["--run", str(run)])) == 2
+    put_pos = ["--repo", "org/gamma", "--pr", "22", "T2"] if repo_first else ["T2", "--pr", "22", "--repo", "org/gamma"]
+    assert board.main(ORDERS[order]("put", put_pos, ["--seat", "agent1"], ["--run", str(run)])) == 0
+    assert (tickets(run)["T2"]["pr"], tickets(run)["T2"]["repo"]) == (22, "org/gamma")
+
+    # print_taken includes recorded repo.
+    assert b(run, "add", "third", "--repo", "org/delta", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "take", "T3", "--seat", "agent4") == 0
+    assert "  repo: org/delta" in capsys.readouterr().out
+
+
+def test_repo_auto_captured_from_worktree_origin_and_survives_worktree_removal(run, tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GH_REPO", raising=False)
+    wt = tmp_path / "secondary-wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "init")
+    git(wt, "remote", "add", "origin", "git@github.com:org/secondary.git")
+
+    # Auto-infer repo from worktree origin when --pr is recorded without explicit --repo.
+    assert b(run, "add", "sec work", "--worktree", str(wt), "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["repo"] is None
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    assert b(run, "ran", "T1", "true", "--seat", "agent1") == 0
+    assert b(run, "put", "T1", "--pr", "42", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["repo"] == "org/secondary"
+
+    # Explicit --repo is preserved even when the worktree's origin points elsewhere.
+    other_wt = tmp_path / "primary-wt"
+    git(tmp_path, "init", "-q", str(other_wt))
+    git(other_wt, "remote", "add", "origin", "https://github.com/org/primary.git")
+    assert b(run, "add", "explicit wins", "--worktree", str(other_wt), "--repo", "org/override", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T2", "--seat", "agent4") == 0
+    assert b(run, "put", "T2", "--pr", "99", "--seat", "agent4") == 0
+    assert tickets(run)["T2"]["repo"] == "org/override"
+    assert board.repos_of(tickets(run)["T2"]) == frozenset({"org/override"})
+
+    # Delete T1's worktree and clear it; pr_state, board left, pr_checked, repos_of, and outcome still resolve org/secondary.
+    shutil.rmtree(wt)
+    assert b(run, "note", "T1", "--worktree", "", "--seat", "orchestrator") == 0
+    t1 = tickets(run)["T1"]
+    assert t1["worktree"] is None and t1["repo"] == "org/secondary"
+    assert board.repos_of(t1) == frozenset({"org/secondary"})
+
+    seen_repos = []
+
+    def fake_graphql(variables, cwd, repo, query=board.PR_QUERY):
+        seen_repos.append((variables.get("number"), cwd, repo))
+        if query == board.PR_NOW:
+            return {"data": {"repository": {"pullRequest": {
+                "state": "OPEN", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+                "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
+            }}}}
+        if query == board.THREADS:
+            return {"data": {"repository": {"pullRequest": {
+                "reviewThreads": {"nodes": [{"id": "PRRT_1", "isResolved": False}], "pageInfo": {"hasNextPage": False}},
+            }}}}
+        return {"data": {"repository": {"pullRequest": {
+            "merged": True, "headRefOid": "deadbeef", "headRefName": "sec",
+            "reviews": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+            "files": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+        }}}}
+
+    monkeypatch.setattr(board, "gh_graphql", fake_graphql)
+    assert board.pr_state(run, t1) == "OPEN"
+    assert seen_repos[-1] == (42, None, "org/secondary")
+
+    # pr_checked resolves open threads via t["repo"] without a worktree.
+    monkeypatch.setattr(board, "pr_needs", PR_NEEDS)
+    assert board.pr_checked(run, t1) == "1 open review thread"
+    assert seen_repos[-1] == (42, None, "org/secondary")
+
+    # board outcome resolves merged PR via stored repo without --repo or worktree, and records repo on outcome event.
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert seen_repos[-1] == (42, None, "org/secondary")
+    out_ev = [e for e in board.read_events(run)[0] if e["op"] == "outcome" and e["id"] == "T1"][-1]
+    assert out_ev["repo"] == "org/secondary"
+
+    # board left succeeds on a done ticket whose secondary-repo PR is CLOSED even after its worktree is gone.
+    shutil.rmtree(other_wt)
+    assert b(run, "note", "T2", "--worktree", "", "--seat", "orchestrator") == 0
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "norun", "T2", "closed unmerged", "--seat", "orchestrator") == 0
+    assert b(run, "done", "T2", "--seat", "orchestrator") == 0
+    monkeypatch.setattr(
+        board,
+        "gh_graphql",
+        lambda variables, cwd, repo, query=board.PR_QUERY: {
+            "data": {"repository": {"pullRequest": {"state": "CLOSED"}}}
+        } if repo == "org/override" else pytest.fail(f"unexpected repo {repo}"),
+    )
+    capsys.readouterr()
+    assert b(run, "left") == 0
+    assert "nothing left" in capsys.readouterr().out

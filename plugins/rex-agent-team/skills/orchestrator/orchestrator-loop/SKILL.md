@@ -78,7 +78,7 @@ Before the first assignment:
 
 The board's "Needs attention" lists most of it. A seat held by a rule fixes its own hold; you step in
 when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays stopped until you
-`board release <seat> "<why>"`.
+`board release <seat> "<why>"`. Never chain unrelated shell globs or log reads (such as `tail $(ls ...)`) onto `board` or `team` calls: an unmatched glob leaves `tail` hanging on stdin and blocks inbox delivery. Cancel any quick read that unexpectedly backgrounds right away, and check your running task list whenever queued inbox messages stop arriving.
 
 1. **What the user asked for.** Every new ask from the user (work, research, a fix) goes on the board in this
    turn with `board add`, or into the Pick-up-here issue as an open item, quoting the user's words. A remark
@@ -217,6 +217,7 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
 - 'Live' and 'deployed' name the commit in that deploy's own log: a run's title can name another. Merged is not live,
   and a tag is not a published version. Say 'nothing needs you' or 'everything is done' only with this turn's
   `board show` listing no ticket blocked on the user and none open.
+- Never attribute multiple deploy or CI runs to one failure cause until you have read each named run's own log.
 - The user's guess about a state (lost, broken, already done) is a lead. Check it before you write it on a ticket or
   act on it.
 - Distinguish local pre-push hook results from GitHub checks: a passing local hook is not a GitHub check pass.
@@ -237,6 +238,7 @@ board? Call a test a flake only after measured repeat runs on main.
   of your own naming. `board scratch-rm` and the guard accept only ticket ids.
 - Run a check in a seat's worktree in a subshell, `(cd <worktree> && …)`, or with `git -C`, so your shell is not
   left in a folder the seat removes.
+- For a carried-over ticket, read `board show <id>` for its recorded worktree path instead of guessing or interpolating `$RUN-<slug>`.
 
 ## Assigning
 
@@ -298,7 +300,8 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
   Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
   Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate
-  it. A 'truncated output' warning means that part is unread. Never pipe a diff read through `cut -c` or `head -c`,
+  it. A 'truncated output' warning means that part is unread. Never pipe a `git diff` or `git range-diff` read through `cut -c`, `head -c`, `head -n`, or `tail`,
+  never cite a prior round's diff read in place of unread lines of a new round's diff,
   and never claim a line range or full read when any slice returned a saved-output preview without opening and
   reading the saved file; for long-line JSON or doc diffs, use `git diff --word-diff=plain` or `Read` with
   `offset`/`limit`. Verify `board show <id>`'s recorded `board ran` SHA matches the proposed head (or `board norun`

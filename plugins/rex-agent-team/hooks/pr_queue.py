@@ -47,6 +47,8 @@ import sys
 import time
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +60,11 @@ import team
 import wake
 
 EVERY = 60  # seconds between reads
+# cap on exponential backoff for GitHub HTTP 403 / rate-limit spells: 784 consecutive 403s in 9h (2026-12-27)
+MAX_BACKOFF = 600
+LIMIT_ERROR = re.compile(r"\bHTTP 403\b|rate limit|RATE_LIMITED", re.IGNORECASE)
+RESETS_AT = re.compile(r"resets at (\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})\s*UTC", re.IGNORECASE)
+RETRY_AFTER = re.compile(r"Retry-After:\s*([^;\r\n]+)", re.IGNORECASE)
 OTHERS = 10  # a PR on no ticket is read every this many reads: 123 of 157 were, and used up the GitHub quota (2026-12-22)
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
 COMPARE_FILES = 300  # GitHub's own limit: a comparison lists at most this many changed files
@@ -376,15 +383,55 @@ def ping(run: Path, prs: list[dict[str, Any]], second: bool = False) -> None:
             heads.add((e["pr"], e["head"]))
 
 
+def limit_wait(error: str, streak: int, now: float | None = None) -> float | None:
+    """Backoff seconds for a GitHub HTTP 403 or rate-limit error (clamped to [EVERY, MAX_BACKOFF]),
+    or None for any other error."""
+    if not LIMIT_ERROR.search(error):
+        return None
+    now = time.time() if now is None else now
+    if m := RESETS_AT.search(error):
+        dt = datetime.fromisoformat(m.group(1)).replace(tzinfo=UTC)
+        return min(float(MAX_BACKOFF), max(float(EVERY), dt.timestamp() - now))
+    if m := RETRY_AFTER.search(error):
+        val = m.group(1).strip()
+        if val.isdigit():
+            return min(float(MAX_BACKOFF), max(float(EVERY), float(val)))
+        try:
+            dt = parsedate_to_datetime(val)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=UTC)
+            return min(float(MAX_BACKOFF), max(float(EVERY), dt.timestamp() - now))
+        except (TypeError, ValueError):
+            pass
+    return float(min(MAX_BACKOFF, EVERY * (2 ** max(streak - 1, 0))))
+
+
 @contextlib.contextmanager
-def asked_again() -> Iterator[None]:
+def asked_again(limited: list[str] | None = None) -> Iterator[None]:
     """Say what a read failed on, and carry on: it is asked again at the next read."""
     try:
         yield
     except (board.BoardError, board.Refused, pg.PgError, OSError) as e:
+        if limited is not None and isinstance(e, board.BoardError) and LIMIT_ERROR.search(str(e)):
+            limited.append(str(e))
         minder.complain(f"pr_queue: {e}")
     except (AttributeError, LookupError, TypeError) as e:  # a null in GitHub's reply ended it for 50m (2026-12-22)
         minder.complain(board.secrets_hidden.hide(f"pr_queue: a reply was not in its usual shape: {e!r}"))
+
+
+def _sleep(run: Path, rfd: int | None, delay: float, *, backoff: bool) -> None:
+    if rfd is None:
+        time.sleep(delay)
+        return
+    if not backoff:
+        wake.wait(rfd, delay)  # a board change on a PR or the run's start wakes it at once
+        return
+    deadline = time.monotonic() + delay
+    left = delay
+    while left > 0 and run.is_dir() and not board.ended_marker(run).exists():
+        if not wake.wait(rfd, left):
+            return
+        left = deadline - time.monotonic()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -410,13 +457,15 @@ def main(argv: list[str] | None = None) -> int:
             minder.complain(f"pr_queue: no wake pipe, reading every {EVERY}s: {e}")
             rfd = wfd = None
         reads = 0
+        streak = 0
         try:
             while run.is_dir():
                 if rfd is not None:
                     wake.drain(rfd)  # what was nudged before this read is in it; a nudge during it wakes the wait below
                 first, seen, others = "", [], {}
+                limited: list[str] = []
                 ended = board.ended_marker(run).exists()
-                with asked_again():
+                with asked_again(limited):
                     if board.live_reading(run)[1]:
                         break
                     if not ended:
@@ -427,20 +476,23 @@ def main(argv: list[str] | None = None) -> int:
                         record(run, ref, prs, reads % OTHERS == 1)
                         ping(run, prs)
                 if not ended:
-                    with asked_again():
+                    with asked_again(limited):
                         others = elsewhere(run, first, seen) if first else {}
                     for repo, numbers in others.items():
-                        with asked_again():  # one repo GitHub refuses does not stop the others
+                        with asked_again(limited):  # one repo GitHub refuses does not stop the others
                             os.environ["GH_REPO"] = repo
                             ref, prs = queue(numbers)
                             record(run, ref, prs, False)
                             ping(run, prs, True)
                 if args.once:
                     break
-                if rfd is None:
-                    time.sleep(EVERY)
+                if not ended and limited:
+                    streak += 1
+                    delay = max(limit_wait(err, streak) or float(EVERY) for err in limited)
                 else:
-                    wake.wait(rfd, EVERY)  # a board change on a PR or the run's start wakes it at once
+                    streak = 0
+                    delay = float(EVERY)
+                _sleep(run, rfd, delay, backoff=bool(not ended and limited))
         finally:
             if rfd is not None:
                 wake.close_fifo(rfd, wfd)

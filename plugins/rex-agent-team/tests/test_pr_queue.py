@@ -917,3 +917,102 @@ def test_pr_queue_pauses_on_ended_resumes_after_left_resume_and_catches_refused(
     with pr_queue.asked_again():
         raise pr_queue.board.Refused("the team has ended")
     assert said == ["pr_queue: the team has ended"]
+
+
+def test_pr_queue_elsewhere_uses_recorded_repo_after_worktree_removal(monkeypatch, tmp_path):
+    t = on("T2", 7, None) | {"repo": "o/second"}
+    _, read, looked, sent, said = many(monkeypatch, tmp_path, [t], {"o/second": [pr(7)]})
+    assert read == ["o/first", ("o/second", [7])] and looked == [("o/second", 7)]
+    assert len(sent) == 1 and "It is in o/second:" in sent[0] and said == []
+
+
+def test_pr_queue_backs_off_exponentially_on_403_and_rate_limit_and_resets_on_clean_read(monkeypatch, tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "agents.json").write_text('{"run": "t", "agents": {"orchestrator": {"role": "orchestrator"}}}')
+
+    # Verify parsed UTC reset and Retry-After clamping to [EVERY, MAX_BACKOFF].
+    now = 1_798_368_000.0  # 2026-12-27 10:40:00 UTC
+    assert pr_queue.limit_wait("GitHub GraphQL rate limit is used up; it resets at 2026-12-27 10:45:00 UTC", 1, now) == 300.0
+    assert pr_queue.limit_wait("GitHub GraphQL rate limit is used up; it resets at 2026-12-27 12:00:00 UTC", 1, now) == float(pr_queue.MAX_BACKOFF)
+    assert pr_queue.limit_wait("GitHub GraphQL rate limit is used up; it resets at 2026-12-27 10:40:10 UTC", 1, now) == float(pr_queue.EVERY)
+    assert pr_queue.limit_wait("GitHub rate limit: secondary; Retry-After: 180", 1, now) == 180.0
+    assert pr_queue.limit_wait("GitHub rate limit: secondary; Retry-After: 9999", 1, now) == float(pr_queue.MAX_BACKOFF)
+    assert pr_queue.limit_wait("GitHub rate limit: secondary; Retry-After: 10", 1, now) == float(pr_queue.EVERY)
+    assert pr_queue.limit_wait("gh could not read the PR: HTTP 502", 1, now) is None
+
+    # Drive main() through: 5x HTTP 403 -> clean read -> Retry-After 150 -> non-limit 502 -> clean read.
+    outcomes = [
+        pr_queue.board.BoardError("gh could not read the PR: gh: HTTP 403"),
+        pr_queue.board.BoardError("gh could not read the PR: gh: HTTP 403"),
+        pr_queue.board.BoardError("gh could not read the PR: gh: HTTP 403"),
+        pr_queue.board.BoardError("gh could not read the PR: gh: HTTP 403"),
+        pr_queue.board.BoardError("gh could not read the PR: gh: HTTP 403"),
+        "ok",
+        pr_queue.board.BoardError("GitHub rate limit: secondary; Retry-After: 150"),
+        pr_queue.board.BoardError("gh could not read the PR: HTTP 502"),
+        "ok",
+    ]
+    step = [0]
+    waits = []
+    said = []
+
+    def fake_queue(*a, **kw):
+        item = outcomes[step[0]]
+        step[0] += 1
+        if isinstance(item, Exception):
+            raise item
+        return {}, []
+
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda r: (None, step[0] >= len(outcomes)))
+    monkeypatch.setattr(pr_queue, "queue", fake_queue)
+    monkeypatch.setattr(pr_queue, "record", lambda *a, **kw: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a, **kw: None)
+    monkeypatch.setattr(pr_queue, "elsewhere", lambda *a, **kw: {})
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    monkeypatch.setattr(pr_queue.wake, "wait", lambda rfd, timeout: waits.append(timeout) or set())
+
+    assert pr_queue.main(["--run", str(run), "--repo", "o/r"]) == 0
+    assert waits == [60.0, 120.0, 240.0, 480.0, 600.0, 60.0, 150.0, 60.0, 60.0]
+
+
+def test_pr_queue_backoff_ignores_wake_nudges_until_window_or_ended(monkeypatch, tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "agents.json").write_text('{"run": "t", "agents": {"orchestrator": {"role": "orchestrator"}}}')
+
+    clock = [1000.0]
+    polls = [0]
+    wait_calls = []
+
+    def fake_queue(*a, **kw):
+        polls[0] += 1
+        raise pr_queue.board.BoardError("gh could not read the PR: gh: HTTP 403")
+
+    def fake_wait(rfd, timeout):
+        wait_calls.append((polls[0], timeout))
+        if len(wait_calls) == 1:
+            # First backoff (60s): wake nudge arrives after 15s -> must keep sleeping, no early poll.
+            clock[0] += 15.0
+            return {"p"}
+        if len(wait_calls) == 2:
+            # Remaining 45s finishes -> next poll happens (120s backoff).
+            clock[0] += timeout
+            return set()
+        if len(wait_calls) == 3:
+            # Second backoff (120s): run/ended appears after 10s -> breaks out cleanly without waiting 110s.
+            clock[0] += 10.0
+            (run / "ended").write_text("2026-12-27T00:00:00Z\n")
+            return {"e"}
+        return set()
+
+    monkeypatch.setattr(pr_queue.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda r: (None, len(wait_calls) >= 3))
+    monkeypatch.setattr(pr_queue, "queue", fake_queue)
+    monkeypatch.setattr(pr_queue, "elsewhere", lambda *a, **kw: {})
+    monkeypatch.setattr(pr_queue.minder, "complain", lambda *a: None)
+    monkeypatch.setattr(pr_queue.wake, "wait", fake_wait)
+
+    assert pr_queue.main(["--run", str(run), "--repo", "o/r"]) == 0
+    assert polls[0] == 2
+    assert wait_calls == [(1, 60.0), (1, 45.0), (2, 120.0)]

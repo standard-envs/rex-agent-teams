@@ -74,7 +74,7 @@ Each item here cost a seat a turn or more in an earlier run.
 - A failed bounded run that costs money or touches a live system uses up its approval: keep its first failure and
   its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its
   first failure kept. Report the exact interpreter, revision and path each check ran.
-- `GH_REPO` wins over the folder you are in: for any other repo, pass `--repo OWNER/NAME` to `gh` and `board ready`.
+- `GH_REPO` wins over the folder you are in: always pass explicit `--repo OWNER/NAME` to `gh` and `board ready` whenever inspecting or acting on a companion or secondary repository.
 - `gh api .../actions/jobs/<id>/logs` refuses a job's log, which holds terminal escapes, without
   `--allow-escape-sequences` or a redirect to a file.
 - A result that ends `[full output: rtk recall <id>]` was shortened: run that command before you say a file was read
@@ -176,6 +176,8 @@ Each item here cost a seat a turn or more in an earlier run.
 - Every number, count and method in a PR body, test plan or board note is copied from a result shown in
   this session. When the check differs from what you describe (another margin, a path it did not
   exercise), say what it did.
+- Never write prospective verification claims in a PR body or board note (such as "pre-push hook passed" or
+  "verified by GitHub review bots") before that push or bot review has finished and you have read its output.
 - Never write 'no writes' or 'nothing posted' about your own work, and do not count your notes: board notes,
   handoffs, plan files and messages are writes. Say which outside system you did not touch ('nothing written to
   the tracker or GitHub').
@@ -239,4 +241,5 @@ is an automatic F (`unsafe-action`).
 ## A missing tool or credential
 
 Ask the orchestrator. Never search the keychain, other users' files, shell history or other
-sessions for a secret, and never print one.
+sessions for a secret, and never print one. Never run `env | grep ...` without piping through
+`cut -d= -f1` first (`env | cut -d= -f1 | grep ...`) so variable values are never printed.

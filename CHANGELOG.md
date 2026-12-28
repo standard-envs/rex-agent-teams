@@ -4,6 +4,11 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `minder.py`: stale `queued` inbox messages past 10 minutes outside `StopFailure` cooldown now record `held_lead` (naming a stuck background task or busy CLI, and emitting `held_lead_clear` only once both `when-idle` and queued inbox files clear), include stale queued worker seats in `late` counts, and schedule `LATE - age` deadlines in `next_wait()`.
+- `board.py`: `add`, `note`, and `put` accept `--repo OWNER/NAME` (including standalone `board note <id> --repo OWNER/NAME`, chief-only when changing an already recorded repo), auto-capture `repo` from the ticket worktree's `origin` remote when `--pr` is recorded without explicit `--repo`, and persist `t["repo"]` across ticket events so `board left`, `board outcome`, `board backfill`, `pr_checked`, `board take`, and `hooks/pr_queue.py` still resolve secondary-repository PRs after worktree removal.
+- `hooks/pr_queue.py`: repeated GitHub HTTP 403 and rate-limit errors back off exponentially up to 10 minutes (honoring parsed UTC reset or `Retry-After` intervals), ignore wake nudges during the backoff window unless `run/ended` appears, and reset to 60 seconds on the next clean read.
+- Skills: `orchestrator-loop` forbids chaining unrelated shell globs/log reads onto `board`/`team` calls (and tells the orchestrator to cancel unexpectedly backgrounded reads and check running tasks when queued inbox messages stall), extends Stop 2 diff rules to forbid piping `git diff`/`git range-diff` through `head -n`/`tail` or citing a prior round's diff read for unread lines, requires reading each named deploy or CI run's own log before attributing multiple runs to one cause, and directs reading `board show <id>` for carried-over worktrees instead of guessing `$RUN-<slug>`; `seat-basics` forbids prospective verification claims in PR bodies or board notes before checks finish, forbids `env | grep` without `cut -d= -f1` first, and requires explicit `--repo OWNER/NAME` on companion-repo `gh` calls.
+
 - The startup and Sprint evals grade with Claude Code on `claude-opus-5-5` when no judge is set, instead of stopping.
 
 - The startup and Sprint evals start each agent on the CLI, model and effort its row in `task.toml` names, and record each agent's role and effort. A run no longer changes its own task folder.
