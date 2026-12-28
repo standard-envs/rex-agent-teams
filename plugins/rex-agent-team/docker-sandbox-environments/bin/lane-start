@@ -86,6 +86,27 @@ lane-plugin >> "$HOME/.lane-env"
 se_connect() {  # [--cli <name>]: in a folder that is deleted after, as se writes a project file where it runs
     printf '%s\n' "$LANE_WORKFLOW_KEY" | (cd "$dir_se" && timeout 10 se workflow connect "$LANE_WORKFLOW_ID" --key-stdin "$@") >/dev/null 2>&1
 }
+se_connect_cli() { se_connect --cli "$1"; }
+# The sandbox service names the workflow itself and lets nothing in the lane read it, so `se workflow connect` cannot run there:
+# se's own installer adds the hooks, from the release that lane.dockerfile pins.
+se_add_hooks() {
+    "$(uv tool dir)/standardenvs/bin/python" - "$1" >/dev/null 2>&1 <<'PY'
+import sys
+from ge_cli import _workflow
+_workflow._replace_settings(*_workflow._INSTALLERS[sys.argv[1]]())
+PY
+}
+trace_seats() {  # <command>: adds the hooks of the CLI it is given, by se's name for it
+    # Claude Code's hooks are a plugin, and the launcher has every Claude seat load what is in this folder.
+    cp -R ~/.local/share/live-traces/plugins/live-traces "${TEAM_PLUGINS_ROOT-}/" ||
+        echo "lane-start: the live-traces plugin could not be added, so Claude Code seats are not traced" >&2
+    # The hooks of the others go in each on its own: one that fails leaves only that CLI's seats untraced.
+    local cli
+    for cli in codex:codex antigravity:agy pi:pi grok:cursor-agent; do  # se's name for it, and its command
+        ! command -v "${cli#*:}" >/dev/null 2>&1 || "$1" "${cli%:*}" ||
+            echo "lane-start: se could not add its hooks, so ${cli%:*} seats are not traced" >&2
+    done
+}
 if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
     # LANE_WORKFLOW_KEY is a made-up one in every lane: Docker's proxy has the real key, or lane-keys.py beside a plain Docker lane.
     if ! command -v se >/dev/null 2>&1; then
@@ -99,19 +120,17 @@ if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
         if [[ -n $dir_se ]] && se_connect; then
             export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=$lane
             printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$lane" >> "$HOME/.lane-env"
-            # Claude Code's hooks are a plugin, and the launcher has every Claude seat load what is in this folder.
-            cp -R ~/.local/share/live-traces/plugins/live-traces "${TEAM_PLUGINS_ROOT-}/" ||
-                echo "lane-start: the live-traces plugin could not be added, so Claude Code seats are not traced" >&2
-            # se adds the hooks of the others, each on its own: one that fails leaves only that CLI's seats untraced.
-            for cli in codex:codex antigravity:agy pi:pi grok:cursor-agent; do  # se's name for it, and its command
-                ! command -v "${cli#*:}" >/dev/null 2>&1 || se_connect --cli "${cli%:*}" ||
-                    echo "lane-start: se could not add its hooks, so ${cli%:*} seats are not traced" >&2
-            done
+            trace_seats se_connect_cli
         else
             echo "lane-start: se workflow connect failed; live tracing is off" >&2
         fi
         [[ -z $dir_se ]] || rm -rf -- "$dir_se"
     fi
+elif [[ -n ${SE_NAME-} && -n ${SE_WORKFLOW_ID-} ]]; then
+    # The launcher gives each seat its run and its name when it knows the lane (scripts/orchestra.py).
+    export SE_WORKFLOW_LANE=$lane
+    printf 'export SE_WORKFLOW_LANE=%q\n' "$lane" >> "$HOME/.lane-env"
+    trace_seats se_add_hooks
 fi
 unset LANE_WORKFLOW_KEY
 # The browser trusts only the certificates in its own store, added one at a time.

@@ -37,6 +37,9 @@ SQL
     exit 1
 fi
 if [[ -x /opt/se/se-done ]]; then
+    # The service closes the run when it deletes the lane, but only se sends the event that says the team finished.
+    [[ -z ${SE_WORKFLOW_ID-} ]] || SE_WORKFLOW_RUN=$(basename "${TEAM_RUN:-${SE_WORKFLOW_RUN-}}") timeout 30 se workflow done >/dev/null 2>&1 ||
+        echo "lane-done: its workflow was not told that the run ended" >&2
     /opt/se/se-done
     echo "Signalled. The service will save everything and delete this lane. Stop here."
 else

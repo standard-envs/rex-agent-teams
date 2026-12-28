@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Lanes on the sandbox service are traced: `lane-start` adds the tracing hooks to every CLI there and names the lane, run and seat, and `lane-done` sends the event that the run ended. Needs `LANE_CLOUD=se ./lane build`.
 - Over Rex, a seat that is not Claude is read as busy or idle from its screen, so one whose own report was stuck on "working" after a network error is woken again. An open prompt is still taken from any CLI's report.
 - The minder raises an alarm when the orchestrator, or another seat, has had messages waiting unread in its inbox for more than ten minutes, such as behind a stuck background command.
 - `board add`, `note` and `put` accept `--repo OWNER/NAME` and keep the repo of a ticket's PR, so `board left`, `outcome` and `backfill` still find a PR in a second repo once its worktree is gone. It is filled in from the worktree when its remotes name one repo; a fork with an `upstream` is not guessed.
