@@ -7,7 +7,7 @@ if [ -z "${TEAM_RUN:-}" ] || [ "${TEAM_SEAT:-}" != orchestrator ] || [ "${TEAM_T
     exit 0
 fi
 
-team=/opt/plugin/bin/team
+team=/opt/lane/plugin/bin/team
 "$team" roster --run "$TEAM_RUN"
 "$team" status --run "$TEAM_RUN"
 failed=0

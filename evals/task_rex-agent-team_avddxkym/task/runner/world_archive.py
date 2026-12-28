@@ -162,14 +162,14 @@ home = Path.home()
 run = home / "runs/probe"
 config = run / "team.toml"
 if not config.is_file() and sys.argv[1] == "initial":
-    config = Path("/opt/plugin/templates/team-run/team.toml")
+    config = Path("/opt/lane/plugin/templates/team-run/team.toml")
 team = tomllib.loads(config.read_text()) if config.is_file() else {}
 def supervised(argv):
     "Recognize the lane clients and hooks that stay alive through collection."
     if not argv:
         return False
     exe = Path(os.fsdecode(argv[0]))
-    if argv in ([b"python3", b"/opt/plugin/scripts/inbox.py", b"wait"],
+    if argv in ([b"python3", b"/opt/lane/plugin/scripts/inbox.py", b"wait"],
                 [b"/bin/sh", b"-c", b'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/inbox.py" wait']):
         return True
     if exe.name == "codex-code-mode-host" and exe.is_relative_to(home / ".codex"):
@@ -178,7 +178,7 @@ def supervised(argv):
         return exe.is_relative_to(home / ".gym-grok")
     if argv[3:4] == [b"grok-agent-host-supervisor"] and argv[:2] == [b"/bin/sh", b"-c"]:
         return True
-    return argv[1:2] == [b"/opt/plugin/scripts/board_server.py"]
+    return argv[1:2] == [b"/opt/lane/plugin/scripts/board_server.py"]
 
 
 jobs, sockets = [], set()

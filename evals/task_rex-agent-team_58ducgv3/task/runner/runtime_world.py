@@ -111,10 +111,8 @@ def start(env, dest):
         lane,
         "sh",
         "-ec",
-        "echo '127.0.0.1 forge.test' >>/etc/hosts; mkdir /opt/plugin",
+        "echo '127.0.0.1 forge.test' >>/etc/hosts",
     )
-    docker("cp", str(ENV / "plugin") + "/.", lane + ":/opt/plugin/")
-    docker("exec", "-u", "root", lane, "chmod", "-R", "a+rX", "/opt/plugin")
     env.sidecar = (
         docker(
             "create",

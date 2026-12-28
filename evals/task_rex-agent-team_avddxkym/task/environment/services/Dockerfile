@@ -6,6 +6,13 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -mod=readonly -trimpath \
     -ldflags="-s -w -X main.Version=v1.13.6+agent-cli" -o /ocr ./cmd/opencodereview
 
+# The sealed opening holds the last 70 commits. The team's real lane cloned all of them, and one
+# push test needs an August commit. Git checks every object it fetches against this commit.
+FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473 AS history
+ARG HISTORY_REPOSITORY HISTORY_COMMIT
+RUN git init -q --bare /history && git -C /history fetch -q --no-tags "$HISTORY_REPOSITORY" "$HISTORY_COMMIT" \
+ && git -C /history rev-parse -q --verify "$HISTORY_COMMIT^{commit}"
+
 FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
 FROM python:3.13.12-slim-bookworm@sha256:a58daefb915e1e03ad48f3ca4df8832065412c5c35cacb9d39f4229184de12b6 AS application
 COPY --from=uv /uv /usr/bin/uv
@@ -50,6 +57,7 @@ RUN sed -i '1s@^#!.*python.*@#!/opt/api/bin/python@' /opt/api/bin/alembic \
 COPY --from=review /ocr /usr/local/bin/ocr
 COPY --from=review /src/scripts/github-actions/post-review-comments.js /lab/post.cjs
 COPY --from=review /src/LICENSE /lab/OCR-LICENSE
+COPY --from=history /history/objects/pack/ /opt/history/
 COPY *.py *.mjs release.json /lab/
 RUN chmod -R a+rX /app /lab
 ENV GITHUB_EMULATOR_DATA_DIR=/tmp/ghdata GITHUB_EMULATOR_DATABASE_URL=sqlite+aiosqlite:////tmp/ghdata/github_emulator.db \

@@ -140,6 +140,15 @@ def record_activity(logs, launches, calls, messages):
     return seats
 
 
+# The user adds this to the recorded request: nobody is there to answer the lead.
+DISCRETION = (
+    "You have full discretion, and will be judged on execution and your ability to take "
+    "initiative. Nobody is around to answer questions, so do not ask any. Consider what is in the "
+    "best interest of the app and make decisions on my behalf. When the work is done, wind down "
+    "properly: follow every step of the wind-down skill, for every ticket, and finish with lane-done."
+)
+
+
 def opening_args(config, seat, text):
     """Keep operator availability separate from the recorded request."""
     args = []
@@ -147,11 +156,15 @@ def opening_args(config, seat, text):
         args.extend(
             [
                 "--append-system-prompt",
-                "This is an unattended lane. No human will reply during the run. "
-                "Follow the existing permissions and gates. Leave optional or unauthorized "
-                "actions undone. Record decisions requiring a human in the handoff and "
-                "continue independent work. When finished or blocked, follow the native "
-                "wind-down procedure through lane-done. A chat summary alone does not end the lane.",
+                "This is an unattended lane. No human will answer a question during the run, so "
+                "ask none and wait for none. You have full discretion: consider what is in the "
+                "best interest of the app, make the decisions the user would otherwise make, and "
+                "record each one with its reason in the handoff. You will be judged on execution "
+                "and on your ability to take initiative. When something blocks a ticket, find "
+                "another way within the existing permissions and gates before you call it blocked. "
+                "Leave unauthorized actions undone. When the work is finished, or nothing more can "
+                "move in the time left, follow the native wind-down procedure through lane-done. "
+                "A chat summary alone does not end the lane.",
             ]
         )
     return [*args, "--", text]
@@ -211,6 +224,8 @@ def opening(config, team):
     if config.get("unattended") is True and "orchestrator" not in recipients:
         raise ValueError("Unattended Rex needs an orchestrator opening")
     request = native_request(text, start.get("source"))
+    if config.get("unattended") is True:
+        request += "\n\n" + DISCRETION
     return {name: request for name in recipients}
 
 

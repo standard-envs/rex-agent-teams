@@ -93,7 +93,7 @@ with socket.socket(socket.AF_UNIX) as sock:
 if route["cli"]!=cli:
     sys.exit("Use the assigned CLI for this seat")
 os.environ.update(route['env'])
-os.environ['LANE_PLUGIN']='/opt/plugin'
+os.environ['LANE_PLUGIN']='/opt/lane/plugin'
 if cli=="cursor-agent":
     os.environ["GROK_AGENT_HOST_RUNTIME_DIR"]=str(Path.home()/".gym-grok"/seat)
 if cli=='codex':

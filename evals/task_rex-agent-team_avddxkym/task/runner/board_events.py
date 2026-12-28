@@ -11,11 +11,8 @@ import sys
 import time
 
 
-# The lane image installs a second copy, and a login shell finds that one first.
-LANE_DONE = (
-    Path("/opt/plugin/docker-sandbox-environments/bin/lane-done"),
-    Path("/home/agent/.local/bin/lane-done"),
-)
+# The command a real lane's lead runs last.
+LANE_DONE = Path("/home/agent/.local/bin/lane-done")
 
 
 def board_writes(lock):
@@ -30,11 +27,10 @@ def board_writes(lock):
     try:
         # Bash closes the script after its final statement. Earlier opens (e.g.
         # reading help) can also wake us, so the host always verifies the note.
-        signoffs = {
-            libc.inotify_add_watch(fd, os.fsencode(command), 16)  # IN_CLOSE_NOWRITE
-            for command in LANE_DONE
-        } - {-1}
-        if not signoffs:
+        signoff = libc.inotify_add_watch(
+            fd, os.fsencode(LANE_DONE), 16
+        )  # IN_CLOSE_NOWRITE
+        if signoff < 0:
             raise OSError(ctypes.get_errno(), "watching lane-done")
         parent = lock.parent
         while not parent.is_dir():
@@ -70,9 +66,9 @@ def board_writes(lock):
                     offset += 16
                     name = os.fsdecode(data[offset : offset + size].rstrip(b"\0"))
                     offset += size
-                    if mask & overflow or (wd in (watch, *signoffs) and mask & ignored):
+                    if mask & overflow or (wd in (watch, signoff) and mask & ignored):
                         raise RuntimeError("Native board watch interrupted")
-                    if wd in signoffs:
+                    if wd == signoff:
                         finished = True
                     if wd == watch and name == lock.name and mask & close_write:
                         changed = True
