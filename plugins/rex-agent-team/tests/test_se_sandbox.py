@@ -218,6 +218,8 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
         "HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "SE_NAME": "lane-a",
         "SE_REPO": "org/project", "SE_PROMPT": prompt, "ANTHROPIC_BASE_URL": "http://proxy.test",
         "SE_BRANCH": "work/topic", "SE_WORKFLOW_ID": "trace", "SE_UNRELATED": "extra",
+        "SE_WORKFLOW_URL": "http://relay.test/trace", "SE_WORKFLOW_KEY": "stand-in",
+        "SE_WORKFLOW_RUN": "sandbox-1", "SE_WORKFLOW_SEAT": "sandbox",
         "ANTHROPIC_AUTH_TOKEN": "proxy-token", "MCP_GATEWAY_URL": "http://mcp.test", "GH_REPO": "org/project",
         "SSL_CERT_FILE": "/test/ca.pem",
         "GH_TOKEN": "synthetic-token",
@@ -244,6 +246,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     assert service == {
         "export SE_NAME=lane-a", "export SE_REPO=org/project", "export SE_BRANCH=work/topic", "export SE_WORKFLOW_ID=trace",
         "export SE_WORKFLOW_LANE=lane-a",
+        "export SE_WORKFLOW_URL=http://relay.test/trace", "export SE_WORKFLOW_KEY=stand-in",
     }
     assert not (home / "inherited").exists()
 
