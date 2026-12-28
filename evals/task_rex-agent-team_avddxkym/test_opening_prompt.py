@@ -26,7 +26,8 @@ class OpeningPrompt(unittest.TestCase):
         assert recorded.startswith("/rex-agent-team:start-team ")
         assert sent["orchestrator"].startswith(recorded)
         added = sent["orchestrator"].removeprefix(recorded)
-        assert "full discretion" in added and "will not answer any questions" in added
+        assert "full discretion" in added and "Nobody is around to answer questions" in added
+        assert "wind-down skill" in added and added.endswith("finish with lane-done.")
 
     def test_the_recorded_request_is_left_as_it_was(self):
         """The packaged request is evidence of the real run, so nothing is written into it."""
