@@ -46,7 +46,8 @@ def check_pack(path, expected):
 
 def prepare():
     """Validate the same seeds as the rehearsal and the same sources as the build."""
-    paths = runpy.run_path(str(TASK / "rehearse.py"))["validate"](ENV)
+    with tempfile.TemporaryDirectory() as folder:
+        runpy.run_path(str(TASK / "rehearse.py"))["validate"](ENV, Path(folder))
     services = ENV / "services"
     runpy.run_path(str(TASK / "build.py"))["verify_dependencies"](services)
     lock = json.loads((services / "api-lock.json").read_text())
@@ -59,8 +60,6 @@ def prepare():
             if name == "ocr-action.yml":
                 raise ValueError("Missing or changed OCR action metadata")
             raise ValueError(f"Missing or changed operator input: {name}")
-        paths.append(path)
-    return paths
 
 
 if __name__ == "__main__":
