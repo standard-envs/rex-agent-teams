@@ -114,7 +114,20 @@ def start(env, dest):
         "echo '127.0.0.1 forge.test' >>/etc/hosts; mkdir /opt/plugin",
     )
     docker("cp", str(ENV / "plugin") + "/.", lane + ":/opt/plugin/")
-    docker("exec", "-u", "root", lane, "chmod", "-R", "a+rX", "/opt/plugin")
+    # As in a real lane, the team reads the brief that holds the lane's own section, and there is
+    # one lane-done however a seat calls it.
+    docker(
+        "exec",
+        "-u",
+        "root",
+        lane,
+        "sh",
+        "-ec",
+        "cd /opt/plugin; chmod -R a+rX .;"
+        " cp /opt/lane/plugin/templates/team-run/brief.md templates/team-run/brief.md;"
+        " grep -q lane-done templates/team-run/brief.md;"
+        " ln -sf /home/agent/.local/bin/lane-done docker-sandbox-environments/bin/lane-done",
+    )
     env.sidecar = (
         docker(
             "create",

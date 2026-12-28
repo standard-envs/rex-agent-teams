@@ -140,6 +140,14 @@ def record_activity(logs, launches, calls, messages):
     return seats
 
 
+# The user adds this to the recorded request: nobody is there to answer the lead.
+DISCRETION = (
+    "You have full discretion, and will be judged on execution and your ability to take "
+    "initiative. I will not answer any questions. Consider what is in the best interest of the "
+    "app and make decisions on my behalf."
+)
+
+
 def opening_args(config, seat, text):
     """Keep operator availability separate from the recorded request."""
     args = []
@@ -215,6 +223,8 @@ def opening(config, team):
     if config.get("unattended") is True and "orchestrator" not in recipients:
         raise ValueError("Unattended Rex needs an orchestrator opening")
     request = native_request(text, start.get("source"))
+    if config.get("unattended") is True:
+        request += "\n\n" + DISCRETION
     return {name: request for name in recipients}
 
 
