@@ -75,6 +75,12 @@ for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
     SE_NAME SE_REPO SE_BRANCH SE_WORKFLOW_ID SE_WORKFLOW_URL SE_WORKFLOW_KEY; do
     [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
 done > ~/.lane-env
+# The app keys a plain Docker lane was given, by the names ./lane listed (LANE_APP_KEYS): made-up ones, for every shell.
+if [[ -s ~/.lane-keys ]]; then
+    while read -r v _; do
+        [[ ! $v =~ ^[A-Z][A-Z0-9_]*$ || ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
+    done < ~/.lane-keys >> ~/.lane-env
+fi
 # board ready and board outcome read the PR's repo from GH_REPO when a carried worktree is gone.
 if [[ -z ${GH_REPO-} ]]; then
     origin=$(git -C "$dir" remote get-url origin 2>/dev/null || true)

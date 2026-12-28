@@ -1019,6 +1019,27 @@ EOF
                 keys_mode=reverse:https://$a_site@7070 mcp_url=http://lane-keys:7070/$standin${a_path:-/}$a_query
             fi
             [[ -z $mcp_url ]] || keys+=$'\n'"export LANE_MCP_URL=$(printf %q "$mcp_url")"
+            app_keys= made=  # LANE_APP_KEYS: keys of your app's own services, each for the addresses given with it and no others
+            read -ra entries <<<"${LANE_APP_KEYS-}"  # as written: a bare list would take a * as file names
+            for entry in ${entries[@]+"${entries[@]}"}; do
+                name=${entry%%=*} places=${entry#*=}
+                if [[ ! $entry =~ ^[A-Z][A-Z0-9_]*=[a-z0-9.-]+(/[A-Za-z0-9/_.~-]+)?(,[a-z0-9.-]+(/[A-Za-z0-9/_.~-]+)?)*$ ]]; then
+                    echo "lane: LANE_APP_KEYS takes NAME=host[/path][,host...], not: $entry; $2 goes without it" >&2
+                elif [[ -z ${!name-} ]]; then
+                    echo "lane: LANE_APP_KEYS names $name, but it is not set in .env; $2 goes without it" >&2
+                elif standin=$(sed -n "s/^$name //p" <<<"$made")  # one made-up value for a key named twice
+                    [[ -z $standin && $'\n'$keys == *$'\n'"export $name="* ]]; then
+                    echo "lane: LANE_APP_KEYS names $name, which ./lane gives $2 itself; that one stays as it is" >&2
+                else
+                    places=$(sed -E 's#/+(,|$)#\1#g' <<<"$places")  # as lane-keys.py compares them, with no / at the end
+                    if [[ -z $standin ]]; then
+                        standin=$(openssl rand -hex 24) made+="$name $standin"$'\n'
+                        keys+=$'\n'"export $name=$standin"
+                    fi
+                    hold_key "${!name}" "$standin" "" ${places//,/ }
+                    app_keys+="$name ${places//,/ }"$'\n'
+                fi
+            done
             if far -n "$on" "docker image inspect $(printf %q "$image-docker:latest") >/dev/null 2>&1"; then
                 from="$image-docker:latest"
             elif far -n "$on" "docker image inspect $(printf %q "$portable_image") >/dev/null 2>&1"; then
@@ -1115,10 +1136,12 @@ EOF
         fi
         send_sign_ins "$2"
         # The keys Docker's proxy holds for every lane: $HOME/.lane-keys names each one's variable and hosts, never its value.
-        # A machine's own sbx keeps them in custom_secrets, each with targets. Plain Docker has no sbx MITM proxy.
+        # A machine's own sbx keeps them in custom_secrets, each with targets. A plain Docker lane has those of LANE_APP_KEYS.
         if [[ $runtime == sbx ]]; then
             { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env) | "\(.env) \(.hosts // .targets | join(" "))"' |
                 dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
+        elif [[ -n $app_keys ]]; then
+            printf %s "$app_keys" | dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys' || echo "lane: could not list the app keys for $2" >&2
         fi
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         [[ -z $copying ]] || wait "$copying" ||

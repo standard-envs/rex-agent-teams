@@ -175,6 +175,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     home.mkdir()
     (home / ".claude.json").write_text("{}")
     (home / ".lane-env").write_text("")
+    (home / ".lane-keys").write_text("APP_KEY api.example.test\nNOT_SET api.example.test\n")
     (home / ".lane-env").chmod(0o644)
     root = tmp_path / "opt/lane"
     (root / "plugin/launch").mkdir(parents=True)
@@ -229,7 +230,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
         "SE_REPO": "org/project", "SE_PROMPT": prompt, "ANTHROPIC_BASE_URL": "http://proxy.test",
         "SE_BRANCH": "work/topic", "SE_WORKFLOW_ID": "trace", "SE_UNRELATED": "extra",
         "SE_WORKFLOW_URL": "http://relay.test/trace", "SE_WORKFLOW_KEY": "stand-in",
-        "SE_WORKFLOW_RUN": "sandbox-1", "SE_WORKFLOW_SEAT": "sandbox",
+        "SE_WORKFLOW_RUN": "sandbox-1", "SE_WORKFLOW_SEAT": "sandbox", "APP_KEY": "made-up",
         "ANTHROPIC_AUTH_TOKEN": "proxy-token", "MCP_GATEWAY_URL": "http://mcp.test", "GH_REPO": "org/project",
         "SSL_CERT_FILE": "/test/ca.pem",
         "GH_TOKEN": "synthetic-token",
@@ -252,6 +253,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     saved = (home / ".lane-env").read_text()
     assert "LANE_PROXY=" in saved and "LANE_PROXY_KEY=" in saved
     assert "MCP_GATEWAY_URL=" in saved and "SSL_CERT_FILE=" in saved and "SE_NAME=" in saved
+    assert "export APP_KEY=made-up\n" in saved and "NOT_SET" not in saved
     service = {line for line in saved.splitlines() if line.startswith("export SE_")}
     assert service == {
         "export SE_NAME=lane-a", "export SE_REPO=org/project", "export SE_BRANCH=work/topic", "export SE_WORKFLOW_ID=trace",

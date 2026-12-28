@@ -111,6 +111,8 @@ Antigravity and Grok have no key in `.env`, so `LANE_WITHOUT` there leaves their
 
 ### App keys
 
+For a plain Docker lane, name the key and its addresses in [`LANE_APP_KEYS`](settings.md), in `.env` or in front of `./lane up` for one lane. The rest of this section is for `sbx` lanes.
+
 A ticket that calls a service of your app, such as Stripe's test mode, needs that service's key. Give it to Docker, not to the lane, from your own `local/secrets`: a bash script that runs in place of `./secrets`. Its first three lines here give it `put` and say where the keys go. Then comes a line for each key, which reads it from where you keep it:
 
 ```
