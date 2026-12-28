@@ -233,6 +233,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
     service = {line for line in saved.splitlines() if line.startswith("export SE_")}
     assert service == {
         "export SE_NAME=lane-a", "export SE_REPO=org/project", "export SE_BRANCH=work/topic", "export SE_WORKFLOW_ID=trace",
+        "export SE_WORKFLOW_LANE=lane-a",
     }
     assert not (home / "inherited").exists()
 
@@ -431,6 +432,63 @@ def test_service_done_requests_finish_after_board_and_record(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "order").read_text().splitlines() == ["board", "lane-commits", "psql", "se-done"]
     assert "service" in result.stdout.lower()
+
+
+@pytest.mark.parametrize(("traced", "se_exit"), [(True, 0), (True, 1), (False, 0)])
+def test_service_done_tells_the_workflow_before_the_service_ends_the_lane(tmp_path, traced, se_exit):
+    """The run's end reaches the workflow under the run's own name, and a refusal does not keep the lane up."""
+    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    plugin = tmp_path / "plugin/bin"
+    commands = tmp_path / "bin"
+    plugin.mkdir(parents=True)
+    commands.mkdir()
+    done = tmp_path / "se-done"
+    for path, body in {
+        plugin / "board": "exit 0", commands / "psql": "exit 0", commands / "lane-commits": "exit 0",
+        commands / "timeout": 'shift; exec "$@"', done: 'echo se-done >> "$HOME/order"',
+        commands / "se": f'echo "se $* run=$SE_WORKFLOW_RUN" >> "$HOME/order"; exit {se_exit}',
+    }.items():
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+    script = (HERE / "bin/lane-done").read_text().replace("/opt/se/se-done", str(done))
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}", "TEAM_SEAT": "orchestrator",
+           "LANE_PLUGIN": str(plugin.parent), "TEAM_RUN": "/runs/2026-01-02-030405-example",
+           "SE_WORKFLOW_RUN": "sandbox-1"} | ({"SE_WORKFLOW_ID": "trace"} if traced else {})
+    result = subprocess.run(["bash", "-s"], check=False, input=script, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    told = ["se workflow done run=2026-01-02-030405-example"] if traced else []
+    assert (tmp_path / "order").read_text().splitlines() == [*told, "se-done"]
+    assert ("was not told" in result.stderr) == bool(se_exit)
+
+
+@pytest.mark.parametrize("broken", ["", "pi"])
+def test_service_start_adds_the_tracing_hooks_without_connecting(tmp_path, broken):
+    """The service gives the workflow, so se's installer adds each CLI's hooks and nothing asks it to connect."""
+    start = (HERE / "bin/lane-start").read_text()
+    step = "set -euo pipefail\n" + start[start.index("# Live tracing:"):start.index("# The browser trusts")]
+    plugin = tmp_path / ".local/share/live-traces/plugins/live-traces"
+    plugin.mkdir(parents=True)
+    (tmp_path / "plugins").mkdir()
+    python = tmp_path / "tools/standardenvs/bin/python"
+    python.parent.mkdir(parents=True)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    for path, body in {
+        commands / "uv": f'[[ $* == "tool dir" ]] && echo {tmp_path}/tools',
+        commands / "se": f"touch {tmp_path}/se-called",
+        python: f'grep -q "_INSTALLERS\\[sys.argv\\[1\\]\\]" && [[ $1 == -I ]] && echo "$3" >> {tmp_path}/added && [[ $3 != "{broken}" ]]',
+        **{commands / cli: "exit 0" for cli in ("codex", "agy", "pi", "cursor-agent")},
+    }.items():
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:/usr/bin:/bin", "lane": "billing", "SE_NAME": "billing",
+           "SE_WORKFLOW_ID": "trace", "TEAM_PLUGINS_ROOT": str(tmp_path / "plugins")}
+    run = subprocess.run(["bash", "-c", step + '\nprintf %s "$SE_WORKFLOW_LANE"'], check=False, env=env, text=True, capture_output=True)
+    assert run.returncode == 0 and run.stdout == "billing", run.stderr
+    assert (tmp_path / "added").read_text().split() == ["codex", "antigravity", "pi", "grok"]
+    assert (tmp_path / "plugins/live-traces").is_dir() and not (tmp_path / "se-called").exists()
+    assert (tmp_path / ".lane-env").read_text() == "export SE_WORKFLOW_LANE=billing\n"
+    assert run.stderr == (f"lane-start: se could not add its hooks, so {broken} seats are not traced\n" if broken else "")
 
 
 def test_service_save_archives_linked_clone_and_board_dump(tmp_path):
