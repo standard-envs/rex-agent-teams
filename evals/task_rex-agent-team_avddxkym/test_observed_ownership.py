@@ -132,24 +132,26 @@ class ObservedOwnership(unittest.TestCase):
         self.assertEqual(stream.getvalue().splitlines(), ["registration", "missed", "registration"])
 
     def test_registration_is_observed_before_signoff_in_one_batch(self):
-        """A single Linux inotify read can contain both writes."""
+        """A single Linux inotify read can contain both writes, from either lane-done."""
         import struct
         import sys
         from unittest.mock import patch
         from task.runner.board_events import board_writes
 
-        batch = struct.pack("iIII16s", 2, 8, 0, 16, b"board.lock")
-        batch += struct.pack("iIII", 1, 16, 0, 0)
-        with (
-            patch("ctypes.CDLL") as libc,
-            patch("os.close"),
-            patch("os.read", return_value=batch),
-            patch("select.select", side_effect=[([9], [], []), ([sys.stdin], [], [])]),
-        ):
-            libc.return_value.inotify_init1.return_value = 9
-            libc.return_value.inotify_add_watch.side_effect = [1, 2]
-            events = list(board_writes(self.root / "board.lock"))
-        assert events == ["board", "finish"]
+        for name, copy in (("plugin", 1), ("login shell", 2)):
+            batch = struct.pack("iIII16s", 3, 8, 0, 16, b"board.lock")
+            batch += struct.pack("iIII", copy, 16, 0, 0)
+            with (
+                self.subTest(name),
+                patch("ctypes.CDLL") as libc,
+                patch("os.close"),
+                patch("os.read", return_value=batch),
+                patch("select.select", side_effect=[([9], [], []), ([sys.stdin], [], [])]),
+            ):
+                libc.return_value.inotify_init1.return_value = 9
+                libc.return_value.inotify_add_watch.side_effect = [1, 2, 3]
+                events = list(board_writes(self.root / "board.lock"))
+                assert events == ["board", "finish"]
 
     def setUp(self):
         tmp = TemporaryDirectory()
