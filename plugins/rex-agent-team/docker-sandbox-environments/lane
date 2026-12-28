@@ -1019,17 +1019,21 @@ EOF
                 keys_mode=reverse:https://$a_site@7070 mcp_url=http://lane-keys:7070/$standin${a_path:-/}$a_query
             fi
             [[ -z $mcp_url ]] || keys+=$'\n'"export LANE_MCP_URL=$(printf %q "$mcp_url")"
-            app_keys=  # LANE_APP_KEYS: keys of your app's own services, each for the addresses given with it and no others
-            for entry in ${LANE_APP_KEYS-}; do
+            app_keys= made=  # LANE_APP_KEYS: keys of your app's own services, each for the addresses given with it and no others
+            read -ra entries <<<"${LANE_APP_KEYS-}"  # as written: a bare list would take a * as file names
+            for entry in ${entries[@]+"${entries[@]}"}; do
                 name=${entry%%=*} places=${entry#*=}
                 if [[ ! $entry =~ ^[A-Z][A-Z0-9_]*=[a-z0-9.-]+(/[A-Za-z0-9/_.~-]+)?(,[a-z0-9.-]+(/[A-Za-z0-9/_.~-]+)?)*$ ]]; then
                     echo "lane: LANE_APP_KEYS takes NAME=host[/path][,host...], not: $entry; $2 goes without it" >&2
                 elif [[ -z ${!name-} ]]; then
                     echo "lane: LANE_APP_KEYS names $name, but it is not set in .env; $2 goes without it" >&2
                 else
-                    standin=$(openssl rand -hex 24)
+                    standin=$(sed -n "s/^$name //p" <<<"$made")  # one made-up value for a key named twice
+                    if [[ -z $standin ]]; then
+                        standin=$(openssl rand -hex 24) made+="$name $standin"$'\n'
+                        keys+=$'\n'"export $name=$standin"
+                    fi
                     hold_key "${!name}" "$standin" "" ${places//,/ }
-                    keys+=$'\n'"export $name=$standin"
                     app_keys+="$name ${places//,/ }"$'\n'
                 fi
             done

@@ -774,23 +774,27 @@ def test_docker_up_holds_app_keys_beside_the_lane_at_their_addresses_only(tmp_pa
     (tmp_path / ".env").write_text(
         "LANE_RUNTIME=docker\nLANE_HOST=box\nLANE_REPO=o/r\nCLOUDFLARE_API_TOKEN=cf-secret\nSTRIPE_SECRET_KEY=stripe-secret\n"
         'LANE_APP_KEYS="CLOUDFLARE_API_TOKEN=api.cloudflare.com/client/v4/graphql,api.cloudflare.com/client/v4/zones'
-        ' STRIPE_SECRET_KEY=api.stripe.com UNSET_KEY=api.example.test bad=entry"\n'
+        ' STRIPE_SECRET_KEY=api.stripe.com UNSET_KEY=api.example.test bad=entry * STRIPE_SECRET_KEY=files.stripe.com"\n'
     )
     env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, curl="", gh="exit 1", psql="cat >/dev/null",
                createdb="", rex="", pgrep="exit 1", nohup="")
     run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
-    held = {key["real"]: key for key in json.loads((tmp_path / "keys-stdin").read_text())}
-    assert {real: key["at"] for real, key in held.items()} == {
-        "cf-secret": ["api.cloudflare.com/client/v4/graphql", "api.cloudflare.com/client/v4/zones"],
-        "stripe-secret": ["api.stripe.com"],
-    }
+    keys = json.loads((tmp_path / "keys-stdin").read_text())
+    held = {key["real"]: key for key in keys}
+    assert [(key["real"], key["at"]) for key in keys] == [
+        ("cf-secret", ["api.cloudflare.com/client/v4/graphql", "api.cloudflare.com/client/v4/zones"]),
+        ("stripe-secret", ["api.stripe.com"]),
+        ("stripe-secret", ["files.stripe.com"]),
+    ]
     piped = (tmp_path / "exec-stdin").read_text()
     assert f"export CLOUDFLARE_API_TOKEN={held['cf-secret']['standin']}\n" in piped
+    assert {key["standin"] for key in keys if key["real"] == "stripe-secret"} == {held["stripe-secret"]["standin"]}  # named twice, one value
+    assert piped.count("export STRIPE_SECRET_KEY=") == 1
     assert "CLOUDFLARE_API_TOKEN api.cloudflare.com/client/v4/graphql api.cloudflare.com/client/v4/zones\nSTRIPE_SECRET_KEY api.stripe.com\n" in piped
     for text in (piped, run.stdout, run.stderr, (tmp_path / "docker-log").read_text()):
         assert "cf-secret" not in text and "stripe-secret" not in text
-    assert "UNSET_KEY, but it is not set" in run.stderr and "not: bad=entry" in run.stderr
+    assert "UNSET_KEY, but it is not set" in run.stderr and "not: bad=entry;" in run.stderr and "not: *;" in run.stderr
 
 
 @pytest.mark.parametrize(("stage", "gone"), [("rex-keys-x", "rm --force rex-keys-x"), ("rex-lane-x", "rm --force rex-keys-x")])
