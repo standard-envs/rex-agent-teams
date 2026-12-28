@@ -165,6 +165,15 @@ def proxy_pair(values):
     return "", ""
 
 
+def pick_judge(env):
+    """The judge this run grades with: the one set, else Claude Code on the team proxy."""
+    if not env.get("REWARDKIT_JUDGE"):
+        env["REWARDKIT_JUDGE"] = "claude-code"
+        env["REWARDKIT_MODEL"] = "claude-opus-5-5"
+        env["CLAUDE_CODE_MODEL_EFFORT"] = env.get("CLAUDE_CODE_MODEL_EFFORT") or "medium"
+    return env["REWARDKIT_JUDGE"]
+
+
 def check_endpoint(url):
     try:
         endpoint = urlsplit(url)
@@ -406,8 +415,8 @@ With no arguments, run a live trial and accept the configured environment withou
         return check_proxy(endpoint, key)
     if not (url and key) and "--dry-run" not in args and not preflight:
         sys.exit("Open Code Review needs LANE_PROXY and LANE_PROXY_KEY even with direct seat routes. See README.md.")
-    if not judge and any((HERE / "tests").rglob("judge.toml")) and "--dry-run" not in args and not preflight:
-        sys.exit("Set REWARDKIT_JUDGE in .env for this task's judge.")
+    if any((HERE / "tests").rglob("judge.toml")) and "--dry-run" not in args and not preflight:
+        judge = pick_judge(os.environ)
     print("Team proxy", "configured" if url and key else "missing",
           "| Judge", judge or "unset", "| Use --check to test the proxy key.", flush=True)
     # The private builder links jobs to the selected round. Give converters the real
