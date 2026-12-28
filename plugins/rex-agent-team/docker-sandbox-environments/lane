@@ -1027,8 +1027,11 @@ EOF
                     echo "lane: LANE_APP_KEYS takes NAME=host[/path][,host...], not: $entry; $2 goes without it" >&2
                 elif [[ -z ${!name-} ]]; then
                     echo "lane: LANE_APP_KEYS names $name, but it is not set in .env; $2 goes without it" >&2
+                elif standin=$(sed -n "s/^$name //p" <<<"$made")  # one made-up value for a key named twice
+                    [[ -z $standin && $'\n'$keys == *$'\n'"export $name="* ]]; then
+                    echo "lane: LANE_APP_KEYS names $name, which ./lane gives $2 itself; that one stays as it is" >&2
                 else
-                    standin=$(sed -n "s/^$name //p" <<<"$made")  # one made-up value for a key named twice
+                    places=$(sed -E 's#/+(,|$)#\1#g' <<<"$places")  # as lane-keys.py compares them, with no / at the end
                     if [[ -z $standin ]]; then
                         standin=$(openssl rand -hex 24) made+="$name $standin"$'\n'
                         keys+=$'\n'"export $name=$standin"
