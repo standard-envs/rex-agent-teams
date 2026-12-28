@@ -28,6 +28,8 @@ mkdir "$stage/plugins"
 if [[ ${1-} == stage ]]; then
     portable_dockerfile "$here" > "$stage/lane.dockerfile"
     touch "$stage/plugins/.keep"  # se uploads files only, and the image's COPY fails on a folder that is not there
+    # Your lane-setup and lane-review go with it. The rest of local/ can hold logins, and a saved setup can be shared.
+    [[ ! -d $here/local/bin ]] || cp -RL "$here/local/bin/." "$stage/bin/"  # -L: se uploads no links
 else
     cp "$here/lane.dockerfile" "$stage/"
     for own in home bin etc; do
