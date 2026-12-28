@@ -1054,7 +1054,7 @@ def pane_state(tmux: Tmux | Cmux | Rex, agent: Agent) -> str:
     text = tmux.capture(agent.target, 60)
     if text is None:
         return "missing"
-    if isinstance(tmux, Rex):
+    if isinstance(tmux, Rex) and agent.harness == "claude":
         # Claude reports its own state to Rex; a seat with no report falls back to its screen
         reported = tmux.program_state(agent.target)
         if reported == "working":

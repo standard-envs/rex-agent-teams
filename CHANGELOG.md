@@ -4,6 +4,11 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `team.py`: `pane_state()` reads Rex `program_status` only for Claude seats; `agy`, `codex`, `cursor-agent`, `grok`, and `pi` seats always derive busy/idle from their captured screen so stale OSC 7501 status after a network or API error no longer strands an idle seat.
+- `board.py`: `board ran` and `board bg` normalize bare bracketed IPv6 host literals (such as `[::1]` -> `::1`) and deduplicate entries in `NO_PROXY`/`no_proxy` inside child environments, keeping all other bypass entries intact.
+- `docker-sandbox-environments/sync/pack.sh`: `panes()` guards null `window_id` entries in its `jq` filters so detached or windowless Rex blocks no longer abort pane HTML capture on lane save.
+- Skills: `context-check` requires listing skipped OS/firewall/systemd/container-boot tests at Stop 2 (validating on a companion host from `brief.md` when available, or marking unverified), re-reading every cited `file:line` range at final HEAD after edits/rebases, and waiting for `board bg` completion and reading its log before calling it green; `orchestrator-loop` requires inspecting skipped OS/firewall/systemd/boot tests at Stop 2, opening `ran/` logs before calling them verified, and copying GitHub review thread IDs (`PRRT_...`) verbatim; `wind-down` requires checking `git status --short` in the main and companion root checkouts and cleaning untracked test/cache artifacts before `lane-commits end` and `lane-done`.
+
 - The startup and Sprint evals grade with Claude Code on `claude-opus-5-5` when no judge is set, instead of stopping.
 
 - The startup and Sprint evals start each agent on the CLI, model and effort its row in `task.toml` names, and record each agent's role and effort. A run no longer changes its own task folder.

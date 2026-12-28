@@ -3624,6 +3624,68 @@ def test_ran_and_bg_strip_lane_trace_env_in_every_option_order(run, tmp_path, mo
     assert os.environ["SE_WORKFLOW_LANE"] == "val-SE_WORKFLOW_LANE"
 
 
+def test_clean_no_proxy_and_child_env_normalize_bracketed_ipv6(run, monkeypatch):
+    assert board._clean_no_proxy("localhost,127.0.0.1,::1,[::1],lane-keys") == "localhost,127.0.0.1,::1,lane-keys"
+    assert board._clean_no_proxy("[::1],::1,[fd7a::20],[::1]:8080,172.17.0.0/16") == "::1,fd7a::20,[::1]:8080,172.17.0.0/16"
+    assert board._clean_no_proxy("localhost,127.0.0.1,172.17.0.0/16,lane-keys") == "localhost,127.0.0.1,172.17.0.0/16,lane-keys"
+    assert board._clean_no_proxy("") == ""
+
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    env_unset = board.child_env(run, "agent1")
+    assert "NO_PROXY" not in env_unset and "no_proxy" not in env_unset
+
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1],lane-keys,172.17.0.0/16")
+    monkeypatch.setenv("no_proxy", "[::1],localhost,[fd7a::20],[::1]:8080,proxy.internal")
+    env_set = board.child_env(run, "agent1")
+    assert env_set["NO_PROXY"] == "localhost,127.0.0.1,::1,lane-keys,172.17.0.0/16"
+    assert env_set["no_proxy"] == "::1,localhost,fd7a::20,[::1]:8080,proxy.internal"
+
+
+@pytest.mark.parametrize("order", [
+    ["--run", "R", "--seat", "agent1", "ran", "T1", "--", "CMD"],
+    ["ran", "T1", "--run", "R", "--seat", "agent1", "--", "CMD"],
+    ["ran", "T1", "--", "CMD", "--run", "R", "--seat", "agent1"],
+    ["--run", "R", "--seat", "agent1", "bg", "T1", "--", "CMD"],
+    ["bg", "T1", "--seat", "agent1", "--run", "R", "--", "CMD"],
+    ["bg", "T1", "--", "CMD", "--seat", "agent1", "--run", "R"],
+    ["ran", "--bg", "T1", "--", "CMD", "--seat", "agent1", "--run", "R"],
+])
+def test_ran_and_bg_normalize_no_proxy_ipv6_in_every_option_order(run, tmp_path, monkeypatch, order):
+    wt = tmp_path / "wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "one")
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    raw_upper = "localhost,127.0.0.1,::1,[::1],lane-keys,172.17.0.0/16,custom.proxy"
+    raw_lower = "[::1],localhost,127.0.0.1,::1,[fd7a::20],[::1]:8080,lane-keys"
+    monkeypatch.setenv("NO_PROXY", raw_upper)
+    monkeypatch.setenv("no_proxy", raw_lower)
+    out = tmp_path / "proxy.txt"
+    cmd = f'printf "%s\\n%s\\n" "${{NO_PROXY-}}" "${{no_proxy-}}" > {out}'
+    stub = tmp_path / "team_stub.py"
+    stub.write_text("")
+    real = subprocess.Popen
+
+    def foreground(argv, **kw):
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        p.wait()
+        return p
+
+    if "bg" in order or "--bg" in order:
+        monkeypatch.setattr(board.subprocess, "Popen", foreground)
+    argv = [str(run) if w == "R" else cmd if w == "CMD" else w for w in order]
+    assert board.main(argv) == 0
+    assert out.read_text().splitlines() == [
+        "localhost,127.0.0.1,::1,lane-keys,172.17.0.0/16,custom.proxy",
+        "::1,localhost,127.0.0.1,fd7a::20,[::1]:8080,lane-keys",
+    ]
+    assert os.environ["NO_PROXY"] == raw_upper
+    assert os.environ["no_proxy"] == raw_lower
+
+
 def test_bg_prints_pgid_and_warns_without_refusing_when_another_job_runs(run, tmp_path, monkeypatch, capsys):
     wt = tmp_path / "wt"
     wt.mkdir()

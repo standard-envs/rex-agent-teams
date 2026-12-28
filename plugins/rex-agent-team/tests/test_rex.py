@@ -233,19 +233,18 @@ def test_a_busy_non_claude_seat_gets_an_inbox_message_and_nothing_typed(env, cap
     assert [m["body"] for m in inbox.listing(env.run, "codex1")] == ["[from orchestrator] take T2"]
 
 
-def test_a_non_claude_seat_with_an_open_prompt_is_not_typed_into_but_held_on_request(env, capsys, monkeypatch):
+def test_a_non_claude_seat_with_a_draft_is_not_typed_into_and_delivered_once_busy(env, capsys, monkeypatch):
     import minder
 
     monkeypatch.setenv("TEAM_PAUSE", "0")  # the minder's send is a new process: no test sleep there
-    (env.state / "status" / B["codex1"]).write_text("blocked")
-    assert team(env, "send", "codex1", "take T2") == 1
-    assert "a prompt is open in it" in capsys.readouterr().err and typed(env) == []
-    assert team(env, "send", "codex1", "take T2", "--when-idle") == 0
-    assert "held for codex1, blocked" in capsys.readouterr().out and typed(env) == []
+    screen = env.state / "screens" / (B["codex1"] + ".txt")
+    screen.write_text("earlier output\n› half a thought\n")
+    assert team(env, "send", "codex1", "take T2") == 0
+    assert "has a draft in its prompt" in capsys.readouterr().out and typed(env) == []
     (held,) = (env.run / ht.WHEN_IDLE).glob("*/*.json")
-    minder.deliver(env.run)  # the prompt is still open: it stays held
+    minder.deliver(env.run)  # the draft is still there: it stays held
     assert typed(env) == [] and held.exists()
-    (env.state / "status" / B["codex1"]).write_text("working")  # answered, and busy again: its inbox
+    screen.write_text(CODEX_BUSY)  # sent, and busy again: its inbox
     minder.deliver(env.run)
     assert typed(env) == [] and not held.exists()
     assert [m["body"] for m in inbox.listing(env.run, "codex1")] == ["[from orchestrator] take T2"]

@@ -189,6 +189,7 @@ import fcntl
 import functools
 import html
 from html.parser import HTMLParser
+import ipaddress
 import json
 import os
 import re
@@ -1938,13 +1939,41 @@ def using_directory(path: str | Path, *, removing: bool = False) -> Iterator[int
 LANE_TRACE_ENV = ("SE_WORKFLOW_ID", "SE_WORKFLOW_LANE", "SE_WORKFLOW_RUN", "SE_WORKFLOW_SEAT")
 
 
+def _clean_no_proxy(value: str) -> str:
+    """Strip surrounding brackets from bare IPv6 host literals (such as `[::1]`) and deduplicate
+    entries while preserving order and all other bypass entries."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in value.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        if item.startswith("[") and item.endswith("]"):
+            inner = item[1:-1]
+            try:
+                ipaddress.IPv6Address(inner.split("%", 1)[0])
+            except ValueError:
+                pass
+            else:
+                item = inner
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return ",".join(out)
+
+
 def child_env(run: Path, seat: str) -> dict[str, str]:
     """Environment for `board ran` / `board bg` children: keeps TEAM_RUN and TEAM_SEAT while
-    stripping lane workflow-tracing variables so target-repo hooks and tests never inherit them."""
-    return {k: v for k, v in os.environ.items() if k not in LANE_TRACE_ENV} | {
+    stripping lane workflow-tracing variables so target-repo hooks and tests never inherit them,
+    and normalizing bracketed IPv6 host literals in NO_PROXY/no_proxy."""
+    env = {k: v for k, v in os.environ.items() if k not in LANE_TRACE_ENV} | {
         "TEAM_RUN": str(run),
         "TEAM_SEAT": seat,
     }
+    for key in ("NO_PROXY", "no_proxy"):
+        if key in env:
+            env[key] = _clean_no_proxy(env[key])
+    return env
 
 
 def cmd_ran(run: Path, args: argparse.Namespace) -> int:

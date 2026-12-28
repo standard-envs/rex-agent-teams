@@ -36,8 +36,8 @@ panes() {
     mkdir -p "$keep/panes"
     sessions=$(rex --autostart=false ls -q --short=false) || return 1  # Rex gone or failing: its panes are not saved
     for s in $sessions; do
-        names=$(rex window ls -s "$s" --json | jq -c '[.windows[] | {(.window_id): .label}] | add // {}') &&
-            list=$(rex block ls -s "$s" --json | jq -r --argjson n "$names" '.blocks[] | [.block_id, ($n[.window_id] // "pane")] | @tsv') ||
+        names=$(rex window ls -s "$s" --json | jq -c '[.windows[] | select(.window_id != null) | {(.window_id): .label}] | add // {}') &&
+            list=$(rex block ls -s "$s" --json | jq -r --argjson n "$names" '.blocks[] | [.block_id, ((.window_id | strings | $n[.]) // "pane")] | @tsv') ||
             { failed=1; continue; }
         while IFS=$'\t' read -r b w; do
             [[ -n $b ]] || continue

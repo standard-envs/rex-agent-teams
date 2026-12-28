@@ -224,6 +224,10 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   passed until every required pass criterion is met.
 - Verify remote branches and PR state directly in this turn before reporting them as confirmed, instead of
   relaying a seat's report as your own check.
+- Open and read the actual `ran/` log file (never `ls` alone) before calling a `board ran` or `board bg` check
+  verified, citing only counts shown in that log.
+- Copy GitHub review thread IDs (`PRRT_...`) verbatim from the `pr-queue` or `gh` output read in the current
+  turn, never from memory.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -308,6 +312,8 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   receipt is read whole the same way, never as one field printed by a one-liner. Require every open rule violation
   in the local review receipt to be fixed or explicitly answered before Stop 2 approval.
   Refuse a diff that changes prose about code without `context-check`'s line for each sentence.
+  Inspect every skipped test reported at Stop 2 when a diff touches firewall, kernel, systemd, or boot/deploy
+  scripts, and require companion-host validation (when `Where things are` lists one) before merge.
   When the repo's pre-push hook runs its whole test suite, clear one push or full suite at a time on a machine:
   approve the next as "approved, push when I say", and send the word when the one before it reports its push. A hook
   that takes under a minute needs no turn.

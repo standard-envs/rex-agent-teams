@@ -50,13 +50,20 @@ per rule: the rule, then the file:line it touches or 'not touched'. Read it from
 through the last hunk of every changed file. Record the command, revision and result as each check
 finishes. Label any monkeypatched or simulated failure branch in a local real run as simulated (never "real"),
 and state any unmeasured case or missing baseline explicitly beside each claim. Run a failing test alone on
-main and record that result before blaming the baseline. Run every check on the head you will push. Give a
+main and record that result before blaming the baseline. Run every check on the head you will push. When a
+diff changes firewall, kernel, systemd, container-boot, or OS config rules and a targeted test skips in the
+lane (for example missing root, `CAP_NET_ADMIN`, or runtime binary), list each skipped test by name and
+reason in the Stop 2 diff file and run the parser/behavior check on a companion host listed in `brief.md`
+(`Where things are`) when available, or mark that surface explicitly unverified before merge. Give a
 verdict for every local-review finding (builder/review-findings, Local review).
 
 Before sending Stop 2 or updating a PR body, run one mechanical consistency check at the final commit:
 verify every cited `file:line`, `git diff --numstat`, the full browser console log's `[ERROR]` count (not
 only a CLI summary count), every `rg` caller and mock of changed exports or enums, and any repo migration
-or schema guard, and update the PR body whenever the head or test counts change.
+or schema guard, and update the PR body whenever the head or test counts change. After any edit, rebase, or
+amend, re-read every cited production and test `file:line` range at the final commit SHA in a fresh read or
+grep call before writing the Stop 2 diff file, and never report a `board bg` run green before its completion
+message arrives and its log is opened.
 
 For each sentence you added or changed in a doc, guide, ADR, docstring or attestation that says what the code
 does, one line in the diff file: the sentence, then the file:line of every condition the code checks for it,

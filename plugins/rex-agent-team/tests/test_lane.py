@@ -4426,6 +4426,44 @@ def test_a_record_the_lane_cannot_count_never_keeps_its_traces_back(tmp_path):
     assert not {"lane-saved/counts", "lane-saved/not-saved"} & set(sent)
 
 
+def test_pack_panes_captures_detached_blocks_with_null_window_id(tmp_path):
+    fake_rex = """case "$1" in
+  --autostart=false) echo "sess-1" ;;
+  window) echo '{"windows":[{"window_id":"w-1","label":"agent 1/main"},{"window_id":null,"label":"orphan"},{"window_id":"w-2","label":null}]}' ;;
+  block) echo '{"blocks":[{"block_id":"block:1-aaa","window_id":"w-1"},{"block_id":"block:1-bbb","window_id":null},{"block_id":"block:1-ccc","window_id":"w-2"}]}' ;;
+  capture) printf '<html>%s</html>\\n' "$3" ;;
+  *) exit 1 ;;
+esac"""
+    env = fake(tmp_path, rex=fake_rex)
+    pack = (HERE / "sync/pack.sh").read_text()
+    panes_fn = pack[pack.index("panes() {"):pack.index("\npanes ||")]
+    keep = tmp_path / "keep"
+    script = f"set -euo pipefail\nkeep={shlex.quote(str(keep))}\n{panes_fn}\npanes\n"
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    assert run.returncode == 0, run.stderr
+    files = {p.name: p.read_text() for p in (keep / "panes").glob("*.html")}
+    assert files == {
+        "agent_1_main-aaa.html": "<html>block:1-aaa</html>\n",
+        "pane-bbb.html": "<html>block:1-bbb</html>\n",
+        "pane-ccc.html": "<html>block:1-ccc</html>\n",
+    }
+
+    # Boundary: empty blocks list still exits 0 without errors
+    empty_tmp = tmp_path / "empty"
+    empty_tmp.mkdir()
+    empty_env = fake(
+        empty_tmp,
+        rex='case "$1" in --autostart=false) echo "sess-1" ;; window) echo \'{"windows":[]}\' ;; block) echo \'{"blocks":[]}\' ;; *) exit 1 ;; esac',
+    )
+    empty_keep = empty_tmp / "keep"
+    empty_run = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail\nkeep={shlex.quote(str(empty_keep))}\n{panes_fn}\npanes\n"],
+        capture_output=True, text=True, env=empty_env,
+    )
+    assert empty_run.returncode == 0, empty_run.stderr
+    assert list((empty_keep / "panes").glob("*.html")) == []
+
+
 def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
     root = usage_root(tmp_path)
     team = root / "opt/lane/plugin/bin/team"
