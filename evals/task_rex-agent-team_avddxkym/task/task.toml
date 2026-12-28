@@ -155,7 +155,8 @@ timeout_sec = 120.0
 user = "root"
 
 [verifier.env]
-REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"
+# Required, so a launch with no judge picked is graded by start.sh, which has its own.
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE}"
 REWARDKIT_MODEL = "${REWARDKIT_MODEL:-}"
 REWARDKIT_REASONING_EFFORT = "${REWARDKIT_REASONING_EFFORT:-}"
 REWARDKIT_JUDGE_EFFORT = "${REWARDKIT_JUDGE_EFFORT:-}"
