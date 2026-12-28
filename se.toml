@@ -14,9 +14,4 @@ allow = [
     "runner/tracker.py",
     "environment/world/tracker.py",
     "team/launcher/runtime/check_reset.py",
-    # Archives the server cannot open. Each holds only package or source files, pinned by hash.
-    "environment/services/harbor.tar.gz",
-    "environment/services/ocr.tar.gz*",
-    "environment/packages/uv-cache.tgz",
-    "vendor/harbor-uv-cache.tgz",
 ]
