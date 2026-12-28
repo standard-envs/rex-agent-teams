@@ -1,6 +1,7 @@
 """Pack the local rehearsal with its verified starting files. No images or operator install."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import runpy
@@ -9,13 +10,24 @@ import tarfile
 TASK = Path(__file__).resolve().parent
 
 
+def declared(env):
+    """The inputs a run is allowed to start from, the history as the task holds it: whole or in parts."""
+    state = env / "initial_state"
+    names = json.loads((env / "opening.json").read_text()).keys() - {"history.pack"}
+    history = state / "history.pack"
+    parts = [history] if history.exists() else sorted(state.glob("history.pack.[0-9][0-9][0-9]"))
+    operator = json.loads((env / "sources.json").read_text())["operator"].keys() | {"ocr-action.yml"}
+    return [*(state / name for name in sorted(names)), *parts, *(env / "operator_inputs" / name for name in sorted(operator))]
+
+
 def pack(task, target):
     """Write an exclusive, private archive. Restore with tar -xf in a fresh directory."""
     task = task.resolve()
     if target.resolve().is_relative_to(task):
         raise ValueError("Write the archive outside task/")
     env = task / "environment"
-    seeds = runpy.run_path(str(task / "bootstrap.py"))["prepare"]()
+    runpy.run_path(str(task / "bootstrap.py"))["prepare"]()
+    seeds = declared(env)
     files = [
         task / name
         for name in (
