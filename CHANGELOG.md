@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `LANE_MCP` names the MCP servers of one lane on the sandbox service: `LANE_CLOUD=se LANE_MCP=linear,cloudflare ./lane up seo`. Without it a lane gets the manifest's, Linear.
 - Plain Docker lanes can use your app's own keys without reading them: `LANE_APP_KEYS="CLOUDFLARE_API_TOKEN=api.cloudflare.com/client/v4/graphql"` names a key in `.env` and the only addresses it works at.
 - Lanes on the sandbox service get your scripts in `local/bin/`, such as `lane-setup` and `lane-review`, as Docker lanes do. The rest of `local/` still stays on your Mac.
 - On the sandbox service, the shells a seat opens keep the seat's own run and name for tracing. They read the machine's, `sandbox-<id>` and `sandbox`, from the lane's settings file.

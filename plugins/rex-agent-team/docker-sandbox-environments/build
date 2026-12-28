@@ -65,6 +65,11 @@ if [[ ${1-} == stage ]]; then
     else
         cp "$here/sandbox.se.toml" "$stage/se.toml"
     fi
+    if [[ -n ${LANE_MCP-} ]]; then  # this launch's servers, in place of the manifest's
+        servers="mcp = $(jq -cn --arg s "$LANE_MCP" '[$s | splits("[, ]+") | select(. != "")]')" \
+            awk '/^mcp = / { print ENVIRON["servers"]; next } 1' "$stage/se.toml" > "$stage/se.toml.new"
+        mv "$stage/se.toml.new" "$stage/se.toml"
+    fi
     if [[ -n ${LANE_TAILNET-} ]]; then
         tailnet=$(jq -n --arg tailnet "$LANE_TAILNET" '$tailnet')
         printf 'tailnet = %s\n' "$tailnet" >> "$stage/se.toml"
