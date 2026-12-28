@@ -74,6 +74,14 @@ def test_an_effort_changed_alone_reaches_the_start_line(name, agent):
     assert "low" in line and old["reasoning"] not in line
 
 
+@pytest.mark.parametrize("model", ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-neon"])
+def test_a_picked_level_replaces_the_one_in_the_models_name(model):
+    for name in (STARTUP, SPRINT):
+        _, after, changed = started({"agent7": {"model": model, "reasoning": "low"}}, name)
+        assert changed["agent7"] == {"cli": "agy", "model": "gemini-4-neon-low"}
+        assert after["seats"][6]["model"] == "gemini-4-neon-{reasoning}"
+
+
 def test_one_pick_changes_only_its_own_agent():
     before, after, changed = started({"agent3": {"cli": "codex", "model": "gpt-6-luna", "reasoning": "low"}})
     seat = after["seats"].pop(2)
