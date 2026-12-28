@@ -20,6 +20,8 @@ export SSL_CERT_FILE=/tmp/lab.crt GIT_SSL_CAINFO=/tmp/lab.crt PGHOST=/tmp PGPORT
 ENV
 rex ls >/dev/null
 /opt/plugin/launch/mac /home/agent/workspace/general-environments --workspace gym --run probe >"$HOME/launch.log" 2>&1 || { tail -5 "$HOME/launch.log";exit 1; }
+# lane-start takes this reading in a real lane; the lead's closing report compares against it.
+lane-commits start "$(readlink -f /workspace)" >/dev/null || true
 psql rex_agent_team -Atc 'select count(*) from seats'
 export TEAM_RUN="$HOME/runs/probe"
 ls -1 "$TEAM_RUN" >/dev/null

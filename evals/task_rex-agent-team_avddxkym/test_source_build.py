@@ -54,7 +54,9 @@ class SourceBuild(unittest.TestCase):
             opening.mkdir()
             (opening / "shallow").touch()
             (opening / "manifest.json").write_text('{"initial_checkout": "opening"}')
-            (opening / "initial-state.json").write_text('{"open_pulls": [{"sha": "pull"}]}')
+            (opening / "initial-state.json").write_text(
+                '{"base_sha": "opening", "open_pulls": [{"sha": "pull"}]}'
+            )
             config = task / "environment/plugin/docker-sandbox-environments/etc/codex"
             config.chmod(0o700)
             (config / "config.toml").chmod(0o600)
@@ -85,7 +87,7 @@ if [ -f lane.dockerfile ]; then
 else
     test -f Dockerfile
     test -f start.py
-    echo services
+    case "$*" in *"--build-arg=HISTORY_COMMIT=opening "*) echo services;; esac
 fi
 """)
             docker.chmod(0o755)

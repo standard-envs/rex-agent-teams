@@ -47,6 +47,30 @@ def pick(roster, picks):
     return started
 
 
+def label(roster, group, changed):
+    """Name each changed agent after the model it now runs, so the lineup's rungs still hold.
+
+    A second agent on one model gets a number and that model's rungs. A model the lineup has
+    no name for keeps its agent's own."""
+    seats = {f"agent{i}": seat for i, seat in enumerate(roster["seats"], 1)}
+    known = sorted((s["model_window"] for s in seats.values()), key=len, reverse=True)
+    runs = {name: next((k for k in known if k in seats[name]["model"]), None)
+            for name in changed if name in seats}
+    taken = {seat["model_window"] for name, seat in seats.items() if not runs.get(name)}
+    for name, family in runs.items():
+        if not family:
+            continue
+        window, number = family, 1
+        while window in taken:
+            number += 1
+            window = f"{family}{number}"
+        taken.add(window)
+        seats[name]["model_window"] = window
+        for rung in group.get("rungs", {}).values():
+            if family in rung and window not in rung:
+                rung.append(window)
+
+
 def started_effort(seat):
     """The effort in an agent's start line, or nothing when the line has no place for one."""
     return seat.get("reasoning") if "{reasoning}" in seat["model"] + seat["command"] else None
@@ -58,6 +82,7 @@ if __name__ == "__main__":
     base = json.loads((lineups / group["roster"]).read_text())
     group["roster"] = "trial-roster.json"
     changed = pick(base, json.loads(sys.argv[1]))
+    label(base, group, changed)
     Path("/tmp/trial-roster.json").write_text(json.dumps(base))
     Path("/tmp/trial-lineup.json").write_text(json.dumps(group))
     print(json.dumps(changed))

@@ -96,11 +96,21 @@ def build(platform, prefix, cold):
     """Only send build inputs to Docker. Never include trial data or grading files."""
     runpy.run_path(str(TASK / "stage_plugin.py"))["stage"](TASK)
     verify_dependencies(ENV / "services")
-    cmd = ["docker", "build", "--platform", platform]
+    # These images never leave the machine, so compressing them only costs time: exporting the
+    # lane took 7 minutes of a 20-minute setup on 28 December.
+    output = "type=image,compression=uncompressed,unpack=true"
+    cmd = ["docker", "build", "--platform", platform, "--output", output]
     if cold:
         cmd.extend(["--no-cache", "--pull"])
+    history = {
+        "HISTORY_REPOSITORY": json.loads((ENV / "sources.json").read_text())["repository"],
+        "HISTORY_COMMIT": json.loads(
+            (ENV / "initial_state/initial-state.json").read_text()
+        )["base_sha"],
+    }
+    inputs = [f"--build-arg={name}={value}" for name, value in history.items()]
     subprocess.run(
-        [*cmd, "-t", prefix + ":services", str(ENV / "services")], check=True
+        [*cmd, *inputs, "-t", prefix + ":services", str(ENV / "services")], check=True
     )
     with tempfile.TemporaryDirectory() as tmp:
         lane_context(Path(tmp))
