@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Docker lane headless Codex config (`/etc/codex/config.toml` and `bin/lane-proxy`) sets `approval_policy = "never"` and `sandbox_mode = "danger-full-access"` so headless Codex reviews can inspect diffs inside Docker containers; `scripts/review.py` fails closed on blocked-sandbox (`bwrap`) output even on exit `0` and runs `review_fallback` when configured; and `orchestrator-loop`, `seat-basics`, and `review-findings` clarify `board add`/`team log` syntax, Stop 1 sizing and shared-file `--needs` ordering, `Partial read` byte truncation, hold-release and check-log verification, explicit `git add`, `pulls/comments/<comment_id>` replies, and sandbox-blocked review handling. Needs `./build && ./lane upload` for the Codex config and `lane-proxy` changes.
+
 - The startup and Sprint evals grade with Claude Code on `claude-opus-5-5` when no judge is set, instead of stopping.
 
 - The startup and Sprint evals start each agent on the CLI, model and effort its row in `task.toml` names, and record each agent's role and effort. A run no longer changes its own task folder.

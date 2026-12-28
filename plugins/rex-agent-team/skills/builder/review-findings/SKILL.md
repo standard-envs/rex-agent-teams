@@ -53,7 +53,11 @@ patch opened the edge the next round found. This is the way a round goes instead
    round of replies alone needs no push.
 7. **Fix every valid finding in one push**, run the tests again after the last edit, then reply on
    each thread with what changed. Commit practical feature-behavior tests rather than synthetic
-   crash/malformed-state matrices or mock call-ledger assertions. Where the repo wants a note at a flagged line, it goes with the next
+   crash/malformed-state matrices or mock call-ledger assertions, and check new tests against the target repo's own
+   `AGENTS.md`/`CLAUDE.md` test rules before pushing. For single-comment REST reads or edits use
+   `repos/OWNER/NAME/pulls/comments/<comment_id>` (omitting `/<pr>`), and pass markdown reply bodies via
+   `-F body=@<file>` or single-quoted arguments (never unquoted bash backticks or hand-rolled multi-variable GraphQL
+   mutations). Where the repo wants a note at a flagged line, it goes with the next
    real fix, never in a push of its own. When declining a bot finding that will otherwise be re-raised on
    later pushes (such as a suggested cap or guard the architecture intentionally omits), record a one-line
    comment at the flagged line on the next real push (or explain why in the PR reply when no push is needed)
@@ -66,7 +70,9 @@ patch opened the edge the next round found. This is the way a round goes instead
 
 Run it last before Stop 2: first rebase onto the base, then search the diff for private names and fix them,
 then commit, then review. After it, do not rebase or amend before the push unless GitHub or the orchestrator
-says the branch conflicts.
+says the branch conflicts. If a local review receipt or transcript shows the reviewer could not execute shell
+commands or inspect the diff (such as a `bwrap` sandbox error), never report `review.py` as passed — flag it to
+the orchestrator immediately.
 
 Before Stop 2, rehearse each safe copyable block in a disposable fixture. Substitute documented inputs,
 keep inherited Git settings and simulate a failed directory change. Check that later steps cannot run

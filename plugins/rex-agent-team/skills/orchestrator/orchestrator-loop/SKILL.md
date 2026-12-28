@@ -168,8 +168,10 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    never the reason to skip it.
    When a ticket with an open PR is dropped (`board drop`), immediately `board reassign` or `board block` it in
    the same turn so an unowned open PR does not block subsequent assignments.
-   When a seat you stopped has answered the mistake, check it and `board release` the seat, or give its ticket
-   to another, in that same turn.
+   When a seat you stopped has answered the mistake, read both its `board answer` and the cited file or command
+   output lines uncut (checking for `Partial read ... byte limit` truncation) yourself before running
+   `board release <seat>` — never release a hold or claim verification from a seat's relay alone — or give its
+   ticket to another, in that same turn.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
@@ -224,6 +226,9 @@ arrive, is fixed before you send new work. A takeover is `board reassign <ticket
   passed until every required pass criterion is met.
 - Verify remote branches and PR state directly in this turn before reporting them as confirmed, instead of
   relaying a seat's report as your own check.
+- Copy a merged PR's letter grade and round count directly from `board outcome`'s output read in this turn; never
+  write a grade before reading it.
+- Never label a failing check in `gh pr checks` a "timeout" from its elapsed duration without reading its job log.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the
 board? Call a test a flake only after measured repeat runs on main.
@@ -256,7 +261,9 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   whoever is free. Before you pass one of its findings on, open the code behind it.
 - Viewer privacy, permission pools, shared-reader visibility, races, filesystem/symlink/archive security boundaries,
   and async cache/draft invalidation state machines are `hard` class, whatever their size.
-- A `board add` title is at most 200 characters and a `why` at most 300: put the rest in the spec.
+- `board add` has no `--why` flag (`board add "<title>" --id <ID> --class <class> --spec <path>`): its title is at
+  most 200 characters, while `why` (at most 300 characters) belongs to `board block`, `board drop`, `board reopen`,
+  and `board reassign`; put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
 - A ticket holds one PR, one worktree and one outcome. A second PR, in another repo too, is a ticket of its own
   (`board add ... --needs <the first>`) before its branch is pushed: on the first ticket its review reaches nobody
@@ -279,9 +286,11 @@ while a mistake persists, `board release` after verification or `board wrong` wi
 Reject failure behavior that conflicts with the brief. Ask what still works if an optional service fails.
 
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
-  against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
-  `max_pr_lines` is split first; it counts changed lines outside tests and lockfiles, not files, so a
-  plan that touches many files is split too). Never approve a change that alters a user's task or eval
+  against the seat's, the seat's card for that class, and the planned size (`board size`; `max_pr_lines` is a
+  ceiling, not a target — split multi-surface plans over ~500 planned non-test lines when cleanly separable, and
+  anything bigger than `max_pr_lines` is split first; it counts changed lines outside tests and lockfiles, not files,
+  so a plan that touches many files is split too). Order parallel tickets editing the same shared seed or index file
+  with `--needs` (or defer shared-file edits to one ticket) to avoid rebase cascades. Never approve a change that alters a user's task or eval
   behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
   a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
   masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
@@ -340,7 +349,10 @@ Record each round as it ends (the `report-cards` skill). A seat says a PR is rea
 `board ready <pr>`'s output pasted in; refuse one without it. Configure `review_fallback` in `team.toml` so
 `review.py` falls back automatically on provider HTTP 429 rate limits; when `review.py` fails with a provider rate
 limit (HTTP 429) and no fallback is set, switch `review_command` or `review_commands` in `team.toml` in the same turn rather than
-instructing a seat to run a headless reviewer CLI directly (which `team_guard` refuses).
+instructing a seat to run a headless reviewer CLI directly (which `team_guard` refuses). Never accept or normalize
+a local review whose receipt or transcript shows the reviewer could not inspect the diff (such as a `bwrap` or
+sandbox error); fix or switch `review_command`/`review_commands` or set `review_fallback` in `team.toml` in the
+same turn.
 
 **The PR queue reports results and delays.** `hooks/pr_queue.py`, started with the run, reads the repo's
 open PRs (`$TEAM_REPO`, else the run's repo), and those on the run's tickets in each other repo one of them has
@@ -429,7 +441,7 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    prohibits it with the approval given) is never merged with `--admin` on that ruling: ask about that rule. Before you
    recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
    it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
-5. In the same step: `team log`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
+5. In the same step: `team log orchestrator "<event>" "<detail>"`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
    before closing it), the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
    At each merge, once `board done <ticket>` and `board outcome <ticket> [--repo OWNER/NAME]` (no extra status word)

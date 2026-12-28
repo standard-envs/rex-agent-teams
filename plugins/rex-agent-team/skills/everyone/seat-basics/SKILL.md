@@ -38,6 +38,8 @@ Each item here cost a seat a turn or more in an earlier run.
   (`team send <seat> - <<'EOF'`), never inside double quotes: bash expands backticks and `$` inside double quotes
   before `team send` runs.
 - No push before the orchestrator's Stop 2 "approved".
+- Stage only explicit edited file paths (`git add <file>...`), never `git add .` or whole directories (`git add web/`)
+  that can sweep in untracked test or cache artifacts.
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
   runs the hook: before it, run only the tests, linter and type checks of the files you changed, and the repo's
   docs or contract check when it takes under a minute. A test file that names a function, route, command, table
@@ -202,8 +204,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - `board ran` is the proof run. Fix and test locally, and record a real run only when you expect it to pass.
 - When a probe stubs a service or runtime unavailable on the lane (such as Docker), report it as a stubbed probe
   and never call it "the real run".
-- A tool's 'truncated output' warning means you have not read it. Read the saved file or the rest in
-  slices before writing 'read', 'all', 'none' or a cause.
+- A tool's 'truncated output' warning or a `Partial read` byte-limit notice (for example,
+  `truncated at the 46080-byte limit`) means the skipped bytes are unread. Read the saved file or the rest with
+  `ByteOffset` or slices before attesting or writing 'read in full', 'all', 'none' or a cause.
 - Join a check to the commit with `&&`, never `;`.
 - Under `board ran` or any nested `bash -c` pipeline piped to `head` or `tail`, put `set -o pipefail` inside the
   inner shell so a script error is never masked as exit 0.

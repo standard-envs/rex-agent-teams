@@ -749,7 +749,7 @@ def test_with_a_fallback_set_the_seat_still_sees_the_review_as_it_comes(run, tmp
     """A review's log that stays empty until the end reads as a hung job."""
     repo = tmp_path / "wt"
     repo.mkdir()
-    code = "import sys, review; from pathlib import Path; review.run_reviewer(sys.argv[1], None, Path(sys.argv[2]), dict(__import__('os').environ), True)"
+    code = "import sys, review; from pathlib import Path; review.run_reviewer(sys.argv[1], None, Path(sys.argv[2]), dict(__import__('os').environ))"
     command = "echo first; echo second >&2; while [ ! -e seen ]; do sleep 0.02; done; echo last"
     with subprocess.Popen([sys.executable, "-c", code, command, str(repo)], cwd=PLUGIN / "scripts", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p:
         watchdog = threading.Timer(5, p.kill)
@@ -807,6 +807,76 @@ def test_review_fallback_runs_on_builtin_claude_429_and_skips_non_429_or_same_co
     (run / "team.toml").write_text(f"review_command = {json.dumps(same)}\nreview_fallback = {json.dumps(same)}\n")
     assert review.main([*argv, "--again", "retry"]) == 1
     assert len((repo / "runs").read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_review_fails_closed_on_sandbox_error_without_fallback(
+    run, tmp_path, monkeypatch, capsys, exit_code, stream
+):
+    redir = " >&2" if stream == "stderr" else ""
+    primary = f"echo 'bwrap: No permissions to create a new namespace, likely because the container is unprivileged'{redir}; exit {exit_code}"
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, f"review_command = {json.dumps(primary)}\n")
+    assert review.main(argv) == 1
+    err = capsys.readouterr().err
+    assert "sandbox" in err.lower()
+    assert review_notes(run) == []
+
+
+@pytest.mark.parametrize("signal_text", [
+    "bwrap: No permissions to create a new namespace, likely because the container is running without user namespaces",
+    "bwrap: setting up uid map: Permission denied",
+    "bwrap: Can't mount proc on /newroot/proc: Operation not permitted",
+    "bwrap: Failed to mount /dev",
+    '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"bwrap: No permissions to create a new namespace"}}',
+])
+@pytest.mark.parametrize("exit_code", [0, 1])
+@pytest.mark.parametrize("option_order", ["flags_before", "seat_after", "base_first"])
+def test_review_runs_fallback_on_sandbox_error_across_option_orders(
+    run, tmp_path, monkeypatch, capsys, signal_text, exit_code, option_order
+):
+    primary = f"printf '%s\\n' {shlex.quote(signal_text)} >&2; exit {exit_code}"
+    fallback = 'printf "%s|%s" "$TEAM_REVIEW_BASE" "${TEAM_TRANSPORT-unset}" > fallback-seen; echo fallback ok'
+    toml = f"review_command = {json.dumps(primary)}\nreview_fallback = {json.dumps(fallback)}\n"
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)
+    monkeypatch.setenv("TEAM_TRANSPORT", "rex")
+    if option_order == "flags_before":
+        argv = ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+    elif option_order == "seat_after":
+        argv = ["T1", "--base", "main", "--run", str(run), "--seat", "agent1"]
+    else:
+        argv = ["--base", "main", "T1", "--seat", "agent1", "--run", str(run)]
+    assert review.main(argv) == 0
+    err = capsys.readouterr().err
+    assert "sandbox" in err.lower()
+    assert (repo / "fallback-seen").read_text() == "main|unset"
+    assert review_notes(run) == ["local review by the run's review_fallback (primary sandbox blocked)"]
+
+
+def test_review_fallback_sandbox_error_also_fails_closed(run, tmp_path, monkeypatch, capsys):
+    primary = "echo 'bwrap: No permissions to create a new namespace'; exit 0"
+    fallback = "echo 'bwrap: setting up uid map: Permission denied' >&2; exit 0"
+    toml = f"review_command = {json.dumps(primary)}\nreview_fallback = {json.dumps(fallback)}\n"
+    _, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    assert review.main(argv) == 1
+    assert "sandbox" in capsys.readouterr().err.lower()
+    assert review_notes(run) == []
+
+
+@pytest.mark.parametrize("finding", [
+    "script.py should catch bwrap errors",
+    "- P1: bwrap: No permissions to create a new namespace can happen in containers",
+    "The reviewer mentions bwrap: Failed to mount in prose",
+    'Note: "aggregated_output":"bwrap: No permissions" is logged by the harness',
+])
+def test_review_prose_mentioning_bwrap_does_not_trigger_sandbox_error(
+    run, tmp_path, monkeypatch, finding
+):
+    toml = f"review_command = {json.dumps(f'printf %s\\\\n {shlex.quote(finding)}')}\nreview_fallback = \"touch fallback-ran\"\n"
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    assert review.main(argv) == 0
+    assert not (repo / "fallback-ran").exists()
+    assert review_notes(run) == ["local review by the run's review_command"]
 
 
 @pytest.mark.parametrize("tool", [

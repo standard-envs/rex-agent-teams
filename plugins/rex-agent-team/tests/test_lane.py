@@ -2084,7 +2084,12 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
     assert "export DEEPSEEK_BASE_URL=https://box.example.ts.net:8317/v1\n" in shell
     assert (tmp_path / "sudo").read_text() == "tee /etc/codex/config.toml\n"
     codex = (tmp_path / "etc-codex").read_text()
-    assert 'base_url = "https://box.example.ts.net:8317/v1"\nenv_key = "LANE_PROXY_KEY"\n' in codex
+    codex_cfg = tomllib.loads(codex)
+    assert codex_cfg["approval_policy"] == "never"
+    assert codex_cfg["sandbox_mode"] == "danger-full-access"
+    assert codex_cfg["model_provider"] == "lane"
+    assert codex_cfg["model_providers"]["lane"]["base_url"] == "https://box.example.ts.net:8317/v1"
+    assert codex_cfg["model_providers"]["lane"]["env_key"] == "LANE_PROXY_KEY"
     assert json.loads(agy.read_text()) == {"colorScheme": "dark", "modelProvider": "gemini"}
     grok = (tmp_path / ".grok/config.toml").read_text()
     assert grok.startswith("[network]\n") and "[ui]\nscroll_speed = 50\n" in grok
@@ -2098,6 +2103,13 @@ def test_every_agent_in_a_lane_is_sent_to_your_own_proxy(tmp_path):
         moved = "gemini-api://{model}" if was["cli"] == "agy" else "{model}"
         assert now == was | {"command": was["command"].replace("{model}", moved)}
     assert any(s["cli"] == "agy" for s in after["seats"])
+
+
+def test_etc_codex_config_disables_sandbox_for_headless_reviews():
+    codex_cfg = tomllib.loads((HERE / "etc/codex/config.toml").read_text())
+    assert codex_cfg["approval_policy"] == "never"
+    assert codex_cfg["sandbox_mode"] == "danger-full-access"
+    assert codex_cfg["model_provider"] == "lane"
 
 
 @pytest.mark.parametrize(
