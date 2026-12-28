@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Open the whole team in terminals: one Rex tab named after the lane, a pane per seat.
+#   lane-start <lane> [owner/name | git URL | folder]
+set -euo pipefail
+declare +x launch_prompt="${SE_PROMPT-}"
+unset SE_PROMPT
+[[ ! -r /opt/lane/lane.env ]] || . /opt/lane/lane.env
+lane=${1:?usage: lane-start <lane> [owner/name | git URL | folder]}
+dir=${2:-$PWD}
+if [[ -n ${SE_NAME-} ]]; then
+    [[ -n ${LANE_PROXY-} ]] || export LANE_PROXY=${ANTHROPIC_BASE_URL-}
+    [[ -n ${LANE_PROXY_KEY-} ]] || export LANE_PROXY_KEY=${ANTHROPIC_AUTH_TOKEN-}
+fi
+# Clear any image-layer scratch/runtime dirs that CLIs rename at startup: on Linux overlayfs,
+# rename(2) on a lowerdir directory fails with EXDEV (Cross-device link), crashing Grok and warning Codex.
+rm -rf ~/.codex/tmp ~/.grok/runtime
+# Plain Docker lanes pass a made-up GH_TOKEN (lane-keys.py has the real one): store it via gh and
+# configure git's credential helper before lane-repo clones, so git fetches inside lane-ready (which clears *TOKEN*
+# env vars, e.g. uv sync of private GitHub dependencies) can still authenticate.
+if [[ -n ${GH_TOKEN-}${GITHUB_TOKEN-} ]]; then
+    (umask 077; printf '%s\n' "${GH_TOKEN:-${GITHUB_TOKEN-}}" |
+        env -u GH_TOKEN -u GITHUB_TOKEN gh auth login --hostname github.com --git-protocol https --with-token) >/dev/null 2>&1 || true
+    gh auth setup-git >/dev/null 2>&1 || true
+fi
+if [[ -n ${SE_NAME-} && -n ${SE_REPO-} ]]; then
+    clone=/workspace/${SE_REPO##*/}
+    if [[ -d $clone/.git ]]; then
+        mkdir -p "$HOME/workspace"
+        link=$HOME/workspace/${SE_REPO##*/}
+        [[ -e $link || -L $link ]] || ln -s "$clone" "$link"
+    fi
+    dir=$(lane-repo "$SE_REPO" "${SE_BRANCH-}")
+fi
+[[ -d $dir ]] || dir=$(lane-repo "$dir")
+dir=$(cd -- "$dir" && pwd -P)
+# Where the work starts, as pulled: run.json keeps it with the run the Mac saves.
+lane-commits start "$dir" || echo "lane-start: where the repo started could not be recorded; run.json will lack it" >&2
+# LANE_PROXY: your own CLI API proxy answers every agent (lane-proxy, from lane-roster below), so no other key or login for them is kept.
+[[ -z ${LANE_PROXY-} ]] ||
+    unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY DEEPSEEK_API_KEY LANE_CODEX_TOKEN LANE_AGY_TOKEN CURSOR_AUTH_TOKEN
+# Claude asks about each repo it has not seen, whatever it was told about the folder above.
+trust=$(jq --arg d "$dir" '.projects[$d].hasTrustDialogAccepted = true' ~/.claude.json)
+printf '%s\n' "$trust" > ~/.claude.json
+# It also asks about an API key it has not seen, by the key's last 20 characters.
+if [[ -n ${ANTHROPIC_API_KEY-} ]]; then
+    seen=$(jq --arg k "$(printf %s "$ANTHROPIC_API_KEY" | tail -c 20)" '.customApiKeyResponses.approved = [$k]' ~/.claude.json)
+    printf '%s\n' "$seen" > ~/.claude.json
+fi
+# Grok and Antigravity read their login from a file, so one that local/secrets hands over goes there.
+# Antigravity's has no refresh token: with one, it tries to renew a stand-in and fails.
+if [[ -n ${LANE_AGY_TOKEN-} ]]; then
+    (umask 077; jq -n '{token: {access_token: env.LANE_AGY_TOKEN, token_type: "Bearer"}, auth_method: "consumer"}' \
+        > ~/.gemini/antigravity-cli/antigravity-oauth-token)
+fi
+if [[ -n ${CURSOR_AUTH_TOKEN-} ]]; then
+    (umask 077; jq -n --arg e "$(date -u -d '+60 days' +%FT%TZ)" '{"cursor::session":
+        {key: env.CURSOR_AUTH_TOKEN, auth_mode: "oidc", create_time: (now | todate), user_id: "lane", email: "lane@localhost",
+         expires_at: $e, oidc_issuer: "https://cursor.com"}}' > ~/.grok/auth.json)
+fi
+# Rex gives its terminals none of this environment, so every shell reads it from a file: the image's
+# settings, the logins, the certificates Docker's proxy needs trusted and, on a machine of your own, the way to that proxy:
+# there it adds a key only to a request sent through it.
+# SE_WORKFLOW_RUN and SE_WORKFLOW_SEAT stay out: the sandbox service's name the machine, and every shell a seat opens reads
+# this file, so they would replace the names its launch line gave it.
+(umask 077; touch "$HOME/.lane-env")
+chmod 600 "$HOME/.lane-env"
+for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
+    IS_SANDBOX DISABLE_AUTOUPDATER ENABLE_CLAUDEAI_MCP_SERVERS GROK_DISABLE_AUTOUPDATER GROK_WORKFLOWS \
+    GROK_SUBAGENTS PI_SKIP_VERSION_CHECK AGY_CLI_FORCE_FILE_TOKEN_STORAGE AGY_CLI_AUTO_COMPACT_OVERRIDE \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT \
+    MISE_LOCKED MISE_LOCKFILE LANE_CODEX_TOKEN LANE_AGY_TOKEN CURSOR_AUTH_TOKEN DEEPSEEK_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY \
+    CLAUDE_CODE_OAUTH_TOKEN GH_TOKEN GITHUB_TOKEN NODE_EXTRA_CA_CERTS NODE_USE_ENV_PROXY SSL_CERT_FILE \
+    REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO MCP_GATEWAY_URL LANE_MCP_URL LANE_MCP_KEY \
+    ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN LANE_PROXY LANE_PROXY_KEY NPM_CONFIG_PREFIX GH_REPO TEAM_PLUGINS_ROOT LANE_RTK \
+    SE_NAME SE_REPO SE_BRANCH SE_WORKFLOW_ID SE_WORKFLOW_URL SE_WORKFLOW_KEY; do
+    [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
+done > ~/.lane-env
+# The app keys a plain Docker lane was given, by the names ./lane listed (LANE_APP_KEYS): made-up ones, for every shell.
+if [[ -s ~/.lane-keys ]]; then
+    while read -r v _; do
+        [[ ! $v =~ ^[A-Z][A-Z0-9_]*$ || ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
+    done < ~/.lane-keys >> ~/.lane-env
+fi
+# board ready and board outcome read the PR's repo from GH_REPO when a carried worktree is gone.
+if [[ -z ${GH_REPO-} ]]; then
+    origin=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
+    if [[ $origin =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$ ]]; then
+        printf 'export GH_REPO=%q\n' "${BASH_REMATCH[2]%.git}" >> "$HOME/.lane-env"
+    fi
+fi
+# The plugin's own repo, for seats to read: its folder is LANE_PLUGIN_CHECKOUT.
+lane-plugin >> "$HOME/.lane-env"
+# Live tracing: connect before recording the workflow, and hand se its stand-in key on stdin only.
+se_connect() {  # [--cli <name>]: in a folder that is deleted after, as se writes a project file where it runs
+    printf '%s\n' "$LANE_WORKFLOW_KEY" | (cd "$dir_se" && timeout 10 se workflow connect "$LANE_WORKFLOW_ID" --key-stdin "$@") >/dev/null 2>&1
+}
+se_connect_cli() { se_connect --cli "$1"; }
+# The sandbox service names the workflow itself and lets nothing in the lane read it, so `se workflow connect` cannot run there:
+# se's own installer adds the hooks, from the release that lane.dockerfile pins. -I keeps Python from loading a file of
+# the repo in its place, as this runs in the lane's working folder.
+se_add_hooks() {
+    "$(uv tool dir)/standardenvs/bin/python" -I - "$1" >/dev/null 2>&1 <<'PY'
+import sys
+from ge_cli import _workflow
+_workflow._replace_settings(*_workflow._INSTALLERS[sys.argv[1]]())
+PY
+}
+trace_seats() {  # <command>: adds the hooks of the CLI it is given, by se's name for it
+    # Claude Code's hooks are a plugin, and the launcher has every Claude seat load what is in this folder.
+    cp -R ~/.local/share/live-traces/plugins/live-traces "${TEAM_PLUGINS_ROOT-}/" ||
+        echo "lane-start: the live-traces plugin could not be added, so Claude Code seats are not traced" >&2
+    # The hooks of the others go in each on its own: one that fails leaves only that CLI's seats untraced.
+    local cli
+    for cli in codex:codex antigravity:agy pi:pi grok:cursor-agent; do  # se's name for it, and its command
+        ! command -v "${cli#*:}" >/dev/null 2>&1 || "$1" "${cli%:*}" ||
+            echo "lane-start: se could not add its hooks, so ${cli%:*} seats are not traced" >&2
+    done
+}
+if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
+    # LANE_WORKFLOW_KEY is a made-up one in every lane: Docker's proxy has the real key, or lane-keys.py beside a plain Docker lane.
+    if ! command -v se >/dev/null 2>&1; then
+        echo "lane-start: se is not installed, so live tracing is off" >&2
+    elif [[ -z ${LANE_WORKFLOW_KEY-} || -z ${LANE_WORKFLOW_URL-} ]]; then
+        echo "lane-start: LANE_WORKFLOW_KEY or LANE_WORKFLOW_URL is missing, so live tracing is off" >&2
+    elif ! printf '%s\n' "$LANE_WORKFLOW_KEY" | timeout 10 se auth --url "$LANE_WORKFLOW_URL" --key-stdin >/dev/null 2>&1; then
+        echo "lane-start: se auth failed; live tracing is off" >&2
+    else
+        dir_se=$(mktemp -d) || dir_se=
+        if [[ -n $dir_se ]] && se_connect; then
+            export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=$lane
+            printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$lane" >> "$HOME/.lane-env"
+            trace_seats se_connect_cli
+        else
+            echo "lane-start: se workflow connect failed; live tracing is off" >&2
+        fi
+        [[ -z $dir_se ]] || rm -rf -- "$dir_se"
+    fi
+elif [[ -n ${SE_NAME-} && -n ${SE_WORKFLOW_ID-} ]]; then
+    # The launcher gives each seat its run and its name when it knows the lane (scripts/orchestra.py).
+    export SE_WORKFLOW_LANE=$lane
+    printf 'export SE_WORKFLOW_LANE=%q\n' "$lane" >> "$HOME/.lane-env"
+    trace_seats se_add_hooks
+fi
+unset LANE_WORKFLOW_KEY
+# The browser trusts only the certificates in its own store, added one at a time.
+if [[ -f ${NODE_EXTRA_CA_CERTS-} ]]; then
+    mkdir -p ~/.pki/nssdb
+    certs=$(mktemp -d)
+    awk -v d="$certs" '/BEGIN CERT/ { f = d "/" ++n } f { print > f } /END CERT/ { close(f); f = "" }' "$NODE_EXTRA_CA_CERTS"
+    [[ -f ~/.pki/nssdb/cert9.db ]] || certutil -d sql:"$HOME/.pki/nssdb" -N --empty-password
+    for c in "$certs"/*; do
+        certutil -d sql:"$HOME/.pki/nssdb" -A -t C,, -n "docker-${c##*/}" -i "$c" || echo "lane-start: lane-browser may refuse pages: it does not trust $NODE_EXTRA_CA_CERTS" >&2
+    done
+    rm -r -- "$certs"
+fi
+roster=$(lane-roster "$(jq -r .roster /opt/lane/lane.json)")
+# Every shell reads the lane's settings, and one whose HOME has none (a repo's test that sets its own) still starts:
+# the bare line a lane made before this wrote failed that test in the repo's pre-push hook (2026-12-13).
+persist=/etc/sandbox-persistent.sh
+src='if [ -r "$HOME/.lane-env" ]; then . "$HOME/.lane-env"; fi'
+bare=$(printf '. %s/.lane-env' '~')  # the line as those lanes wrote it, with its tilde
+if grep -qxF "$bare" "$persist"; then
+    kept=$(grep -vxF "$bare" "$persist" || true)
+    { [[ -z $kept ]] || printf '%s\n' "$kept"; } > "$persist"
+fi
+grep -qxF "$src" "$persist" || printf '%s\n' "$src" >> "$persist"
+shims='case ":$PATH:" in *":$HOME/.local/share/mise/shims:"*) ;; *) export PATH="$PATH:$HOME/.local/share/mise/shims" ;; esac'
+grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
+# A plain Docker lane has no gateway of Docker's: its tools are at LANE_MCP_URL, whose key is added beside the lane.
+[[ -n ${MCP_GATEWAY_URL-} ]] || MCP_GATEWAY_URL=${LANE_MCP_URL-}
+# Linear and whatever else the lane was created with, for every seat's CLI.
+[[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
+# The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
+# same name: the page takes comments only at its own port, so the tunnel has to use it at both ends.
+/opt/lane/plugin/server/setup-db
+# The team is the lane's name, and ./lane on the Mac left this board's history in ~/.lane-carry: it goes in
+# before any seat starts, so the board, its report cards and its notes go on from the last lane of this name.
+[[ ! -s ~/.lane-carry ]] ||
+    psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f /opt/lane/carry-in.sql < ~/.lane-carry
+port=$((20000 + $(printf %s "$lane" | cksum | cut -d" " -f1) % 10000))
+# LANE_WITHOUT: the seats to leave out, by their names in the roster (model_window). A roster with seats of its own
+# brings the `rungs` that name them, in place of lane.json's.
+jq --arg l "$lane" --argjson p "$port" --arg r "$roster" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
+    | .rungs = ($own[0].rungs // .rungs) | .without as $w | .rungs |= map_values(. - $w)' /opt/lane/lane.json > ~/.lane.json
+run=/opt/lane/plugin/templates/team-run/team.toml
+# LANE_REVIEW: the command that reviews a ticket before its first push.
+if [[ -n ${LANE_REVIEW-} ]]; then
+    set=$(line="review_command = $(jq -n env.LANE_REVIEW)" awk '/^(# )?review_command = / { print ENVIRON["line"]; next } 1' "$run")
+    printf '%s\n' "$set" > "$run"
+fi
+# The orchestrator runs setup_check once, in the repo, before any seat pushes: it says which CLI has no tracker
+# tools and what the repo's pre-push hook lacks, and fails if either finds a gap. A lane made with no MCP
+# servers (LANE_MCP=) has no gateway, and only the hook is checked.
+check="lane-ready --check"
+[[ -z ${MCP_GATEWAY_URL-} ]] || check="lane-mcp --check; m=\$?; $check && [ \$m = 0 ]"
+set=$(c=$check awk '/^setup_check = / { print "setup_check = \"" ENVIRON["c"] "\""; next } 1' "$run")
+printf '%s\n' "$set" > "$run"
+# LANE_RTK: rtk's hooks, before any seat starts. A lane whose setup fails still starts, without rtk: with LANE_RTK gone
+# from here and every shell, a hook setup did install hands each command back as typed (bin/rtk).
+if [[ -n ${LANE_RTK-} ]] && ! lane-rtk setup; then
+    echo "lane-start: rtk could not be set up; the seats run without it" >&2
+    unset LANE_RTK
+    echo "unset LANE_RTK" >>~/.lane-env
+fi
+rex server start >/dev/null 2>&1 || true
+# How busy the VM is over the run, kept with its record. It writes its id within milliseconds, long before a save can
+# run; a save that still caught it writing would fail its checksum and refuse, not keep a bad copy.
+# The sampler may outlive a session. Clear its target until the launcher publishes the new roster.
+export LANE_USAGE_RUN=/dev/shm/lane-usage.run
+rm -f "$LANE_USAGE_RUN" || echo "lane-start: could not clear the previous alert target" >&2
+nohup lane-usage >/dev/null 2>&1 </dev/null &
+if [[ -z $launch_prompt ]]; then
+    AGENT_TEAM_MAC_LINEUP=~/.lane.json exec /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"
+fi
+if output=$(AGENT_TEAM_MAC_LINEUP=~/.lane.json /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"); then
+    printf '%s\n' "$output"
+else
+    status=$?
+    printf '%s\n' "$output"
+    exit "$status"
+fi
+run=${output%%$'\n'*}
+status=0
+printf %s "$launch_prompt" | /opt/lane/plugin/bin/team --run "$run" send orchestrator - --from launcher >&2 || status=$?
+case $status in
+    0|3|4) ;;  # team.py sent it, even if UNSEEN or UNLOGGED.
+    *) exit "$status" ;;
+esac

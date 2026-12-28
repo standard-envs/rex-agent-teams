@@ -1,0 +1,453 @@
+#!/usr/bin/python3
+"""Start the Linux server's team: one Rex session with a window per seat of ../lineups/server.json
+(or $AGENT_TEAM_SERVER_LINEUP), which takes its models from its roster (../lineups/server-roster.json).
+launch/server and server/rex-server-orchestra (the Mac's side) call this.
+
+  rex-start-agents [--missing-only] [--refresh-routing] [--dry-run] [directory]
+  rex-start-agents --names | --prefix | --workspace | --team
+  rex-start-agents --board-url
+
+The session is labelled `<sessions prefix><lineup name>` (`server`); each seat is a window labelled
+with its name (orchestrator, agent1, ...) holding one shell, and the seat's launch line is typed
+into that shell, so the CLI runs in the shell and up-arrow plus Enter restarts it. A seat whose
+program is running is left alone; one whose program has exited (its shell is back at the prompt)
+is closed and started again, as a tmux pane_dead window was. Without --missing-only, a seat that is
+running but has no window in `directory` gets a new window there, and that window takes the seat's
+name (the older one is renamed `<seat>@<its directory>`). --refresh-routing writes each seat's
+block, model and command into the registry the orchestrator messages from,
+~/.local/state/rex-agent-team/<lineup>/agents.json (the server lineup's: .../server/agents.json).
+--dry-run prints what would start and changes nothing. --names prints the seat names, one per line.
+
+Rex has no per-session options, so what tmux kept in @team-run, @orchestra-start-directory and
+@orchestra-launch is kept in that registry, under `launches`: {block: {seat, directory, run,
+launch}}. Rex ids are never reused, so a record whose block is gone is dropped.
+
+Two teams can run side by side on one server, each from its own lineup with its own `lineup` name,
+`board_port` and `sessions` prefix: with the prefix "ds-" and the lineup `datasets` the session is
+`ds-datasets`. --prefix prints the prefix ("" without one), --workspace the session label and
+--team the lineup's `lineup` name (default server), for the scripts that find the session.
+
+When the lineup names a `store` (a Postgres DSN), the team keeps its record there:
+- No seat is live: a new run (scripts/teamrun.py) and every seat starts in it.
+- Some are live: their run (each window's recorded run) is reconnected; only missing seats start,
+  into that same run. A live seat with no record was started outside the plugin: it is reported
+  and left alone, never adopted.
+Each seat's launch line exports TEAM_TRANSPORT=rex (without it the plugin's message hooks stay
+inert), and TEAM_SEAT and TEAM_RUN when there is a run. A Claude seat also gets
+`--plugin-dir <host_repo>/plugins/rex-agent-team`, so it loads the hooks that deliver its
+messages and the team's; any other seat gets the team's hooks (scripts/orchestra.py), as on the
+Mac. --refresh-routing also writes the run's seats to the store (a run keeps its repo folder unless
+`directory` is given), and the window `board` of
+the session serves the live board on the tailnet (board_port), and the run's PRs are watched
+(orchestra.start_minder). --board-url prints that URL, or exits 1 saying why there is none.
+"""
+import argparse
+import fcntl
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+from pathlib import Path
+
+plugin = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(plugin / "scripts"))
+import orchestra
+import rexcli
+import store
+import teamrun
+
+SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "login"}
+LAUNCH_KEYS = ("cli", "model", "reasoning", "model_window", "command")
+
+
+def launch_of(seat):
+    return {key: seat[key] for key in LAUNCH_KEYS}
+
+
+def program_exited(info):
+    """Whether the program of a block (the JSON of `rex block call process`) has exited: the
+    foreground process is the block's own shell, back at its prompt. A tool a seat's CLI runs has
+    the CLI among its ancestors, so it never counts."""
+    fg = info.get("foreground")
+    if not isinstance(fg, dict):
+        return True
+    child = info.get("child") or {}
+    if child.get("pid") and fg.get("pid") == child.get("pid"):
+        return True
+    name = Path(str(fg.get("argv0") or fg.get("name") or "")).name.lstrip("-")
+    parents = fg.get("ancestors") or info.get("ancestors") or []
+    first = parents[0].get("pid") if parents and isinstance(parents[0], dict) else None
+    return name in SHELLS and (not parents or first == child.get("pid"))
+
+
+def with_plugin(command, plugin_dir):
+    """COMMAND with `--plugin-dir PLUGIN_DIR` right after its program when that is claude."""
+    m = re.match(r"\s*(\S*/)?claude(?=\s|$)", command)
+    if not m:
+        return command
+    return f"{command[:m.end()]} --plugin-dir {shlex.quote(plugin_dir)}{command[m.end():]}"
+
+
+def launch_line(seat, team_run, plugin_dir, trust):
+    """What is typed into a seat's shell: the exports its hooks and tools read, then its CLI. A
+    Claude seat loads the plugin from this machine's checkout; any other gets the flags that skip
+    its trust prompt (orchestra.trusted) and, in a run, the team's hooks (orchestra.seat_command),
+    as on the Mac."""
+    exports = ["TEAM_TRANSPORT=rex"]
+    if orchestra.program(seat) == "claude":
+        command = with_plugin(seat["command"], plugin_dir)
+    else:
+        command = orchestra.trusted(seat, trust)
+    if team_run:  # board.py and team.py read the seat and the run from these
+        exports += [f"TEAM_SEAT={shlex.quote(seat['tab'])}", f"TEAM_RUN={shlex.quote(str(team_run))}"]
+        command = orchestra.seat_command(command, team_run.name, seat["tab"])
+    return f"export {' '.join(exports)}; {command}"
+
+
+class Team:
+    """One lineup's Rex session on this machine, with its records in the registry file."""
+
+    def __init__(self, label, registry_path):
+        self.label = label
+        self.registry_path = registry_path
+        self.registry = json.loads(registry_path.read_text()) if registry_path.exists() else {}
+        self.launches = {}
+        records = self.registry.get("launches")
+        if isinstance(records, dict):
+            self.launches = {b: r for b, r in records.items() if isinstance(r, dict)}
+        self.session_id = None
+        self.ended = {}
+
+    def windows(self):
+        """[{window, label, block}] of the session's shell windows, and drop the records of blocks
+        that are gone."""
+        data = None
+        if self.session_id:  # ids are never reused, so the one found before still names it
+            try:
+                data = rexcli.inspect(self.session_id)
+            except rexcli.RexError:
+                self.session_id = None  # the session ended (its last window closed)
+        if data is None:
+            found = rexcli.find_session(self.label)
+            self.session_id = str(found["session_id"]) if found else None
+            data = rexcli.inspect(self.session_id) if self.session_id else {}
+        out = []
+        for w in data.get("windows") or []:
+            blocks = rexcli.terminal_blocks(w)
+            if blocks:
+                out.append({"window": str(w.get("window_id")), "label": str(w.get("label") or ""),
+                            "block": str(blocks[0]["block_id"])})
+        self.launches = {b: r for b, r in self.launches.items() if any(w["block"] == b for w in out)}
+        return out
+
+    def exited(self, block):
+        """Whether the program in BLOCK has exited. A block that cannot be asked counts as running,
+        so nothing is closed on a guess. Asked once per block, so a window this run started is
+        never asked about."""
+        if block not in self.ended:
+            try:
+                info = json.loads(rexcli.run("block", "call", "-s", block, "-b", block, "process"))
+                self.ended[block] = program_exited(info)
+            except (rexcli.RexError, ValueError, AttributeError):
+                self.ended[block] = False
+        return self.ended[block]
+
+    def open_window(self, name, directory):
+        """A new shell window labelled NAME in DIRECTORY, in a new session when there is none;
+        returns (window, block)."""
+        if self.session_id:
+            return rexcli.new_tab(self.session_id, name, str(directory))
+        self.session_id, window, block = rexcli.new_session(self.label, str(directory), name)
+        return window, block
+
+
+def main(argv=None):
+    home = Path.home()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--missing-only", action="store_true")
+    parser.add_argument("--refresh-routing", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--names", action="store_true")
+    parser.add_argument("--prefix", action="store_true")
+    parser.add_argument("--workspace", action="store_true")
+    parser.add_argument("--team", action="store_true")
+    parser.add_argument("--board-url", action="store_true")
+    parser.add_argument(
+        "--lineup",
+        type=Path,
+        default=Path(
+            os.path.expanduser(os.environ.get("AGENT_TEAM_SERVER_LINEUP", ""))
+            or plugin / "lineups/server.json"
+        ),
+    )
+    parser.add_argument("directory", nargs="?", type=Path)
+    options = parser.parse_args(argv)
+
+    try:
+        seats = orchestra.load_lineup(options.lineup.resolve())[1]
+    except orchestra.OrchestraError as error:
+        sys.exit(f"rex-start-agents: {error}")
+    agents = {seat["tab"]: seat for seat in seats}
+    names = list(agents)
+    if options.names:
+        print("\n".join(names))
+        return
+    lineup = json.loads(options.lineup.read_text())
+    lineup = lineup if isinstance(lineup, dict) else {}
+    prefix = lineup.get("sessions") or ""
+    if not isinstance(prefix, str) or (prefix and not re.fullmatch(r"[A-Za-z][\w-]*", prefix)):
+        sys.exit(f'rex-start-agents: {options.lineup}: `sessions` must be a name such as "ds-"')
+    if options.prefix:
+        print(prefix)
+        return
+    team = str(lineup.get("lineup") or "server")
+    label = f"{prefix}{team}"
+    if options.workspace:
+        print(label)
+        return
+    if options.team:
+        print(team)
+        return
+    dsn = lineup.get("store")
+    if options.board_url:
+        url = teamrun.board_url(lineup) if dsn else "this lineup has no store, so no board server"
+        if not url.startswith("http"):
+            sys.exit(url)
+        print(url)
+        return
+
+    directory = (options.directory or home).resolve(strict=True)
+    if not directory.is_dir():
+        sys.exit(f"Not a directory: {directory}")
+
+    registry_path = Path(
+        os.environ.get("ORCHESTRA_REGISTRY")
+        or home / ".local/state/rex-agent-team" / team / "agents.json"
+    )
+    os.environ["PATH"] = f"{home / '.local/bin'}:{os.environ.get('PATH', '')}"
+    # the plugin as this machine has it: the lineup's checkout, else the one this script is in
+    host_repo = lineup.get("host_repo")
+    plugin_dir = (str(Path(os.path.expanduser(host_repo)) / "plugins/rex-agent-team")
+                  if host_repo else str(plugin))
+
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    with (runtime / f"rex-start-agents-{team}.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # read the registry only now, so a launcher that waited sees what the one before it wrote
+        server_team = Team(label, registry_path)
+        run_team(options, server_team, agents, names, lineup, dsn, directory, plugin_dir, home)
+
+
+def run_team(options, t, agents, names, lineup, dsn, directory, plugin_dir, home):
+    try:
+        wins = t.windows()
+    except rexcli.RexError as error:
+        sys.exit(f"rex-start-agents: {error}")
+
+    def seat_windows(name):
+        """The seat's windows that are recorded as its own and whose program is running."""
+        return [w for w in wins if t.launches.get(w["block"], {}).get("seat") == name
+                and not t.exited(w["block"])]
+
+    def live_windows(name):
+        """The running windows labelled NAME; with none, the seat's own that were set aside."""
+        return ([w for w in wins if w["label"] == name and not t.exited(w["block"])]
+                or seat_windows(name))
+
+    def outside_of(name):
+        """Why seat NAME's window is not ours, or ""."""
+        labelled = live_windows(name)
+        if not labelled:
+            return ""
+        record = t.launches.get(labelled[0]["block"])
+        if not record or not record.get("seat"):
+            return "started outside the plugin"
+        run = record.get("run")
+        if dsn and (not run or not Path(run, store.STORE_FILE).is_file()):
+            return f"its run {run} is gone" if run else "started outside the plugin"
+        return ""
+
+    team_run, outside, ours = None, set(), list(names)
+    live_now = {name: live_windows(name) for name in names}
+    for name in names:
+        why = outside_of(name)
+        if why:
+            outside.add(name)
+            print(f"{name}: {why}; left alone, not part of this run", file=sys.stderr)
+    if dsn:
+        live = {name: t.launches[ws[0]["block"]].get("run")
+                for name, ws in live_now.items() if ws and name not in outside}
+        known = list(live.values())
+        if known:
+            team_run = Path(live["orchestrator"] if "orchestrator" in live else
+                            max(set(known), key=known.count))
+            print(f"reconnecting to run {team_run.name}", file=sys.stderr)
+        elif options.dry_run:
+            print(f"would start a new run in {teamrun.STATE / lineup['lineup'] / 'runs'}")
+        elif len(outside) < len(names):
+            team_run = teamrun.start(options.lineup.resolve(), lineup,
+                                     orchestra.load_lineup(options.lineup.resolve())[0]).run
+            print(f"new run {team_run.name}: {team_run}", file=sys.stderr)
+        if options.dry_run:
+            print(f"board: {teamrun.board_url(lineup)}")
+    ours = [name for name in names if name not in outside]
+    trust = orchestra.trust_folders(directory)
+    planned = False  # a dry run: the session the first start would make
+    if not options.dry_run:  # the hook file the Grok seats read from `directory`
+        for note in orchestra.write_hook_files(directory, [agents[n]["cli"] for n in ours]):
+            print(note, file=sys.stderr)
+
+    for name in ours:
+        wins = t.windows()
+        agent = agents[name]
+        running = seat_windows(name)
+        # a window recorded as the seat's whose program exited: closed, and the seat is missing
+        dead = [w for w in wins if t.launches.get(w["block"], {}).get("seat") == name
+                and w not in running]
+        exists = bool(running)
+        if exists and options.missing_only and options.dry_run:
+            print(f"{name}: running, left alone")
+            continue
+        match = next((w for w in running
+                      if t.launches[w["block"]].get("directory") == str(directory)), None)
+        model = agent["model"] or agent["cli"]
+        if options.dry_run:
+            if match:
+                print(f"{name}: running in {directory}, would select window {match['window']}")
+            else:
+                where = "new window in its session" if t.session_id or planned else "new session"
+                planned = True
+                print(f"{name}: would start ({where}) in {directory}: {agent['command']}")
+            continue
+        if dead:  # as a tmux pane_dead window: the seat has no window left
+            for w in dead:
+                rexcli.close_window(t.session_id, w["window"])
+                t.launches.pop(w["block"], None)
+            wins = t.windows()  # closing a session's last window ends the session
+        current = next((w for w in wins if w["label"] == name and w not in dead), None)
+        if exists and options.missing_only:  # left alone, but routing must point at a live window
+            if not current:
+                rexcli.rename_window(t.session_id, running[0]["window"], name)
+            continue
+        if match:
+            if current and current["block"] != match["block"]:
+                rename_aside(t, current, name)
+            if match["label"] != name:
+                rexcli.rename_window(t.session_id, match["window"], name)
+        else:
+            if current:
+                rename_aside(t, current, name)
+            window, block = t.open_window(name, directory)
+            line = launch_line(agent, team_run, plugin_dir, trust)
+            rexcli.type_line(block, line)
+            # what this window was launched with: a seat can have a window per directory, each
+            # started from a different roster, and the registry must name the one that is selected
+            t.launches[block] = {"seat": name, "window": window, "directory": str(directory),
+                                 "run": str(team_run) if team_run else "", "launch": launch_of(agent)}
+        print(f"{name}: {model} in {directory}", file=sys.stderr, flush=True)
+
+    if options.dry_run:
+        return
+    if options.refresh_routing:
+        refresh(t, agents, names, ours, team_run, directory, given=options.directory is not None)
+    if team_run:
+        ensure_board(t, lineup, team_run, directory)
+    write_registry(t, team_run)
+    if team_run:
+        orchestra.start_minder(team_run)
+
+
+def rename_aside(t, window, name):
+    """Free the seat's name for another window: this one becomes `<seat>@<its directory>`."""
+    where = Path(t.launches.get(window["block"], {}).get("directory") or "").name or window["window"][-6:]
+    rexcli.rename_window(t.session_id, window["window"], f"{name}@{where}")
+
+
+def refresh(t, agents, names, ours, team_run, directory, given=True):
+    """The registry and the run's roster from the live windows. The roster's `dir` is the run's
+    repo, which the PR queue watches: without a `directory` given, a run keeps the one it has."""
+    wins = t.windows()
+    targets, launches = {}, {}
+    for name in names:
+        ws = [w for w in wins if w["label"] == name]
+        if ws:
+            targets[name] = ws[0]
+            record = t.launches.get(ws[0]["block"], {})
+            launches[name] = record.get("launch") if isinstance(record.get("launch"), dict) else None
+    if set(targets) != set(names):
+        lost = ", ".join(name for name in names if name not in targets)
+        sys.exit(f"No live Rex window for: {lost}")
+    entries = t.registry.setdefault("agents", {})
+    for name in [name for name in entries if name not in agents]:
+        del entries[name]  # a seat the lineup no longer has
+    for name, w in targets.items():
+        seat = agents[name]
+        entry = entries.setdefault(name, {})
+        # The selected window says what it was launched with. A window from before that was
+        # recorded keeps the seat's record as it is, and with no record takes the lineup's.
+        if launches.get(name):
+            entry.update(launches[name])
+        elif "model" not in entry:
+            entry.update(launch_of(seat))
+        started_in = t.launches.get(w["block"], {}).get("directory")
+        entry.update(tab_title=name, role=seat["role"], block=w["block"], window=w["window"])
+        if started_in:
+            entry["directory"] = started_in
+    t.registry.setdefault("messaging", {})["usage"] = "Use the recipient's block at an empty model prompt."
+    t.registry.update(transport="rex", session=t.session_id, workspace=t.label)
+    if team_run:
+        t.registry.update(run=team_run.name, scratch=str(team_run))
+        st = store.store_for(team_run)
+        old = None if given else st.roster_data()
+        kept = old.get("dir") if isinstance(old, dict) else None
+        st.write_roster({
+            "transport": "rex", "session": t.session_id, "workspace": t.label,
+            "run": team_run.name, "dir": kept or str(directory), "agents": {name: entries[name] for name in ours},
+        })
+
+
+def ensure_board(t, lineup, run_dir, directory):
+    """The window `board` serving this run's board on the tailnet; restarted for a new run."""
+    tn = teamrun.tailnet()
+    if isinstance(tn, str):
+        print(f"board: not served ({tn})", file=sys.stderr)
+        return
+    ip, host = tn
+    port = int(lineup.get("board_port") or 8897)
+    wins = t.windows()
+    old = [w for w in wins if t.launches.get(w["block"], {}).get("seat") == "board"]
+    if any(t.launches[w["block"]].get("run") == str(run_dir) and not t.exited(w["block"]) for w in old):
+        print(f"board: http://{host}:{port}/", file=sys.stderr)
+        return
+    for w in old:
+        rexcli.close_window(t.session_id, w["window"])
+        t.launches.pop(w["block"], None)
+    server = plugin / "scripts/board_server.py"
+    line = (f"/usr/bin/python3 {shlex.quote(str(server))} --run {shlex.quote(str(run_dir))}"
+            f" --bind {ip} --port {port}")
+    window, block = t.open_window("board", directory)
+    rexcli.type_line(block, line)
+    t.launches[block] = {"seat": "board", "window": window, "run": str(run_dir)}
+    print(f"board: http://{host}:{port}/", file=sys.stderr)
+
+
+def write_registry(t, team_run):
+    """The registry file with the launch records (and what refresh put in it), replaced whole."""
+    t.registry["launches"] = t.launches
+    t.registry.update(session=t.session_id, transport="rex", workspace=t.label)
+    if team_run:
+        t.registry.update(run=team_run.name, scratch=str(team_run))
+    path = t.registry_path
+    updated = json.dumps(t.registry, indent=2) + "\n"
+    if path.exists() and path.read_text() == updated:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+        output.write(updated)
+    Path(output.name).replace(path)
+
+
+if __name__ == "__main__":
+    main()

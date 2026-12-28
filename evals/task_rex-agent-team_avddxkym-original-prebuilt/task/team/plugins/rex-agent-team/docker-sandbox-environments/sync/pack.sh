@@ -1,0 +1,165 @@
+# Runs in a lane, on the bash that ./lane starts there: stops the team, then prints what is worth keeping as a .tgz.
+# In it: every CLI's session logs, the team's run folders, and lane-saved/, which holds
+#   files.sha256   the checksum of every other file, for the Mac to check its copy against
+#   session        the orchestrator's session id
+#   counts         how many rows each table of the record has
+#   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
+#   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
+#   commits/       start.json and end.json: where the repo stood when the lane started and ended (lane-commits)
+# No login files. Keep the retryable pane captures in shared memory and the archive staging area in /tmp.
+set -euo pipefail
+main() {
+exec 3>&1 >&2
+cd ~
+keep=/dev/shm/lane-saved
+mkdir -p "$keep"
+# Two saves at once would each delete what the other has gathered.
+exec 9>/dev/shm/lane-pack.lock
+flock -n 9 || { echo "this lane is already being saved"; exit 1; }
+
+seat_of() { { tr '\0' '\n' < "/proc/$1/environ"; } 2>/dev/null | sed -n 's/^TEAM_SEAT=//p' | head -1; }
+for p in $(pgrep -x claude || true); do
+    [[ $(seat_of "$p") == orchestrator && -f ~/.claude/sessions/$p.json ]] || continue
+    id=$(jq -r 'select(.kind == "interactive").sessionId' ~/.claude/sessions/"$p".json)
+    # An orchestrator that was never prompted has no log.
+    [[ -z $id ]] || ! compgen -G "$HOME/.claude/projects/*/$id.jsonl" >/dev/null || echo "$id" > "$keep/session"
+done
+
+# Each pane's screen and scrollback as its seat left it, named by its window (the seat), while the seats still run.
+# A save that is tried again keeps what an earlier try captured: by then the seats may be stopped, or Rex gone.
+panes() {
+    local s sessions names list b w f failed=0
+    mkdir -p "$keep/panes"
+    sessions=$(rex --autostart=false ls -q --short=false) || return 1  # Rex gone or failing: its panes are not saved
+    for s in $sessions; do
+        names=$(rex window ls -s "$s" --json | jq -c '[.windows[] | {(.window_id): .label}] | add // {}') &&
+            list=$(rex block ls -s "$s" --json | jq -r --argjson n "$names" '.blocks[] | [.block_id, ($n[.window_id] // "pane")] | @tsv') ||
+            { failed=1; continue; }
+        while IFS=$'\t' read -r b w; do
+            [[ -n $b ]] || continue
+            f=$keep/panes/${w//[^A-Za-z0-9_-]/_}-${b##*-}.html
+            [[ ! -e $f ]] || continue  # saved by an earlier try, before the seats stopped
+            if rex capture -b "$b" --format html > "$f.part" && mv "$f.part" "$f"; then :; else rm -f "$f.part"; failed=1; fi
+        done <<<"$list"
+    done
+    return "$failed"
+}
+panes || echo "some panes could not be captured; the logs still are"
+
+# A log that is still growing would not match its checksum.
+[[ ! -x ~/.local/bin/lane-usage ]] || ~/.local/bin/lane-usage --stop  # a lane from an older image has none
+# Every seat's process, and each parent above it that hides its own: Codex's launcher makes itself unreadable, so
+# only its child shows TEAM_SEAT, and a launcher left running starts that child again, which goes on writing its log.
+seats() {
+    local p q
+    for p in /proc/[0-9]*; do
+        p=${p#/proc/}
+        [[ -n $(seat_of "$p") ]] || continue
+        echo "$p"
+        q=$(ps -o ppid= -p "$p" | tr -d ' ')
+        while [[ -n $q && $q != 1 && ! -r /proc/$q/environ ]]; do
+            echo "$q"
+            q=$(ps -o ppid= -p "$q" | tr -d ' ')
+        done
+    done
+}
+stop=()  # kept across both rounds: once its child is gone, a launcher no longer shows it is a seat's
+for signal in TERM KILL; do
+    stop+=($(seats))
+    for p in "${stop[@]}"; do kill -s "$signal" "$p" 2>/dev/null || true; done
+    sleep 5
+done
+# LANE_RTK: once no seat can run another command, the last of what rtk saved each seat, and each seat's record, in
+# the state folder copied below.
+[[ ! -d ~/.local/share/rtk/seats ]] || ~/.local/bin/lane-rtk final || echo "rtk's records could not be kept; the run still is"
+
+export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
+# Every answer from git is assigned before it is tested: inside [[ ]] its failure would read as "nothing to save".
+# On 2026-12-17 one Git bundle alone was 261 MiB. /dev/shm had only 64 MiB.
+# Keep the original panes and session for retries, but release the large files after each attempt.
+stage=$(mktemp -d /tmp/lane-save.XXXXXXXX)
+trap 'rm -r -- "$stage"' EXIT
+mkdir "$stage/lane-saved"
+for item in panes session; do
+    [[ ! -e $keep/$item ]] || cp -R "$keep/$item" "$stage/lane-saved/"
+done
+keep=$stage/lane-saved
+save_repo() (  # <checkout> <destination>: one bundle and a pass over all its worktrees
+    repo=$1 out=$2
+    # A linked checkout may turn up again as an untracked directory inside another tree.
+    key=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir | sha256sum)
+    [[ ! -e $stage/seen-${key%% *} ]] || return 0
+    touch "$stage/seen-${key%% *}"
+    mkdir -p "$out"
+    # A bundle takes only the newest stash unless each has a name, which a full disk cannot give it.
+    git -C "$repo" stash list --format=%H | while read -r c; do
+        git -C "$repo" update-ref "refs/stashes/$c" "$c" || git -C "$repo" stash show -p --binary --include-untracked "$c" > "$out/stash-$c.patch"
+    done
+    # What is not on the main branch, which your clone will have. Any other branch may be gone from GitHub, and a bundle
+    # that builds on one cannot be opened.
+    main=$(git -C "$repo" rev-parse -q --verify refs/remotes/origin/HEAD || true)
+    ours=(--exclude='refs/remotes/*' --all ${main:+--not "$main"})
+    new=$(git -C "$repo" rev-list -n 1 "${ours[@]}")
+    [[ -z $new ]] || git -C "$repo" bundle create -q "$out/commits.bundle" "${ours[@]}"
+    git -C "$repo" worktree list --porcelain -z | while IFS= read -r -d '' field; do
+        [[ $field == "worktree "* ]] || continue
+        tree=${field#worktree }
+        [[ -d $tree ]] || continue
+        # Work inside a submodule is not saved, so a lane that has any is kept.
+        new=$(git -C "$tree" submodule foreach -q --recursive 'git status --porcelain && git rev-list -n 1 --all --not --remotes')
+        [[ -z $new ]] || { echo "a submodule of $tree has work that is not on GitHub"; exit 1; }
+        new=$(git -C "$tree" status --porcelain)
+        [[ -n $new ]] || continue
+        name=$out/${tree#"$HOME/"}
+        mkdir -p "$(dirname "$name")"
+        base=$(git -C "$tree" rev-parse -q --verify HEAD || git hash-object -t tree /dev/null)  # or it has no commits yet
+        git -C "$tree" diff --binary "$base" > "$name.patch"
+        # Git emits a nested checkout as one directory. Never let tar walk it, which
+        # would include its .git and ignored files. Save independent repositories separately.
+        git -C "$tree" ls-files -oz --exclude-standard | while IFS= read -r -d '' file; do
+            if [[ $file == */ ]]; then
+                save_repo "$tree/${file%/}" "$out/nested/${tree#"$HOME/"}/${file%/}" </dev/null >&2
+            else
+                printf '%s\0' "$file"
+            fi
+        done | tar -C "$tree" --no-recursion --null -T - -cf "$name.new-files.tar"
+    done
+)
+for repo in ~/workspace/*/; do
+    [[ -d $repo/.git ]] || continue
+    save_repo "$repo" "$keep/unpushed/$(basename "$repo")"
+done
+
+# Where the repo started and ended (lane-commits), for run.json: an end lane-done did not take is read now.
+mkdir -p "$keep/commits"
+[[ ! -f ~/.lane-commits/start.json ]] || cp ~/.lane-commits/start.json "$keep/commits/"
+if [[ -f ~/.lane-commits/end.json ]]; then
+    cp ~/.lane-commits/end.json "$keep/commits/"
+elif [[ -x ~/.local/bin/lane-commits && -f ~/.lane-commits/start.json ]]; then  # a lane from an older image has none
+    ~/.local/bin/lane-commits read > "$keep/commits/end.json" || rm -f "$keep/commits/end.json"
+fi
+
+# A lane that was stopped may come back without its Postgres.
+pg_isready -q -p 5433 || /opt/lane/plugin/server/setup-db 9>&-
+psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" > "$keep/counts" <<'SQL'
+select 'events', count(*) from events union all select 'ledger', count(*) from ledger
+union all select 'messages', count(*) from messages union all select 'logbook', count(*) from logbook
+union all select 'comments', count(*) from comments;
+SQL
+
+# Paths under the home folder and the staging directory, which the Mac unpacks into one folder.
+home=() && for d in .claude/projects .codex/sessions .pi/agent/sessions .grok/sessions .grok/agent-host/projects \
+    .grok/agent-host/sessions .gemini/antigravity-cli/{conversations,brain,implicit} .local/state/rex-agent-team; do
+    [[ ! -d $d ]] || home+=("$d")
+done
+: "${home[0]:?nothing to save}"
+find "${home[@]}" -type f ! -name antigravity-oauth-token ! -name auth.json ! -name .credentials.json -print0 > "$stage/lane-home"
+cd "$stage"
+find lane-saved -type f ! -name files.sha256 -print0 > lane-shm
+(cd ~ && xargs -0r sha256sum < "$stage/lane-home") > lane-saved/files.sha256
+xargs -0r sha256sum < lane-shm >> lane-saved/files.sha256
+printf 'lane-saved/files.sha256\0' >> lane-shm
+# tar's 1 is "a file changed as I read it", which the checksums catch.
+tar -cz --null -C ~ -T "$stage/lane-home" -C "$stage" -T "$stage/lane-shm" >&3 || [[ $? == 1 ]]
+}
+main </dev/null

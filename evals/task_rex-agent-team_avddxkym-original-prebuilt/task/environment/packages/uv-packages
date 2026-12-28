@@ -1,0 +1,2 @@
+harbor @ git+https://github.com/standard-envs/harbor-patches@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf
+harbor-rewardkit @ git+https://github.com/standard-envs/harbor-patches@1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf#subdirectory=packages/rewardkit

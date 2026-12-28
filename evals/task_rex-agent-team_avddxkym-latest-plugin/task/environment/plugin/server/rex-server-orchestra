@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Show the Orchestra team of the Linux server in the Mac's Rex app, plus the live board.
+
+Run on the Mac (launch/server-from-mac). It reads ssh_host and host_repo from the server lineup
+(lineups/server.json, or $AGENT_TEAM_SERVER_LINEUP) and runs the plugin's own scripts from that
+checkout on the server over ssh, so nothing is installed in ~/.local/bin on either machine. The
+server decides start or reconnect (its Postgres database is the record). The Rex app reaches the
+server's Rex server as a host (`rex hosts add <ssh_host> ssh://<ssh_host>`, which this adds when it
+is missing), so there are no attach tabs: the team's session is already there.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import rexcli
+
+LINEUP_FILE = os.path.expanduser(os.environ.get("AGENT_TEAM_SERVER_LINEUP", "")) or (
+    Path(__file__).resolve().parents[1] / "lineups/server.json"
+)
+LINEUP = json.loads(Path(LINEUP_FILE).read_text())
+# host_lineup: the lineup file on the server, when it is not the plugin's own (~ expands there)
+HOST_LINEUP = LINEUP.get("host_lineup")
+HOST = LINEUP.get("ssh_host") or "server"
+SERVER_DIR = f"{LINEUP.get('host_repo') or '~/Projects/rex-agent-teams'}/plugins/rex-agent-team/server"
+
+
+class CommandFailed(RuntimeError):
+    def __init__(self, message, returncode):
+        super().__init__(message)
+        self.returncode = returncode
+
+
+def run(argv, input_text=None, timeout=40):
+    result = subprocess.run(argv, text=True, input=input_text, capture_output=True, timeout=timeout,
+                            stdin=subprocess.DEVNULL if input_text is None else None)
+    if result.returncode:
+        raise CommandFailed(result.stderr.strip() or result.stdout.strip() or f"{argv[0]} failed",
+                            result.returncode)
+    return result.stdout.strip()
+
+
+def on_server(command, input_text=None, timeout=40):
+    """COMMAND run on the server over ssh. ssh exits 255 when it cannot reach the server itself
+    (unknown host, no key login), and then the error says where the host name comes from."""
+    try:
+        return run(["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", HOST, command],
+                   input_text, timeout)
+    except CommandFailed as error:
+        if error.returncode != 255:
+            raise
+        raise RuntimeError(
+            f"{error}\nThe Mac reaches the server as the ssh host {HOST!r} (ssh_host in {LINEUP_FILE}). "
+            f"Add a 'Host {HOST}' entry with key login to ~/.ssh/config, or set ssh_host in a copy "
+            "of that lineup and point AGENT_TEAM_SERVER_LINEUP at the copy."
+        ) from None
+
+
+def shell_path(path):
+    """PATH quoted for the server's shell, with a leading ~ or ~user left bare so it expands there."""
+    home, slash, rest = path.partition("/")
+    return f"{home}/{shlex.quote(rest)}" if slash and re.fullmatch(r"~[\w.-]*", home) else shlex.quote(path)
+
+
+def server_script(name, *args, timeout=40):
+    """One of the plugin's server/ scripts, run from the repo checkout on the server (~ expands
+    there)."""
+    command = shell_path(f"{SERVER_DIR}/{name}") + "".join(" " + shlex.quote(a) for a in args)
+    if HOST_LINEUP:
+        command = f"AGENT_TEAM_SERVER_LINEUP={shlex.quote(HOST_LINEUP)} {command}"
+    return on_server(command, timeout=timeout)
+
+
+def board_url():
+    """The server board's URL, or "" (saying why on stderr) when it is not served."""
+    try:
+        return server_script("rex-start-agents", "--board-url")
+    except RuntimeError as error:
+        print(f"board: not served ({error})", file=sys.stderr)
+        return ""
+
+
+def host_known():
+    """Whether the Mac's Rex knows the server as a host: a label or an ssh endpoint named HOST."""
+    for entry in rexcli.run_json("hosts").get("hosts") or []:
+        host = entry.get("host") or {}
+        if HOST == host.get("label") or f"ssh://{HOST}" in (host.get("endpoints") or []):
+            return True
+    return False
+
+
+def ensure_host():
+    """The host the Rex app and `rex -S` use, added when it is missing; its name for -S."""
+    if not host_known():
+        rexcli.run("hosts", "add", HOST, f"ssh://{HOST}")
+        print(f"rex host: added {HOST} (ssh://{HOST})", file=sys.stderr)
+    return HOST
+
+
+def select_in_app(session_id):
+    """Ask the Rex app to show the session (`rex -C <client> do session.select`); False when
+    there is no single app to ask or it refuses, as it does while Remote Control is off."""
+    try:
+        clients = rexcli.run_json("client", "ls", server=HOST).get("clients") or []
+        apps = [c for c in clients if (c.get("info") or {}).get("kind") == "app"]
+        if len(apps) != 1:
+            return False
+        r = subprocess.run(
+            rexcli.base(HOST) + ["-C", apps[0]["client_id"], "do", "session.select", f"session_id={session_id}"],
+            capture_output=True, text=True, timeout=20)
+    except (rexcli.RexError, subprocess.TimeoutExpired, KeyError):
+        return False
+    return r.returncode == 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Show the server's agent team in the Rex app. Run on the Mac.")
+    parser.add_argument("--directory", help="Start or select agents in this Linux directory.")
+    parser.add_argument("--check", action="store_true",
+                        help="Check the SSH route, the Rex host and the server's lineup; start and open nothing.")
+    args = parser.parse_args()
+
+    if args.check:
+        # read-only on the server: starting would make seats (and a run)
+        names = server_script("rex-start-agents", "--names").split()
+        if not names or names[0] != "orchestrator":
+            raise RuntimeError("The server's lineup does not name an orchestrator seat first.")
+        url = board_url()
+        known = host_known()
+        try:
+            rexcli.sessions(HOST if known else f"ssh://{HOST}")
+            rex_route = "reachable"
+        except rexcli.RexError as error:
+            rex_route = f"not reachable ({error}); run `rex server install ssh://{HOST} --label {HOST}`"
+        print(f"SSH to {HOST} works. The server's lineup has {len(names)} seats; nothing was started.")
+        print(f"rex host {HOST}: {'known' if known else 'not known yet (launch/server-from-mac adds it)'}, {rex_route}")
+        print(f"board: {url or 'none'}")
+        return
+
+    ensure_host()
+    # the server starts what is missing and keeps what runs, and refreshes the registry the
+    # orchestrator messages from; with --directory a seat with no window there gets one
+    setup = [args.directory] if args.directory else ["--missing-only"]
+    server_script("rex-start-agents", "--refresh-routing", *setup, timeout=300)
+    label = server_script("rex-start-agents", "--workspace")
+    url = board_url()
+    found = rexcli.find_session(label, HOST)
+    if not found:
+        raise RuntimeError(f"The server started the team, but its Rex session {label!r} is not on host {HOST}.")
+    session_id = found["session_id"]
+    if select_in_app(session_id):
+        print(f"rex: showing session {label} ({session_id}) in the Rex app")
+    else:
+        print(f"rex: open the Rex app and choose session {label!r} on host {HOST} "
+              f"({session_id}); it could not be selected for you (the app's Remote Control must be on, "
+              "with one Rex app connected)")
+    if url:
+        if not rexcli.open_url(url):
+            print(f"board: open {url} yourself (the Rex app refused to open it; is Remote Control on?)",
+                  file=sys.stderr)
+        print(f"board: {url}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, ValueError, RuntimeError, rexcli.RexError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"rex-server-orchestra: {error}")

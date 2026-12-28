@@ -1,0 +1,81 @@
+{
+  "lineup": "alert-triage",
+  "host": "Any Mac: one Rex session, `triage-lanes`, with a window per seat (launch/alert-triage, issue-lanes' lanes_up.py), so the seats keep running when the app closes or quits.",
+  "how_to_change": "Each seat below is yours to edit: `model` and `reasoning` are what runs and what the board records. `command` is the line typed into the seat's shell; it must start with `cli` and write the model as {model} and the effort as {reasoning}, which the launcher fills in (an agy seat puts {reasoning} in its model name instead). A seat's key is its tab name. Add or remove seats freely; a running seat keeps its model until it is restarted.",
+  "workspace": "Alert Triage",
+  "sessions": "triage-",
+  "store": "postgresql:///rex_agent_team",
+  "board_port": 8898,
+  "templates": "../templates/alert-triage",
+  "rungs": {
+    "XHIGH": ["opus"],
+    "HIGH": ["opus", "astra"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok"],
+    "LOW": ["haiku", "luna"]
+  },
+  "agents": {
+    "orchestrator": {
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "reasoning": "high",
+      "model_window": "opus",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    "opus": {
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "reasoning": "xhigh",
+      "model_window": "opus",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    "sonnet": {
+      "cli": "claude",
+      "model": "claude-sonnet-5-5",
+      "reasoning": "xhigh",
+      "model_window": "sonnet",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    "haiku": {
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "reasoning": "xhigh",
+      "model_window": "haiku",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    "astra": {
+      "cli": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "high",
+      "model_window": "astra",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+    },
+    "terra": {
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "high",
+      "model_window": "terra",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+    },
+    "luna": {
+      "cli": "codex",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "model_window": "luna",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+    },
+    "deepseek": {
+      "cli": "pi",
+      "model": "deepseek-flash",
+      "reasoning": "max",
+      "model_window": "deepseek",
+      "command": "pi --model deepseek/{model} --thinking {reasoning}"
+    },
+    "grok": {
+      "cli": "cursor-agent",
+      "model": "grok-4.7-{reasoning}",
+      "reasoning": "high",
+      "model_window": "grok",
+      "command": "cursor-agent --yolo --trust --approve-mcps --model {model}"
+    }
+  }
+}

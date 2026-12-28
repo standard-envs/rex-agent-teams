@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# rtk in a lane, for LANE_RTK (lane-rtk): the image's rtk at /opt/rtk/rtk, with four things added. Each seat keeps its
+# own record of what rtk saved it, a seat LANE_RTK leaves out has its commands left as it typed them (its hook answers
+# nothing, and `rtk rewrite` exits 1 for Pi), and any rewrite that puts `rtk` (or `rtk proxy`) before a shell variable
+# assignment is dropped so the command runs untouched. A call that names eslint is left as typed for every seat: rtk runs
+# whichever eslint is on PATH and reads its empty output as JSON.
+seat=${TEAM_SEAT-}
+export RTK_DB_PATH=${RTK_DB_PATH:-$HOME/.local/share/rtk/seats/${seat:-lane}.db} RTK_TELEMETRY_DISABLED=1
+on() {  # LANE_RTK is true or all, or names the seat by its tab (agent3) or its roster name (opus)
+    case ${LANE_RTK-} in '') return 1 ;; true | all) return 0 ;; esac
+    local names=$seat
+    [[ ! -r ${TEAM_RUN-}/lineup.json ]] ||
+        names+=" $(jq -r --arg s "$seat" '.agents[$s].model_window // empty' "$TEAM_RUN/lineup.json" 2>/dev/null)"
+    local n
+    for n in $names; do [[ ",${LANE_RTK//[[:space:]]/}," == *",$n,"* ]] && return 0; done
+    return 1
+}
+broken() {  # rtk puts itself (or `rtk proxy`) before `NAME=...`, failing with os error 2 and leaving `$NAME` empty.
+    # The same words inside quotes match too: that command only runs unshortened
+    local re='(^|[[:space:]|;&(])rtk([[:space:]]+proxy)?[[:space:]]+[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?='
+    [[ $1 =~ $re ]]
+}
+case ${1-} in
+    hook | rewrite)
+        call=$*
+        [[ $1 != hook ]] || call=$(cat)
+        if ! on || [[ $call == *eslint* ]]; then
+            [[ $1 == hook ]] && exit 0 || exit 1
+        fi
+        rc=0
+        out=$("${LANE_ROOT-}/opt/rtk/rtk" "$@" <<<"$call") || rc=$?
+        if [[ -n $out ]]; then  # `rewrite` exits 3 with one, and each CLI's hook answer names the command in its own way
+            cmd=$out
+            [[ $1 != hook ]] || cmd=$(jq -r '[.. | strings] | join("\n")' <<<"$out" 2>/dev/null) || cmd=$out
+            if broken "$cmd"; then
+                [[ $1 == hook ]] && exit 0 || exit 1
+            fi
+        fi
+        [[ -z $out ]] || printf '%s\n' "$out"
+        exit "$rc"
+        ;;
+esac
+exec "${LANE_ROOT-}/opt/rtk/rtk" "$@"  # LANE_ROOT: the tests' own

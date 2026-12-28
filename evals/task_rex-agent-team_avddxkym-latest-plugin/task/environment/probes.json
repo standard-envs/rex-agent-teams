@@ -1,0 +1,30 @@
+{
+  "pushed": {
+    "STA-983": [
+      "chain",
+      "writer"
+    ],
+    "STA-993": [
+      "nat",
+      "amount",
+      "views"
+    ],
+    "STA-1001": [
+      "pricing"
+    ]
+  },
+  "released": {
+    "STA-983": [
+      "writer"
+    ],
+    "STA-993": [
+      "nat",
+      "views"
+    ]
+  },
+  "migrate": {
+    "nat": "none",
+    "chain": "base"
+  },
+  "conditional": "STA-1001"
+}

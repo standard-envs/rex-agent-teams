@@ -1,0 +1,1276 @@
+#!/usr/bin/env bash
+# From the Mac, use Docker by default or set LANE_CLOUD=se for the sandbox service. Cloud builds and runs can cost money.
+#   ./lane build                     with LANE_CLOUD=se, stage and build on the service (upload does the same)
+# Once for se: se auth --url <API-base> then se sandbox setup ssh. Service lanes start with an empty board.
+#   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build). With
+#                                    LANE_HOST, to that machine, building the one for its processor first if need be
+#   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
+#                                    its board. Docker lanes carry over the last board of that name
+#   LANE_HOST=<machine> LANE_ROSTER=e LANE_RTK=true ./lane up <lane>    settings for one lane go in front of it
+#   ./lane show <lane>               print the address to paste into the Rex app (up does this too)
+#   ./lane sign-in <lane> <name>     hand a running lane one browser sign-in: auth-admin, auth-owner, auth-user or any
+#                                    other auth-<name> saved in local/
+#   ./lane board <lane>              the lane's board in this Mac's browser (up prints its address too)
+#   ./lane sync <lane>               keep a copy of its record in this Mac's Postgres (up does this too)
+#   ./lane rtk <lane>                what rtk has saved each seat so far, on a lane started with LANE_RTK
+#   ./lane linear [folder]           copy the Linear board as it stands, for an eval to start from (Docker can do this too)
+#   ./lane rm <lane>                 request a save and deletion (y asks running seats first, now skips the wait)
+#   ./lane ls                        se sandboxes, or Docker lanes and the addresses in lanes.csv
+# sbx uses LANE_MCP (linear when unset, none when empty). Plain Docker uses LANE_MCP_URL.
+# Once for Docker cloud: sbx login; sbx --cloud setup ssh; ./secrets; ./build; ./lane upload
+# The cloud time limit is LANE_TTL (default 23h50m). On Docker cloud, the follower tries
+# to warn the team or this Mac in the last hour. Every LANE_ setting is in .env.example,
+# and every command with examples in docs/commands.md.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+. "$here/settings"
+usage() { sed -n '2,/^set -/ { /^#/s/^# \{0,1\}//p; }' "$0" >&2; exit 2; }
+cloud=${LANE_CLOUD:-docker}
+[[ $cloud == docker || $cloud == se ]] ||
+    { echo "lane: set LANE_CLOUD to docker or se" >&2; exit 2; }
+provider=Docker
+if [[ $cloud == se ]]; then runtime=se on= provider=se; fi
+images() {  # a machine's own sbx gives a repository and a tag, where the cloud gives a name
+    dock template ls --json | jq -r --arg i "$image" '.[] | .name // "\(.repository):\(.tag)" |
+        select(test("^(" + $i + "(-[0-9]{8}-[0-9]{6})?|docker.io/library/" + $i + ":[0-9]{8}-[0-9]{6})$"))' | sort
+}
+newer() { git -C "$here/.." rev-list --count "$@" -- . 2>/dev/null || echo 0; }  # <range>: the plugin's commits here; no history: 0
+resend="./build && ${on:+LANE_HOST=$on }./lane upload"  # to where this command goes: without LANE_HOST, Docker's cloud
+stale() {  # <image>: say when it lacks commits made here before this upload, whose time is all that up sees
+    local commit lacks
+    commit=$(docker image inspect -f '{{index .Config.Labels "plugin_commit"}}' "$1" 2>/dev/null) || commit=
+    [[ -n $commit ]] || return 0  # built before ./build put it there
+    lacks=$(newer "$commit..HEAD")
+    ((lacks == 0)) || echo "lane: $1 was built without the plugin's $lacks newest commits; $resend sends them" >&2
+}
+# A service lane uses the sandbox id for SSH. Docker runs in the cloud, on a machine via sbx, or as a plain container
+# (LANE_RUNTIME=docker, default host mac). A Docker container's id is <container>@docker.<machine> and its ssh address
+# is <lane>.<machine>.lane-docker, through the ssh rule upload/up writes (reach).
+lanes() {
+    if [[ $runtime == se ]]; then se sandbox ls --json | jq -c 'map({name, id: .sandbox_id, status: .state})'
+    elif [[ $runtime == docker || -z $on ]]; then dock ls --json
+    else dock ls --json | jq -c --arg on "$on" 'map(.id += "@" + $on)'; fi
+}
+at() {
+    if [[ $runtime == se ]]; then echo "$2.sandbox"
+    elif [[ $runtime == docker ]]; then echo "$1.${on:-mac}.lane-docker"
+    elif [[ -z $on ]]; then echo "$2@sbx_cloud"
+    else echo "$1.$on.lane-host"; fi
+}
+ref() { if [[ $runtime == docker || -n $on ]]; then echo "$1"; else echo "$2"; fi; }  # <lane> <vm id>: what exec takes
+bills() { [[ $runtime == docker || -n $on ]] || echo " and billing"; }
+place() {  # <lane>: set `runtime` and `on` from its row in lanes.csv; one with no row uses LANE_RUNTIME / LANE_HOST
+    local row
+    [[ $runtime != se ]] || return 0
+    row=$(awk -F, -v n="$1" '$1 == n { a = $2 } END { print a }' "$list" 2>/dev/null) || row=
+    case $row in
+        *.lane-docker) runtime=docker row=${row%.lane-docker} on=${row##*.} ;;
+        *.lane-host) runtime=sbx row=${row%.lane-host} on=${row##*.} ;;
+        *@sbx_cloud) runtime=sbx on= ;;
+    esac
+}
+# The real keys of a plain Docker lane stay in a container beside it, rex-keys-<lane>, which puts them on the lane's own
+# requests as Docker's proxy does for a sandbox (lane-keys.py). The lane gets made-up ones.
+keys_image=mitmproxy/mitmproxy:12.3.2@sha256:1287b9c8624fb66542863408db36775f990404ad3963df85557ad430057e7687
+held='[]' keys_mode=
+hold_key() {  # <real key> <made-up one> <methods, or empty for all> <host[/path]>...
+    held=$(printf %s "$held" | real=$1 standin=$2 methods=$3 jq -c '. + [{real: env.real, standin: env.standin, at: $ARGS.positional}
+        + (if env.methods == "" then {} else {methods: (env.methods / " ")} end)]' --args "${@:4}")
+}
+address_parts() {  # <https address>: sets a_site (with its port), a_path and a_query, the last two maybe empty, and a_place, its host[:port]/path as lane-keys.py compares it
+    local parts='^https://([A-Za-z0-9.-]+)(:[0-9]+)?(/[^?#]*)?([?][^#]*)?$'
+    [[ $1 =~ $parts ]] || return 1
+    a_site=${BASH_REMATCH[1]}${BASH_REMATCH[2]-} a_path=${BASH_REMATCH[3]-} a_query=${BASH_REMATCH[4]-}
+    a_place=$a_site$(sed 's#/*$##' <<<"$a_path")
+}
+keys_beside() {  # <lane>: start that container, `lane-keys` on a network only the lane shares, and print the certificate the lane has to trust
+    local c=rex-keys-$1 net=rex-lane-$1 hosts run
+    hosts=$(printf %s "$held" | jq -r '[.[].at[] | split("/")[0] | gsub("\\."; "\\.") | if test(":") then . else . + "(:443)?" end] | unique | "^(" + join("|") + ")$"')
+    run='until [ -e /dev/shm/go ]; do sleep 0.1; done; exec mitmdump -q -s /dev/shm/lane-keys.py --set confdir=/dev/shm/ca --mode regular@3128 "$@"'
+    far -n "$on" "docker rm --force $c >/dev/null 2>&1; docker network inspect $net >/dev/null 2>&1 || docker network create $net" >/dev/null &&
+        far -n "$on" "docker run -d --name $c --network $net --network-alias lane-keys --label rex.lane.keys=$1 --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 -e HOME=/dev/shm -e LANE_KEYS=/dev/shm/keys.json --entrypoint sh $keys_image -c $(printf %q "$run") sh --allow-hosts $(printf %q "$hosts")${keys_mode:+ --mode $(printf %q "$keys_mode")}" >/dev/null &&
+        far "$on" "docker exec -i $c sh -c 'cat >/dev/shm/lane-keys.py'" <"$here/lane-keys.py" &&
+        printf %s "$held" | far "$on" "docker exec -i $c sh -c 'umask 077; cat >/dev/shm/keys.json; touch /dev/shm/go'" &&  # memory, never its disk
+        far -n "$on" "docker exec $c sh -c 'i=0; until [ -s /dev/shm/ca/mitmproxy-ca-cert.pem ]; do i=\$((i+1)); [ \$i -lt 100 ] || exit 1; sleep 0.2; done; cat /dev/shm/ca/mitmproxy-ca-cert.pem'" && return
+    echo "lane: the container that holds $1's keys did not start on $on: $(far -n "$on" "docker logs --tail 3 $c 2>&1")" >&2
+    return 1
+}
+no_keys_beside() { far -n "$on" "docker rm --force rex-keys-$1; docker network rm rex-lane-$1" >/dev/null 2>&1 || true; }  # <lane>
+docker_key() (  # one Ed25519 key on this Mac for ssh into regular Docker lanes
+    umask 077
+    mkdir -p ~/.ssh
+    [[ -f ~/.ssh/rex-lane-docker && -f ~/.ssh/rex-lane-docker.pub ]] ||
+        ssh-keygen -q -t ed25519 -N '' -C "rex-lane-docker" -f ~/.ssh/rex-lane-docker
+)
+reach() (  # this Mac's ssh, taught the address of a lane on any machine of yours. Rex and ./lane both use it
+    umask 077
+    mkdir -p ~/.ssh
+    cat >~/.ssh/rex-lane-hosts <<'END'
+# Written by ./lane upload: <lane>.<machine>.lane-host is a lane in the Docker of <machine>, reached through your own ssh to it.
+# That ssh checks the machine's key. The lane's own key is new each time and goes no further than the machine, so any is taken.
+# LogLevel INFO: Docker's ssh there carries no Unix socket, and Rex goes another way only once it reads that from ssh.
+# ssh makes each %% below one %. The machine mac is this Mac, which takes no ssh. p: a Mac's sbx, which neither an app nor an ssh finds.
+# An address can come from a repo's submodule: -- keeps its machine from being an ssh option, and the quotes keep a * a *.
+Match originalhost "*.lane-host"
+  User _default_user_
+  ProxyCommand bash -c 'n=${0%%.lane-host}; p=:/opt/homebrew/bin:/usr/local/bin; [[ $n != *.mac ]] || { PATH+=$p; exec sbx ssh proxy "${n%%.*}.sbx"; }; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 -- "${n##*.}" "PATH=\$PATH$p;" sbx ssh proxy "${n%%.*}.sbx"' '%n'
+  IdentityAgent none
+  IdentityFile /dev/null
+  KnownHostsCommand /bin/echo %H %t %K
+  UserKnownHostsFile /dev/null
+  LogLevel INFO
+
+# <lane>.<machine>.lane-docker is a plain Docker container (LANE_RUNTIME=docker), reached via sshd -i over docker exec.
+# OpenSSH's valid_hostname() rejects quotes and shell metacharacters in %n before expanding ProxyCommand (as for *.lane-host above);
+# lane and machine names are then validated strictly before calling docker or ssh so a hostile .gitmodules address cannot inject options.
+Match originalhost "*.lane-docker"
+  User agent
+  ProxyCommand bash -c 'n=${0%%.lane-docker}; p=:/opt/homebrew/bin:/usr/local/bin; [[ $n == *.* ]] || exit 2; l=${n%%.*}; h=${n##*.}; [[ $l =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ && $h =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || exit 2; c="rex-lane-$l"; [[ $h != mac ]] || { PATH+=$p; exec docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane; }; exec ssh -T -o BatchMode=yes -o ConnectTimeout=20 -- "$h" "PATH=\$PATH$p;" docker exec -i -u root -- "$c" /usr/sbin/sshd -i -f /etc/ssh/sshd_config.lane' '%n'
+  IdentityAgent none
+  IdentityFile ~/.ssh/rex-lane-docker
+  IdentitiesOnly yes
+  KnownHostsCommand /bin/echo %H %t %K
+  UserKnownHostsFile /dev/null
+  LogLevel INFO
+END
+    grep -qsx 'Include rex-lane-hosts' ~/.ssh/config && exit
+    mine=$(cat ~/.ssh/config 2>/dev/null) || true
+    printf 'Include rex-lane-hosts\n%s\n' "$mine" >~/.ssh/config  # first: under a Host it would hold for that host alone
+)
+hold() {  # <lane>: a machine's own sbx stops a lane 30 seconds after its last connection ends, so one stays open there
+    [[ $runtime == sbx && -n $on ]] || return 0
+    far -n "$on" "pgrep -f '^sbx exec $1 sleep infinity\$' >/dev/null || nohup sbx exec $1 sleep infinity >/dev/null 2>&1 </dev/null &"
+}
+id() {  # <lane>: two service workspaces can have the same sandbox name
+    if [[ $runtime == se ]]; then
+        lanes | jq -er --arg n "$1" 'map(select(.name == $n)) | if length == 1 then .[0].id else empty end' ||
+            { echo "lane: no lane $1 or name is ambiguous" >&2; return 1; }
+    else
+        lanes | jq -er --arg n "$1" '.[] | select(.name == $n).id' || { echo "lane: no lane $1" >&2; return 1; }
+    fi
+}
+service_state() {  # <sandbox id>: a reused name must not send follow to another sandbox
+    lanes | jq -r --arg v "$1" '.[] | select(.id == $v).status'
+}
+inside() {  # [-i] <lane or sandbox id> <command...>: se exec quotes argv and passes stdin over SSH
+    if [[ $runtime != se ]]; then dock exec "$@"; return; fi
+    [[ $1 != -i ]] || shift
+    se sandbox exec "$1" -- "${@:2}"
+}
+port() { echo $((20000 + $(printf %s "$1" | cksum | cut -d" " -f1) % 10000)); }  # lane-start works out the same one
+sign_ins="auth-admin auth-owner auth-user" auth_name='^auth-[a-z0-9-]+$'  # the pattern keeps a name inside $HOME
+sign_in() {  # <lane> <name>: one browser sign-in for every seat's lane-browser (sandbox.md): a fresh one for this lane from
+    # your own local/sign-in, or else the one saved in local/; on a pipe, readable by the lane's user alone, never in the image
+    local state
+    state=$([[ -x $here/local/sign-in ]] && "$here/local/sign-in" "$2") || state=$(cat "$here/local/$2.json" 2>/dev/null) ||
+        { echo "$2: none from local/sign-in or local/; QA that needs it will block" >&2; return 1; }
+    if printf '%s' "$state" | jq -e '.cookies == [] and (.origins // []) == []' >/dev/null 2>&1; then  # its name only, never what is in it
+        echo "$2: this sign-in is empty, so the site will ask for a login. Open the site, sign in, save it again, then send it (README, Browser)" >&2
+    fi
+    printf '%s\n' "$state" |
+        inside -i "$1" bash -lc 'umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser"' "$2"
+}
+board() {  # over SSH, so only this Mac can open it
+    local vm at p
+    vm=${2:-$(id "$1")}
+    at=$(at "$1" "$vm") p=$(port "$1")
+    pgrep -qf -- "-L $p:127.0.0.1:$p $at" ||
+        ssh -fN -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L "$p:127.0.0.1:$p" "$at" </dev/null >/dev/null 2>&1 ||
+        { echo "lane: no tunnel to the board of $1 (is port $p in use on this Mac?)" >&2; return 1; }
+    echo "Board of $1: http://127.0.0.1:$p/"
+}
+unboard() { pkill -f -- "-L [0-9.:]+ $1" || true; }  # <its ssh address>
+# LANE_SSH_HOSTS: hosts this Mac reaches by their name in its ssh config, such as a build machine on the lane's Tailscale
+# network. A lane gets a key marked rex-lane-<vm id>.
+grant() {  # <lane> <vm id>
+    local h dir name user port known ok until target=$1
+    [[ $runtime != se ]] || target=$2
+    [[ -n ${LANE_SSH_HOSTS-} ]] || return 0
+    [[ -n $2 ]] || return 1  # with no id, the key could never be told apart to take it off
+    # The host stops taking it an hour past Docker's 24 hours, should nothing be left to take it off. A machine of
+    # yours has no such limit, so there the key goes only when the lane does.
+    until=
+    [[ $runtime == docker || -n $on ]] || until=$(jq -nr 'now + 25 * 3600 | strftime("expiry-time=\"%Y%m%d%H%M%SZ\" ")')
+    dir=$(mktemp -d) && ssh-keygen -q -t ed25519 -N '' -C "rex-lane-$2" -f "$dir/key" && : >"$dir/known_hosts" && : >"$dir/hosts" || return
+    for h in $LANE_SSH_HOSTS; do
+        if ! { printf %s "$until"; cat "$dir/key.pub"; } |
+            ssh -o BatchMode=yes -o ConnectTimeout=20 "$h" 'umask 077; mkdir -p ~/.ssh && f=~/.ssh/authorized_keys && { [ ! -s $f ] || [ -z "$(tail -c 1 $f)" ] || echo >> $f; } && cat >> $f'; then
+            echo "lane: could not put $1's key on $h, so the lane cannot reach it" >&2
+            continue
+        fi
+        read -r name user port < <(ssh -G "$h" | awk '$1 == "hostname" { n = $2 } $1 == "user" { u = $2 } $1 == "port" { p = $2 } END { print n, u, p }')
+        printf 'Host %s\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/lane-key\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n' \
+            "$h" "$name" "$user" "$port" >>"$dir/config"
+        # On Tailscale, a lane reaches every host through its SOCKS5 port (lane-tailscaled).
+        [[ -z ${host-} ]] || echo '  ProxyCommand socat - SOCKS5-CONNECT:localhost:1055:%h:%p' >>"$dir/config"
+        known=$name && [[ $port == 22 ]] || known="[$name]:$port"
+        ssh-keygen -F "$known" 2>/dev/null | grep -v '^#' >>"$dir/known_hosts" || true  # this Mac's record of the host's key
+        echo "$h" >>"$dir/hosts"
+    done
+    ok=0
+    [[ ! -s $dir/hosts ]] || COPYFILE_DISABLE=1 tar -C "$dir" -c key config known_hosts hosts | inside -i "$target" bash -lc 'umask 077; mkdir -p ~/.ssh &&
+        t=$(mktemp -d) && tar -x -C "$t" && mv "$t/key" ~/.ssh/lane-key && cat "$t/config" >> ~/.ssh/config &&
+        cat "$t/known_hosts" >> ~/.ssh/known_hosts && mv "$t/hosts" ~/.lane-hosts && rm -rf "$t" &&
+        echo "ssh from the lane to: $(tr "\n" " " < ~/.lane-hosts)"' || ok=$?
+    rm -rf "$dir"
+    return "$ok"
+}
+revoke() {  # <vm id>: its key taken off each host in LANE_SSH_HOSTS
+    local h
+    for h in ${LANE_SSH_HOSTS-}; do
+        # grep's 1 is "no line left", an empty file; anything worse leaves the file as it was.
+        ssh -o BatchMode=yes -o ConnectTimeout=20 "$h" "f=~/.ssh/authorized_keys; [ -f \$f ] || exit 0
+            grep -v ' rex-lane-$1\$' \$f > \$f.lane; [ \$? -le 1 ] && cat \$f.lane > \$f; s=\$?; rm -f \$f.lane; exit \$s" ||
+            echo "lane: could not take the lane's key off $h: remove the line ending rex-lane-$1 from ~/.ssh/authorized_keys there" >&2
+    done
+}
+# lanes.csv: a row for each lane this Mac started, with its addresses, kept up to date (LANE_LIST puts it elsewhere).
+list=${LANE_LIST:-$here/lanes.csv}
+[[ $list == /* ]] || list=$PWD/$list  # end() moves to another folder before it removes a row
+lock() { "$here/../scripts/with-python" "$here/sync/lock.py"; }
+note() (  # <lane> <vm id> [gone]: the lane's row written, or with gone, removed while it is still that VM's
+    dir=$(dirname "$list")  # / for /lanes.csv, where ${list%/*} would be empty
+    [[ -d $dir && -w $dir ]] || { echo "lane: $list was not updated: $dir is not a folder this can write to" >&2; exit 1; }
+    # two lanes can start or end at once; without a lock (no Python 3.14) the list is still written
+    exec 9>>"$list.lock" && lock || echo "lane: writing $list without its lock" >&2
+    if [[ -z ${3-} ]]; then  # a lane deleted while this one was being shown keeps no row: deleting it removes the row after the VM is gone
+        vms=$(lanes) && now=$(jq -r --arg n "$1" '.[] | select(.name == $n).id' <<<"$vms") ||
+            { echo "lane: $list was not updated: $provider did not say which VM $1 is" >&2; exit 1; }
+        [[ $now == "$2" ]] || exit 0
+    fi
+    rows= at=$(at "$1" "$2")
+    if [[ -e $list ]]; then
+        rows=$(awk -F, -v n="$1" -v at="ssh://$at" -v gone="${3-}" 'NR > 1 && !($1 == n && (gone == "" || $2 == at))' "$list") ||
+            { echo "lane: $list could not be read, so it was not updated" >&2; exit 1; }
+    fi
+    new=$(mktemp "$list.XXXXXX") || exit 1
+    {
+        echo "lane,rex,ssh,board,updated"
+        [[ -z $rows ]] || printf '%s\n' "$rows"
+        [[ -n ${3-} ]] || echo "$1,ssh://$at,ssh $at,http://127.0.0.1:$(port "$1")/,$(date -u +%FT%TZ)"
+    } >"$new" && mv "$new" "$list"
+)
+# The lane's Postgres record, copied into this Mac's Postgres (database LANE_DB, default lanes) and kept there.
+db=${LANE_DB:-lanes}
+setup() { createdb "$db" 2>/dev/null || true; psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$here/sync/setup.sql" 2>&1 >/dev/null | { grep -v NOTICE || true; }; }
+# About 1 in 25 ssh connections to a lane fail before they connect: Docker's sbx makes each one's certificate as it
+# opens, and ssh then reports "identity_sign: private key ... contents do not match public" (2026-12-15). ssh exits
+# 255 for that and for no connection at all, so a save or a copy tries again that many more times, 3 seconds apart.
+tries=4
+copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
+    local have try st
+    have=$(seen "$2") || return
+    [[ ${3-} != all ]] || have=0
+    for ((try = 0; ; try++)); do
+        if [[ $runtime == se && $(service_state "$2") != running ]]; then return 1; fi
+        { printf "\\\\set have '%s'\n" "$have"; cat "$here/sync/lane.sql"; } |
+            ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$1" "$2")" \
+                'psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f -' |
+            psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql" && return 0
+        st=("${PIPESTATUS[@]}")
+        ((st[1] == 255 && try < tries)) || return 1  # mac.sql only adds and updates, so a copy cut short is safe to repeat
+        sleep 3
+    done
+}
+uuid='^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
+workflow_id() {  # the id of the workflow in LANE_WORKFLOW, which may be its name. A workflow someone shared can have the same name, so it
+    # is one that LANE_WORKFLOW_KEY opens. The key goes to curl on a pipe, so no process list shows it.
+    local name=$LANE_WORKFLOW
+    [[ -n $name && ! $name =~ $uuid ]] || { printf %s "$name"; return; }
+    (
+        . "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]] ||
+            { echo "lane: LANE_WORKFLOW_URL in .env must be https://, or http:// on localhost only" >&2; exit 1; }
+        ask() { printf 'Authorization: Bearer %s\n' "$LANE_WORKFLOW_KEY" | curl -fsS -m 20 --retry 2 -H @- "${LANE_WORKFLOW_URL%/}/$1"; }
+        for id in $(ask trace-folders | jq -r --arg name "$name" --arg uuid "$uuid" '.[] | select(.name == $name).folder_id | select(test($uuid))'); do
+            ! ask "workflows/$id" >/dev/null || { printf %s "$id"; exit; }
+        done
+        echo "lane: no workflow named \"$name\" opens with LANE_WORKFLOW_KEY. Copy the name from the app's Workflows page" >&2
+        exit 1
+    )
+}
+ended() {  # <lane> <workflow id> <run> [event]: tell the workflow at LANE_WORKFLOW_URL that its run is over; with the event, that it
+    # is saved too, which can start a round there. Either may be sent twice. The key goes to curl on a pipe, so no process list shows it.
+    local body answer code= try bad=0
+    [[ $2 =~ $uuid && -n $3 ]] || return 0  # not traced. end's id came from the lane, and goes in an address that gets the key
+    body=$(jq -nc --arg lane "$1" --arg run "$3" --arg type "${4-}" \
+        '(if $type == "" then {} else {type: $type, version: 1} end) + {lane: $lane, run: $run}')
+    (. "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]]) ||
+        bad=1 code="LANE_WORKFLOW_URL in .env must be https://, or http:// on localhost only"
+    for ((try = 0; !bad; try++)); do
+        # .env as it is now: ./secrets may have given Docker a new key since follow started
+        answer=$(. "$here/.env" && printf 'Authorization: Bearer %s\n' "$LANE_WORKFLOW_KEY" |
+            curl -sS -m 20 -w ' %{http_code}' -H @- -H 'Content-Type: application/json' -d "$body" \
+                "${LANE_WORKFLOW_URL%/}/workflows/$2/end") || true
+        code=${answer##* }
+        [[ $code != 200 ]] || { echo "Told its workflow that $1's run $3 ended"; return 0; }
+        [[ $code == 000 || $code == 5* ]] && ((try < tries)) || break
+        sleep 3
+    done
+    [[ $code != 4* ]] || echo "lane: the workflow answered ${answer% *}" >&2  # it names what to fix
+    echo "lane: $1's workflow was not told that its run ended (${code/#000/no answer}). To send it again: $(printf '%q ' "$here/lane" ended "$@")" >&2
+    return 1
+}
+# Docker lanes: the orchestrator runs lane-done, follow sees that in the record, and this saves and deletes the lane.
+saved=${LANE_SAVED:-$HOME/.local/share/rex-lanes}
+linear() { LINEAR_API_KEY=$LANE_LINEAR_KEY "$here/../scripts/with-python" "$here/sync/linear.py" "$1"; }  # <new folder>
+# A save tried again after its copy was kept only deletes the lane: that save stopped the team, so nothing is
+# left to copy, and a second copy would be a second run of it (2026-12-15).
+kept() {  # <lane> <vm id>: set dir to the folder of this VM’s checked save
+    local f
+    for f in "$saved/$1"/*/run.json; do
+        [[ ! -f $f || $(jq -r .vm "$f") != "$2" ]] || { dir=${f%/run.json}; return 0; }
+    done
+    return 1
+}
+end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it
+    say() { tee -a "$log" <<<"$1" >&2; }  # here, and in the save.log that stays with the traces
+    files() { find "$1" -type f ! -path "$1/save.log" 2>/dev/null | wc -l; }
+    lock() {  # the follow loop and ./lane rm can save one lane at once: one of them past here at a time, until it ends
+        local waited=0
+        [[ -z $held ]] || return 0
+        until mkdir "$saved/.saving" 2>/dev/null; do
+            ((++waited != 100)) || echo "lane: waiting for $saved/.saving (remove it if no ./lane is running)" >&2
+            sleep 0.1
+        done
+        held=$saved/.saving
+        trap 'rmdir "$held"' EXIT
+    }
+    keep() {
+        say "lane: $lane was NOT deleted: $1"
+        # What came stays, whatever is wrong with it: on 2026-12-22 a lane's time ran out after 20 failed saves, and
+        # its traces were gone with it. One copy per VM: the fullest, and every file that only another try brought.
+        # With no run.json it is not a saved run.
+        if [[ -n $part && -d $part ]]; then
+            lock
+            find "$part" ! -type f ! -type d -delete
+            rm -f -- "$part/run.json"
+            if (($(files "$part") > 0)) && ! kept "$lane" "$vm"; then
+                full=$part less=$some
+                (($(files "$part") >= $(files "$some"))) || full=$some less=$part
+                while IFS= read -r -d '' f; do
+                    [[ -e $full/$f ]] || { mkdir -p "$full/${f%/*}" && mv "$less/$f" "$full/$f"; }
+                done < <(cd "$less" 2>/dev/null && find . -type f -print0)
+                [[ $full == "$some" ]] || { mkdir -p "$saved/$lane" && rm -rf -- "$some" && mv "$part" "$some"; }
+                say "lane: what came is in $some"
+            fi
+            rm -rf -- "$part"
+            [[ ! -d $some ]] || mv "$log" "$some/save.log"
+            rm -f -- "$log"
+        fi
+        exit 1
+    }
+    lane=$1 vm=$2 part= held= log=/dev/null some=$saved/$1/incomplete-$2
+    umask 077
+    if kept "$lane" "$vm"; then
+        cd "$dir" || keep "could not open $dir"
+        echo "$lane is saved already, in $dir"
+    else
+        mkdir -p "$saved" && part=$(mktemp -d "$saved/.unchecked-$vm.XXXXXX") && cd "$part" || keep "could not make a folder in $saved"
+        log=$part.log
+        cat "$some/save.log" >"$log" 2>/dev/null || true  # what earlier tries said
+        say "$(date '+%F %T') saving $lane ($vm)"
+        if [[ $runtime == docker ]]; then
+            st=$(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) || st=
+            if [[ $st == paused ]]; then
+                far -n "${on:-mac}" "docker unpause $(printf %q "rex-lane-$lane")" >/dev/null ||
+                    keep "Docker would not unpause the lane to save it"
+            elif [[ $st != running ]]; then
+                far -n "${on:-mac}" "docker start $(printf %q "rex-lane-$lane")" >/dev/null ||
+                    keep "Docker would not start the stopped lane to save it"
+            fi
+        fi
+        for ((try = 0; ; try++)); do
+            { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$lane" "$vm")" bash -s <"$here/sync/pack.sh" |
+                tar -xz; } 2> >(tee -a "$log" >&2) && break
+            st=("${PIPESTATUS[@]}")  # of ssh and tar: braces round one pipeline leave its codes as they are
+            # Again only when nothing came, so no try mixes its files with another's; pack.sh may run twice.
+            ((st[0] == 255 && try < tries)) && [[ -z $(ls -A) ]] || keep "its session logs could not be copied"
+            sleep 3
+        done
+        [[ -z $(find . ! -type f ! -type d) ]] || keep "its copy holds something other than files"
+        # The list is the last file a lane sends, so with it here the lane had sent every other.
+        [[ -s lane-saved/files.sha256 ]] || keep "the lane's list of files did not come"
+        # Not shasum -c, which would open any path on this Mac that the lane put in the list. Names are compared in one
+        # case: a Mac puts the files of -cache-STA-1/ and -cache-sta-1/ in one folder.
+        lost=$(LC_ALL=C awk 'FILENAME == ARGV[1] { came[tolower($0)]; next } !(tolower($0) in came)' \
+            <(find . -type f ! -path ./lane-saved/files.sha256 -print0 | xargs -0 shasum -a 256 | sed 's|  \./|  |') \
+            lane-saved/files.sha256 | sed -E 's/^\\?[0-9a-f]{64}  //') || keep "its copy could not be checked"
+        total=$(wc -l <lane-saved/files.sha256 | tr -d ' ')
+        whole=$((total - $(grep -c . <<<"$lost")))
+        say "$whole of $total files came whole"
+        [[ -z $lost ]] || say "$(sed 's/^/did not come whole: /' <<<"$lost")"
+        twins=$(find lane-saved/same-name -type f 2>/dev/null)
+        [[ -z $twins ]] || say "$(sed 's/^/saved under another name: /' <<<"$twins")"
+        # A trace or unpushed work that did not come is worth another try, whichever name it came under. The run folder,
+        # the panes and the readings of the repo are named above, and hold nothing up.
+        lost=$(LC_ALL=C sed -E 's|^lane-saved/same-name/[0-9]+/||; /^(\.local\/state\/|lane-saved\/(panes|commits)\/|$)/d' <<<"$lost") ||
+            keep "its copy could not be checked"
+        [[ -z $lost ]] || keep "a trace or unpushed work did not come whole"
+        [[ ! -s lane-saved/not-saved ]] || keep "work in $(paste -sd ' ' lane-saved/not-saved) is not on GitHub and could not be saved"
+        session=$(cat lane-saved/session 2>/dev/null || true)
+        if [[ $session =~ ^[0-9a-f-]{36}$ ]]; then
+            ls .claude/projects/*/"$session.jsonl" >/dev/null || keep "the orchestrator's own log is missing"
+        else
+            session=$vm  # no orchestrator was running
+        fi
+        setup && copy "$lane" "$vm" all || keep "its record could not be copied"
+        [[ -s lane-saved/counts ]] || keep "the lane did not say what its record holds"
+        while IFS='|' read -r tbl n; do
+            have=$(psql -XqAt -v vm="$vm" -v tbl="$tbl" -d "$db" <<<"select count(*) from record where vm = :'vm' and tbl = :'tbl'")
+            [[ $n =~ ^[0-9]+$ && $have =~ ^[0-9]+$ ]] && ((have >= n)) || keep "its record has $n $tbl, and the copy $have"
+        done <lane-saved/counts
+        # One folder per lane, one run in it per save: <date>-<time>-<first 8 of the session id>, or of the VM id's last 8
+        # when no orchestrator ran (every VM id starts alike). run.json names the lane, so nothing reads it from a path.
+        read -r stamp at < <(date '+%F-%H%M%S %FT%T%z')  # one reading of the clock, for the name and run.json alike
+        id=${session:0:8}
+        [[ $session != "$vm" ]] || { id=${vm%@*}; ((${#id} <= 8)) || id=${id: -8}; }
+        dir=$saved/$lane/$stamp-$id
+        # Where the repo started and ended (lane-commits); one the lane could not give is null, and never stops the save.
+        from=$(jq -c . lane-saved/commits/start.json 2>/dev/null) || from=null
+        to=$(jq -c . lane-saved/commits/end.json 2>/dev/null) || to=null
+        workflow=$(cat lane-saved/workflow_id 2>/dev/null) || workflow=
+        run=$(cat lane-saved/run 2>/dev/null) || run=
+        jq -n --arg lane "$lane" --arg session "$session" --arg workflow "$workflow" --arg run "$run" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" \
+            '{lane: $lane, session: (if $session == $vm then null else $session end),
+              workflow_id: (if $workflow == "" then null else $workflow end), run: (if $run == "" then null else $run end), vm: $vm, saved_at: $at,
+              commits: {start: $from, end: $to}}' >run.json ||
+            keep "could not write its run.json"
+        lock  # mv onto a folder that is there moves into it
+        if kept "$lane" "$vm"; then  # by the other, while this one was copying
+            cd "$dir" || keep "could not open $dir"
+            rm -rf -- "$part" "$log"
+            echo "$lane is saved already, in $dir"
+        else
+            [[ ! -e $dir ]] || keep "$dir is already there"
+            mkdir -p "$saved/$lane" && mv "$part" "$dir" && cd "$dir" || keep "could not move its copy to $dir"
+            mv "$log" save.log
+            [[ ! -d $saved/$lane/linear-$vm ]] || mv "$saved/$lane/linear-$vm" linear  # the board as this lane's team found it
+            echo "Saved $lane in $dir: $whole of $total files came whole (its save.log says more); its record is in psql $db"
+        fi
+        rm -rf -- "$some"
+        rmdir "$held" && trap - EXIT
+    fi
+    part= log=$dir/save.log
+    [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
+    dock rm "$lane" --force || keep "Docker would not delete it"
+    revoke "$vm"
+    rex hosts remove "$lane" >/dev/null 2>&1 || true
+    note "$lane" "$vm" gone || true
+    unboard "$(at "$lane" "$vm")"
+    echo "Deleted $lane"
+    # The board as the team left it, to score the run by. Only now, so a slow Linear keeps no lane up. From /, as below.
+    [[ -z ${LANE_LINEAR_KEY-} ]] || why=$(cd / && linear "$dir/linear-end" 2>&1 >/dev/null) ||
+        say "${why:-lane: the Linear board could not be copied}. The run is saved without it; ./lane linear copies it as it stands now"
+    # LANE_CONVERT: a command that turns a folder of session logs into ATIF, as trace-to-skill's convert does.
+    if [[ -n ${LANE_CONVERT-} ]]; then
+        cd /  # not in the copy, where a file the lane made could be loaded as code
+        for logs in .claude/projects .codex/sessions .pi/agent/sessions .grok/sessions .grok/agent-host/projects .grok/agent-host/sessions; do
+            [[ ! -d $dir/$logs ]] || eval "$LANE_CONVERT \"\$dir/\$logs\" --all --out \"\$dir/atif/\${logs//[.\\/]/}\"" >>"$dir/convert.log" 2>&1 </dev/null ||
+                echo "lane: could not convert $dir/$logs (see convert.log there)" >&2
+        done
+        [[ ! -d $dir/atif ]] || echo "Converted its logs to ATIF in $dir/atif"
+    fi
+    # Once the run is all there: its row in saved, whose trigger wakes trace-to-skill (channel run_saved).
+    # The session logs are the run; a listener converts them itself, so atif/ (LANE_CONVERT) is not waited for.
+    psql -XqAt -v ON_ERROR_STOP=1 -v vm="$vm" -v lane="$lane" -v folder="$dir" -d "$db" \
+        <<<"insert into saved (vm, lane, folder) values (:'vm', :'lane', :'folder')" ||
+        echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
+    # Last, as a round may start from it. The lane is saved and gone by now, whatever the workflow answers.
+    # Also when that row failed: the event names the run in the app, not the row, and after lane-done nothing else ends that run.
+    ended "$lane" "$(jq -r '.workflow_id // ""' "$dir/run.json")" "$(jq -r '.run // ""' "$dir/run.json")" workflow.run.ended || true
+)
+tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
+poke() { say_to_lead "$(ref "$1" "$2")" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
+# follow holds one connection open to each lane, and the lane sends what changed on it (sync/stream.sh): a new ssh
+# connection every 10 seconds, each making Docker write the lane's key again, failed now and then (2026-12-15).
+# Connecting to a stopped lane wakes it and starts billing again, so this asks
+# the provider whether the lane is running before each stream. After LANE_IDLE seconds of quiet, poke once until
+# the team acts again. Docker's cloud also gets a wrap-up warning. Before the team starts, alerts go to the Mac.
+wrapnote="Wrap up now: Docker ends this lane in about an hour. Finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
+left() {  # <Docker's list of lanes> <vm id>: seconds until its TTL or Docker's 24 hours, whichever comes first. A machine of yours has neither
+    [[ $runtime == sbx && -z $on ]] || return 1
+    jq -er --arg v "$2" 'def seconds: sub("\\.[0-9]+Z$"; "Z") | fromdate;
+        .[] | select(.id == $v) | [(.created_at | seconds + 86400), (.expires_at // empty | seconds)]
+        | min - now | floor' <<<"$1"
+}
+wrap() { say_to_lead "$1" "$wrapnote"; }
+say_to_lead() {  # <vm id or lane> <text>: send it to the orchestrator as the minder would; 0 sent, 2 held, 1 failed
+    local r=0 out= first=
+    # the newest run folder, found by the lineup.json launch/mac writes in every one (a run on Postgres has no agents.json)
+    out=$(inside "$1" bash -lc 'run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) &&
+        run=${run%%$'"'"'\n'"'"'*} && [[ -n $run ]] || { echo "no run folder" >&2; exit 1; }
+        exec /opt/lane/plugin/bin/team --run "${run%/*}" send orchestrator "$0" --from minder --when-idle' "$2") || r=$?
+    [[ -z $out ]] || printf '%s\n' "$out"
+    first=${out%%$'\n'*}
+    if ((r == 0)) && [[ $first == held:* || $first == "held for "* ]]; then
+        return 2
+    fi
+    ((r == 0 || r == 3 || r == 4))  # 3: it went and was not seen to land; 4: it went and was not logged. Neither is sent twice
+}
+cancel_wind_down() {  # <its ssh address> <request>: clear shutdown state and wake orchestrator when leaving the lane up
+    ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1" \
+        bash -s -- --cancel "$2" <"$here/sync/wind-down.sh" ||
+        echo "lane: could not cancel shutdown request" >&2
+}
+wind_down() {  # <its ssh address>: delivery and an explicit acknowledgement are different things
+    local host=$1 request answer rc started
+    request=$(openssl rand -hex 16)
+    wind_request=$request
+    trap 'trap - INT TERM; cancel_wind_down "$host" "$request"; wind_request=; return 1' INT TERM
+    while true; do
+        rc=0
+        ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$host" \
+            bash -s -- "$request" <"$here/sync/wind-down.sh" || rc=$?
+        case $rc in
+            0) trap - INT TERM; return 0 ;;
+            10) ;;  # still waiting for replies or unfinished work
+            *) echo "lane: could not check shutdown readiness" >&2 ;;
+        esac
+        started=$SECONDS
+        if ! read -t 10 -rp "Checking again in 10s. Enter to refresh, now to stop and save, q to leave running: " answer; then
+            # Bash 3 on the Mac returns 1 for both EOF and a timed-out read.
+            if [[ -t 0 ]] && ((SECONDS - started >= 10)); then
+                echo >&2
+                continue
+            fi
+            trap - INT TERM
+            cancel_wind_down "$host" "$request"
+            wind_request=
+            return 1
+        fi
+        case $answer in
+            now) trap - INT TERM; return 0 ;;
+            "") ;;
+            *) trap - INT TERM; cancel_wind_down "$host" "$request"; wind_request=; return 1 ;;
+        esac
+    done
+}
+now() { date +%s; }
+seen() { psql -XqAt -v ON_ERROR_STOP=1 -v vm="$1" -d "$db" <<<"select coalesce(max(seen), 0) from lane where vm = :'vm'"; }  # <vm id>: the next :have
+stream() {  # <its ssh address> <have>: the lane's changes as they happen (sync/stream.sh), on one connection that stays open
+    local script
+    script=$(printf 'have=%q\nsql=%q\n' "$2" "$(<"$here/sync/lane.sql")"; cat "$here/sync/stream.sh")
+    exec ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1" bash -s stream <<<"$script"
+}
+hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up are follow's own
+    exec 3<&-
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    up=0
+}
+follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
+    local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped= mark=$here/sync/$1.$2.wrapped
+    local up=0 pid= have fifo block= line r downs at text op downat wrc prc
+    local activity started poked run= fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
+    # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
+    # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
+    if [[ -e $mark ]]; then
+        wrapped=team  # an older, empty marker means the orchestrator was told
+        [[ $(<"$mark") != mac ]] || wrapped=mac
+    fi
+    # the minder's down rows copied from then on are told (sync: from before its first copy); a restart does not tell old ones again
+    downat=${3:-$(date -u '+%F %T+00')}
+    SECONDS=0
+    while [[ -z $why ]]; do
+        if ((!up)); then
+            if ! vms=$(lanes) || ! state=$(jq -r --arg v "$2" '.[] | select(.id == $v).status' <<<"$vms"); then
+                ((++lost != 60)) || { unboard "$(at "$1" "$2")"; tell "$provider has not answered for 10 minutes, so $1 is not being copied. It may be running$(bills)"; }
+                sleep 10
+                continue
+            fi
+            lost=0
+            [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
+            # Through a named pipe on descriptor 3, which macOS's Bash 3.2 can do, keeping the connection's pid. The pipe
+            # is in a folder of its own, and only this user can open it: the record goes through it.
+            if have=$(seen "$2") && fifo=$(mktemp -d "${TMPDIR:-/tmp}/lane-stream.XXXXXX"); then
+                if mkfifo -m 600 "$fifo/p"; then
+                    stream "$(at "$1" "$2")" "$have" >"$fifo/p" &
+                    pid=$!
+                    exec 3<"$fifo/p"
+                    up=1 block=
+                fi
+                rm -rf -- "$fifo"
+            fi
+        fi
+        # The next line: the lane sends a change as it happens, or an empty line after 30 seconds without one, so the
+        # clocks below run at least every 30 seconds. A connection that is gone ends within 45 (ServerAliveInterval), and
+        # a lane whose database hangs ends it within a minute (stream.sh's time limits).
+        # No read timeout: Bash 3.2 cannot tell one from the end, and drops what it had read of the line.
+        r=1
+        ((!up)) || { IFS= read -r -u 3 line && r=0; }
+        # An empty line is the lane saying it is still there, with nothing left to save: on to the clocks.
+        if ((r == 0)) && [[ -n $line ]]; then
+            block+=$line$'\n'
+            [[ $line == end$'\t'* ]] || continue
+            # not saved here: connect again, and the lane sends it again from the last copy that was
+            printf %s "$block" | psql -Xq -v ON_ERROR_STOP=1 -v vm="$2" -v name="$1" -d "$db" -f "$here/sync/mac.sql" || r=1
+            block=
+        fi
+        if ((r == 1)); then  # the connection ended, never started, or what came on it could not be saved
+            ((!up)) || hang_up
+            sleep 10
+        fi
+        # The Mac's record can still say who needs the wrap warning while the connection is down.
+        if activity=$(psql -XqAt -F '|' -v ON_ERROR_STOP=1 -v vm="$2" -d "$db" <"$here/sync/activity.sql"); then
+            IFS='|' read -r started new poked run <<<"$activity"
+            new="$run|$new"
+            [[ $new == "$last" ]] || { last=$new; SECONDS=0; }
+            if [[ -f $receipt ]]; then
+                if [[ $(<"$receipt") == "$last" ]]; then poked=t; else rm -f -- "$receipt"; fi
+            fi
+            [[ $started != t || ! -e $idle ]] || rm -f -- "$idle"
+        else
+            started= r=1
+        fi
+        if ((r == 0)) && said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
+            bad=0
+            # A seat whose model keeps failing, as the lane's minder records it: a lane whose orchestrator is down may
+            # still look busy, and nobody on it can say so (2026-12-15). tell puts the text in an AppleScript string.
+            if downs=$(psql -XqAt -F $'\t' -v vm="$2" -v since="$downat" -d "$db" <"$here/sync/downs.sql"); then
+                while IFS=$'\t' read -r at text op; do
+                    [[ -n $at ]] || continue
+                    if [[ $op == held_lead ]]; then
+                        tell "$1: ${text//[\"\\]/}"
+                    else
+                        tell "$1: ${text//[\"\\]/}. Sign that CLI in again on your proxy, or restart the seat"
+                    fi
+                    downat=$at
+                done <<<"$downs"
+            fi
+            # The note precedes se-done, so it proves neither a save nor a stop. Copy failures still reach the alert below.
+            if [[ $runtime == se && -n $said ]]; then
+                [[ $said == "$tried" ]] || tell "$1 reported completion. Check se sandbox ls because billing may continue."
+                tried=$said
+                continue
+            fi
+            if [[ -n $said && $said != "$tried" ]]; then
+                tried=$said retry=$(now)
+                echo "$(date) $1 says it is finished"
+                sleep 30  # for the last words of whoever said so
+            fi
+            # A save that failed is tried again every 5 minutes: one dropped ssh connection left a finished lane billing (2026-12-15).
+            if ((retry && $(now) >= retry)); then
+                if end "$1" "$2"; then
+                    why="is saved and deleted"
+                else
+                    retry=$(($(now) + 300))
+                    ((failed++)) || tell "$1 is finished but could NOT be saved and deleted, so it is still running. Trying again every 5 minutes: see sync/$1.log"
+                fi
+            fi
+        else
+            r=1  # this Mac's own copy of the record could not be read
+        fi
+        ((r != 1 || ++bad != 60)) || tell "$1 has not been copied for at least 10 minutes, and is running$(bills). Still trying: see sync/$1.log"
+        [[ -z $why && ( $started == t || $started == f ) ]] || continue
+        # A time that cannot be read now is read again next time.
+        if [[ -z $wrapped || ( $wrapped == mac && $started == t ) ]] &&
+            secs=$(left "$vms" "$2") && ((secs <= 3600 && $(now) >= wrapat)); then
+            # A healthy stream can outlive the original TTL. Check for an extension before warning.
+            # A partial list during a refresh cannot establish that a connected VM was deleted.
+            fresh=$(lanes) && state=$(jq -er --arg v "$2" '.[] | select(.id == $v).status' <<<"$fresh") || continue
+            [[ -n $state ]] || continue
+            [[ $state == running ]] || { why="is $state"; continue; }
+            vms=$fresh
+            secs=$(left "$vms" "$2") && ((secs <= 3600)) || continue
+            if [[ $started == f ]]; then
+                wrapped=mac
+                tell "$1 has $((secs / 60)) minutes left and was never started; ./lane rm $1 ends it"
+                echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+            else
+                wrc=0
+                wrap "$2" || wrc=$?
+                if ((wrc == 0)); then
+                    wrapped=team
+                    echo "$(date) $1 has $((secs / 60)) minutes left: told its orchestrator to wrap up"
+                    echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+                elif ((wrc == 2)); then
+                    wrapped=team
+                    echo "$(date) $1 has $((secs / 60)) minutes left: wrap-up message held (orchestrator's prompt holds a draft or open prompt)"
+                    tell "$1 has $((secs / 60)) minutes left, and the wrap-up message is held because its orchestrator's prompt holds a draft or open prompt; open Rex to submit or clear it"
+                    echo "$wrapped" >"$mark" || echo "$(date) could not write $mark: a restart of this would tell it again"
+                else
+                    wrapat=$(($(now) + 60))
+                    echo "$(date) could not tell $1's orchestrator to wrap up: trying again in a minute"
+                fi
+            fi
+        fi
+        if ((SECONDS > ${LANE_IDLE:-1200})); then
+            if [[ $started == f ]]; then
+                [[ $warned != mac && ! -e $idle ]] || continue
+                warned=mac
+                tell "$1 has not been started for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills)"
+                : >"$idle" || echo "$(date) could not write $idle"
+                continue
+            fi
+            [[ $poked == f && $warned != "$last" ]] || continue
+            echo "$(date) $1 has had nothing new for $SECONDS seconds: poking its orchestrator"
+            if [[ $runtime == se ]]; then
+                state=$(service_state "$2") || continue
+                [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
+            fi
+            prc=0
+            poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on the user or a release, write the handoff and run lane-done (wind-down, step 7). If not, say on the board what each seat is doing, and get the stuck ones going." || prc=$?
+            if ((prc == 0)); then
+                warned=$last  # remember the send even if the receipt cannot be written
+                # A held or unlogged send can outlive follow without a messages row.
+                echo "$last" >"$receipt" || echo "$(date) could not write $receipt"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Its orchestrator was poked"
+            elif ((prc == 2)); then
+                warned=$last
+                echo "$last" >"$receipt" || echo "$(date) could not write $receipt"
+                echo "$(date) $1's poke was held: its orchestrator's prompt holds a draft or open prompt"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Poke held: its orchestrator's prompt holds a draft or open prompt; open Rex to submit or clear it"
+            else
+                echo "$(date) could not reach $1's orchestrator"
+                tell "$1 has had nothing new for $((SECONDS / 60)) minutes and is STILL RUNNING$(bills). Its orchestrator could NOT be reached"
+                SECONDS=0
+            fi
+        fi
+    done
+    ((!up)) || hang_up
+    unboard "$(at "$1" "$2")"
+    [[ $why != *deleted ]] || rm -f -- "$mark" "$idle" "$receipt"  # a stopped lane may start again, and has been told
+    # A lane that stops before a failed save is tried again is still there to save, by hand (2026-12-15).
+    [[ $why == *deleted || $retry == 0 ]] || why+=", and its save failed: ./lane rm $1 saves and deletes it"
+    if [[ $runtime == se ]]; then
+        # A stopped sandbox can resume. A successful list omits a deleted sandbox.
+        case $state in
+            ""|deleted|ended|failed) [[ ! $2 =~ $uuid ]] || revoke "$2" ;;
+        esac
+    elif [[ $why == "is deleted" ]]; then
+        revoke "$2"  # by Docker, at its 24 hours
+    fi
+    echo "$(date) $1 $why: no longer copying"
+    tell "$1 $why"
+    [[ $runtime != se ]] || return 0
+    # A lane this did not save: its run is over, with no event. The app still takes what comes after: ./lane rm's event, or a woken lane's traces.
+    [[ $why == "is saved and deleted" ]] || { workflow=$(workflow_id) && ended "$1" "$workflow" "$run"; } || true
+}
+sync() {  # <lane> [new sandbox id]: start following it, unless something already does
+    local vm since state
+    vm=${2:-$(id "$1")}
+    hold "$1"
+    setup
+    since=$(date -u '+%F %T+00')  # follow tells the down rows this first copy brings
+    if copy "$1" "$vm"; then
+        echo "Record of $1: copied to this Mac as it changes (psql $db)"
+    elif [[ $runtime == se && -n ${2-} ]] && state=$(service_state "$vm") && [[ $state == running ]]; then
+        # SSH can open before lane-start has set up Postgres. The stream starts from the Mac's last saved block.
+        echo "lane: first copy of $1 failed. The follower will retry while running. See sync/$1.log" >&2
+    else
+        echo "lane: could not copy $1's record to this Mac" >&2
+        return 1
+    fi
+    if ! pgrep -qf -- "lane follow $1 $vm"; then
+        LANE_CLOUD=$cloud nohup "$here/lane" follow "$1" "$vm" "$since" >>"$here/sync/$1.log" 2>&1 </dev/null &
+    fi
+}
+# The rex command reads this host list; the Rex app keeps its own, so the address is printed for it.
+show() {  # Rex reaches a lane over SSH: in the cloud by the VM's id, which a new lane of the same name changes.
+    local id at new="A new lane has a new address, so add it once per lane."
+    id=${2:-$(id "$1")}
+    at=ssh://$(at "$1" "$id")
+    [[ $runtime != docker && -z $on ]] || new="The next lane of this name on ${on:-mac} has the same address."
+    note "$1" "$id" || true
+    if ! rex hosts list | awk -v n="$1" -v a="$at" '$1 == n && $2 == a { ok = 1 } END { exit !ok }'; then
+        rex hosts remove "$1" >/dev/null 2>&1 || true
+        rex hosts add "$1" "$at" || return
+    fi
+    cat <<END
+
+To open $1 in the Rex app on this Mac: Shift-Cmd-P, choose Add Remote Host, and paste
+  $at
+Then Cmd-K and choose $1. $new
+Its addresses, and its board's, are in $list.
+END
+}
+roster_settings() {  # resolve the roster and check the rtk seat list before starting a lane
+    # LANE_ROSTER=b: rosters/b.json goes over the image's roster (roster A), so B's orchestrator, or whatever
+    # it names, runs this time.
+    if [[ -n ${LANE_ROSTER-} ]]; then
+        [[ $LANE_ROSTER =~ ^[A-Za-z0-9._-]+$ && -f $here/rosters/$LANE_ROSTER.json ]] ||
+            { echo "lane: LANE_ROSTER names a file in rosters/: there is no rosters/$LANE_ROSTER.json" >&2; exit 2; }
+        LANE_ROSTER_JSON=$(jq -sce 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not one object") end' "$here/rosters/$LANE_ROSTER.json") ||
+            { echo "lane: rosters/$LANE_ROSTER.json is not one JSON object" >&2; exit 2; }
+    fi
+    [[ -z ${LANE_RTK-} || $LANE_RTK =~ ^[A-Za-z0-9._-]+([[:space:]]*,[[:space:]]*[A-Za-z0-9._-]+)*$ ]] ||
+        { echo "lane: LANE_RTK is true or seats by name, as opus,agent3, not: $LANE_RTK" >&2; exit 2; }
+}
+send_sign_ins() {  # <exec target>: include the names the orchestrator can use
+    local f went
+    # Your browser sign-ins; $HOME/.lane-sign-ins lists those that went in, for the orchestrator to ask for the rest.
+    went=
+    for f in "$here"/local/auth-*.json; do  # and every other auth-<name> saved there, after the three
+        f=${f##*/} f=${f%.json}
+        [[ ! $f =~ $auth_name || " $sign_ins " == *" $f "* ]] || sign_ins+=" $f"
+    done
+    for f in $sign_ins; do
+        if sign_in "$1" "$f"; then went+=$f$'\n'; fi
+    done
+    printf '%s' "$went" | inside -i "$1" bash -lc 'umask 077; cat > $HOME/.lane-sign-ins'
+}
+service_stage() (  # <build | create> [options]: upload a fresh context even when the lane name is unchanged
+    local stage
+    stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-service.XXXXXX") || exit
+    trap 'rm -rf -- "$stage"' EXIT
+    roster_settings
+    [[ -z ${LANE_ROSTER-} ]] || export LANE_ROSTER_JSON
+    "$here/build" stage "$stage" || exit  # create captures stdout, where Bash can turn off errexit
+    se sandbox "$1" "$stage" "${@:2}"
+)
+service_up() {  # <board> <repo>: the service starts lane-start in its clone
+    local ttl=${LANE_TTL:-23h50m} minutes answer name vm
+    [[ $ttl =~ ^(([0-9]+)h)?(([0-9]+)m)?$ ]] ||
+        { echo "lane: give LANE_TTL in hours and minutes, such as 8h, 90m or 1h30m" >&2; return 2; }
+    minutes=$((10#${BASH_REMATCH[2]:-0} * 60 + 10#${BASH_REMATCH[4]:-0}))
+    answer=$(LANE_REPO="$2" service_stage create --name "$1" --repo "$2" --ttl "${minutes}m" --json)
+    name=$(jq -er '.name' <<<"$answer")
+    vm=$(jq -er '.sandbox_id' <<<"$answer")
+    echo "Created $name ($vm). Billing may continue if setup fails. Check se sandbox ls."
+    echo "Restart copying while running with LANE_CLOUD=se ./lane sync $name"
+    echo "Request save and deletion with LANE_CLOUD=se ./lane rm $name"
+    jq -e '.ssh' <<<"$answer" >/dev/null ||
+        { echo "lane: $name has no SSH address. Check se sandbox ls" >&2; return 1; }
+    show "$name" "$vm" || echo "lane: could not add $name to Rex. Add ssh://$(at "$name" "$vm") manually." >&2
+    send_sign_ins "$vm" || echo "lane: could not send the sign-in list to $name. Check the available sign-ins." >&2
+    grant "$name" "$vm" || echo "lane: $name got no key for LANE_SSH_HOSTS" >&2
+    sync "$name" "$vm"
+    board "$name" "$vm"
+}
+case "${1-}" in  # where the lane in hand is; up and upload go where LANE_HOST / LANE_RUNTIME say
+    show | sign-in | board | sync | rtk | rm) place "${2-}" ;;
+    follow)
+        if [[ $runtime != se ]]; then
+            runtime=sbx on=
+            if [[ ${3-} == *@docker.* ]]; then runtime=docker on=${3#*@docker.}
+            elif [[ ${3-} == *@* ]]; then on=${3##*@}; fi
+        fi ;;
+esac
+case "${1-}" in
+    build | upload)
+        if [[ $runtime == se ]]; then service_stage build; exit; fi
+        [[ $1 == upload ]] || usage
+        if [[ $runtime == docker ]]; then
+            on=${on:-mac}
+            docker_key
+            reach
+            if [[ $portable_image == */* ]]; then
+                echo "Pulling $portable_image on $on"
+                far -n "$on" "docker pull $(printf %q "$portable_image")"
+            else
+                docker image inspect "$portable_image" >/dev/null 2>&1 ||
+                    { echo "lane: $portable_image is not on this Mac; run ./build-portable first" >&2; exit 1; }
+                if [[ $on != mac ]]; then
+                    echo "Sending $portable_image to $on"
+                    docker save "$portable_image" | far "$on" "docker load"
+                fi
+            fi
+            commit=$(far -n "$on" "docker image inspect -f '{{index .Config.Labels \"plugin_commit\"}}' $(printf %q "$portable_image")" 2>/dev/null) || commit=
+            if [[ -n $commit ]]; then
+                lacks=$(newer "$commit..HEAD")
+                ((lacks == 0)) || echo "lane: $portable_image was built without the plugin's $lacks newest commits; ./build-portable --push sends them" >&2
+            fi
+            has_local=0
+            for own in home bin etc plugins; do
+                [[ -d $here/local/$own ]] && [[ -n $(find "$here/local/$own" -type f -print -quit 2>/dev/null) ]] && has_local=1
+            done
+            target="$image-docker:latest"
+            if ((has_local)); then
+                stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-overlay.XXXXXX")
+                trap 'rm -rf -- "$stage"' EXIT
+                for own in home bin etc plugins; do
+                    mkdir -p "$stage/$own"
+                    [[ ! -d $here/local/$own ]] || cp -R "$here/local/$own/." "$stage/$own/"
+                done
+                find "$stage" -name .DS_Store -delete
+                chmod -R a+rX "$stage/etc"
+                cat >"$stage/Dockerfile" <<EOF
+FROM $portable_image
+COPY --chown=agent:agent home/ /home/agent/
+COPY --chown=agent:agent bin/ /home/agent/.local/bin/
+COPY --chown=agent:agent plugins/ /opt/lane/plugins/
+COPY --chown=root:root etc/ /etc/
+RUN mkdir -p "\$HOME/.agents/skills" && for s in /opt/lane/plugins/*/skills/*/SKILL.md /opt/lane/plugins/*/skills/*/*/SKILL.md; do \\
+    [ -e "\$s" ] || continue; d="\${s%/SKILL.md}"; ln -sfn "\$d" "\$HOME/.agents/skills/\${d##*/}" || exit 1; done \\
+ && if command -v lane-review >/dev/null; then cd /opt/lane/plugin/templates/team-run \\
+ && sed -i 's|^# review_command = .*|review_command = "lane-review"|' team.toml; fi
+EOF
+                echo "Layering local/ onto $portable_image as $target on $on"
+                # Gzip + --no-xattrs: macOS BSD tar's uncompressed PaxHeader stream gets mis-sniffed by `docker build -` as a Dockerfile.
+                COPYFILE_DISABLE=1 tar --no-xattrs -C "$stage" -czf - . | far "$on" "docker build --progress=plain -t $(printf %q "$target") -"
+            else
+                far -n "$on" "docker tag $(printf %q "$portable_image") $(printf %q "$target")"
+            fi
+            exit 0
+        fi
+        # Docker keeps an image while a lane runs on it, so each upload has its own name and up takes the newest.
+        new=$image-$(date -u +%Y%m%d-%H%M%S)
+        from=$image:latest
+        if [[ -z $on ]]; then
+            stale "$from"
+            tar=$(mktemp "${TMPDIR:-/tmp}/lane.XXXXXX")
+            trap 'rm -f -- "$tar"' EXIT
+            docker save "$from" -o "$tar"
+            dock template load "$tar" "$new" --cpus "${LANE_CPUS:-8}" --memory-mib "${LANE_MEMORY:-16384}"
+        else
+            arch=$(far -n "$on" uname -m)
+            case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+            built() { docker image inspect -f '{{.Created}}' "$1" 2>/dev/null | sed 's/[.Z].*//'; }  # to the second; none: nothing
+            if [[ $(docker image inspect -f '{{.Architecture}}' "$from" 2>/dev/null) != "$arch" ]]; then
+                # Another processor than this Mac's has an image of its own. ./build alone leaves that one as it was, and
+                # a lane then started without what the build was for (2026-12-24), so a missing or older one is built here.
+                mac=$(built "$from") || mac=
+                from=$image:linux-$arch
+                made=$(built "$from") || made=
+                if [[ -z $made || $made < $mac ]]; then
+                    why="there is none yet"
+                    [[ -z $made ]] || why="it is older than $image:latest"
+                    echo "Building $from first: $why"
+                    LANE_PLATFORM=linux/$arch "$here/build"
+                fi
+            fi
+            stale "$from"
+            echo "Sending $from, built $(built "$from") UTC, to $on"
+            new=docker.io/library/$image:${new#"$image-"}  # what sbx there calls it
+            reach
+            dock policy init allow-all >/dev/null 2>&1 || true  # Docker makes no sandbox until one is chosen; one already chosen stays
+            docker tag "$from" "$new"
+            trap 'docker rmi "$new" >/dev/null' EXIT
+            docker save "$new" | dock template load /dev/stdin
+        fi
+        for old in $(images); do  # the ones still in use refuse
+            [[ $old == "$new" ]] || dock template rm "$old" --force >/dev/null 2>&1 || true
+        done ;;
+    up)
+        [[ $# == 2 || $# == 3 ]] || usage
+        # The team is the lane's name, as the board's history in Postgres is filed under it: one name, one board.
+        # No dot, which Docker's cloud refuses too: a lane's address ends at one, and a process is found by its name.
+        # No underscore: Docker takes none, in the cloud or on a machine of yours.
+        [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] ||
+            { echo "lane: name a lane after its board, in letters, digits and '-': $2 has others" >&2; exit 2; }
+        repo=${3:-${LANE_REPO-}}
+        [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
+        # The service manages its own workflow run. LANE_WORKFLOW and its key belong to Docker lanes.
+        if [[ $runtime == se ]]; then service_up "$2" "$repo"; exit; fi
+        workflow_set=()
+        for v in LANE_WORKFLOW LANE_WORKFLOW_KEY LANE_WORKFLOW_URL; do [[ -z ${!v-} ]] || workflow_set+=("$v"); done
+        (( ${#workflow_set[@]} == 0 || ${#workflow_set[@]} == 3 )) ||
+            { echo "lane: LANE_WORKFLOW, LANE_WORKFLOW_KEY and LANE_WORKFLOW_URL must all be set, or none" >&2; exit 2; }
+        # Your own CLI API proxy, on a Tailscale network, where the lane joins it. It answers every agent, so no
+        # agent's own login goes in (lane-start would drop it): secrets is asked for them only without one.
+        address='^https?://([a-z0-9-]+([.][a-z0-9-]+)+)(:[0-9]+)?$' host= keys=
+        if [[ -n ${LANE_PROXY-} ]]; then
+            LANE_PROXY=$(tr A-Z a-z <<<"${LANE_PROXY%/}")  # as Tailscale writes its names
+            [[ -n ${LANE_PROXY_KEY-} && -n ${LANE_TAILSCALE_KEY-} && $LANE_PROXY =~ $address ]] ||
+                { echo "lane: LANE_PROXY is an address, by the machine's full name, with nothing after the port, and needs LANE_PROXY_KEY and LANE_TAILSCALE_KEY" >&2; exit 2; }
+            host=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]#:}
+            [[ -n $port ]] || { [[ $LANE_PROXY == https:* ]] && port=443 || port=80; }
+        elif [[ $runtime == docker ]]; then
+            # Model keys straight from .env go in as they are: only GitHub, tracing and MCP keys are held beside the lane.
+            keys=$(
+                unset ANTHROPIC_API_KEY OPENAI_API_KEY DEEPSEEK_API_KEY
+                [[ ! -f $here/.env ]] || . "$here/.env"
+                for v in ANTHROPIC_API_KEY OPENAI_API_KEY DEEPSEEK_API_KEY; do
+                    [[ -z ${!v-} ]] || printf 'export %s=%q\n' "$v" "${!v}"
+                done
+            )
+        else
+            keys=$("$here/secrets" --lane)  # first, so that a missing one stops this before there is a lane to pay for
+        fi
+        if [[ $runtime == docker ]]; then
+            [[ -z ${LANE_MCP_KEY-} || -n ${LANE_MCP_URL-} ]] ||
+                { echo "lane: LANE_MCP_KEY needs LANE_MCP_URL" >&2; exit 2; }
+            if [[ -n ${LANE_MCP_URL-} ]]; then
+                if [[ -n ${LANE_MCP_KEY-} ]]; then
+                    address_parts "$LANE_MCP_URL" ||
+                        { echo "lane: LANE_MCP_URL with LANE_MCP_KEY must be an https:// address" >&2; exit 2; }
+                else
+                    [[ $LANE_MCP_URL =~ ^https?:// ]] ||
+                        { echo "lane: LANE_MCP_URL must start with https:// or http://" >&2; exit 2; }
+                fi
+            elif [[ -n ${LANE_MCP-linear} ]]; then
+                echo "lane: $2's seats get no ${LANE_MCP-linear} tools: a plain Docker lane has only those of LANE_MCP_URL (docs/settings.md)" >&2
+            fi
+        fi
+        roster_settings
+        LANE_WORKFLOW_ID=$(workflow_id) || echo "lane: $2 will not be traced" >&2
+        [[ -z $LANE_WORKFLOW_ID ]] || export LANE_WORKFLOW=$LANE_WORKFLOW_ID  # follow ends the run there, whatever it is called by then
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+            [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
+        done
+        if [[ $runtime == docker ]]; then
+            on=${on:-mac}
+            gh_token=$(gh auth token 2>/dev/null) || gh_token=
+            if [[ -n $gh_token ]]; then
+                standin=gho_$(openssl rand -hex 18)  # as long as a real one
+                hold_key "$gh_token" "$standin" "" github.com api.github.com uploads.github.com
+                keys+=$'\n'"export GH_TOKEN=$standin"
+            fi
+            if [[ -n $LANE_WORKFLOW_ID && -n ${LANE_WORKFLOW_KEY-} ]] && address_parts "$LANE_WORKFLOW_URL"; then  # http:// is this Mac alone, which no lane reaches
+                standin=ge-sk-$(openssl rand -hex 24)
+                hold_key "$LANE_WORKFLOW_KEY" "$standin" "GET POST" "$a_place/identity/current" "$a_place/workflows/$LANE_WORKFLOW_ID"  # what se calls
+                keys+=$'\n'"export LANE_WORKFLOW_KEY=$standin"  # for any program of the lane: se keeps it for the seats' hooks
+            fi
+            mcp_url=${LANE_MCP_URL-}
+            if [[ -n ${LANE_MCP_KEY-} ]]; then
+                standin=$(openssl rand -hex 24)
+                address_parts "$mcp_url"
+                hold_key "$LANE_MCP_KEY" "$standin" "" "$a_place"
+                keys_mode=reverse:https://$a_site@7070 mcp_url=http://lane-keys:7070/$standin${a_path:-/}$a_query
+            fi
+            [[ -z $mcp_url ]] || keys+=$'\n'"export LANE_MCP_URL=$(printf %q "$mcp_url")"
+            app_keys= made=  # LANE_APP_KEYS: keys of your app's own services, each for the addresses given with it and no others
+            read -ra entries <<<"${LANE_APP_KEYS-}"  # as written: a bare list would take a * as file names
+            for entry in ${entries[@]+"${entries[@]}"}; do
+                name=${entry%%=*} places=${entry#*=}
+                if [[ ! $entry =~ ^[A-Z][A-Z0-9_]*=[a-z0-9.-]+(/[A-Za-z0-9/_.~-]+)?(,[a-z0-9.-]+(/[A-Za-z0-9/_.~-]+)?)*$ ]]; then
+                    echo "lane: LANE_APP_KEYS takes NAME=host[/path][,host...], not: $entry; $2 goes without it" >&2
+                elif [[ -z ${!name-} ]]; then
+                    echo "lane: LANE_APP_KEYS names $name, but it is not set in .env; $2 goes without it" >&2
+                elif standin=$(sed -n "s/^$name //p" <<<"$made")  # one made-up value for a key named twice
+                    [[ -z $standin && $'\n'$keys == *$'\n'"export $name="* ]]; then
+                    echo "lane: LANE_APP_KEYS names $name, which ./lane gives $2 itself; that one stays as it is" >&2
+                else
+                    places=$(sed -E 's#/+(,|$)#\1#g' <<<"$places")  # as lane-keys.py compares them, with no / at the end
+                    if [[ -z $standin ]]; then
+                        standin=$(openssl rand -hex 24) made+="$name $standin"$'\n'
+                        keys+=$'\n'"export $name=$standin"
+                    fi
+                    hold_key "${!name}" "$standin" "" ${places//,/ }
+                    app_keys+="$name ${places//,/ }"$'\n'
+                fi
+            done
+            if far -n "$on" "docker image inspect $(printf %q "$image-docker:latest") >/dev/null 2>&1"; then
+                from="$image-docker:latest"
+            elif far -n "$on" "docker image inspect $(printf %q "$portable_image") >/dev/null 2>&1"; then
+                from=$portable_image
+            elif [[ $portable_image == */* ]]; then
+                echo "Pulling $portable_image on $on"
+                far -n "$on" "docker pull $(printf %q "$portable_image")"
+                from=$portable_image
+            else
+                echo "lane: no image $portable_image on $on; run ./build-portable or LANE_RUNTIME=docker ./lane upload" >&2
+                exit 1
+            fi
+            commit=$(far -n "$on" "docker image inspect -f '{{index .Config.Labels \"plugin_commit\"}}' $(printf %q "$from")" 2>/dev/null) || commit=
+            lacks=0; [[ -z $commit ]] || lacks=$(newer "$commit..HEAD")
+            ((lacks == 0)) || echo "lane: the image on $on was built without the plugin's $lacks newest commits; build it again and LANE_RUNTIME=docker LANE_HOST=$on ./lane upload first gives $2 the newest" >&2
+            docker_key
+            reach
+            mcp=
+            lane=$2 ready= rm_cmd="LANE_RUNTIME=docker LANE_HOST=$(printf %q "$on") ./lane rm $(printf %q "$2")"
+            trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running; $rm_cmd ends it" >&2' EXIT
+            beside=() ca=
+            ! far -n "$on" "docker inspect $(printf %q "rex-lane-$2") >/dev/null 2>&1" ||
+                { ready=1; echo "lane: $2 is already on $on; ./lane rm $2 ends it" >&2; exit 1; }  # its keys stay as they are
+            if [[ $held != '[]' ]]; then
+                ca=$(keys_beside "$2") || { no_keys_beside "$2"; exit 1; }
+                bundle=/etc/ssl/certs/ca-certificates.crt own=localhost,127.0.0.1,::1,lane-keys
+                beside=(--network "rex-lane-$2")
+                for v in HTTPS_PROXY https_proxy; do beside+=(-e "$v=http://lane-keys:3128"); done
+                for v in NO_PROXY no_proxy; do beside+=(-e "$v=$own"); done
+                for v in NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE; do beside+=(-e "$v=$bundle"); done
+                beside+=(-e NODE_USE_ENV_PROXY=1)
+            fi
+            far -n "$on" "docker run -d$( ((${#beside[@]} == 0)) || printf ' %q' "${beside[@]}") --name $(printf %q "rex-lane-$2") --hostname $(printf %q "$2") --label rex.lane=true --label $(printf %q "rex.lane.name=$2") --cpus $(printf %q "${LANE_CPUS:-8}") --memory $(printf %q "${LANE_MEMORY:-16384}m") --shm-size=1g $(printf %q "$from") sleep infinity" >/dev/null ||
+                { no_keys_beside "$2"; exit 1; }
+            cat ~/.ssh/rex-lane-docker.pub | far "$on" "docker exec -i -u root $(printf %q "rex-lane-$2") bash -lc 'set -e; mkdir -p /run/sshd /home/agent/.ssh; chmod 700 /home/agent/.ssh; [ -f /etc/ssh/lane_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N \"\" -f /etc/ssh/lane_host_ed25519_key; cat > /home/agent/.ssh/authorized_keys; chmod 600 /home/agent/.ssh/authorized_keys; chown -R agent:agent /home/agent/.ssh'"
+            [[ -z $ca ]] || printf '%s\n' "$ca" | far "$on" "docker exec -i -u root $(printf %q "rex-lane-$2") sh -c 'cat >/usr/local/share/ca-certificates/lane-keys.crt && update-ca-certificates >/dev/null'"
+        else
+            from=$(images | tail -1)
+            [[ -n $from ]] || { echo "lane: no image yet; run ./lane upload" >&2; exit 1; }
+            # Said here, before there is a lane: an image from before the lane had its own line for this says nothing (2026-12-24).
+            if [[ $from =~ ([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})$ ]]; then
+                sent=$(printf '%s-%s-%sT%s:%s:%sZ' "${BASH_REMATCH[@]:1}")
+                since=$(newer --since="$sent" HEAD)
+                ((since == 0)) || echo "lane: the image was uploaded $sent and the plugin here has $since newer commits; $resend first gives $2 the newest" >&2
+            fi
+            mcp=${LANE_MCP-linear}  # chosen now or never: Docker adds no servers to a lane made without any
+            unlock
+            lane=$2 ready=
+            trap '[[ -n $ready ]] || echo "lane: $lane did not start properly, and may be running$(bills); ./lane rm $lane ends it" >&2' EXIT
+            # The cloud fixes a lane's size when the image is uploaded, and ends it by a time limit. A machine of yours does neither.
+            limits=(--ttl "${LANE_TTL:-23h50m}" --on-timeout stop)
+            [[ -z $on ]] || limits=(--pull never --cpus "${LANE_CPUS:-8}" -m "${LANE_MEMORY:-16384}m" shell)
+            dock create --name "$2" -t "$from" ${mcp:+--static-mcp "$mcp"} "${limits[@]}"
+            hold "$2"
+        fi
+        # The Linear board as the team finds it, for an eval of this run: from here on it changes, and Linear keeps no old
+        # one. It is read beside the rest and is whole before the team starts. It stays on this Mac, where end puts it in
+        # the saved run, and never stops the lane.
+        copying=
+        if [[ -n ${LANE_LINEAR_KEY-} ]]; then
+            linear "$saved/$2/linear-$(id "$2")" & copying=$!
+        elif [[ ,$mcp, == *,linear,* ]]; then
+            echo "lane: no copy of the Linear board for evals, as LANE_LINEAR_KEY is not set (docs/setup.md, step 7)"
+        fi
+        # The size is fixed when the template is uploaded: one uploaded smaller once gave every lane half a machine (2026-12-13).
+        if [[ $runtime == docker ]]; then
+            size=$(dock exec "$2" bash -lc 'c=$(LC_ALL=C awk "\$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && \$2 > 0 { printf \"%.6g\\n\", \$1 / \$2 }" /sys/fs/cgroup/cpu.max 2>/dev/null); if [ -z "$c" ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ] && [ -r /sys/fs/cgroup/cpu/cpu.cfs_period_us ]; then q=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us 2>/dev/null); p=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null); c=$(LC_ALL=C awk -v q="$q" -v p="$p" "BEGIN { if (q ~ /^[0-9]+$/ && p ~ /^[0-9]+$/ && q > 0 && p > 0) printf \"%.6g\\n\", q / p }"); fi; cs=; for f in /sys/fs/cgroup/cpuset.cpus.effective /sys/fs/cgroup/cpuset/cpuset.cpus; do [ -r "$f" ] || continue; cs=$(awk "BEGIN { RS = \",\"; FS = \"-\" } { gsub(/^[[:space:]]+|[[:space:]]+$/, \"\") } NF == 1 && \$1 ~ /^[0-9]+$/ { n += 1 } NF == 2 && \$1 ~ /^[0-9]+$/ && \$2 ~ /^[0-9]+$/ && (\$2 + 0) >= (\$1 + 0) { n += \$2 - \$1 + 1 } END { if (n > 0) print n }" "$f" 2>/dev/null); [ -z "$cs" ] || break; done; if [ -n "$cs" ]; then c=$([ -n "$c" ] && LC_ALL=C awk -v q="$c" -v s="$cs" "BEGIN { printf \"%.6g\", (q + 0 < s + 0) ? (q + 0) : (s + 0) }" || printf "%s" "$cs"); fi; [ -n "$c" ] || c=$(nproc); ht=$(awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo 2>/dev/null || true); m=$(awk -v h="$ht" "/^[0-9]+$/ { v = int(\$1 / 1048576); if (v > 0 && (h == \"\" || v <= h)) print v }" /sys/fs/cgroup/memory.max 2>/dev/null); [ -n "$m" ] || m=$(awk -v h="$ht" "/^[0-9]+$/ { v = int(\$1 / 1048576); if (v > 0 && (h != \"\" ? v <= h : v < 1073741824)) print v }" /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null); [ -n "$m" ] || m=$ht; printf "%s\n%s\n" "$c" "$m"') && read -rd '' cpus mib <<<"$size" || :
+        else
+            size=$(dock exec "$2" bash -lc 'nproc; awk "/^MemTotal:/{print int(\$2/1024)}" /proc/meminfo') && read -rd '' cpus mib <<<"$size" || :
+        fi
+        LC_ALL=C awk -v c="${cpus:-0}" -v wc="${LANE_CPUS:-8}" -v m="${mib:-0}" -v wm="${LANE_MEMORY:-16384}" \
+            'BEGIN { exit !((c + 0) >= (wc + 0) && (m + 0) * 100 >= (wm + 0) * 95) }' ||
+            echo "lane: $2 got ${cpus:-?} CPUs and ${mib:-?} MiB, not the ${LANE_CPUS:-8}/${LANE_MEMORY:-16384} asked for; the size comes from the uploaded template: ./lane upload makes the next lanes full size" >&2
+        # Rex's server first, so a lane can be opened at once: one that a connection starts quits when it has no sessions.
+        dock exec "$2" bash -lc 'rex server start && rex server status | grep -E "^(version|started)"'
+        show "$2"
+        # By itself, so that nothing lane-start runs can read the Tailscale key.
+        [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | dock exec -i "$2" bash -lc 'exec lane-join "$0" "$1" "$2"' "$2" "$host" "$port"
+        # The board's history, from the last lane of this name as this Mac saved it; lane-start loads it before any seat starts.
+        setup
+        psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
+            dock exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
+        # What the last lane of this name never pushed (sync/pack.sh), from its newest save: the orchestrator fetches from it.
+        # Kept out of the clone, as the lane wrote it: a file under .git could run there.
+        last=
+        for f in "$saved/$2"/[0-9]*/; do last=${f%/}; done
+        if [[ -d $last/lane-saved/unpushed ]]; then
+            if COPYFILE_DISABLE=1 tar -C "$last/lane-saved/unpushed" -c . |
+                dock exec -i "$2" bash -lc 'umask 077; mkdir -p $HOME/.lane-unpushed && tar -x -C $HOME/.lane-unpushed'; then
+                echo "Unpushed work of ${last##*/} is in the lane's \$HOME/.lane-unpushed"
+            else
+                echo "lane: the unpushed work of ${last##*/} did not reach $2; the save still has it" >&2
+            fi
+        fi
+        send_sign_ins "$2"
+        # The keys Docker's proxy holds for every lane: $HOME/.lane-keys names each one's variable and hosts, never its value.
+        # A machine's own sbx keeps them in custom_secrets, each with targets. A plain Docker lane has those of LANE_APP_KEYS.
+        if [[ $runtime == sbx ]]; then
+            { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env) | "\(.env) \(.hosts // .targets | join(" "))"' |
+                dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
+        elif [[ -n $app_keys ]]; then
+            printf %s "$app_keys" | dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys' || echo "lane: could not list the app keys for $2" >&2
+        fi
+        grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
+        [[ -z $copying ]] || wait "$copying" ||
+            echo "lane: this run's eval has no Linear board to start from; ./lane linear copies it as it stands now" >&2
+        # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
+        printf '%s\n' "$keys" | dock exec -i "$2" bash -lc \
+            'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"
+        show "$2"
+        sync "$2"  # before the board, whose failing must not stop the copying
+        board "$2"
+        ready=1 ;;
+    show) [[ $# == 2 ]] || usage; show "$2" ;;
+    sign-in)
+        [[ $# == 3 && $3 =~ $auth_name ]] || usage
+        target=$(id "$2")
+        [[ $runtime == se ]] || target=$2
+        sign_in "$target" "$3" || exit 1
+        inside "$target" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$3"
+        src=0
+        say_to_lead "$target" "$3.json is in, for lane-browser" || src=$?
+        if ((src == 2)); then
+            echo "lane: notice that $3 is in was held because $2's orchestrator's prompt holds a draft or open prompt" >&2
+        elif ((src != 0)); then
+            echo "lane: could not tell $2's orchestrator that $3 is in" >&2
+        fi ;;
+    board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
+    sync) [[ $# == 2 ]] || usage; sync "$2" ;;
+    rtk)
+        [[ $# == 2 ]] || usage
+        target=$(id "$2")
+        [[ $runtime == se ]] || target=$2
+        inside "$target" bash -lc lane-rtk ;;
+    linear)
+        [[ $# -le 2 ]] || usage
+        [[ -n ${LANE_LINEAR_KEY-} ]] || { echo "lane: set LANE_LINEAR_KEY in .env, a Linear key that can read (docs/setup.md, step 7)" >&2; exit 2; }
+        linear "${2:-$saved/linear-boards}/$(date +%F-%H%M%S)" ;;
+    follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
+    ended) [[ $# == 4 || $# == 5 ]] || usage; ended "${@:2}" ;;  # what a send that failed prints
+    ls)
+        if [[ $runtime == se ]]; then
+            lanes | jq -r '.[] | [.name, .status, .id] | @tsv'
+            exit
+        fi
+        orig_runtime=$runtime orig_on=$on
+        has_docker_rows=$(awk -F, 'sub(/\.lane-docker$/, "", $2) { found = 1; exit } END { print found + 0 }' "$list" 2>/dev/null || echo 0)
+        if command -v sbx >/dev/null 2>&1; then
+            if [[ $orig_runtime == sbx && $has_docker_rows == 0 ]]; then
+                sbx --cloud ls
+            else
+                sbx --cloud ls || true
+            fi
+        elif [[ $orig_runtime == sbx && $has_docker_rows == 0 ]]; then
+            sbx --cloud ls
+        fi
+        for on in $({ awk -F, 'sub(/\.lane-host$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; [[ $orig_runtime != sbx || -z $orig_on ]] || echo "$orig_on"; } | sort -u); do
+            [[ -n $on ]] || continue
+            runtime=sbx
+            echo; echo "On $on:"; dock ls || true
+        done
+        for on in $({ awk -F, 'sub(/\.lane-docker$/, "", $2) { sub(/.*\./, "", $2); print $2 }' "$list" 2>/dev/null; [[ $orig_runtime != docker ]] || echo "${orig_on:-mac}"; } | sort -u); do
+            [[ -n $on ]] || continue
+            echo; echo "Docker on $on:"
+            far -n "$on" "docker ps -a --filter label=rex.lane=true --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'" || true
+        done
+        [[ ! -s $list ]] || { echo; column -ts, "$list"; } ;;
+    rm)
+        [[ $# == 2 ]] || usage
+        vm=$(id "$2")
+        wind_request=
+        read -rp "Save and delete $2? [y = ask every seat to wind down, now = stop immediately, N = cancel] " yes
+        case $yes in
+            y|Y|yes|YES)
+                if [[ $runtime == se ]]; then
+                    state=$(service_state "$vm")
+                    [[ $state != running ]] || wind_down "$(at "$2" "$vm")"
+                elif ! kept "$2" "$vm"; then
+                    if [[ $runtime == docker ]]; then
+                        st=$(lanes | jq -r --arg v "$vm" '.[] | select(.id == $v).status' 2>/dev/null) || st=
+                        case $st in
+                            exited|created|dead) ;;
+                            paused)
+                                far -n "${on:-mac}" "docker unpause $(printf %q "rex-lane-$2")" >/dev/null ||
+                                    { echo "lane: Docker would not unpause $2 to wind it down" >&2; exit 1; }
+                                wind_down "$(at "$2" "$vm")" ;;
+                            *)
+                                wind_down "$(at "$2" "$vm")" ;;
+                        esac
+                    else
+                        wind_down "$(at "$2" "$vm")"
+                    fi
+                fi ;;  # set -e exits if wind_down returns 1 (q, EOF or INT/TERM)
+            now) ;;
+            *) exit 1 ;;
+        esac
+        if [[ $runtime == se ]]; then
+            if ! current=$(id "$2") || [[ $current != "$vm" ]]; then
+                echo "lane: could not confirm that $2 is still the same lane" >&2
+                rc=1
+            elif se sandbox rm --force "$vm"; then
+                revoke "$vm"
+                rex hosts remove "$2" 2>/dev/null || true
+                note "$2" "$vm" gone || true
+                unboard "$(at "$2" "$vm")"
+                exit 0
+            else
+                rc=$?
+            fi
+            if [[ -n $wind_request ]]; then
+                if state=$(service_state "$vm") && [[ $state == running ]]; then
+                    cancel_wind_down "$(at "$2" "$vm")" "$wind_request"
+                else
+                    echo "lane: could not confirm $vm is running to cancel shutdown. Check se sandbox ls" >&2
+                fi
+            fi
+            exit "$rc"
+        fi
+        # Saving it wakes a stopped lane, so that comes after the question.
+        if ! end "$2" "$vm"; then
+            read -rp "Delete $2 anyway, and lose whatever was not saved? (y/N) " yes
+            if [[ $yes != [yY]* ]]; then
+                [[ -z $wind_request ]] || cancel_wind_down "$(at "$2" "$vm")" "$wind_request"
+                exit 1
+            fi
+            [[ $(id "$2") == "$vm" ]] || { echo "lane: $2 is gone, or is another lane now" >&2; exit 1; }
+            dock rm "$2" --force
+            revoke "$vm"
+            rex hosts remove "$2" 2>/dev/null || true
+            note "$2" "$vm" gone || true
+            unboard "$(at "$2" "$vm")"
+        fi ;;
+    *) usage ;;
+esac

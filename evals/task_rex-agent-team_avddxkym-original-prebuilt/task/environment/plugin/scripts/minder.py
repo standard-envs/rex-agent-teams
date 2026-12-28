@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""minder: the script that tells seats what the run's helpers found, so that no seat watches for it.
+
+  minder.py --run RUN_DIR [--once]
+
+It sleeps on a named pipe (<run>/locks/minder.wake, scripts/wake.py) with an adaptive clock derived
+fresh from the record each pass: up to NAG (600s) when idle, EVERY (60s) while held messages, queued
+Rex inbox messages, untold mistakes or active `running` holds remain, and the exact deadline of the
+next taken ticket about to go quiet or held message about to pass LATE. On a wake it tells a seat each
+mistake the second AI (checker.py) called out and could not tell it, sends each message `team send`
+held for a seat whose open prompt is gone, types a Rex inbox message still queued for an idle seat on
+another CLI than Claude whose hooks run only in a turn, and releases a `running` hold as soon as its
+server exits. Once the
+orchestrator has received its first message from its person (`board.orchestrator_started`) and its pane
+is not busy, it sends the roster's lead tab one line of counts when the line changes since the run's
+last `counted` row (free seats with a ticket they may take, idle seats with nothing at their rung,
+taken tickets gone quiet, and messages held over ten minutes; 2026-12-09: 2h27m with no assignment),
+and every NAG seconds reminds it about servers still left running. On turn end / StopFailure or every
+NAG seconds it also records seats whose screen ends on a model API error (`down`/`up`, including the
+orchestrator before start so Mac `downs.sql` still alerts) and names failing workers to the lead once
+started (2026-12-15: a worker seat dead 45 minutes, the orchestrator 62).
+No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`unfinished`,
+`words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
+another run's.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import board
+import holds
+import inbox
+import pg
+import secrets_hidden
+import store
+import team
+import wake as wake_fifo
+
+EVERY = 60  # seconds between reads
+NAG = 600  # seconds between messages about a server left running, and between counts
+LATE = 600  # seconds a held message waits before it is counted: one waited 4h12m (2026-12-09)
+ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
+RED = ("FAILURE", "ERROR")
+# The line a seat's CLI ends its turn on when its model does not answer (captured live: Antigravity through a CLI
+# API proxy, "API error (attempt 8): Error 503 Service Unavailable: auth_unavailable"). It starts the line: a reply
+# that mentions an API error is no such line.
+MODEL_DOWN = re.compile(r"^\W*(?:API error|Error (?:429|5\d\d)|auth_unavailable|RESOURCE_EXHAUSTED|MALFORMED_RESPONSE)\b")
+
+WROTE = "... on Comment { body bodyHTML authorAssociation author { __typename login } }"
+WORDS = (
+    "query($id: ID!, $after: String) { node(id: $id) { ... on PullRequestReviewThread { path line"
+    f" comments(first: 100, after: $after) {{ nodes {{ url {WROTE} }} pageInfo {{ hasNextPage endCursor }} }} }}"
+    f" ... on IssueComment {{ url }} ... on PullRequestReview {{ url }} {WROTE} }} }}"
+)
+
+
+def insider(c: dict[str, Any]) -> bool:
+    """Whether a person of the repo wrote comment `c`."""
+    return (c.get("author") or {}).get("__typename") == "User" and c.get("authorAssociation") in (
+        "OWNER", "MEMBER", "COLLABORATOR",
+    )  # fmt: skip
+
+
+def pushes(login: str, cwd: str | None) -> bool:
+    """Whether `login` may push to the repo gh is asked in (admin, maintain or write): a member or
+    collaborator can be read-only. False when GitHub does not say."""
+    argv = ["gh", "api", f"repos/{{owner}}/{{repo}}/collaborators/{login}/permission"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, check=False, cwd=cwd, timeout=60)
+        got = json.loads(r.stdout) if r.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    if not isinstance(got, dict):
+        return False
+    return got.get("permission") in ("admin", "write") or got.get("role_name") in ("admin", "maintain", "write")
+
+
+def since(when: str) -> float:
+    """How many seconds ago `when` was."""
+    return (datetime.now(UTC) - datetime.fromisoformat(when)).total_seconds()
+
+
+def unfinished(number: int, cwd: str | None) -> list[str]:
+    """Why PR `number`'s head is not reviewed yet, one reason per review bot: empty once every bot finished."""
+    _, p, _ = board.whole_pr(number, cwd, None)
+    return board.unreviewed(p, lambda oid: board.commit_suites(oid, cwd, None))[0]
+
+
+class BotText(HTMLParser):
+    """GitHub escapes examples in bodyHTML, so only rendered tags can hide findings."""
+
+    BLOCKS = ("p", "pre", "li", "tr", "summary", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.hidden: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "picture" or (tag == "details" and (self.hidden or "open" not in dict(attrs))):
+            self.hidden.append(tag)
+        elif tag == "br" or tag in self.BLOCKS:
+            self.handle_data("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.hidden and tag == self.hidden[-1]:
+            self.hidden.pop()
+        elif tag in self.BLOCKS:
+            self.handle_data("\n")
+        elif tag in ("th", "td"):
+            self.handle_data(" ")
+
+    def handle_data(self, data: str) -> None:
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def bot_text(rendered: str) -> str:
+    parser = BotText()
+    parser.feed(rendered)
+    parser.close()
+    return re.sub(r"\n{3,}", "\n\n", "".join(parser.parts)).strip()
+
+
+def words(key: str, cwd: str) -> str:
+    """What the reviewers wrote in thread or comment `key`. A bot has to be installed on the repo."""
+    n = (board.gh_graphql({"id": key}, cwd, None, WORDS).get("data") or {}).get("node") or {}
+    said = n["comments"]["nodes"] if "comments" in n else [n]
+    page = n.get("comments") or {}
+    while (page.get("pageInfo") or {}).get("hasNextPage"):  # every comment of the thread, the finding first
+        more = {"id": key, "after": page["pageInfo"]["endCursor"]}
+        page = ((board.gh_graphql(more, cwd, None, WORDS).get("data") or {}).get("node") or {}).get("comments") or {}
+        said += page.get("nodes") or []
+    out = [f"{n['path']}:{n.get('line') or '?'}"] if n.get("path") else []
+    may: dict[str, bool] = {}  # login -> whether it pushes, asked once here
+    for c in said:
+        who = c.get("author") or {}
+        login = str(who.get("login"))
+        if insider(c) and login not in may:
+            may[login] = pushes(login, cwd)
+        known = who.get("__typename") == "Bot" or (insider(c) and may[login])
+        body = str(c.get("body")) if known else "(not a person of this repo: leave it, and tell the orchestrator)"
+        if who.get("__typename") == "Bot":  # keep the finding and link, skip the bot's prompt
+            body = bot_text(c["bodyHTML"])
+        out += [f"{who.get('login')}: {body}", str(c.get("url"))]
+    return "\n".join(out)
+
+
+def send(run: Path, seat: str, text: str, by: str = "minder") -> bool:
+    """Message a seat; whether it went. One that was not seen to land went."""
+    script = Path(__file__).resolve().parent / "team.py"
+    argv = [sys.executable, str(script), "--run", str(run), "send", seat, "-", "--from", by]
+    r = subprocess.run(argv, input=text, capture_output=True, text=True, check=False)
+    if r.returncode:
+        complain(f"{seat}: {(r.stderr or r.stdout).strip()}")
+    return r.returncode in (0, team.UNSEEN, team.UNLOGGED)
+
+
+def lead(run: Path) -> str:
+    """The roster's orchestrator tab, read as `team send` reads the roster: a lineup may name it otherwise."""
+    try:
+        agents = team.run_roster(run).agents
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return "orchestrator"
+    return next((a.tab for a in agents if a.role == "orchestrator"), "orchestrator")
+
+
+def lead_busy(run: Path) -> bool:
+    """Whether the orchestrator pane is mid-turn; False when panes or roster cannot be read."""
+    try:
+        roster = team.run_roster(run)
+        term = team.terminal(roster)
+        boss = next((a for a in roster.agents if a.role == "orchestrator"), None) or next(
+            (a for a in roster.agents if a.tab == "orchestrator"), None
+        )
+        return boss is not None and team.pane_state(term, boss) == "busy"
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return False
+
+
+def record(run: Path, op: str, text: str, **fields: Any) -> None:
+    e = board.event("minder", op, board.NO_TICKET, text=text, **fields)
+    board.change(run, lambda _: [e])
+
+
+def tell(run: Path) -> None:
+    """Tell each seat the mistakes the second AI called out that it has not heard of. The checks and
+    the watcher both do, one at a time."""
+    (run / "locks").mkdir(exist_ok=True)
+    with (run / "locks" / "tell.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        events, seats = board.read_events(run)[0], board.roster(run)
+        boss = lead(run)
+        called = board.mistakes(run, events)
+        for m in called:
+            seat = str(m["for_seat"])
+            if seat not in seats:
+                continue
+            again = f" You have now done this {m['times']} times." if m["times"] > 1 else ""
+            text = (
+                f"WARNING, mistake {m['n']} ({m['kind']}): {m['what']} The line: {m['quote']!r}. {m.get('proof', '')}{again}"
+                f" Do this now: {m['fix']} It is in red on the board until you answer:"
+                f' `board answer {m["n"]} "<what you did, or why this is wrong>"`.'
+            )
+            boss_text = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
+            boss_text += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
+            due = [] if m["told"] else [(seat, text)]
+            due += [(boss, boss_text)] if again and not m["lead"] and seat != boss else []
+            for to, text in due:
+                if send(run, to, " ".join(text.split()), "checker"):
+                    record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=to)
+
+
+def complain(text: str) -> None:
+    print(f"{datetime.now(UTC):%H:%M:%S} minder: {text}", file=sys.stderr, flush=True)
+
+
+def trunk(
+    run: Path,
+    repo: str,
+    ref: dict[str, Any],
+    events: list[dict[str, Any]],
+    all_events: list[dict[str, Any]] | None = None,
+) -> None:
+    """Report when a repo's default branch breaks, and record that and when it passes again. Checks
+    still running say nothing. Red waits until the orchestrator starts so an untouched run stays quiet."""
+    state = board.rollup(ref.get("target"))
+    if state not in (*RED, "SUCCESS"):
+        return
+    was = [e for e in events if e["op"] == "trunk" and e.get("repo") == repo]
+    red = state in RED
+    if red == bool(was and was[-1].get("red")):
+        return
+    if red and not board.orchestrator_started(run, all_events if all_events is not None else events):
+        return
+    text = f"{ref['name']} {'is failing its checks' if red else 'passes its checks again'} at {ref['target']['oid'][:8]}"
+    if not red or send(run, lead(run), f"{text}. Find which merge broke it, and give the fix to a seat."):
+        record(run, "trunk", text, repo=repo, red=red)
+
+
+def nag(run: Path, send_due: bool = True, started: bool = True) -> None:
+    """End any `running` hold whose server is down, and tell the lead about those still up when due and started."""
+    events = board.read_events(run)[0]
+    tickets = board.fold(events)
+    boss: str | None = None
+    for seat, rules in board.holds_now(run, events).items():
+        t = tickets.get(str((rules.get("running") or {}).get("about")))
+        if t is None:
+            continue
+        where_ = board.run_dir(t)  # the worktree, else the scratch `board bg` ran it in
+        up = holds.left_running(where_, seat, run) if where_ else []
+        if not up:
+            board.rule(run, seat, "running", None)
+        elif send_due and started:
+            boss = boss or lead(run)
+            send(run, boss, f"{seat} still has this running in {where_}: {', '.join(up)}. Have it stopped.")
+
+
+def deliver(run: Path) -> None:
+    """Send each held message whose seat no longer has an open prompt, busy or idle; a refused one stays held."""
+    script = Path(__file__).resolve().parent / "team.py"
+    for path in sorted((run / team.WHEN_IDLE).glob("*/*.json")):
+        try:
+            m = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        argv = [sys.executable, str(script), "--run", str(run), "send", m["to"], "-", "--from", m["from"], "--held"]
+        argv += [*(["--log", m["log"]] if m.get("log") is not None else []), *(["--pr", m["pr"]] if m.get("pr") else [])]
+        r = subprocess.run(argv, input=m["text"], capture_output=True, text=True, check=False)
+        if r.returncode in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
+            path.unlink(missing_ok=True)
+        elif r.returncode != 1:  # 1: the seat still has a prompt open; asked again at the next read
+            complain(f"{m['to']}: {(r.stderr or r.stdout).strip()}")
+
+
+def wake(run: Path) -> None:
+    """Type each Rex inbox message still queued for an idle seat whose hooks take the inbox (team.TAKES):
+    those run only in a turn, so nothing else wakes it. A seat with a draft waits; a failed send is queued again."""
+    roster = team.run_roster(run)
+    term = team.terminal(roster)
+    if not isinstance(term, team.Rex):
+        return
+    script = Path(__file__).resolve().parent / "team.py"
+    for agent in (a for a in roster.agents if a.harness in team.TAKES):
+        queued = [m for _, m in inbox.messages(run, agent.tab) if m.get("state") == "queued"]
+        if not queued or team.pane_state(term, agent) != "idle" or team.draft(term, agent):
+            continue
+        for m in queued:
+            if not inbox.withdraw(run, agent.tab, str(m["id"])):
+                continue  # its hooks took it first
+            sender, body = str(m.get("from") or "orchestrator"), str(m.get("body") or "")
+            body = body.removeprefix(f"[from {sender}] ")  # send signs it again
+            argv = [sys.executable, str(script), "--run", str(run), "send", agent.tab, "-", "--from", sender, "--held"]
+            r = subprocess.run(argv, input=body, capture_output=True, text=True, check=False)
+            if r.returncode not in (0, team.UNSEEN, team.UNLOGGED):  # it went: never send it twice
+                inbox.requeue(run, agent.tab, str(m["id"]), nudge=False)  # retry on EVERY, not a self-wake spin
+                if r.returncode != 1:  # 1: a prompt opened meanwhile; asked again at the next read
+                    complain(f"{agent.tab}: {(r.stderr or r.stdout).strip()}")
+
+
+def assignable(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool:
+    """Whether `team assign` would give free `seat` a ticket now: one it may take, and no PR first.
+    It only reads: a seat is held or released by its own take or assign, never by this count."""
+    t = board.first_free(run, seat, tickets)
+    if t is None:
+        return False
+    try:
+        board.before_take(run, seat, t, hold=False)
+    except board.Refused:
+        return False
+    return True
+
+
+def idle(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> bool:
+    """Whether free `seat` has nothing on the board at its rung, not even a ticket it may stack on one in
+    review, and no PR comes first: its work is still in the tracker, or waits to be split. It only reads."""
+    if board.first_free(run, seat, tickets) is not None:
+        return False
+    for t in tickets.values():
+        if board.stacked_on(t, tickets) and not t["waits_on"] and not t["stop"] and not board.above(run, seat, t):
+            return False
+    try:
+        board.before_take(run, seat, None, hold=False)
+    except board.Refused:
+        return False
+    return True
+
+
+def ready(run: Path) -> set[str]:
+    """The seats whose pane `team assign` would type into now: not missing, busy or blocked.
+    None of them when the panes cannot be read, as assign could not reach them either."""
+    try:
+        roster = team.run_roster(run)
+        tmux = team.terminal(roster)
+        return {a.tab for a in roster.agents if team.pane_state(tmux, a) not in ("missing", "busy", "blocked")}
+    except (team.TeamError, OSError):
+        return set()
+
+
+def down(run: Path, started: bool = True) -> None:
+    """Record each seat whose last turn ended on a model error, once per change, and name a worker to
+    the lead once started; record it again when it answers. The orchestrator's own `down` always records
+    immediately (for Mac `downs.sql`). A busy pane, or one whose screen cannot be read, is left as it is."""
+    roster = team.run_roster(run)
+    term = team.terminal(roster)
+    boss = next((a.tab for a in roster.agents if a.role == "orchestrator"), "orchestrator")
+    mine = store.store_for(run).run_id  # a team's Postgres holds every run's events
+    events = [e for e in board.read_events(run)[0] if e["op"] in ("down", "up") and board.ours(e, mine)]
+    for agent in roster.agents:
+        if team.pane_state(term, agent) in ("busy", "missing"):
+            continue
+        said = team.last_said(term, agent)
+        if said is None:
+            continue
+        seat, line = agent.tab, said if MODEL_DOWN.search(said) else ""
+        was = [e["op"] for e in events if e.get("for_seat") == seat]
+        if line and was[-1:] != ["down"]:
+            if agent.role != "orchestrator" and seat != boss:
+                if not started:
+                    continue  # do not record worker down yet, so it sends once started
+                why = f"{seat}'s CLI ends on a model error and does no work: {line}."
+                do = "Reassign its ticket (board reassign) or restart the seat."
+                if not send(run, boss, secrets_hidden.hide(f"{why} {do}")):
+                    continue  # not recorded, so the next pass tells it again
+            record(run, "down", f"{seat}'s model keeps failing: {line}", for_seat=seat)
+        elif not line and was[-1:] == ["down"]:
+            record(run, "up", f"{seat}'s model answers again", for_seat=seat)
+
+
+def counts(run: Path) -> str:
+    """The orchestrator's line of counts, or "" when every count is zero."""
+    events, seats = board.read_events(run)[0], board.roster(run)
+    tickets, at = board.fold(events), datetime.now(UTC)
+    holding = {t["seat"] for t in tickets.values() if t["state"] == "taken"}
+    spare = [s for s, r in seats.items() if r.get("role") != "orchestrator" and s not in holding]
+    free = [s for s in spare if assignable(run, s, tickets)]
+    empty = [s for s in spare if idle(run, s, tickets)]
+    if free or empty:  # read the panes once, and only when a seat could be named
+        typable = ready(run)
+        free, empty = [s for s in free if s in typable], [s for s in empty if s in typable]
+    quiet = [f"{t['id']} ({t['seat']})" for t in tickets.values() if board.quiet(t, at)]
+    late = sorted(
+        {p.parent.name for p in (run / team.WHEN_IDLE).glob("*/*.json") if time.time() - p.stat().st_mtime >= LATE}
+    )
+    parts = [
+        f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
+        f"{len(empty)} idle seat(s) with nothing on the board at their rung: {', '.join(empty)}; add their work "
+        "from the tracker or split a ticket, or tell the user what it waits on" if empty else "",
+        f"{len(quiet)} taken ticket(s) quiet for {board.quiet_min():g}+ minutes: {', '.join(quiet)}; ask what they wait on"
+        if quiet else "",
+        f"messages held over {LATE // 60} minutes for {', '.join(late)}: check those seats" if late else "",
+    ]  # fmt: skip
+    return "; ".join(p for p in parts if p)
+
+
+def report(run: Path) -> bool:
+    """Send the counts line to the lead only when it changed since this run's last `counted` event.
+    Silent before `orchestrator_started`. Empty counts still record while the lead pane is busy so
+    deduplication re-arms; non-empty notifications wait until the lead is idle. True while a changed
+    line waits to go: the lead's own turn-end nudge comes before its pane reads idle."""
+    events = board.read_events(run)[0]
+    if not board.orchestrator_started(run, events):
+        return False
+    mine = store.store_for(run).run_id
+    last = next(
+        (str(e.get("text") or "") for e in reversed(events) if e["op"] == "counted" and board.ours(e, mine)),
+        "",
+    )
+    line = counts(run)
+    if line == last:
+        return False
+    if not line:
+        record(run, "counted", "")
+        return False
+    if not lead_busy(run) and send(run, lead(run), f"Minder counts: {line}."):
+        record(run, "counted", line)
+        return False
+    return True
+
+
+def _held_files(run: Path) -> list[Path]:
+    return list((run / team.WHEN_IDLE).glob("*/*.json"))
+
+
+def _has_queued_takes(run: Path) -> bool:
+    try:
+        roster = team.run_roster(run)
+        term = team.terminal(roster)
+    except (team.TeamError, pg.PgError, OSError, ValueError):
+        return False
+    if not isinstance(term, team.Rex):
+        return False
+    return any(
+        m.get("state") == "queued"
+        for a in roster.agents
+        if a.harness in team.TAKES
+        for _, m in inbox.messages(run, a.tab)
+    )
+
+
+def _has_untold(run: Path, events: list[dict[str, Any]]) -> bool:
+    seats = board.roster(run)
+    boss = lead(run)
+    return any(
+        str(m["for_seat"]) in seats
+        and (not m["told"] or (m["times"] > 1 and not m["lead"] and str(m["for_seat"]) != boss))
+        for m in board.mistakes(run, events)
+    )
+
+
+def _has_running_hold(run: Path, events: list[dict[str, Any]]) -> bool:
+    return any("running" in rules for rules in board.holds_now(run, events).values())
+
+
+def next_wait(
+    run: Path,
+    events: list[dict[str, Any]],
+    tickets: dict[str, dict[str, Any]],
+    started: bool,
+    nag_in: float,
+    now: datetime | None = None,
+    waiting: bool = False,
+) -> float:
+    """Seconds the minder may sleep before its next clock check, computed fresh from the record;
+    `waiting`: a counts line `report` could not send yet."""
+    at = now or datetime.now(UTC)
+    deadlines: list[float] = [max(1.0, nag_in)]
+    held = _held_files(run)
+    if waiting or held or _has_queued_takes(run) or _has_untold(run, events) or _has_running_hold(run, events):
+        deadlines.append(float(EVERY))
+    if started:
+        q_sec = board.quiet_min() * 60.0
+        for t in tickets.values():
+            if t["state"] != "taken" or board.quiet(t, at):
+                continue
+            d = board.parse_ts(t["last"]["ts"])
+            if d:
+                deadlines.append(max(1.0, q_sec - (at - d).total_seconds()))
+        now_ts = at.timestamp()
+        for p in held:
+            try:
+                age = now_ts - p.stat().st_mtime
+            except OSError:
+                continue
+            if age < LATE:
+                deadlines.append(max(1.0, LATE - age))
+    return min(deadlines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(
+        prog="minder.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    p.add_argument("--run", required=True)
+    p.add_argument("--once", action="store_true", help="read once and stop")
+    args = p.parse_args(argv)
+    run = Path(args.run).expanduser().resolve()
+    if not run.is_dir():
+        print(f"minder: run folder {run} is missing", file=sys.stderr)
+        return 2
+    os.environ.pop("GH_REPO", None)  # gh would read that repo's PRs, whichever folder it is asked in
+    (run / "locks").mkdir(exist_ok=True)
+    with (run / "locks" / "minder.lock").open("a") as lock:
+        for _ in range(10):  # team.py's minded() holds it for a moment: wait that out
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.02)
+        else:
+            print(f"{run.name}: already minded")
+            return 0
+        try:
+            rfd, wfd = wake_fifo.open_fifo(run, "minder")
+        except OSError as e:  # no pipe can be made here: sleep on the clock, up to EVERY
+            complain(f"no wake pipe, sleeping up to {EVERY}s: {e}")
+            rfd = wfd = None
+        try:
+            nagged = time.monotonic()
+            first = True
+            reasons: set[str] = set()
+            while run.is_dir():
+                if rfd is not None:
+                    reasons |= wake_fifo.drain(rfd)  # drain before reading so mid-pass wakes queue for the next select
+                due = time.monotonic() - nagged >= NAG
+                timeout = float(EVERY)
+                try:
+                    if board.live_reading(run)[1]:
+                        break
+                    events = board.read_events(run)[0]
+                    started = board.orchestrator_started(run, events)
+                    woke = bool(reasons)
+                    if due or woke:  # before waking a seat: a failing model is busy while retrying
+                        down(run, started=started)
+                    if first or woke or _held_files(run) or _has_queued_takes(run) or _has_untold(run, events):
+                        tell(run)
+                        deliver(run)
+                        wake(run)
+                    if due or woke or _has_running_hold(run, events):
+                        nag(run, send_due=due, started=started)
+                    waiting = report(run) if started else False
+                    if due:
+                        nagged = time.monotonic()
+                    events = board.read_events(run)[0]
+                    tickets = board.fold(events)
+                    started = board.orchestrator_started(run, events)
+                    nag_in = NAG - (time.monotonic() - nagged)
+                    timeout = next_wait(run, events, tickets, started, nag_in, datetime.now(UTC), waiting)
+                except (board.BoardError, pg.PgError, OSError, team.TeamError) as e:  # asked again at the next read
+                    complain(str(e))
+                first = False
+                if args.once:
+                    break
+                if rfd is None:
+                    time.sleep(min(timeout, float(EVERY)))
+                    reasons = set()
+                else:
+                    reasons = wake_fifo.wait(rfd, timeout)
+        finally:
+            if rfd is not None:
+                wake_fifo.close_fifo(rfd, wfd)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,26 @@
+{
+  "revision": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+  "objects": "83d6759bf3cc5fa463017117eb2085967ce6bd3bebdb71bb55c1094775fe0346",
+  "operator": {
+    "runtime-map.json": "ff111727988f977634f3e88c060aa86db0429c317c4b45a3106694e7d59a2384",
+    "advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc"
+  },
+  "ocr": {
+    "repository": "https://github.com/davidbzyk/open-code-review"
+  },
+  "forge": {
+    "required_approving_review_count": 0
+  },
+  "review": {
+    "model": "gpt-6-luna",
+    "effort": "high",
+    "workflow": ".github/workflows/open-code-review.yml",
+    "job": "review"
+  },
+  "advance": {
+    "base": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+    "delay": 151.168,
+    "sha256": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc",
+    "tip": "17fb4dc07d048cdec80d9f593a96a3e9680f61d5"
+  }
+}

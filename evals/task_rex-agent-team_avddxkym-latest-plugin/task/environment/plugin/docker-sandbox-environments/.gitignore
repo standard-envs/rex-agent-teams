@@ -1,0 +1,13 @@
+# Your keys, logins and settings. .env.example is the one to copy.
+.env
+*.env
+*auth*.json
+local
+# What the scripts write.
+sync/*.log
+sync/*.wrapped
+sync/*.idle
+sync/*.poked
+saved/
+lanes.csv
+lanes.csv.*

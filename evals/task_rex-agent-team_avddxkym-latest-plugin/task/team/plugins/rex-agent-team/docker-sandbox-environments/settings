@@ -1,0 +1,82 @@
+# Sourced by the scripts here, with $here set: the settings in .env. One given on the command line wins, as in
+# LANE_TTL=8h ./lane up my-lane
+given=
+for v in ${!LANE_@}; do given+="$v=$(printf %q "${!v}");"; done
+[[ ! -f $here/.env ]] || . "$here/.env"
+eval "$given"
+LANE_WORKFLOW=${LANE_WORKFLOW:-${LANE_WORKFLOW_ID-}}  # its first name, from when only an id would do
+image=${LANE_IMAGE:-lane}
+[[ $image =~ ^[a-z][a-z0-9-]*$ ]] || { echo "LANE_IMAGE is lowercase letters, digits and dashes, not: $image" >&2; exit 2; }
+# LANE_RUNTIME: sbx (default: Docker sandboxes, cloud or LANE_HOST) or docker (plain Docker containers on LANE_HOST / mac).
+runtime=${LANE_RUNTIME:-sbx}
+[[ $runtime == sbx || $runtime == docker ]] ||
+    { echo "LANE_RUNTIME is sbx or docker, not: $runtime" >&2; exit 2; }
+# Rolling multi-arch default tracking main publishes (matching lane.dockerfile's :latest base);
+# a tracked file cannot self-pin its commit's :sha-<12>, so set LANE_PORTABLE_IMAGE to :sha-<12>
+# or @sha256:<digest> in .env for pinned/reproducible runs (docs/settings.md).
+portable_image=${LANE_PORTABLE_IMAGE:-ghcr.io/standard-envs/rex-agent-teams:latest}
+portable_dockerfile() {  # <source folder>: combine the Ubuntu base and lane stages for both portable builds.
+    cat "$1/portable-base.dockerfile"
+    printf '\n'
+    sed -E -e '/^ARG BASE_IMAGE=/d' -e 's/^FROM \$\{BASE_IMAGE\} AS lane$/FROM portable-base AS lane/' "$1/lane.dockerfile"
+}
+# LANE_HOST: a machine of yours that runs the lane in place of Docker's cloud, by its name in this Mac's ~/.ssh/config, or
+# mac for this Mac itself.
+on=${LANE_HOST-}
+[[ -z $on || $on =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] ||
+    { echo "LANE_HOST is mac, or a machine's name in ~/.ssh/config, in letters, digits, '_' and '-', not: $on" >&2; exit 2; }
+far() {  # [-n] <machine> <command>: run there; -n gives it no input. This Mac takes no ssh, and one to a Mac lacks Homebrew's PATH
+    local none=
+    [[ $1 != -n ]] || { none=-n; shift; }
+    set -- "$1" "PATH=\$PATH:/opt/homebrew/bin:/usr/local/bin; ${*:2}"
+    if [[ $1 != mac ]]; then ssh -T $none ${shared:+-S "$shared"} -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$@"
+    elif [[ -n $none ]]; then bash -c "$2" </dev/null
+    else bash -c "$2"; fi
+}
+# Another Mac of yours keeps Docker's sign-in and the keys in its Keychain, which is locked to an ssh session, and an unlock
+# holds for one connection only. So the calls that need them share the one that unlock opens, which ssh closes 10 minutes
+# after its last use. No other call does: Docker's service there answers them, template ls and load too, with the Keychain
+# locked, and the copying would keep the connection open for as long as the lane runs.
+unlocked=~/.ssh/lane-$on
+unlock() {  # before those calls. Another call here within the 10 minutes asks for no password
+    [[ $runtime == sbx && -n $on && $on != mac ]] || return 0
+    # macOS shows these settings only of an open Keychain: over ssh, a locked one gives "User interaction is not allowed"
+    [[ $(shared=$unlocked far -n "$on" 'security show-keychain-info 2>&1') == *"not allowed"* ]] || return 0
+    echo "Docker on $on needs its Keychain. Type the login password of that Mac:"
+    ssh -t -S "$unlocked" -o ControlMaster=auto -o ControlPersist=10m -o ConnectTimeout=20 -o LogLevel=ERROR "$on" 'security unlock-keychain' ||
+        { echo "${0##*/}: the Keychain of $on is still locked; run this in a terminal, with that Mac's login password" >&2; return 1; }
+}
+dock() {  # Docker's sbx, or plain docker when LANE_RUNTIME=docker. Over ssh it is given this one's input only if it reads it
+    if [[ $runtime == docker ]]; then
+        local host=${on:-mac}
+        case "$1 ${2-}" in
+            "exec -i") far "$host" "docker exec -i$(printf ' %q' "rex-lane-$3" "${@:4}")" ;;
+            "exec "*) far -n "$host" "docker exec$(printf ' %q' "rex-lane-$2" "${@:3}")" ;;
+            "rm "*)  # with the container that holds its keys (lane-keys.py) and their network, which an older lane has not
+                far -n "$host" "docker rm --force $(printf %q "rex-lane-$2") || exit; { docker rm --force $(printf %q "rex-keys-$2"); docker network rm $(printf %q "rex-lane-$2"); } >/dev/null 2>&1 || true" ;;
+            "ls --json") far -n "$host" "docker ps -a --filter label=rex.lane=true --format '{{json .}}'" |
+                jq -sc --arg on "$host" 'map({name: (.Names | sub("^rex-lane-"; "")), id: (.ID + "@docker." + $on), status: (if .State == "running" then "running" else .State end)})' ;;
+            *) echo "lane: unsupported docker call: $*" >&2; return 1 ;;
+        esac
+        return
+    fi
+    [[ -n $on ]] || { sbx --cloud "$@"; return; }
+    local shared=
+    [[ $1 != create && $1 != secret ]] || shared=$unlocked
+    case "$1 ${2-}" in
+        "exec -i" | "secret set"* | "template load") far "$on" "sbx$(printf ' %q' "$@")" ;;
+        # Docker's own 20 GB is too small: a team's clones and worktrees took 25 (2026-12-23). The file grows only as it fills.
+        "create "*) far -n "$on" "DOCKER_SANDBOXES_ROOT_SIZE=60g sbx$(printf ' %q' "$@")" ;;
+        *) far -n "$on" "sbx$(printf ' %q' "$@")" ;;
+    esac
+}
+# The addresses LANE_WORKFLOW_KEY may go to: https, or plain http on this machine. se refuses other plain http too, but also takes
+# an IPv6 host, a login in the address and HTTPS:// in capitals, which this refuses. Groups 2 and 3: the host.
+workflow_address='^(https://([A-Za-z0-9.-]+)|http://(localhost|127[.]0[.]0[.]1))(:[0-9]+)?(/.*)?$'
+put() {  # <name> <key> <sbx arguments>: the key goes in on a pipe, so no process list shows it
+    local name=$1 key=$2
+    shift 2
+    if [[ -z $key ]]; then echo "$name: none, skipped"; return; fi
+    printf '%s' "$key" | dock secret "$@" >/dev/null
+    echo "$name: sent to Docker${on:+ on $on}"
+}

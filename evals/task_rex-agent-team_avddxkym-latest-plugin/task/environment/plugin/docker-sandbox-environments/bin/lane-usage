@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# How busy this VM is, one line every 15 seconds for as long as the lane runs, so a run says whether a smaller VM
+# would do. It goes in the team's state folder, which the lane's save keeps:
+#   time  load over 1 minute  CPUs  MiB available  MiB in all  MiB of swap used  processes killed for memory since it
+#   started  and the share of the last 10 seconds that some task waited on memory
+# lane-start runs it in the background; the save runs lane-usage --stop before it checks its copy.
+set -uo pipefail
+root=${LANE_ROOT-}  # the tests' own /proc and /dev/shm
+out=~/.local/state/rex-agent-team/usage.tsv
+# Its id and its command line, in memory that a stopped VM loses. A process that took the id over after this one died
+# runs another command, so it is never the one stopped; and a sampler's id is not reused while it runs, up to the kill.
+# Not when it started: ps works that out from the wall clock, and a sampler outlived the save once the VM set its
+# clock again, 23 hours into a lane (2026-12-17).
+pid=$root/dev/shm/lane-usage.pid
+runs() { ps -p "$1" -o args= 2>/dev/null; }
+if [[ ${1-} == --stop ]]; then
+    if [[ -s $pid ]] && read -r id cmd <"$pid" && [[ $(runs "$id") == "$cmd" ]]; then kill "$id"; fi
+    rm -f "$pid"
+    exit 0
+fi
+# Made only if it is not there, in one step: of two started at once, one runs.
+(set -o noclobber; echo "$$ $(runs $$)" >"$pid") 2>/dev/null || exit 0
+mkdir -p "${out%/*}"
+proc=$root/proc
+cgroup=$root/sys/fs/cgroup
+host_total() { awk '/^MemTotal:/ { print int($2 / 1024) }' "$proc/meminfo"; }
+cg_limit() {
+    local v ver= ht
+    if IFS= read -r v 2>/dev/null <"$cgroup/memory.max" && [[ $v =~ ^[0-9]+$ ]]; then
+        ver=v2
+    elif IFS= read -r v 2>/dev/null <"$cgroup/memory/memory.limit_in_bytes" && [[ $v =~ ^[0-9]+$ ]]; then
+        ver=v1
+    else
+        return 1
+    fi
+    ht=$(host_total)
+    [[ -n $ht ]] && awk -v m="$v" -v h="$ht" 'BEGIN { exit !(m > 0 && m / 1048576 < h) }' || return 1
+    printf '%s %s\n' "$ver" "$v"
+}
+cpuset_cpus() {
+    local f n
+    for f in "$cgroup/cpuset.cpus.effective" "$cgroup/cpuset/cpuset.cpus"; do
+        [[ -r $f ]] || continue
+        n=$(awk 'BEGIN { RS = ","; FS = "-" }
+            { gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+            NF == 1 && $1 ~ /^[0-9]+$/ { n += 1 }
+            NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && ($2 + 0) >= ($1 + 0) { n += $2 - $1 + 1 }
+            END { if (n > 0) print n }' "$f" 2>/dev/null)
+        if [[ -n $n ]]; then
+            printf '%s' "$n"
+            return 0
+        fi
+    done
+    return 1
+}
+cpus=$(LC_ALL=C awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $2 > 0 { printf "%.6g", $1 / $2 }' "$cgroup/cpu.max" 2>/dev/null)
+if [[ -z $cpus && -r $cgroup/cpu/cpu.cfs_quota_us && -r $cgroup/cpu/cpu.cfs_period_us ]]; then
+    IFS= read -r cg_q 2>/dev/null <"$cgroup/cpu/cpu.cfs_quota_us" || cg_q=
+    IFS= read -r cg_p 2>/dev/null <"$cgroup/cpu/cpu.cfs_period_us" || cg_p=
+    [[ $cg_q =~ ^[0-9]+$ && $cg_p =~ ^[0-9]+$ ]] &&
+        cpus=$(LC_ALL=C awk -v q="$cg_q" -v p="$cg_p" 'BEGIN { if (q > 0 && p > 0) printf "%.6g", q / p }')
+fi
+if cs=$(cpuset_cpus); then
+    if [[ -n $cpus ]]; then
+        cpus=$(LC_ALL=C awk -v q="$cpus" -v s="$cs" 'BEGIN { printf "%.6g", (q + 0 < s + 0) ? (q + 0) : (s + 0) }')
+    else
+        cpus=$cs
+    fi
+fi
+[[ -n $cpus ]] || cpus=$(getconf _NPROCESSORS_ONLN)
+oom_kills() {
+    local info ver _
+    if info=$(cg_limit); then
+        read -r ver _ <<<"$info"
+        if [[ $ver == v2 && -r $cgroup/memory.events ]]; then
+            awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events"
+            return
+        elif [[ $ver == v1 && -r $cgroup/memory/memory.oom_control ]]; then
+            awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory/memory.oom_control"
+            return
+        fi
+    fi
+    awk '$1 == "oom_kill" { print $2 }' "$proc/vmstat"
+}
+before=$(oom_kills)  # the count is since the VM booted
+told=0 toldat=-600  # the kills last told to the orchestrator, and when: at most one line every 10 minutes
+low=
+reserve=$((3 * 1024 * 1024))  # KiB: a full lane disk stopped board writes on 2026-12-17
+rearm=$((4 * 1024 * 1024))  # KiB that end a shortage: one run got 28 warnings as free space moved between 2.0 and 3.0 GiB (2026-12-22)
+# lane-start clears this file and launch/mac publishes the run after writing its roster.
+active_run() {
+    local run
+    IFS= read -r run 2>/dev/null < "$root/dev/shm/lane-usage.run" && [[ -n $run ]] || return 1
+    printf '%s' "$run"
+}
+tell() {
+    "$root/opt/lane/plugin/bin/team" --run "$1" send orchestrator "$2" --from minder --when-idle >/dev/null 2>&1
+    local r=$?; ((r == 0 || r == 3 || r == 4))  # as in wrap(): 3 and 4 went, and are not sent twice
+}
+# Where the space went, for the warning: an orchestrator ran 157 commands to find out (2026-12-24). One folder du may
+# not read whole fails it, and the rest still count; one that runs out of time has not seen them all, and says nothing.
+largest() {
+    local seen
+    seen=$(timeout 60 du -xsk "$HOME"/.cache/* "$HOME"/workspace/*/{.worktrees,.claude/worktrees}/* "$root"/tmp/* 2>/dev/null)
+    (($? == 124)) || printf '%s\n' "$seen" | sort -rn | awk -F'\t' 'NF > 1 && NR <= 6 { said = said (said ? ", " : " Largest: ") $2 sprintf(" %.1f GB", $1 / 1048576) }
+        END { if (said) print said "." }'
+}
+[[ -s $out ]] || printf 'time\tload1\tcpus\tmem_available_mib\tmem_total_mib\tswap_used_mib\toom_kills\tmem_wait_avg10\n' >>"$out"
+while :; do
+    # Linux cgroups do not virtualize 1-minute load average (without LXCFS), so load1 stays /proc/loadavg
+    # for usage.tsv schema parity with sbx VMs while cpus/memory/OOM use cgroup v2/v1 container limits.
+    read -r load _ <"$proc/loadavg"
+    mem=
+    if cg_info=$(cg_limit); then
+        read -r cg_ver cg_max <<<"$cg_info"
+        if [[ $cg_ver == v2 && -r $cgroup/memory.current ]]; then
+            cg_cur=$(cat "$cgroup/memory.current" 2>/dev/null || echo 0)
+            [[ $cg_cur =~ ^[0-9]+$ ]] || cg_cur=0
+            cg_inact=$(awk '$1 == "inactive_file" { print $2 }' "$cgroup/memory.stat" 2>/dev/null || true)
+            [[ $cg_inact =~ ^[0-9]+$ ]] || cg_inact=0
+            cg_swap=$(cat "$cgroup/memory.swap.current" 2>/dev/null || echo 0)
+            [[ $cg_swap =~ ^[0-9]+$ ]] || cg_swap=0
+            cg_avail=$((cg_max - cg_cur + cg_inact))
+            ((cg_avail >= 0)) || cg_avail=0
+            ((cg_avail <= cg_max)) || cg_avail=$cg_max
+            mem=$(printf '%d\t%d\t%d' "$((cg_avail / 1048576))" "$((cg_max / 1048576))" "$((cg_swap / 1048576))")
+        elif [[ $cg_ver == v1 && -r $cgroup/memory/memory.usage_in_bytes ]]; then
+            cg_cur=$(cat "$cgroup/memory/memory.usage_in_bytes" 2>/dev/null || echo 0)
+            [[ $cg_cur =~ ^[0-9]+$ ]] || cg_cur=0
+            cg_inact=$(awk '$1 == "total_inactive_file" { t = $2 } $1 == "inactive_file" { f = $2 } END { print (t != "" ? t : f) }' "$cgroup/memory/memory.stat" 2>/dev/null || true)
+            [[ $cg_inact =~ ^[0-9]+$ ]] || cg_inact=0
+            cg_swap=0
+            if cg_memsw=$(cat "$cgroup/memory/memory.memsw.usage_in_bytes" 2>/dev/null) && [[ $cg_memsw =~ ^[0-9]+$ ]] && ((cg_memsw >= cg_cur)); then
+                cg_swap=$((cg_memsw - cg_cur))
+            else
+                cg_swap=$(awk '$1 == "total_swap" { t = $2 } $1 == "swap" { f = $2 } END { print (t != "" ? t : f) }' "$cgroup/memory/memory.stat" 2>/dev/null || true)
+                [[ $cg_swap =~ ^[0-9]+$ ]] || cg_swap=0
+            fi
+            cg_avail=$((cg_max - cg_cur + cg_inact))
+            ((cg_avail >= 0)) || cg_avail=0
+            ((cg_avail <= cg_max)) || cg_avail=$cg_max
+            mem=$(printf '%d\t%d\t%d' "$((cg_avail / 1048576))" "$((cg_max / 1048576))" "$((cg_swap / 1048576))")
+        fi
+    fi
+    if [[ -z $mem ]]; then
+        mem=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } /^SwapTotal:/ { st = $2 } /^SwapFree:/ { sf = $2 }
+            END { printf "%d\t%d\t%d", a / 1024, t / 1024, (st - sf) / 1024 }' "$proc/meminfo")
+    fi
+    oom=$(oom_kills)
+    [[ -n $oom && -n $before ]] && oom=$((oom - before)) || oom=-
+    if [[ $oom != - ]] && ((oom > told && SECONDS - toldat >= 600)) && \
+        run=$(active_run) && tell "$run" "VM killed $((oom - told)) process(es) for memory (total $oom, ${mem%%$'\t'*} MiB free, load $load on $cpus CPUs): hold new pushes and full test runs until free memory is back over 1 GB"; then
+        told=$oom toldat=$SECONDS
+    fi
+    if free=$(LC_ALL=C df -Pk / 2>/dev/null | awk 'NR == 2 {print $4}') && [[ $free =~ ^[0-9]+$ ]]; then
+        if ((10#$free >= rearm)); then
+            low=
+        elif ((10#$free < reserve)) && run=$(active_run) && [[ $run != "$low" ]] &&
+            tell "$run" "Low disk space on / ($free KiB free, below 3 GiB). Defer heavy work and ask owners to clean up merged worktrees and finished scratch.$(largest)"; then
+            low=$run
+        fi
+    fi
+    wait=$(sed -n 's/^some avg10=\([0-9.]*\).*/\1/p' "$proc/pressure/memory" 2>/dev/null)
+    # A full disk loses a line, never the lane.
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$load" "$cpus" "$mem" "$oom" "${wait:--}" >>"$out" 2>/dev/null
+    # LANE_RTK: what rtk has saved each seat, every 10 minutes (lane-rtk); stopped with this, before the save copies it.
+    if [[ -n ${LANE_RTK-} ]] && ((SECONDS - ${rtkat:--600} >= 600)); then
+        rtkat=$SECONDS
+        lane-rtk sample 2>/dev/null || :
+    fi
+    sleep 15
+done

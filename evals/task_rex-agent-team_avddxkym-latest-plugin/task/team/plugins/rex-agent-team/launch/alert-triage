@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Start (or top up) the Alert Triage team on this Mac: one Rex session, `triage-lanes`, with a
+# window per seat of lineups/alert-triage.json, plus the board.
+#   launch/alert-triage [--dry-run] [--fresh] [--roster] [--dir REPO] [more lanes_up.py options]
+# Run it in any terminal on the Mac that runs the seats. --dry-run starts nothing.
+# The session is named triage-lanes, so this team can run beside the issue lanes on the Mac.
+# Running it again reopens the missing windows and starts only the seats that are gone.
+set -euo pipefail
+
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+exec "$plugin/launch/lanes" --lineup "$plugin/lineups/alert-triage.json" "$@"
