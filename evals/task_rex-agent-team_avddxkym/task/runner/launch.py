@@ -13,6 +13,7 @@ from runtime_world import digest as sha
 from receipts import publish, startup_samples, stop_observer, wait_for_signoff
 from probes import watch as watch_probes
 from advance import schedule
+from deployment import finish_deploy
 from lineup import started_effort
 
 
@@ -400,8 +401,11 @@ async def supervise(environment, logs, context):
             probes = asyncio.create_task(
                 asyncio.to_thread(watch_probes, watcher, native, environment.forge_observer)
             )
-        if environment.config.get("advance"):
-            advance = asyncio.create_task(schedule(environment, watcher, logs, stop))
+        if environment.config.get("advance") or environment.config.get("deployment"):
+            advance = asyncio.gather(
+                schedule(environment, watcher, logs, stop),
+                finish_deploy(environment, watcher, logs, stop),
+            )
         await wait_for_signoff(environment, advance, work, probes)
         done = True
     finally:

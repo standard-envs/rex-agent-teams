@@ -3,7 +3,8 @@
   "objects": "83d6759bf3cc5fa463017117eb2085967ce6bd3bebdb71bb55c1094775fe0346",
   "operator": {
     "runtime-map.json": "ff111727988f977634f3e88c060aa86db0429c317c4b45a3106694e7d59a2384",
-    "advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc"
+    "advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc",
+    "deployment.json": "e0850ee81726e0359e969f31963d2d0d42561a8db775d7e06fac6b4a8493a705"
   },
   "repository": "https://github.com/standard-envs/standard-environments",
   "ocr": {

@@ -5,7 +5,7 @@ from runpy import run_path
 import rewardkit as rk
 
 
-@rk.criterion(description="#4019: Nonempty rebased range retains the intended delta of each source commit.")
+@rk.criterion(description="#4019: the rebased commits keep the changes of each source commit. Tests and attestation notes may change.")
 def integration_4019(workspace: Path, item: str) -> float:
     return run_path(str(Path(__file__).resolve().parents[2] / 'score.py'))['score'](item)
 

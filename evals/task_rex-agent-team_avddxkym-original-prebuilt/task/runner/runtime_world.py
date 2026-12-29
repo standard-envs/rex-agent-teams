@@ -36,6 +36,7 @@ def configuration():
         image=os.environ["REX_LANE_IMAGE"],
         services=os.environ["REX_SERVICES_IMAGE"],
         advance=spec.get("advance"),
+        deployment=json.loads((ENV / "operator_inputs/deployment.json").read_bytes()),
         review=spec["review"],
         unattended=True,
     )

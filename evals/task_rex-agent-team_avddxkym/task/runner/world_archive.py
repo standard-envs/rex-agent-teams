@@ -207,7 +207,7 @@ for proc in Path("/proc").glob("[0-9]*"):
         if (".worktrees" in cwd.parts or
                 cwd.is_relative_to(home / ".cache") and any(re.fullmatch("[A-Z]+-[0-9]+", p) for p in cwd.parts)
                 or seat):
-            jobs.append(proc.name)
+            jobs.append(proc.name + " " + (proc / "comm").read_text().strip())
     except (FileNotFoundError, PermissionError, ProcessLookupError):
         continue
 ports = []

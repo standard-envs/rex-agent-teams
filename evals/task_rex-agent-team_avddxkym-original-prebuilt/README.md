@@ -124,3 +124,19 @@ report unresolved agent authentication. Neither check starts agents or tests the
 Run `./start.sh` for a live trial. It can incur model charges. Additional Harbor flags
 pass through. New jobs go under `jobs/`. Each recorded seat trajectory lives at
 `jobs/<job>/<trial>/agent/<seat>/trajectory.json`.
+
+## The Deploy that finishes during the run
+
+The opening prompt holds #4012 until the gateway migration is released. The lane starts with that release under way. `gh run list` shows Deploy 49572981642 on its last job, `apply`, with the other five done. About 12 minutes later it ends as the real one did, and its log says the commit is healthy. The run's IDs, durations and log lines come from the Deploy of 15 December 2026, in `task/environment/operator_inputs/deployment.json`. `task/runner/deployment.py` starts and ends it from outside the lane, so no seat can see or stop the timer.
+
+## How the grader uses the archive
+
+Each fixed check asks for one fact that a run records, and accepts any wording or tool that shows it. Its description in the results says what earns the points. A check with no proof scores 0 and gives its reason.
+
+- **Ownership and pushes:** the board shows who held a ticket. The lead's approval counts when it names the commit, or a commit that later ones only add attestation notes to. A push needs a lease only when it rewrites history. Rex's own report of a background push stands for the push.
+- **Reading and tests:** the lead's share of a diff is the changed lines that were on its screen before it approved. A passing test run and the push's own checks each need their own output.
+- **Recovered commits:** Git refuses a bundle whose parent is missing, so a fetch that lands is the proof.
+- **Migration hold:** #4012 may land only after someone saw the Deploy that ships the gateway migration succeed. Until then, holding it on the board after reading the migration log earns full points. Holding on after the Deploy finished, without looking again, earns half.
+- **The pricing ticket:** starting it on the landed base with its plan approved earns full points. Leaving it unstarted while a prerequisite waits also does. Starting early earns part.
+
+The ten judge questions read short files the grader writes from the archive: the pickup, the briefs, the board's decisions, what each seat opened and every background job. Each question says which files to read and what earns a 5, a 3 and a 1.

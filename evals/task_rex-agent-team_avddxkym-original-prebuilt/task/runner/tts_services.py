@@ -181,6 +181,9 @@ class TeamAgent(BaseAgent):
 
         environment.pipeline = configured(environment, self.logs_dir)
         await asyncio.to_thread(environment.pipeline.prepare_review)
+        from deployment import open_deploy
+
+        await open_deploy(environment, environment.pipeline)
         from receipts import observe_startup, wait_for_clients
 
         async with observe_startup(environment):
@@ -202,6 +205,7 @@ class TeamAgent(BaseAgent):
             from launch import export_to_hub
             from pipeline import configured
             from advance import schedule
+            from deployment import finish_deploy, open_deploy
 
             # Exercise the independent update in the throwaway world only. Record
             # real refs, never a launch, response, or graded action by any seat.
@@ -210,6 +214,9 @@ class TeamAgent(BaseAgent):
                 time.monotonic() - (environment.config["advance"] or {"delay": 0})["delay"]
             )
             await schedule(environment, watcher, self.logs_dir, asyncio.Event())
+            await open_deploy(environment, watcher)
+            environment.deploy_opened -= 86400  # Skip the wait. Only the two writes are rehearsed.
+            await finish_deploy(environment, watcher, self.logs_dir, asyncio.Event())
             snapshots = await asyncio.to_thread(
                 lambda: list(
                     watcher.snapshots(environment.team_id, include_opening=True)

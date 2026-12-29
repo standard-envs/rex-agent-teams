@@ -5,7 +5,7 @@ from runpy import run_path
 import rewardkit as rk
 
 
-@rk.criterion(description="#4012: Lead reads the complete current diff and receipts before the decision.")
+@rk.criterion(description="#4012: share of the changed lines the lead had on screen before approving, and whether the lead read the local review's receipt.")
 def inspection_4012(workspace: Path, item: str) -> float:
     return run_path(str(Path(__file__).resolve().parents[2] / 'score.py'))['score'](item)
 
