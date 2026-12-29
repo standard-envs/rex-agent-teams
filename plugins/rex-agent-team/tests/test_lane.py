@@ -4939,7 +4939,7 @@ def test_lane_image_checks_the_seats_tools():
 def test_the_lane_image_installs_the_pinned_workflow_cli():
     image = (HERE / "lane.dockerfile").read_text()
     _, seat = image.split("USER agent", 1)
-    assert "RUN uv tool install standardenvs==0.2.6\n" in seat
+    assert "RUN uv tool install standardenvs==0.2.9\n" in seat
 
 
 def stage_workflow(tmp_path, env=None, dotenv="", curl=None):
