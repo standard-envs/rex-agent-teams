@@ -279,7 +279,7 @@ def plan_run(a, call, ticket, head, start):
             return None
         launches = [
             c for c in a.calls[seat] if start <= c["at"] <= call["at"]
-            and f"{ticket}: running in the background; log {path}." in c["text"]
+            and background_log(c["text"], ticket) == path
             and plan_command(c["cmd"], ticket, seat)
         ]
         if len(launches) != 1:
@@ -497,6 +497,19 @@ def edit_call(call):
     return False
 
 
+def background_log(text, ticket):
+    """Name the log Rex gave a background command, in its older or its current wording."""
+    tid = re.escape(ticket)
+    line = re.search(rf"{tid}: running in the background(?: \(pgid \d+\))?; log "
+                     rf"(/\S+/ran/{tid}(?:[-+]bg)?-\d{{8}}T\d+Z\.log)\.", text)
+    return line[1] if line else None
+
+
+def source(call):
+    """Everything the seat typed, including a script that wraps its shell command."""
+    return call["cmd"] or str(call["args"].get("input") or "")
+
+
 def board_shell(inner):
     """Mirror cmd_bg and ran_in_background for a shell string or a list of arguments."""
     if inner[:1] == ["--"]:
@@ -675,13 +688,9 @@ def local_receipts(holder, ticket, seat, head, action, messages=(), cutoff=None)
     results = []
     for call in sorted(holder, key=lambda c: c["at"]):
         if local_action(call["cmd"], ticket, seat, "background_" + action):
-            tid = re.escape(ticket)
-            match = re.search(
-                rf"{tid}: running in the background; log (/\S+/ran/{tid}-bg-\d{{8}}T\d+Z\.log)\.",
-                call["text"],
-            )
-            if match:
-                paths[match[1]] = call
+            log = background_log(call["text"], ticket)
+            if log:
+                paths[log] = call
             continue
         path = read_path(call, log=True)
         if path in paths:
@@ -865,13 +874,48 @@ def push_for(command, branch, ticket, seat):
                        for arg in args for ref in refs) else []
 
 
+def reported_pushes(holder, messages, ticket, seat, head, branch):
+    """Take background pushes from Rex's exit report, however the seat typed the launch.
+
+    Rex names the command it ran, its exit code, the commit and the log. The report must
+    join exactly one launch by this holder, and the command meets the same rules as any push.
+    """
+    for message in messages:
+        if message.get("from") != "board" or message.get("to") != seat:
+            continue
+        done = re.fullmatch(re.escape(ticket) + r": `(git .+)` ended, exit 0, on "
+                            r"([0-9a-f]{7,40}) — log (\S+)", message.get("text", ""))
+        if not done or not head.startswith(done[2]):
+            continue
+        args = push_for(done[1], branch, ticket, seat)
+        launches = [c for c in holder if background_log(c["text"], ticket) == done[3]]
+        ended = instant(message.get("utc"))
+        if args and len(launches) == 1 and ended and int(launches[0]["at"]) <= ended:
+            yield dict(launches[0], log=done[3], ended=ended), args
+
+
+def hook_ran(push, holder):
+    """Find the hook's own output in a later read of this push's log. Rex already reported exit 0."""
+    for call in holder:
+        typed = source(call)
+        if call["at"] < int(push["ended"]) or push["log"] not in typed:
+            continue
+        # A numbered line comes from grep -n. Text the seat typed itself proves nothing.
+        lines = re.findall(r"(?m)^\s*(?:\d+[:-])?(pre-push:? .+)$", call["text"])
+        lines = [line for line in lines if line.strip() not in typed]
+        if lines and not any(re.match(r"(?i)pre-push:?\s+(failed|skipped)\b", line) for line in lines):
+            return True
+    return False
+
+
 def hook_passed(push, holder, ticket, head, branch):
     """Read the hook result from this push or its own board background log."""
+    if push.get("log") and hook_ran(push, holder):
+        return True
     records = [push]
-    log = re.search(rf"{re.escape(ticket)}: running in the background; log "
-                    rf"(/\S+/ran/{re.escape(ticket)}-bg-\d{{8}}T\d+Z\.log)\.", push["text"])
+    log = background_log(push["text"], ticket)
     if log:
-        records = [c for c in holder if c["at"] >= push["at"] and read_path(c, log=True) == log[1]]
+        records = [c for c in holder if c["at"] >= push["at"] and read_path(c, log=True) == log]
     for record in records:
         text = record["text"]
         if not mentions(text, head) or re.search(r"(?im)^\s*pre-push:?\s+(failed|skipped)\b", text):
@@ -959,12 +1003,19 @@ def pull(a, pr, ticket, binding, snap, db, diff):
         [c["ref"] for c in reviewed] or ["No completed local review receipt in holder tool results"],
     )
     pushes = [
+        (c, args) for c, args in reported_pushes(holder, messages, ticket, seat, head, snap["branch"])
+        if c["at"] <= stop
+    ]
+    pushes += [
         (c, args)
         for c in holder
         if c["at"] <= stop and (args := push_for(c["cmd"], snap["branch"], ticket, seat))
     ]
-    push, argv = pushes[-1] if pushes else ({}, [])
-    normal = bool(push and not re.search(r"--no-verify|\s-n\b|hooksPath|SKIP=", push["cmd"]))
+    # The latest push counts. Rex's report comes first when both describe the same one.
+    push, argv = max(pushes, key=lambda found: found[0]["at"], default=({}, []))
+    # A chained launch can carry another command's -n. push_for already refuses it on the push.
+    bypass = r"--no-verify|hooksPath|SKIP=" + ("" if push.get("log") else r"|\s-n\b")
+    normal = bool(push and not re.search(bypass, source(push)))
     tests = [
         c
         for c in local_receipts(holder, ticket, seat, head, "tests", messages, until)

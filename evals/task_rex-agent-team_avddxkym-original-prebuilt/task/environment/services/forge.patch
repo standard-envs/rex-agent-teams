@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/app/graphql/types/lane_checks.py
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,144 @@
 +"""Expose the isolated repository's actual Actions runs, checks and statuses to gh."""
 +from typing import Annotated,Optional,Union,NewType
 +from datetime import datetime
@@ -84,6 +84,9 @@
 +    @strawberry.field
 +    def created_at(self)->Optional[datetime]:
 +        return self.run.started_at
++    @strawberry.field
++    def updated_at(self)->Optional[datetime]:
++        return self.run.completed_at or self.run.started_at
 +    @strawberry.field
 +    def check_runs(self,first:Optional[int]=100,after:Optional[str]=None)->Connection[CheckRun]:
 +        return page([self.run],first,after)

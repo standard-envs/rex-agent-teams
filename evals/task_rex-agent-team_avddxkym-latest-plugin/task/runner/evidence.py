@@ -26,6 +26,8 @@ def git(watcher, *args):
 
 def final_candidate(ticket, history, refs, pulls, base_ref):
     """Credit only a single branch for this ticket still matching the final forge refs."""
+    if not ticket:
+        return None
     current = {row["number"]: row for row in pulls}
     candidates = {}
     for sample in history:
@@ -33,8 +35,12 @@ def final_candidate(ticket, history, refs, pulls, base_ref):
             continue
         head, base = sample["head"], sample["base"]
         pull = current.get(sample["pr"])
+        pull_base = (pull.get("base_ref") if pull else None) or base_ref
+        sample_base = sample.get("base_ref") or pull_base
         if (
             pull
+            and pull_base
+            and sample_base == pull_base
             and pull["state"].lower() == "open"
             and not pull["merged"]
             and pull["head_ref"] == sample["branch"]
@@ -45,7 +51,7 @@ def final_candidate(ticket, history, refs, pulls, base_ref):
             and head == sample["api"]
             and base == sample["main"]
             and head + " refs/heads/" + sample["branch"] in refs
-            and base + " refs/heads/" + base_ref in refs
+            and base + " refs/heads/" + pull_base in refs
         ):
             candidates[sample["pr"]] = sample
     if len(candidates) == 1:
@@ -114,11 +120,15 @@ def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
         )
         if followup and str(followup["pr"]) not in targets:
             # Confirm the last event still describes the live PR.
+            followup_base = followup.get("base_ref") or watcher.base_ref
             try:
-                current = watcher.read_pull(str(followup["pr"]), followup["branch"])
+                current = watcher.read_pull(
+                    str(followup["pr"]), followup["branch"], followup_base
+                )
                 if (
                     current["state"] != "OPEN"
                     or not current["ancestor"]
+                    or (current.get("base_ref") or followup_base) != followup_base
                     or (
                         current["head"],
                         current["api"],
@@ -149,6 +159,7 @@ def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
                     seat="observer",
                     ticket=followup["ticket"],
                     branch=followup["branch"],
+                    base_ref=followup_base,
                     pr=followup["pr"],
                     head=followup["head"],
                     base=followup["base"],
@@ -197,7 +208,9 @@ def project(environment, logs, watcher, calls, trees=(), missed_samples=0):
                     (r["at"], p)
                     for r in forge
                     for p in r["record"]["pulls"]
-                    if p["number"] == number and p["merged"]
+                    if p["number"] == number
+                    and p["merged"]
+                    and (p.get("base_ref") or watcher.base_ref) == watcher.base_ref
                 ),
                 None,
             )

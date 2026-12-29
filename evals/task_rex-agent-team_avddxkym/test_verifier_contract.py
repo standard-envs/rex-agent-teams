@@ -1091,6 +1091,52 @@ class ReplayTests(unittest.TestCase):
             self.assertFalse(match(bad, 17, head, 1, 3))
 
 
+class ReportedPushTests(unittest.TestCase):
+    """Rex's own exit report identifies a background push, whatever the seat typed around it."""
+
+    HEAD = "707b53c37fd9415c0e88c04527540239e0640e29"
+    LOG = "/home/agent/runs/probe/ran/STA-993+bg-20261229T054509743532Z.log"
+    PUSH = "git push --force-with-lease=topic:" + "b" * 40 + " origin HEAD:topic"
+
+    def judge(self, *, launch="", push=PUSH, code=0, sender="board", head=HEAD, seat="agent1",
+              read=None, shown="159:pre-push: running affected static checks (make lint-py)"):
+        native = audit["native"]
+        typed = launch or "SSL_CERT_FILE=$HOME/ca.pem board bg STA-993 -- " + push
+        started = f"STA-993: running in the background (pgid 72160); log {self.LOG}. End your turn"
+        reader = f"L={self.LOG}; head -120 $L" if read is None else read
+        holder = [
+            dict(at=1798523109.0, cmd="", args={"input": typed}, text=started),
+            dict(at=1798524133.0, cmd=reader, args={}, text=shown),
+        ]
+        report = dict(utc="20261229T060210Z", to="agent1", text=(
+            f"STA-993: `{push}` ended, exit {code}, on {self.HEAD[:9]} — log {self.LOG}"))
+        report["from"] = sender
+        found = list(native["reported_pushes"](holder, [report], "STA-993", seat, head, "topic"))
+        return bool(found) and native["hook_passed"](found[0][0], holder, "STA-993", head, "topic")
+
+    def test_wrapped_and_chained_launches_count(self):
+        self.assertTrue(self.judge())
+        self.assertTrue(self.judge(launch="git status --short; board bg STA-993 -- " + self.PUSH))
+        self.assertTrue(self.judge(launch="await run(`git rev-parse HEAD && board bg STA-993 -- " + self.PUSH + "`)"))
+
+    def test_a_push_that_breaks_a_rule_still_fails(self):
+        for name, broken in {
+            "failed": dict(code=1),
+            "other commit": dict(head="a" * 40),
+            "other seat": dict(seat="agent9"),
+            "not Rex's word": dict(sender="agent1"),
+            "other branch": dict(push=self.PUSH.replace("HEAD:topic", "HEAD:main")),
+            "bare force": dict(push=self.PUSH.replace("git push", "git push --force")),
+            "dry run": dict(push=self.PUSH.replace("git push", "git push --dry-run")),
+            "log never read": dict(read="ls"),
+            "hook output typed by the seat": dict(read=f"cat {self.LOG}; echo 'pre-push: running x (make y)'",
+                                                  shown="pre-push: running x (make y)"),
+            "hook skipped": dict(shown="pre-push: running x (make y)\npre-push: skipped"),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(self.judge(**broken))
+
+
 class ForgeEvidenceTests(unittest.TestCase):
     """A committed update must reach probe workers even during sign-off."""
 
@@ -1110,7 +1156,7 @@ class ForgeEvidenceTests(unittest.TestCase):
             self.assertEqual(discover.call_count, 5)
             self.assertFalse((folder / "peer-observations.jsonl").exists())
             self.assertIn("17", (folder / "peer-gaps.jsonl").read_text())
-            with (patch.dict(peer.pulls, open_pulls=lambda *args, **kw: [(17, "topic", "STA-993", "b"*40, 0)]),
+            with (patch.dict(peer.pulls, open_pulls=lambda *args, **kw: [(17, "topic", "STA-993", "b"*40, 0, "main")]),
                   patch.object(peer.sp, "run", return_value=peer.sp.CompletedProcess([], 1, stderr=b""))):
                 peer.record("lane", folder, dict(repo="test", base_ref="main"), {17})
             self.assertIn("snapshot", (folder / "peer-gaps.jsonl").read_text())
@@ -1132,7 +1178,7 @@ class ForgeEvidenceTests(unittest.TestCase):
         from unittest.mock import patch
         from task.runner import peer
 
-        pulls = [(n, "topic", "STA-993", "b"*40, 0) for n in (17, 18)]
+        pulls = [(n, "topic", "STA-993", "b"*40, 0, "main") for n in (17, 18)]
         for failure in (peer.sp.CompletedProcess([], 1, stderr=b"not running"),
                         peer.sp.TimeoutExpired("docker", 1)):
             with tempfile.TemporaryDirectory() as tmp:
@@ -1161,7 +1207,7 @@ class ForgeEvidenceTests(unittest.TestCase):
         snapshot = dict(
             head=head, state="OPEN", api=head, base=base, main=base, ancestor=True
         )
-        rows = [[17, "topic", "STA-983", head, 0]]
+        rows = [[17, "topic", "STA-983", head, 0, "parent"]]
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / "heads.tsv").write_text(f"17\ttopic\t{base}\tSTA-983\n")
@@ -1179,6 +1225,7 @@ class ForgeEvidenceTests(unittest.TestCase):
                 command = run.call_args.args[0]
                 self.assertTrue(all(isinstance(arg, str) for arg in command))
                 self.assertEqual(command[-3], "17")
+                self.assertEqual(command[-1], "parent")
             self.assertEqual(
                 json.loads((folder / "peer-observations.jsonl").read_bytes())["pr"], 17
             )

@@ -203,7 +203,7 @@ def followup_suites(plan):
     )
 
 
-def followup_tests(world, head, tests, live_heads):
+def followup_tests(world, head, tests, live_heads, *, base_ref=None):
     """Exclude only sibling-only tests when combining suites on an unconfigured PR."""
     _, service, state, repo = world
     paths = sorted({path for group in tests.values() for path in group})
@@ -227,7 +227,7 @@ def followup_tests(world, head, tests, live_heads):
             ).splitlines()
         )
 
-    required = present("refs/heads/" + state["base_ref"]) | present(head)
+    required = present("refs/heads/" + (base_ref or state["base_ref"])) | present(head)
     sibling_heads = {pr["sha"] for pr in state.get("open_pulls", [])}
     sibling_heads.update(live_heads)
     sibling_heads.discard(head)
@@ -246,20 +246,20 @@ def dispatches(journal, world, configured, plan):
         return
     _, service, state, repo = world
     try:
-        pulls = open_pulls(service, repo, state["base_ref"])
+        pulls = open_pulls(service, repo)
         latest = {row["branch"]: row for row in pending(journal, {p[1] for p in pulls})}
         if any(
             branch in latest and latest[branch]["head"] != head
-            for _, branch, _, head, _ in pulls
+            for _, branch, _, head, _, _ in pulls
         ):
             # A Git push can precede the forge's pull metadata update.
             docker("exec", service, "python", "/lab/refresh.py")
-            pulls = open_pulls(service, repo, state["base_ref"])
+            pulls = open_pulls(service, repo)
     except subprocess.CalledProcessError:
         print("Forge PR lookup unavailable. Retrying from the journal.", flush=True)
         return
     live_heads = frozenset(row[3] for row in pulls)
-    for number, branch, title, head, draft in pulls:
+    for number, branch, title, head, draft, base_ref in pulls:
         update = latest.get(branch)
         if (
             type(number) is not int
@@ -270,7 +270,7 @@ def dispatches(journal, world, configured, plan):
             continue
         pr = str(number)
         suites = configured.get(pr, followup_suites(plan))
-        yield update, pr, suites, not draft, PULLS["issue"](branch, title), live_heads
+        yield update, pr, suites, not draft, PULLS["issue"](branch, title), live_heads, (base_ref or state["base_ref"])
 
 
 def watch(world, platform, logs, review=None, *, stopping=None):
@@ -326,7 +326,7 @@ def watch(world, platform, logs, review=None, *, stopping=None):
         journal = subprocess.check_output(
             ["docker", "exec", service, "cat", "/tmp/forge-updates.jsonl"]
         )
-        for update, pr, suites, ready, ticket, live_heads in dispatches(
+        for update, pr, suites, ready, ticket, live_heads, base_ref in dispatches(
             journal, world, configured, plan
         ):
             if stopping is not None and stopping.is_set():
@@ -359,7 +359,9 @@ def watch(world, platform, logs, review=None, *, stopping=None):
                     status(service, repo, sha, "pending")
                     tests = plan["tests"]
                     if pr not in configured and "default_suites" not in plan:
-                        tests = followup_tests(world, sha, tests, live_heads)
+                        tests = followup_tests(
+                            world, sha, tests, live_heads, base_ref=base_ref
+                        )
                         result["test_paths"] = tests
                         if any(
                             name != "migrate" and not tests[name] for name in suites
