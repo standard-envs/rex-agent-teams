@@ -1145,3 +1145,109 @@ def test_cooldown_blocks_minder_wake_and_team_send_until_expiry(env, monkeypatch
     assert {B["opus1"], B["codex1"]} <= targets
     assert inbox.state_of(env.run, "opus1", m_opus)["state"] == "delivered"
     assert inbox.state_of(env.run, "codex1", m_codex)["state"] == "delivered"
+
+
+# ---------------------------------------------------------------------------- Codex 0.179+ busy
+
+CODEX_0179_WORKING = (
+    "• Working (36s • esc to interrupt)\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_WORKING_TIP = (
+    "• Working (36s • esc to interrupt)\n"
+    "  └ Tip: Use /compact to summarize earlier turns\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_STREAMING = (
+    "Here is the summary of the changes.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · esc to interrupt\n"
+)
+CODEX_0179_IDLE = (
+    "Done.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_PROSE = (
+    "You can press esc to interrupt a stuck command.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_PAREN_PROSE = (
+    "Use Escape (esc to interrupt) to stop a running command.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_BULLET_PROSE = (
+    "• Use Escape (esc to interrupt) to stop a running command.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_FOOTER_PROSE = (
+    "Note: Claude shows · esc to interrupt while running.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_FOOTER_SUFFIX_PROSE = (
+    "Help: stop a running tool · esc to interrupt\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_WORKING_EXTRA = (
+    "• Thinking (12s • esc to interrupt • ctrl+b to background)\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+
+CODEX_SEND_ORDERS = [
+    lambda r, text: ["--run", r, "send", "codex1", text, "--from", "agent9"],
+    lambda r, text: ["--run", r, "send", "--from", "agent9", "codex1", text],
+    lambda r, text: ["send", "codex1", text, "--run", r, "--from", "agent9"],
+    lambda r, text: ["--run", r, "--seat", "agent9", "send", "codex1", text],
+    lambda r, text: ["--run", r, "send", "--seat", "agent9", "codex1", text],
+    lambda r, text: ["send", "codex1", text, "--seat", "agent9", "--run", r],
+]
+
+
+@pytest.mark.parametrize("screen", [CODEX_0179_WORKING, CODEX_0179_WORKING_TIP, CODEX_0179_WORKING_EXTRA, CODEX_0179_STREAMING])
+def test_codex_0179_busy_shapes_show_busy_and_refuse_clear(env, capsys, screen):
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(screen)
+    assert team(env, "status") == 0
+    assert "codex1        busy" in capsys.readouterr().out
+    assert team(env, "clear", "codex1") == 1
+    assert "busy" in capsys.readouterr().err
+    assert typed(env) == []
+
+
+@pytest.mark.parametrize("screen", [CODEX_0179_WORKING, CODEX_0179_WORKING_TIP, CODEX_0179_STREAMING])
+@pytest.mark.parametrize("order", CODEX_SEND_ORDERS)
+def test_codex_0179_busy_send_queues_in_inbox_across_option_orders(env, capsys, screen, order):
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(screen)
+    assert ht.main(order(str(env.run), f"check T2 {KEY_LIKE}"), sleep=lambda _: None) == 0
+    out = capsys.readouterr().out
+    assert typed(env) == [] and "queued: it takes it at its next tool call" in out
+    [msg] = inbox.listing(env.run, "codex1")
+    assert msg["state"] == "queued" and msg["body"] == "[from agent9] check T2 [secret hidden]"
+
+
+@pytest.mark.parametrize("screen", [
+    CODEX_0179_IDLE,
+    CODEX_0179_PROSE,
+    CODEX_0179_PAREN_PROSE,
+    CODEX_0179_BULLET_PROSE,
+    CODEX_0179_FOOTER_PROSE,
+    CODEX_0179_FOOTER_SUFFIX_PROSE,
+    "Working tree clean\n  gpt-6.2-sol high · Ready · <repo>\n",
+])
+def test_codex_0179_idle_and_plain_prose_are_not_busy(env, capsys, screen):
+    (env.state / "screens" / f"{B['codex1']}.txt").write_text(screen)
+    assert team(env, "status") == 0
+    assert "codex1        idle" in capsys.readouterr().out
+    assert team(env, "clear", "codex1") == 0
+    assert [c[-1] for c in typed(env)] == ["/new", "enter"]
+    (env.state / "starts").write_text(B["codex1"])
+    assert team(env, "send", "codex1", "take T5", "--from", "orchestrator") == 0
+    assert [c[-1] for c in typed(env)][-2:] == ["[from orchestrator] take T5", "enter"]
+    assert inbox.listing(env.run, "codex1") == []

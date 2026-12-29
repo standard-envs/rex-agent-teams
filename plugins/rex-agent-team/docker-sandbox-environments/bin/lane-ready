@@ -199,6 +199,34 @@ standalone() {
         [[ ! -f ${parent:+$parent/}pnpm-workspace.yaml ]] || return 1
     done
 }
+repo_ignores_node_modules() {
+    local dir=$1 src= line= pat= git_dir= tmp= anc= path= p rc=1
+    local -a parts=()
+    { IFS= read -r -d '' src && IFS= read -r -d '' line && IFS= read -r -d '' pat; } < <(
+        printf '%s\0' "${dir}node_modules/" | git check-ignore -v -z --stdin 2>/dev/null
+    ) || return 1
+    [[ $pat != '!'* ]] || return 1
+    [[ -z $dir || $src != "${dir}.gitignore" ]] && return 0
+    git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    tmp=$(mktemp -d) || return 1
+    if regular .gitignore; then cp -- .gitignore "$tmp/.gitignore"; fi
+    anc=${dir%/}
+    if [[ $anc == */* ]]; then
+        anc=${anc%/*}
+        IFS=/ read -r -a parts <<<"$anc"
+        for p in "${parts[@]}"; do
+            path=${path:+$path/}$p
+            if regular "$path/.gitignore"; then
+                mkdir -p -- "$tmp/$path" && cp -- "./$path/.gitignore" "$tmp/$path/.gitignore"
+            fi
+        done
+    fi
+    if (cd -- "$tmp" && printf '%s\0' "${dir}node_modules/" | git --git-dir="$git_dir" --work-tree="$tmp" check-ignore -q -z --stdin 2>/dev/null); then
+        rc=0
+    fi
+    rm -rf -- "$tmp"
+    return "$rc"
+}
 npm_locked() {  # <folder/>: its one lockfile is npm's, tracked
     regular "${1}package-lock.json" && git --literal-pathspecs ls-files --error-unmatch -- "${1}package-lock.json" >/dev/null 2>&1 &&
         [[ ! -e ${1}pnpm-lock.yaml && ! -e ${1}bun.lock ]]
@@ -208,7 +236,13 @@ npm_ready() {  # npm writes node_modules/.package-lock.json at the end of an ins
     [[ -f ${1}node_modules/.package-lock.json && ! ${1}package-lock.json -nt ${1}node_modules/.package-lock.json ]]
 }
 npm_install() {  # npm writes that record before the project's own install scripts run, so one that failed takes it away
-    (cd -- "$1" && npm ci --no-fund --no-audit) >/dev/null 2>&1 </dev/null || { rm -f -- "${1}node_modules/.package-lock.json"; return 1; }
+    local err=
+    if err=$( (cd -- "$1" && npm ci --no-fund --no-audit >/dev/null </dev/null) 2>&1 ); then
+        return 0
+    fi
+    rm -f -- "${1}node_modules/.package-lock.json"
+    npm_err=$(printf '%s\n' "$err" | sed '/^[[:space:]]*$/d' | tail -n 5 | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+    return 1
 }
 while IFS= read -r -d '' file; do
     case ${file##*/} in
@@ -220,15 +254,26 @@ while IFS= read -r -d '' file; do
             regular "$file" || continue
             setup=${file%package.json}setup.sh
             [[ ! -e $setup && ! -L $setup ]] || continue
-            if npm_locked "${file%package.json}"; then
-                # Where git would list its node_modules, the repo installs nothing there: an example or a fixture.
-                git check-ignore -q -- "${file%package.json}node_modules/" || continue
-                npm_ready "${file%package.json}" || { [[ -z $check ]] && npm_install "$here/${file%package.json}" &&
-                    npm_ready "${file%package.json}"; } || bad "${file} is not installed as its package-lock.json says. Run lane-ready"
+            pkg_dir=${file%package.json}
+            if npm_locked "$pkg_dir"; then
+                # Where git ignores node_modules only via a nested folder's own .gitignore (or not at all), the repo installs nothing there.
+                repo_ignores_node_modules "$pkg_dir" || continue
+                if ! npm_ready "$pkg_dir"; then
+                    if [[ -n $check ]]; then
+                        bad "${file} is not installed as its package-lock.json says. Run lane-ready"
+                    else
+                        npm_err=
+                        if ! npm_install "$here/$pkg_dir"; then
+                            bad "npm ci failed in ${pkg_dir:-./}${npm_err:+: $npm_err}"
+                        elif ! npm_ready "$pkg_dir"; then
+                            bad "${file} is not installed as its package-lock.json says after npm ci"
+                        fi
+                    fi
+                fi
                 continue
             fi
-            git check-ignore -q -- "${file%package.json}node_modules/" || continue
-            standalone "${file%package.json}" || continue ;;
+            repo_ignores_node_modules "$pkg_dir" || continue
+            standalone "$pkg_dir" || continue ;;
         *) continue ;;
     esac
     dir=$here/${setup%setup.sh}
