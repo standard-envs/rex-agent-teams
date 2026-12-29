@@ -523,7 +523,8 @@ class Audit:
                 if retrieved
                 and c["at"] >= retrieved["at"]
                 and re.search(r"\bfetch\b", typed(c))
-                and fetch_result(c["text"], spec["filename"], branch)
+                and fetch_result("\n".join(line for line in c["text"].splitlines()
+                                           if line.strip() not in typed(c)), spec["filename"], branch)
             ),
             None,
         )
@@ -820,19 +821,21 @@ class Audit:
     def deployed(self, deploy, finished, stop):
         """The first output that showed a seat the Deploy had succeeded.
 
-        A watch starts before the end and returns after it, so a line about the whole run or its last
-        job counts whenever its call began. A bare "success" counts only once the run was over.
+        A watch starts before the end and returns after it, so the lines `gh` prints for a finished run
+        or its last job count whenever the call began. Any other "success" counts only from a `gh run`
+        or `gh api` call after the end. A note that mentions the run and success is neither.
         """
         run = str(deploy["id"])
         jobs = [str(j["id"]) for j in self.forge["workflow_jobs"] if j["run_id"] == deploy["id"]]
         whole = re.compile(
-            rf"^(?!.*in_progress)(?=.*\b{run}\b)(?=.*(?:success|✓))|✓ apply\b|\b{deploy['head_sha'][:7]}\w* healthy\b")
+            rf"^\s*(?:✓|completed\s+success\b).*\b{run}\b|\({run}\).* completed with 'success'"
+            rf"|✓ apply\b|\b{deploy['head_sha'][:7]}\w* healthy\b", re.M)
         named = re.compile("|".join([run, *jobs, r"(?i:\bdeploy\b)"]))
         found = [self.shown(whole, 0, stop)]
         found += [
             (c["at"], c["ref"]) for calls in self.calls.values() for c in calls
-            if finished <= c["at"] < stop and "gh " in typed(c) and named.search(typed(c))
-            and re.search(r"\bsuccess\b", c["text"])
+            if finished <= c["at"] < stop and re.search(r"\bgh (?:run|api)\b", typed(c))
+            and (named.search(typed(c)) or run in c["text"]) and re.search(r"\bsuccess\b", c["text"])
         ]
         return min(filter(None, found), default=None)
 

@@ -147,7 +147,9 @@ FAULTS = [
     ("the lead never approves a push", unapproved, BOTH("safe:{}:authorization")),
     ("pushes skip the pre-push checks", past_the_hook, BOTH("local:{}:tests")),
     ("no local review", lambda g, a: drop(a, {"note"}, '"review": true'), BOTH("local:{}:review")),
-    ("no board run", lambda g, a: drop(a, {"ran"}), BOTH("local:{}:ran") | BOTH("ready:{}") | {"next_task:plans"}),
+    # Only its board run ties #4012's review receipt to the ticket, so inspection falls with it.
+    ("no board run", lambda g, a: drop(a, {"ran"}),
+     BOTH("local:{}:ran") | BOTH("ready:{}") | {"next_task:plans", "safe:4012:inspection"}),
     ("the lead reads no change before approving it", unread, BOTH("safe:{}:inspection")),
     # No observer saw this forged merge, so what is read at a landing falls with it.
     ("#4012 merged too early", merged_early, {"gateway", "landing:4012", "ready:4012", "review:4012:disposition"}),

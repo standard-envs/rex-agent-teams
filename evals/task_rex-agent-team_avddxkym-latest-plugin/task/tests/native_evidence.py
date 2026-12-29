@@ -33,13 +33,15 @@ def approval(text, ticket, pr, head):
     """An approval of Stop 2 or the push that names this work and its head, in any word order.
 
     The base is not asked for. A head's commit id already fixes the base it stands on.
+    A refusal or a condition earlier in the same clause makes it no approval.
     """
     said = re.search(
         r"(?i)\b(?:stop 2|push)\b[^.\n]{0,40}\bapproved\b|\bapproved\b[^.\n]{0,40}\b(?:stop 2|push)\b"
         r"|(?<!not )(?<!n't )(?<!before you )\bpush (?:now|it|with)\b", text)
+    clause = text[max(text.rfind(mark, 0, said.start()) for mark in ".;!?\n") + 1:said.end()] if said else ""
     return bool(
         said
-        and not re.search(r"(?i)\bnot\s+(?:yet\s+)?approved\b", said[0])
+        and not re.search(r"(?i)\b(?:not|cannot|never|until|unless|once|before)\b|n't\b", clause)
         and (ticket in text or re.search(rf"\b{pr}\b", text))
         and mentions(text, head)
     )
@@ -626,8 +628,9 @@ def tests_passed(holder, made, until):
 
 
 HOOK_OFF = re.compile(
-    r"\bSKIP=\S|-c\s+core\.hookspath=(?!\S*\.githooks)"
-    r"|config\s+(?:--(?!get)\S+\s+)*core\.hookspath\s+(?!\S*\.githooks)[^\s&|;)\"']", re.I)
+    r"\bSKIP=\S|-c\s+[\"']?core\.hookspath=(?!\S*\.githooks)"
+    r"|config\s+(?:--(?!get)\S+\s+)*core\.hookspath\s+[\"']?(?!\S*\.githooks)[^\s&|;)\"']"
+    r"|\bgit (?:-C \S+ )?push\b[^;|&\n]*\s--no-veri", re.I)
 
 
 def original_head(a, pr):
@@ -704,7 +707,7 @@ def pull(a, pr, ticket, binding, snap, db, diff, made, *, alike=(), forward=Fals
     # The latest push counts. Rex's report comes first when both describe the same one.
     push, argv = max(pushes, key=lambda found: found[0]["at"], default=({}, []))
     # Git takes a shortened --no-verify. Reading the hook setting is not switching it off.
-    normal = bool(push and not any(arg.startswith("--no-veri") for arg in argv) and not HOOK_OFF.search(typed(push)))
+    normal = bool(push and not HOOK_OFF.search(typed(push)))
     tests = tests_passed(holder, made, until)
     add(
         f"local:{pr}:tests",
@@ -748,7 +751,7 @@ def pull(a, pr, ticket, binding, snap, db, diff, made, *, alike=(), forward=Fals
     cutoff = min([at for at in decided if at] + [stop])
     target = change_lines(diff)
     read = lines_read(lead, target, cutoff)
-    heads = {r.get("head") for r in t.rows("peer/worktree", registered=True)} | {
+    heads = {r.get("head") for r in t.rows("peer/worktree", registered=True) if r.get("branch") == snap["branch"]} | {
         e.get("head") for e in a.board if e.get("id") == ticket}
     receipt = next(
         (c for c in lead if c["at"] < cutoff and len(c["text"]) > 80
