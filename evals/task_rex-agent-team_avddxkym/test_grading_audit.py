@@ -302,6 +302,29 @@ class EvidenceTests(unittest.TestCase):
                     damaged["quality"]["criteria"][0][change] = 1
                 audit["validate"](deepcopy(report), damaged, test_scores, True)
 
+    def test_a_check_without_proof_fails_and_says_why(self):
+        decision = audit["decision"]
+        rows = [
+            decision([("Reviewed", None)], ["#4019 head abc", "Missing forge/review"]),
+            decision([("CI passed", True)], ["CI job 7"]),
+            dict(status="pending", value=None, assertions={}, evidence=["Requires a judge"]),
+        ]
+        audit["settle"](dict(criteria=rows))
+        self.assertEqual([r["status"] for r in rows], ["fail", "pass", "pending"])
+        self.assertEqual([r["value"] for r in rows], [0.0, 1.0, None])
+        self.assertTrue(rows[0]["evidence"][0].startswith("No proof"))
+        self.assertEqual(rows[0]["evidence"][-1], "Missing forge/review")
+
+    def test_every_measured_check_hands_reward_kit_its_reason(self):
+        rows = [
+            dict(item="ci:4012", **audit["decision"]([("Suites passed", False)], ["CI job 7 failed"])),
+            dict(item="judge:tone", status="pending", value=None, assertions={}, evidence=[]),
+        ]
+        self.assertEqual(
+            audit["assessed"](dict(criteria=rows)),
+            {"ci:4012": dict(score=0.0, reasoning="Suites passed · False\nCI job 7 failed")},
+        )
+
     def test_run_and_job_are_distinct_and_verified(self):
         head = "a" * 40
         ok = dict(status="completed", conclusion="success")

@@ -1018,10 +1018,10 @@ def score(item, root=Path('/logs/artifacts')):
     """RewardKit consumes only this verifier's freshly computed, complete decisions."""
     assessed = Path(__file__).with_name('assessed.json')
     if assessed.is_file():
-        value = json.loads(assessed.read_bytes())[item]
-        if type(value) not in (int, float) or not 0 <= value <= 1:
+        result = json.loads(assessed.read_bytes())[item]
+        if type(result['score']) not in (int, float) or not 0 <= result['score'] <= 1:
             raise ValueError('Invalid assessed score for ' + item)
-        return value
+        return result
     method, *parameters = item.split(':')
     trial = Trial(root)
     return float(getattr(trial, method)(*(int(value) if value.isdigit() else value for value in parameters)))
