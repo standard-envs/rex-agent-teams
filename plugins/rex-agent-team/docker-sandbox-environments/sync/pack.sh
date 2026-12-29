@@ -84,13 +84,14 @@ export GIT_OPTIONAL_LOCKS=0  # a git status would write to the disk
 stage=$(mktemp -d /tmp/lane-save.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/lane-saved"
+# The newest run folder's name, which each seat's launch line gave se as SE_WORKFLOW_RUN. ./lane and lane-start pass
+# no TEAM_RUNS_ROOT into a lane, and a run folder outside $HOME/.local/state/rex-agent-team would not be saved below either.
+run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) || run=
+run=${run%%$'\n'*} run=${run%/lineup.json}
+run=${run##*/}
 workflow=$(. ~/.lane-env >/dev/null 2>&1; printf %s "${SE_WORKFLOW_ID-}") || workflow=
 if [[ -n $workflow ]]; then
-    # The newest run folder's name, which each seat's launch line gave se as SE_WORKFLOW_RUN. ./lane and lane-start pass
-    # no TEAM_RUNS_ROOT into a lane, and a run folder outside ~/.local/state/rex-agent-team would not be saved below either.
-    run=$(ls -t "${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}"/*/lineup.json 2>/dev/null) || run=
-    run=${run%%$'\n'*} run=${run%/lineup.json}
-    { printf '%s\n' "$workflow" > "$stage/lane-saved/workflow_id" && printf '%s\n' "${run##*/}" > "$stage/lane-saved/run"; } ||
+    { printf '%s\n' "$workflow" > "$stage/lane-saved/workflow_id" && printf '%s\n' "$run" > "$stage/lane-saved/run"; } ||
         echo "the workflow's id and run could not be kept"
 fi
 for item in panes session; do
@@ -171,6 +172,32 @@ select 'events', count(*) from events union all select 'ledger', count(*) from l
 union all select 'messages', count(*) from messages union all select 'logbook', count(*) from logbook
 union all select 'comments', count(*) from comments;
 SQL
+has_session_log() {
+    local id=$1 p f
+    [[ $id =~ ^[0-9a-f-]{36}$ ]] || return 1
+    for p in \
+        ".claude/projects/*/$id.jsonl" \
+        ".gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl" \
+        ".gemini/antigravity-cli/conversations/$id.pb" \
+        ".codex/sessions/*/*/*/*$id*.jsonl" \
+        ".pi/agent/sessions/*/*$id*.jsonl" \
+        ".grok/sessions/*/$id/*" \
+        ".grok/agent-host/sessions/$id/*"; do
+        while IFS= read -r f; do
+            [[ -f $f ]] && return 0
+        done < <(compgen -G "$p" 2>/dev/null || true)
+    done
+    return 1
+}
+if [[ ! -s $keep/session ]]; then
+    id=$(psql -XqAt -v ON_ERROR_STOP=1 -v run="$run" -d "postgresql:///rex_agent_team?port=5433" 2>/dev/null <<'SQL'
+select session_id from sessions
+where seat = 'orchestrator' and (:'run' = '' or run_id = :'run')
+order by started desc limit 1;
+SQL
+    ) || id=
+    ! has_session_log "$id" || echo "$id" > "$keep/session"
+fi
 if [[ -n ${SE_NAME-} ]]; then
     pg_dump -d "postgresql:///rex_agent_team?port=5433" > "$keep/board.sql" || {
         rm -f "$keep/board.sql"

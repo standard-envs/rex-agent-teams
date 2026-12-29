@@ -1976,3 +1976,92 @@ def test_bg_allows_normal_commands_mentioning_board_or_team_as_arguments(run, tm
     b(run, "take", "T1", "--seat", "agent1")
     assert b(run, "bg", "--seat", "agent1", "T1", "--", *cmd) == 0
     assert len(launched) == 1
+
+
+def test_finding_listing_summarizes_ticket_active_classes_and_keeps_stable_numbers(run, capsys):
+    assert b(run, "add", "one", "--class", "build", "--seat", "orchestrator") == 0
+    assert b(run, "add", "two", "--class", "build", "--seat", "orchestrator") == 0
+    assert b(run, "add", "three", "--class", "build", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+    assert b(run, "finding", "T1", "quoting", "--seat", "agent2") == 0
+    assert b(run, "finding", "T2", "race", "--new", "two writers", "--seat", "agent1") == 0
+    assert b(run, "finding", "T2", "timeout", "--new", "no deadline", "--seat", "agent1") == 0
+
+    capsys.readouterr()
+    assert b(run, "finding", "T2") == 0
+    out = capsys.readouterr().out
+    assert out == (
+        "1. quoting\n"
+        "2. race (1 on T2)\n"
+        "3. timeout (1 on T2)\n"
+        "on T2 (2 since redesign): 2. race (1), 3. timeout (1)\n"
+        'board finding T2 <number>, or "<class>" --new "<why it is different>"\n'
+    )
+
+    capsys.readouterr()
+    assert b(run, "finding", "T3") == 0
+    out3 = capsys.readouterr().out
+    assert "on T3 (" not in out3
+    assert out3.startswith("1. quoting\n2. race\n3. timeout\n")
+
+
+def test_five_distinct_findings_alert_without_stopping_and_clear_on_redesign(run, capsys, monkeypatch):
+    assert b(run, "add", "ui form", "--class", "build", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert b(run, "note", "T1", "PR up", "--pr", "7", "--seat", "agent2") == 0
+
+    for i in range(1, 5):
+        capsys.readouterr()
+        extra = ["--new", f"cause {i}"] if i > 1 else []
+        assert b(run, "finding", "T1", f"class-{i}", *extra, "--seat", "agent2") == 0
+        assert "alert:" not in capsys.readouterr().out
+    assert not [a for a in board.alerts(board.board_view(run, board.read_events(run)[0])) if "since the last redesign" in a[1]]
+
+    capsys.readouterr()
+    assert b(run, "finding", "T1", "class-5", "--new", "cause 5", "--seat", "agent2") == 0
+    out = capsys.readouterr().out
+    expected = (
+        "T1 has 5 findings across 5 classes since the last redesign — "
+        "check for split classes or record a redesign ruling"
+    )
+    assert f"alert: {expected}\n" in out
+    assert ("pr", expected, None) in board.alerts(board.board_view(run, board.read_events(run)[0]))
+    assert expected in (run / "board.md").read_text()
+    assert expected in (run / "board.html").read_text()
+    assert tickets(run)["T1"]["stop"] is None
+
+    # Alert does not block take or ready.
+    assert b(run, "reopen", "T1", "retry", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert b(run, "note", "T1", "PR up", "--pr", "7", "--seat", "agent2") == 0
+    assert b(run, "norun", "T1", "docs only", "--seat", "orchestrator") == 0
+    ready_github(monkeypatch, [True], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7", "--seat", "orchestrator") == 0
+
+    # Recording a redesign ruling clears the alert and resets the count.
+    assert b(run, "ruling", "T1", "redesign", "use one URI helper", "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["findings"] == []
+    assert not [a for a in board.alerts(board.board_view(run, board.read_events(run)[0])) if "since the last redesign" in a[1]]
+    for i in range(6, 10):
+        capsys.readouterr()
+        assert b(run, "finding", "T1", f"class-{i}", "--new", f"cause {i}", "--seat", "agent2") == 0
+        assert "alert:" not in capsys.readouterr().out
+
+    # Done tickets do not surface in Needs attention even with >= 5 findings.
+    assert b(run, "finding", "T1", "class-10", "--new", "cause 10", "--seat", "agent2") == 0
+    assert b(run, "done", "T1", "merged", "--seat", "orchestrator") == 0
+    assert not [a for a in board.alerts(board.board_view(run, board.read_events(run)[0])) if "since the last redesign" in a[1]]
+
+
+def test_finding_accepts_seat_before_and_after_verb(run):
+    assert b(run, "add", "work", "--class", "build", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert board.main(["--run", str(run), "--seat", "agent2", "finding", "T1", "c1"]) == 0
+    assert board.main(["--run", str(run), "finding", "T1", "c2", "--new", "different", "--seat", "agent2"]) == 0
+    assert board.main(["--run", str(run), "finding", "--seat", "agent2", "T1", "c3", "--new", "another"]) == 0
+    assert board.main(["finding", "T1", "c4", "--new", "fourth", "--run", str(run), "--seat", "agent2"]) == 0
+    found = [e for e in board.read_events(run)[0] if e["op"] == "finding"]
+    assert [(e["by"], e["defect"]) for e in found] == [
+        ("agent2", "c1"), ("agent2", "c2"), ("agent2", "c3"), ("agent2", "c4"),
+    ]

@@ -391,9 +391,25 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             keep "its copy could not be checked"
         [[ -z $lost ]] || keep "a trace or unpushed work did not come whole"
         [[ ! -s lane-saved/not-saved ]] || keep "work in $(paste -sd ' ' lane-saved/not-saved) is not on GitHub and could not be saved"
+        has_session_log() {
+            local id=$1 p f
+            for p in \
+                ".claude/projects/*/$id.jsonl" \
+                ".gemini/antigravity-cli/brain/$id/.system_generated/logs/transcript.jsonl" \
+                ".gemini/antigravity-cli/conversations/$id.pb" \
+                ".codex/sessions/*/*/*/*$id*.jsonl" \
+                ".pi/agent/sessions/*/*$id*.jsonl" \
+                ".grok/sessions/*/$id/*" \
+                ".grok/agent-host/sessions/$id/*"; do
+                while IFS= read -r f; do
+                    [[ -f $f ]] && return 0
+                done < <(compgen -G "$p" 2>/dev/null || true)
+            done
+            return 1
+        }
         session=$(cat lane-saved/session 2>/dev/null || true)
         if [[ $session =~ ^[0-9a-f-]{36}$ ]]; then
-            ls .claude/projects/*/"$session.jsonl" >/dev/null || keep "the orchestrator's own log is missing"
+            has_session_log "$session" || keep "the orchestrator's own log is missing"
         else
             session=$vm  # no orchestrator was running
         fi

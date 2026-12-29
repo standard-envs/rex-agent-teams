@@ -6,7 +6,7 @@ This page describes Docker lanes. For `LANE_CLOUD=se`, see [Sandbox service](../
 
 1. Saves each Rex pane's screen and scrollback that it can read, then stops the team, so the logs stop changing. A pane it cannot read is left out, and doesn't stop the lane being saved and deleted.
 2. Copies every seat's session logs, the panes, the run folder, and any work that was not pushed.
-3. Checks the copy: every file against its checksum in the lane, and the board and messages against the lane's own count. A file that did not come whole is named in the run's `save.log`. A trace (a session log) or unpushed work that did not come holds the lane, also when the lane itself could not read it; a file of the run folder, a pane or a reading of the repo does not.
+3. Checks the copy: every file against its checksum in the lane, the board and messages against the lane's own count, and—when `lane-saved/session` names an orchestrator session across any supported CLI (Claude, Antigravity, Codex, Pi, or Grok/Cursor)—that a matching orchestrator log came in that CLI's log folder. A file that did not come whole is named in the run's `save.log`. A trace (a session log) or unpushed work that did not come holds the lane, also when the lane itself could not read it; a file of the run folder, a pane or a reading of the repo does not.
 4. Deletes the lane.
 5. Converts the logs to ATIF, one shared format for every CLI's logs, if `.env` sets `LANE_CONVERT`.
 
@@ -51,7 +51,7 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `linear-end/<project>/` | the same as the team left it, read once the run was saved and the lane deleted |
 | `atif/` | the converted logs |
 | `save.log` | how the save went: how many files came whole, each that did not, each saved under another name, what the lane said, and every earlier try |
-| `run.json` | the lane's name, the orchestrator's session id (null when none ran), `workflow_id` and `run` (both null when no workflow was connected), the VM id, when it was saved, and `commits`: where the repo started and ended |
+| `run.json` | the lane's name, the orchestrator's session id (null when none ran; captured in `lane-saved/session` across Claude, Antigravity, Codex, Pi, and Grok/Cursor), `workflow_id` and `run` (both null when no workflow was connected), the VM id, when it was saved, and `commits`: where the repo started and ended |
 
 When the lane was connected to a live workflow, your Mac tells the workflow that its run ended:
 

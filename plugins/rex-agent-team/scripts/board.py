@@ -351,6 +351,7 @@ CAUSES = ("fix", "spec", "rebase", "note", "repeat")  # why a review round; only
 RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
 TOP_EFFORTS = ("high", "xhigh", "max")  # a seat launched at one of these may sit on XHIGH; high since Opus moved to it (2026-12-21)
 FINDINGS_STOP = 2  # findings of one defect class that stop the patching until a redesign ruling
+FINDINGS_ALERT = 5  # 2026-12-29: one PR logged 12 --new findings over 2h45m before stopping
 # The judged deductions a chief records with `grade --deduct`, as the run's report-cards.md lists
 # them: points off that ticket's grade for the seat named, or None for an automatic F.
 DEDUCTIONS: dict[str, float | None] = {
@@ -3189,6 +3190,17 @@ def defect_classes(run: Path, tid: str) -> list[str]:
     return list(dict.fromkeys(str(e["defect"]) for e in found if e["id"] == tid or ours(e, mine)))
 
 
+def findings_alert(t: dict[str, Any]) -> str | None:
+    if t["stop"] or len(t["findings"]) < FINDINGS_ALERT:
+        return None
+    classes = len(set(t["findings"]))
+    return (
+        f"{t['id']} has {len(t['findings'])} findings across {classes} "
+        f"{'class' if classes == 1 else 'classes'} since the last redesign — "
+        "check for split classes or record a redesign ruling"
+    )
+
+
 def cmd_finding(run: Path, args: argparse.Namespace) -> int:
     """A valid review finding on a ticket, with the defect class the model named for it. The
     FINDINGS_STOP-th of one class stops the patching until a redesign ruling, not the record. The model picks a
@@ -3201,6 +3213,13 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
             print(f"{n}. {c}" + (f" ({here} on {t['id']})" if here else ""))
         if not known:
             print("no defect classes in this run yet")
+        if t["findings"]:
+            summary = ", ".join(
+                f"{n}. {c} ({here})"
+                for n, c in enumerate(known, 1)
+                if (here := t["findings"].count(c))
+            )
+            print(f"on {t['id']} ({len(t['findings'])} since redesign): {summary}")
         print(f'board finding {t["id"]} <number>, or "<class>" --new "<why it is different>"')
         return 0
     seat = seat_of(args, run)
@@ -3232,6 +3251,8 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
     print(f"{args.id}: {plural(n, 'finding')} of {defect!r} since the last redesign")
     if t["stop"]:
         print(f"stop: {stopped(t)}")
+    elif msg := findings_alert(t):
+        print(f"alert: {msg}")
     return 0
 
 
@@ -4848,6 +4869,9 @@ def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
         n = rounds_of(t, t["pr"])
         if n >= F_ROUNDS:
             out.append(("pr", f"PR {t['pr']} ({t['id']}) is on review round {n}", None))
+    for t in v["tickets"].values():
+        if t["state"] != "done" and (msg := findings_alert(t)):
+            out.append(("pr", msg, None))
     bare = [t["id"] for t in v["cols"]["review"] if not t["pr"]]
     if bare:
         out.append(("pr", f"in review with no PR: {', '.join(bare)}", None))

@@ -385,13 +385,20 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                        "never open one for a review-bot question already settled by the user's ticket or approved plan",
                                        "read the Pick-up-here issue's and linked issue's live comments on wake",
                                        "read-only timing breakdown of hot stages",
-                                       "opposing review bots oscillate"]),
+                                       "opposing review bots oscillate",
+                                       "alerts `>= 5` findings since redesign",
+                                       "model-looping error on a ticket already in multi-round rework",
+                                       "explicitly approve building it or tell you not to ask",
+                                       "check the run's tracker project for remaining open unblocked issues"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line",
                                  "multi-part review finding separately", "unhandled exception", "surviving mutation",
                                  "exercise every distinct caller path", "practical feature-behavior tests",
                                  "repos/OWNER/NAME/pulls/comments/<comment_id>", "-F body=@<file>",
-                                 "AGENTS.md", "bwrap"]),
+                                 "AGENTS.md", "bwrap",
+                                 "summarizes this ticket's active classes at the bottom with their numbers",
+                                 "Name each class by the shared mechanism",
+                                 "never one `--new` class per symptom line"]),
     ("qa/live-qa", ["$HOME/.cache/lane-browser/$TEAM_SEAT/", "NOT CHECKED", "board handoff",
                     "Offline scratch probes under `$HOME/.cache` never substitute for verifying the live or real execution path",
                     "stop rather than stacking overlapping offline scratch probes"]),
@@ -458,3 +465,8 @@ def test_lane_cleanup_protects_open_work():
         assert phrase in sandbox
     problems = (lane / "docs/problems.md").read_text()
     assert "df -Pk /" in problems and "failed write" in problems
+
+
+def test_edited_skills_stay_within_word_budget():
+    assert len((roles.SKILLS / "builder/review-findings/SKILL.md").read_text().split()) <= 1478
+    assert len((roles.SKILLS / "orchestrator/orchestrator-loop/SKILL.md").read_text().split()) <= 8119

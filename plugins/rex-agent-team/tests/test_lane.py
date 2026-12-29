@@ -5741,3 +5741,62 @@ def test_activity_sql_suppresses_idle_poke_during_manual_shutdown_and_rearms_aft
     assert query(mac).split("|")[2] == "t"
     put("logbook", "7", {"n": 7, "run_id": "run-2", "seat": "minder", "event": "shutdown-canceled", "detail": "req2", "ts": "2026-12-20T02:23:00+00:00"})
     assert query(mac).split("|")[2] == "f"
+
+
+NON_CLAUDE_ORCH_LOGS = [
+    pytest.param(f".gemini/antigravity-cli/brain/{SESSION}/.system_generated/logs/transcript.jsonl", id="antigravity-brain"),
+    pytest.param(f".gemini/antigravity-cli/conversations/{SESSION}.pb", id="antigravity-pb"),
+    pytest.param(f".codex/sessions/2026/12/29/rollout-2026-12-29-{SESSION}.jsonl", id="codex"),
+    pytest.param(f".pi/agent/sessions/proj/2026-12-29_{SESSION}.jsonl", id="pi"),
+    pytest.param(f".grok/sessions/proj/{SESSION}/transcript.jsonl", id="grok"),
+    pytest.param(f".grok/agent-host/sessions/{SESSION}/events.jsonl", id="grok-agent-host"),
+]
+
+
+@pytest.mark.parametrize("log_path", NON_CLAUDE_ORCH_LOGS)
+def test_pack_captures_non_claude_orchestrator_session_from_postgres(tmp_path, log_path):
+    (tmp_path / log_path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / log_path).write_text("trace")
+    lineup = tmp_path / ".local/state/rex-agent-team/mac/runs/this-run/lineup.json"
+    lineup.parent.mkdir(parents=True)
+    lineup.write_text("{}")
+    fake_psql = (
+        f'q=$(cat); '
+        f'if [[ $q == *"from sessions"* ]]; then '
+        f'[[ $* == *"run=this-run"* ]] || exit 1; '
+        f'echo "{SESSION}"; '
+        f'else echo "events|1"; fi'
+    )
+    sent, _ = packed(tmp_path, psql=fake_psql)
+    assert sent.get("lane-saved/session") == f"{SESSION}\n".encode()
+
+
+def test_pack_omits_orchestrator_session_when_no_matching_trace_exists(tmp_path):
+    fake_psql = (
+        f'q=$(cat); '
+        f'if [[ $q == *"from sessions"* ]]; then echo "{SESSION}"; else echo "events|1"; fi'
+    )
+    sent, _ = packed(tmp_path, psql=fake_psql)
+    assert "lane-saved/session" not in sent
+
+
+@pytest.mark.parametrize("log_path", NON_CLAUDE_ORCH_LOGS)
+def test_lane_verifies_orchestrator_log_for_every_supported_cli(tmp_path, log_path):
+    files = GOOD | {"lane-saved/session": SESSION.encode(), log_path: b"x"}
+    deleted, run = end(tmp_path, copy_of(files))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    (kept,) = (tmp_path / "saved" / "x").iterdir()
+    assert kept.name == f"{STAMP}-6a79b069"
+    saved = json.loads((kept / "run.json").read_text())
+    assert saved["session"] == SESSION
+
+
+def test_lane_keeps_lane_when_named_orchestrator_session_has_no_supported_log(tmp_path):
+    files = GOOD | {
+        "lane-saved/session": SESSION.encode(),
+        ".codex/sessions/2026/12/29/rollout-other.jsonl": b"x",
+    }
+    deleted, run = end(tmp_path, copy_of(files))
+    assert not deleted
+    assert "the orchestrator's own log is missing" in run.stderr
+    assert "x was NOT deleted" in run.stderr
