@@ -167,18 +167,15 @@ def runtime(pin, path):
     version = lines[0].removeprefix("# Python ")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         sys.exit("Expected a Python release in the requirements.lock header.")
-    if f"team-harness @ git+${{TEAM_HARNESS_GIT_URL}}@{pin}" not in lines:
-        sys.exit("The launcher and requirements.lock specify different Team Harness versions.")
-    values = settings(path) if path.is_file() else {}
-    keys = ("TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL")
-    sources = {k: os.environ.get(k) or values.get(k) for k in keys}
-    workspace = os.environ.get("TRACE_TO_SKILL_WORKSPACE")
-    if workspace and not all(sources.values()):
-        saved = workspace_sources(workspace)
-        sources = {k: v or saved.get(k) for k, v in sources.items()}
-    for name, url in sources.items():
-        if not url or not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url):
-            sys.exit(f"Set {name} to the credential-free HTTPS clone URL in .env. See README.md.")
+    # Team Harness and Harbor come with the eval, because their repositories are private.
+    wheels = HERE / "task/vendor/launcher"
+    records = json.loads((wheels / "wheels.json").read_text())
+    if pin not in {record["commit"] for record in records.values()}:
+        sys.exit("The launcher and wheels.json specify different Team Harness versions.")
+    for name, record in records.items():
+        wheel = wheels / name
+        if wheel.is_symlink() or not wheel.is_file() or hashlib.sha256(wheel.read_bytes()).hexdigest() != record["sha256"]:
+            sys.exit(f"Missing or changed wheel: {name}")
 
     # uv syncs only the launcher's own environment. Model credentials stay out of setup.
     root = HERE / ".eval-venv"
@@ -189,7 +186,6 @@ def runtime(pin, path):
     os.environ.pop("PYTHONPATH", None)
     os.environ.pop("PYTHONHOME", None)
     env = installer_env()
-    env.update(sources)
     if not python.is_file():
         subprocess.run(["uv", "venv", "--python", version, str(root), "--no-config"],
                        check=True, env=env)
@@ -197,7 +193,7 @@ def runtime(pin, path):
                                  text=True, env=env).strip() != version:
         sys.exit(f"Recreate .eval-venv with Python {version}. See README.md.")
     subprocess.run(["uv", "pip", "sync", "--python", str(python), "--strict", "--no-config", str(lock)],
-                   check=True, env=env)
+                   check=True, cwd=HERE, env=env)
     return str(python), [str(bindir / "harbor")]
 
 
