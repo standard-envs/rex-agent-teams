@@ -5769,6 +5769,7 @@ def test_pack_captures_non_claude_orchestrator_session_from_postgres(tmp_path, l
     )
     sent, _ = packed(tmp_path, psql=fake_psql)
     assert sent.get("lane-saved/session") == f"{SESSION}\n".encode()
+    assert sent[log_path] == b"trace"
 
 
 def test_pack_names_the_newest_runs_orchestrator_and_keeps_one_already_captured(tmp_path, pg_dsn):

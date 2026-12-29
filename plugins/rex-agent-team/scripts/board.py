@@ -4841,7 +4841,8 @@ def pr_text(p: dict[str, Any]) -> str:
 def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
     """What needs someone now, worst first, as (kind, sentence, since when): a default branch that
     fails its checks, held seats, mistakes on tickets not done yet, questions for the person, PRs
-    nobody is on, PRs past F_ROUNDS, tickets in review with no PR, and free seats beside ready work."""
+    nobody is on, PRs past F_ROUNDS, tickets at FINDINGS_ALERT findings, tickets in review with no PR, and
+    free seats beside ready work."""
     out: list[tuple[str, str, str | None]] = [("trunk", str(e["text"]), e["ts"]) for e in v["broken"]]
     for seat, rules in v["holds"].items():
         for e in rules.values():
