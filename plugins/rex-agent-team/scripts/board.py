@@ -3197,7 +3197,7 @@ def findings_alert(t: dict[str, Any]) -> str | None:
     return (
         f"{t['id']} has {len(t['findings'])} findings across {classes} "
         f"{'class' if classes == 1 else 'classes'} since the last redesign — "
-        "check for split classes or record a redesign ruling"
+        "check whether two share one cause; if none do, carry on"
     )
 
 

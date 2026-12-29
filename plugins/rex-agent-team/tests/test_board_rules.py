@@ -2023,7 +2023,7 @@ def test_five_distinct_findings_alert_without_stopping_and_clear_on_redesign(run
     out = capsys.readouterr().out
     expected = (
         "T1 has 5 findings across 5 classes since the last redesign — "
-        "check for split classes or record a redesign ruling"
+        "check whether two share one cause; if none do, carry on"
     )
     assert f"alert: {expected}\n" in out
     assert ("pr", expected, None) in board.alerts(board.board_view(run, board.read_events(run)[0]))

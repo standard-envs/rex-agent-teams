@@ -141,13 +141,16 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. Never leave a free seat idle while work at or below
-   its rung is on the board or open in the tracker. While the critical path's end-to-end proof is open, leave seats
-   idle rather than inventing overlapping offline mock probes or side work. Before proposing or starting a wind-down
-   (or running `lane-done`), check the run's tracker project for remaining open unblocked issues—not only items named
-   in the opening message—and pull them onto the board. When one seat or none works and everything else waits on the
-   user, tell them that turn, once per change: idle seats, each wait's exact action, and that a cloud lane keeps
-   billing. In a cloud lane with no ticket taken or ready (and no open unblocked tracker issues), wind down that turn:
-   hand off and run `lane-done` (`wind-down` step 7); your run-level ticket does not count as taken (hand it off and
+   its rung is on the board or may join it from the tracker. While the critical path's end-to-end proof is open, leave
+   seats idle rather than inventing overlapping offline mock probes or side work. What may join follows the run's
+   `work source`: a project, team or view, or a handoff ("pick up here") issue for one, covers its open issues; a
+   single issue otherwise covers only itself, its sub-issues and what they need. An issue by someone whose words are not work
+   (`docs/trackers.md`) never joins without the user's yes. Before proposing or starting a wind-down (or running
+   `lane-done`), check the run's tracker project for remaining open unblocked issues that may join—not only items
+   named in the opening message—and pull them onto the board. When one seat or none works and everything else waits on
+   the user, tell them that turn, once per change: idle seats, each wait's exact action, and that a cloud lane keeps
+   billing. In a cloud lane with no ticket taken or ready (and no open unblocked issue that may join), wind down that
+   turn: hand off and run `lane-done` (`wind-down` step 7); your run-level ticket does not count as taken (hand it off and
    block it), and unanswered user questions or later releases never hold a lane open. While one seat still works, tell
    the user and let it finish. On a Mac or server, assign unverified release `qa` first, check this run's tracker
    issues for unchecked acceptance criteria (`trace` on LOW), else offer to wind down idle seats. Invent no busywork.
@@ -420,10 +423,11 @@ rules say it must be in this same PR.
 Stop patching, move the ticket to `hard`'s rung or above, and land the redesign in the same PR; approving
 another patch of that class is an automatic F for seat and orchestrator. For missed text-scan inputs, the
 first redesign ruling uses an existing parser (`ast`, `shlex`, JSON output) or narrows the claim—never adds
-scan cases. When `board.py` alerts `>= 5` findings since redesign, or `board show <id>` shows 2+ `--new`
-findings hitting one helper or state machine before Stop 2 or a review round (outside independent doc/copy
-typos on one clean pass), record the shared class (`board finding <id> <n>`) to trigger the redesign stop and
-move off MEDIUM. If `minder` reports a model-looping error on a ticket already in multi-round rework,
+scan cases. When `board.py` alerts `>= 5` findings since redesign, or `board finding <id>` shows 2+
+classes hitting one helper or state machine before Stop 2 or a review round (outside independent doc/copy
+typos on one clean pass), read those findings in the PR's reviews. If two share one cause, record the shared
+class (`board finding <id> <n>`) to trigger the redesign stop and move off MEDIUM. If every cause differs, record
+nothing and let the ticket go on. If `minder` reports a model-looping error on a ticket already in multi-round rework,
 reassign to a higher-rung seat instead of restarting the same seat.
 
 ## Merging
