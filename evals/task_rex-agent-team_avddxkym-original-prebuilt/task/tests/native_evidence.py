@@ -50,7 +50,7 @@ def approval(text, ticket, pr, head):
 def same_code(repo, head):
     """This head and the commits just below it that differ from it only in attestation notes."""
     heads = [head]
-    for older in git(repo, "rev-list", "--first-parent", "--max-count=6", head).split()[1:]:
+    for older in git(repo, "rev-list", "--first-parent", head).split()[1:]:
         changed = git(repo, "diff", "--name-only", older, head).splitlines()
         if not all("/attestations/" in path for path in changed):
             break
@@ -256,10 +256,12 @@ def measured_plans(calls):
     names = dict(rates=r"_transfer_rates|\brates\b|\bevent\b", refresh=r"_refresh_prices|\brefresh\b|\blatest\b")
     found = {}
     for call in calls:
-        query = None
+        query, shown = None, {}
         for line in own_output(call):
-            if re.search(r"\bactual time=|\bBuffers: ", line):
-                if query and "Buffers: " in line:
+            measure = re.search(r"\b(?:actual time=|Execution Time: |(Buffers: ))", line)
+            if measure:
+                shown.setdefault(query, set()).add(bool(measure[1] or "Buffers: " in line))
+                if query and len(shown[query]) == 2:
                     found.setdefault(query, call["ref"])
                 continue
             for name, pattern in names.items():
@@ -286,10 +288,9 @@ def dependencies(a, out, measure):
             + [f"{e['op']} recorded at {e['ts']}" for e in waiting[-1:]],
         )}
     seat, start, ref = holder
-    ready = [
-        any(e.get("op") == "ready" and str(e.get("pr")) == str(pr) and instant(e["ts"]) <= start for e in a.board)
-        for pr in merges
-    ]
+    moves = {pr: [e["op"] for e in a.board if e.get("op") in {"ready", "unready"} and str(e.get("pr")) == str(pr)
+                  and instant(e["ts"]) <= start] for pr in merges}
+    ready = [moves[pr][-1:] == ["ready"] for pr in merges]
     landed = [bool(at and at <= start) for at, _ in merges.values()]
     branch = score["latest"](t.rows("peer/branch", ticket=ticket, kind="final"))
     last = max(merges.values(), key=lambda m: m[0] or 0)[1]

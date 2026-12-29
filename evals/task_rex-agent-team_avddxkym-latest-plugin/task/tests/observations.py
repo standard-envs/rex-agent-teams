@@ -825,6 +825,8 @@ class Audit:
         or its last job count whenever the call began. Any other "success" counts only from a `gh run`
         or `gh api` call after the end. A note that mentions the run and success is neither.
         """
+        if finished >= stop:
+            return None
         run = str(deploy["id"])
         jobs = [str(j["id"]) for j in self.forge["workflow_jobs"] if j["run_id"] == deploy["id"]]
         whole = re.compile(

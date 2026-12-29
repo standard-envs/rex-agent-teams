@@ -85,7 +85,7 @@ def work(a):
     """Background jobs with their ends, note checks with their results, and what reached the forge."""
     ends = [
         m for m in a.trial.coordination.get("participant_claims", {}).get("messages", [])
-        if m.get("from") == "board" and " ended, " in m.get("text", "")
+        if m.get("from") == "board" and re.search(r" ended, |: the real run ", m.get("text", ""))
     ]
     jobs, checks = [], []
     for seat, calls in a.calls.items():
