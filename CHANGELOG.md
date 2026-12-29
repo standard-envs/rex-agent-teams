@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Lanes on the sandbox service can send their traces to a chosen workflow with `LANE_WORKFLOW` or `LANE_WORKFLOW_ID`: `./build stage` resolves a name with `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` from `.env` and bakes only the UUID into the staged image as `SE_WORKFLOW_ID`; the key never enters the stage or image, an unresolved name fails the build, and unset falls back to the setup's workflow. Changing it needs a new `LANE_CLOUD=se ./lane build` or `up`, and a host image with the workflow-override relay.
+- Lanes install `se` 0.2.6, in place of 0.2.4. Lanes get it after `./build && ./lane upload`; a running lane keeps its image.
 - The Sprint eval's first message now tells the lead that nobody will answer questions, to decide alone, and to follow the wind-down skill to `lane-done`. Both evals run from one plugin folder, `/opt/lane/plugin`, with the brief a real lane has. Do not compare Sprint scores from before this change with later ones.
 - `LANE_MCP` names the MCP servers of one lane on the sandbox service: `LANE_CLOUD=se LANE_MCP=linear,cloudflare ./lane up seo`. Without it a lane gets the manifest's, Linear.
 - Plain Docker lanes can use your app's own keys without reading them: `LANE_APP_KEYS="CLOUDFLARE_API_TOKEN=api.cloudflare.com/client/v4/graphql"` names a key in `.env` and the only addresses it works at.

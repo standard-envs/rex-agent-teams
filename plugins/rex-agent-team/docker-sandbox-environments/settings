@@ -73,6 +73,22 @@ dock() {  # Docker's sbx, or plain docker when LANE_RUNTIME=docker. Over ssh it 
 # The addresses LANE_WORKFLOW_KEY may go to: https, or plain http on this machine. se refuses other plain http too, but also takes
 # an IPv6 host, a login in the address and HTTPS:// in capitals, which this refuses. Groups 2 and 3: the host.
 workflow_address='^(https://([A-Za-z0-9.-]+)|http://(localhost|127[.]0[.]0[.]1))(:[0-9]+)?(/.*)?$'
+uuid='^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
+workflow_id() {  # the id of the workflow in LANE_WORKFLOW, which may be its name. A workflow someone shared can have the same name, so it
+    # is one that LANE_WORKFLOW_KEY opens. The key goes to curl on a pipe, so no process list shows it.
+    local name=$LANE_WORKFLOW
+    [[ -n $name && ! $name =~ $uuid ]] || { printf %s "$name"; return; }
+    (
+        . "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]] ||
+            { echo "lane: LANE_WORKFLOW_URL in .env must be https://, or http:// on localhost only" >&2; exit 1; }
+        ask() { printf 'Authorization: Bearer %s\n' "$LANE_WORKFLOW_KEY" | curl -fsS -m 20 --retry 2 -H @- "${LANE_WORKFLOW_URL%/}/$1"; }
+        for id in $(ask trace-folders | jq -r --arg name "$name" --arg uuid "$uuid" '.[] | select(.name == $name).folder_id | select(test($uuid))'); do
+            ! ask "workflows/$id" >/dev/null || { printf %s "$id"; exit; }
+        done
+        echo "lane: no workflow named \"$name\" opens with LANE_WORKFLOW_KEY. Copy the name from the app's Workflows page" >&2
+        exit 1
+    )
+}
 put() {  # <name> <key> <sbx arguments>: the key goes in on a pipe, so no process list shows it
     local name=$1 key=$2
     shift 2
