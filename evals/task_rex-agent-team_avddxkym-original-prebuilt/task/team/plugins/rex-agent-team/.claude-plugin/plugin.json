@@ -1,0 +1,18 @@
+{
+  "name": "rex-agent-team",
+  "displayName": "Rex Agent Team",
+  "version": "0.11.0",
+  "description": "Plan a large change as an epic of one-PR specs (question-and-answer rounds, every question with a recommendation), then build it with a mixed team of coding agents (Claude Code, Codex, Antigravity, Grok, pi) as windows of one Rex session on a Mac, or on a Linux server's Rex server viewed from the Mac: a board where seats take and put tickets, kept in Postgres and served live with a comment box on every ticket that messages the seat holding it, report cards per seat and model, agent-to-agent messages, and recovery of worktrees a dead session left behind.",
+  "author": {
+    "name": "agent-teams contributors"
+  },
+  "skills": [
+    "./skills/everyone/",
+    "./skills/orchestrator/",
+    "./skills/builder/",
+    "./skills/qa/",
+    "./skills/research/"
+  ],
+  "keywords": ["team", "orchestration", "rex", "epic", "specs", "agents", "board", "lineup"],
+  "license": "MIT"
+}

@@ -1,0 +1,62 @@
+---
+name: live-qa
+description: "Use for a team ticket of the qa class, and by the orchestrator when a release is cut: access first, the list of what nobody has checked, the released app itself, the result on the ticket and in the project, and what closes the ticket."
+---
+
+# QA after release
+
+## The QA seat
+
+You are on MEDIUM or higher and did not build the change. This is a check of the running app, so
+there is no code and no PR.
+
+1. **Access first.** Open the page signed in, before anything else. Use the user's open browser: your
+   own tab, theirs left alone, yours closed at the end, one seat at a time. In a cloud lane every seat
+   has its own `lane-browser`, so seats do not take turns; only a timed measurement another seat's load
+   would skew takes turns, and the ticket says so. If it isn't signed in,
+   block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
+   that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
+   is missing, or a page the ticket needs refuses it, block that part `--human` once and check the rest.
+2. **The list.** Start from each PR's "not verified" list and the ticket's goal.
+3. **Check the released app.** Merged, green and mocked are not QA.
+4. **Before you name a cause,** list every source you counted from and any you didn't.
+5. **Write it on the ticket and in the project:** the release, what you did, what happened, what you
+   couldn't check. Record the console verdict and the visible-content verdict separately. A failed console
+   criterion keeps the ticket open until it is fixed and rechecked on a released head, even when the page renders.
+6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open; a missing
+   prerequisite or a check you could not run blocks it.
+7. **Keep it isolated.** A login or key a check needs goes in the ticket's scratch, through the CLI's
+   own config-home variable; check where it wrote before the first call. Before the one allowed paid
+   call, apply every header or flag the tool's help says the check needs.
+8. **Report raw.** Each pass/fail field as the tool printed it, beside the value the spec expects.
+9. **A wait step is done when its state shows.** A step that waits on something (a job, a projection, a
+   rebuild) is marked done only when a result shows that state (a 'still updating' flag read back as
+   false), not when the job it follows succeeded.
+10. **Read a table before querying it.** Before the first query of a database table or a service's
+    internals, list its columns or read its schema once, and query only names it printed.
+11. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
+   stands, answer with `board answer N` and the spec line.
+12. **Write the result on the tracker issue yourself.**
+13. **Privacy on a hosted site.** Record the role, the path without ids, counts and visible state only.
+   Never print or paste ids or parts of them, task labels or snapshot text into notes, logs or the
+   tracker; select elements by structure and count.
+14. **Keep results apart.** Browser closure, server cleanup and pending responses are separate results,
+   and so is whether a named command timed out or returned an error. Test the sanitized output path
+   before the hosted run.
+
+## The orchestrator
+
+- **At merge,** close the build ticket as usual. A merge does not ship, so it does not start QA.
+- **When you pick a release's commit,** before its image build, add one QA ticket for it:
+  `board add "QA: <release>" --class qa --needs <the build tickets in it, comma separated>`
+  (a QA fix reuses the QA ticket it came from). It holds the release's deploy watch (`board bg`), and is an
+  internal ticket for the same tracker issues, which stay open. **Once Deploy succeeds,** assign it with
+  each PR's acceptance criteria, the environment and what it needs; never before, when there is nothing to
+  check. QA runs per release, not per merge. Ask the user at once for anything missing.
+- **A server has no user's browser:** QA that needs one goes to a Mac seat.
+- **On pass,** the QA seat has closed the QA ticket (step 6); you close the tracker issue. **On failure,** block the QA ticket on the fix
+  ticket, then reopen it and repeat QA after the fix releases.
+- **Nothing runs to check** (docs, rules, tests or skill text alone)? Record why on the tracker issue and
+  close it at merge, with no QA ticket. A release made only of such changes still gets its one QA ticket,
+  for the deploy watch, closed with that reason once Deploy succeeds.
+- A run older than the class needs the template's `[steps.qa]` block copied into its `team.toml`.

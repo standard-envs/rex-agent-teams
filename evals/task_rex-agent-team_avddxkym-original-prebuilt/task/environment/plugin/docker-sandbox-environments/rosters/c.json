@@ -1,0 +1,9 @@
+{
+  "orchestrator": {
+    "cli": "codex",
+    "model": "gpt-6.3-astra",
+    "reasoning": "high",
+    "model_window": "astra",
+    "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+  }
+}

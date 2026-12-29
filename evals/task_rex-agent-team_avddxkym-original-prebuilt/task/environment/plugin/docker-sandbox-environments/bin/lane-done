@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The orchestrator's last command: tell the Mac this team is finished. ./lane there sees it within seconds,
+# saves the session logs and the record, checks them, and then deletes this lane and its disk.
+#   lane-done
+set -euo pipefail
+# It takes nothing: anything after it, --help included, is a question, and must not end the lane.
+(($# == 0)) || { echo "usage: lane-done (no arguments). It ends this lane: the Mac saves everything, then deletes it." >&2; exit 2; }
+[[ ${TEAM_SEAT-} == orchestrator ]] || { echo "lane-done: only the orchestrator ends the lane" >&2; exit 2; }
+team=$(jq -er .lineup ~/.lane.json)  # the lane's name, which lane-start made the team's
+# A deleted lane takes its seats with it: nobody is left to carry an open PR or a ticket in flight.
+# A board that cannot be read refuses too, as it may hide exactly that. --end closes the board in the
+# same hold as the check, so no seat starts work between the check and the note below.
+if ! left=$("${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --end 2>&1); then
+    printf 'lane-done: not ending the lane, this is left:\n%s\nDo each, then run lane-done again.\n' "$left" >&2
+    exit 1
+fi
+# Where the work ended, for run.json; the save takes it itself when this could not.
+lane-commits end || echo "lane-done: where the repo ended could not be recorded; the save reads it instead" >&2
+if ! psql -Xq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_team?port=5433" <<'SQL'
+insert into notes (team, key, value, by) values (:'team', 'lane-done', 'true', 'orchestrator')
+    on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();
+SQL
+then  # the lane stays up only if the note truly is not there: the insert may have committed anyway
+    noted=$(psql -XtAq -v ON_ERROR_STOP=1 -v team="$team" -d "postgresql:///rex_agent_team?port=5433" <<'SQL' 2>/dev/null
+select count(*) from notes where team = :'team' and key = 'lane-done';
+SQL
+    ) || noted=unknown
+    if [[ $noted != 0 ]]; then
+        echo "lane-done: the end may have been recorded (the note is there, or could not be checked), so the board stays closed; if the lane is still up in a few minutes, run \`board left --resume\`" >&2
+        exit 1
+    fi
+    if "${LANE_PLUGIN:-/opt/lane/plugin}/bin/board" left --resume >&2; then
+        echo "lane-done: the end was not recorded, so the lane stays up and its board is open again" >&2
+    else
+        echo "lane-done: the end was not recorded and the board could not be opened again: run \`board left --resume\`" >&2
+    fi
+    exit 1
+fi
+echo "Signalled. The Mac will save everything and delete this lane in a couple of minutes. Stop here."

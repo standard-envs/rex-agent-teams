@@ -1,0 +1,464 @@
+# rex-agent-team
+
+When you put several coding agents on one change (a few Claude Code sessions, a couple of Codex ones, Gemini, Cursor), the hard part is keeping track: who is on which piece, which PR is waiting on review, what a crashed session left half done, which model is actually doing good work. rex-agent-team gives that team a shape. One agent is the orchestrator, every other agent is a seat with a known model, and they all share a board of tickets, a message channel and a logbook.
+
+It runs in four setups:
+
+| Setup | Where the seats run | What a seat is | Start it with |
+|---|---|---|---|
+| Mac | your Mac | a pane of one Rex tab; the session and tab are both named `Mac Orchestra`, or what `--workspace` says | `launch/mac` |
+| Linux server | a Linux machine's Rex server, viewed in the Mac's Rex app | a window of one Rex session, `server` | `launch/server`, `launch/server-from-mac` |
+| Issue lanes | your Mac | a window of one Rex session, `lanes` | `launch/lanes` (with the rex-issue-lanes plugin) |
+| Cloud lane | a VM in Docker's cloud, viewed in the Mac's Rex app | a pane of one Rex tab, named after the lane | `./lane up` ([cloud lanes](docker-sandbox-environments/README.md)) |
+
+One more team, Alert Triage, is the issue-lanes engine with its own lineup (`launch/alert-triage`).
+
+The deeper setup pages are [docs/mac.md](docs/mac.md), [docs/server.md](docs/server.md) and [cloud lanes](docker-sandbox-environments/README.md).
+
+The [application architecture guide](../../docs/architecture.md#explore-the-application) links the interactive diagram, runtime map and shared Python dependency explorer.
+
+## How it works
+
+1. **A launcher starts the seats.** It reads a lineup (which seats, which session, where the record lives) and a roster (which model and command each seat runs). It types each seat's start line and nothing else. Run again, it starts only the seats that are missing and leaves running ones alone, so the same command also brings a team back.
+2. **You kick off the orchestrator.** In the `orchestrator` seat you type a slash command with what you want done. The orchestrator turns it into tickets, hands them out by model, approves plans and diffs, and grades what comes back.
+3. **Seats work through the board.** A seat takes a ticket, writes a plan and waits for approval, builds in its own worktree, opens a PR and puts the ticket back for review. `board.py` and `team.py` know which seat and run they are in from `TEAM_SEAT` and `TEAM_RUN`, which the launcher sets in every seat.
+4. **The record stays.** The board, comments, logbook, ledger and messages live in Postgres and roll from run to run. Without Postgres they live in the run folder as files. Either way a restart loses nothing but the agents' conversations, and those are saved by each CLI: every session a seat starts, clears or restarts is recorded (the `sessions` table, or `sessions.jsonl` in the run folder), so each saved log can be matched to its seat.
+
+## Before you run it
+
+The shipped rosters start every agent CLI with its permission prompts off:
+
+- `claude --dangerously-skip-permissions`
+- `codex --dangerously-bypass-approvals-and-sandbox`
+- `agy --dangerously-skip-permissions`
+- `cursor-agent --yolo`
+
+Each seat's `command` in the roster is yours to edit. The agents run with your own credentials (your CLI logins, your `gh` token, your git identity) in the repo you start them in.
+
+## Requirements
+
+| What | Mac and issue lanes | Linux server |
+|---|---|---|
+| OS and terminal | macOS with the [Rex](https://superlogical.com/rex) app and `rex` on your PATH | Debian or Ubuntu running Rex's server (`rex server install ssh://server`), with `rex` on a non-interactive ssh PATH or in `~/.local/bin` |
+| Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.14 or newer |
+| Record | Homebrew `postgresql@18` and `psql` for every Mac lineup (issue lanes and alert triage too), or [files](docs/mac.md#running-on-files-instead) | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
+| Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
+| Other tools | `git`, `gh` (logged in), `rg` (ripgrep) | `git`, `gh`, `rg`, `jq`, `lsof` (to see the servers a seat left up), `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
+| Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi` | the same |
+
+The scripts use only the Python standard library. Postgres is reached through `psql`. The Mac and lanes launchers refuse to start when a roster names a CLI that is not on your PATH; [drop it from the lineup](#drop-a-cli-you-dont-have) first.
+
+## Install
+
+In Claude Code:
+
+```
+/plugin marketplace add <path to your clone>
+/plugin install rex-agent-team@rex-agent-teams
+/plugin install rex-issue-lanes@rex-agent-teams
+```
+
+The marketplace is your clone of this repo. Installing them gives you the slash commands (`/rex-agent-team:start-team`, `/rex-agent-team:start-backlog`, `/rex-agent-team:plan-epic`, `/rex-agent-team:orchestra`, `/rex-issue-lanes:lanes`, `/rex-issue-lanes:start-team`). Install them on every machine whose orchestrator you will talk to, the server included.
+
+A Mac seat does not need the install: the launcher adds `--plugin-dir <this plugin>` to every `claude` seat, so the slash commands and the message hooks load from the clone. The lanes orchestrator needs `rex-issue-lanes` installed.
+
+The launchers are plain scripts. Run them from the clone:
+
+```
+cd <path to your clone>/plugins/rex-agent-team
+```
+
+Every command below runs from that folder. The installed copy works too (Claude Code keeps it under `~/.claude/plugins/cache/rex-agent-teams/rex-agent-team/<version>/`), and `launch/lanes` finds issue-lanes in either layout. Set `ISSUE_LANES_DIR` or `AGENT_TEAM_DIR` to point one plugin at the other by hand.
+
+## Quick start
+
+The commands below run from this plugin's folder in your clone: `cd rex-agent-teams/plugins/rex-agent-team`.
+
+### Mac
+
+In a terminal on the Mac:
+
+```
+launch/mac --setup-db                     # once: the Postgres database (see docs/mac.md, or run on files)
+launch/mac --dry-run ~/Projects/my-repo   # the run, each seat's command and the board URL; starts nothing
+launch/mac ~/Projects/my-repo             # start, or top up a running team
+```
+
+The argument is the repo every seat starts in (default: the current directory). `--workspace <lane>` names the Rex session and its one tab after the lane. A new run is `<mm-dd-yy>-<team>`, `<team>` being the lineup's `lineup` name (`mac` here, a lane's own name in a lane), and the board's title names it. The tab has the `orchestrator` pane on the left and the agents' panes in columns beside it; the board page is `http://127.0.0.1:8897/`, opened in your browser with `rex open` when the app's Remote Control allows it. Pick the session in the Rex app. In the orchestrator pane:
+
+```
+/rex-agent-team:start-team meet your team
+```
+
+or `here's an issue: <url>`, a note's path, or `pick up where we left off`. `/rex-agent-team:orchestra ~/Projects/my-repo` starts the same team from inside Claude Code.
+
+### A second Mac team (MacB)
+
+`lineups/mac-b.json` is a second Mac team that runs beside the first: the same roster, its own `Mac B` session, its own database (`rex_agent_team_b`) and a board on `http://127.0.0.1:8895/`. Point `launch/mac` at it:
+
+```
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --setup-db                     # once: its database
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --dry-run ~/Projects/my-repo
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac ~/Projects/my-repo
+```
+
+Then `/rex-agent-team:start-team` in its orchestrator pane, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace and each team keeps its own database, so the two never pick up each other's run or tickets.
+
+### Linux server, viewed from the Mac
+
+On the server, once, with the clone at `~/Projects/rex-agent-teams` and Rex's server installed (`rex server install ssh://server --label server` from the Mac):
+
+```
+launch/server --setup-db                      # Postgres cluster on port 5433, database and schema
+launch/server --dry-run ~/Projects/my-repo    # new run or reconnect, the board URL, each seat
+```
+
+On the Mac, in a terminal:
+
+```
+launch/server-from-mac --check                          # tests the ssh route; starts nothing
+launch/server-from-mac --directory ~/Projects/my-repo   # a path on the server
+```
+
+`--check` tests the ssh route and the Rex host and starts nothing on either machine. The second command has the server start or reconnect its seats, all windows of one Rex session `server` on the server's Rex server, then asks the Mac's Rex app to show that session and opens the board. The Mac reaches the server as the ssh host `server` (add a `Host server` entry to `~/.ssh/config`, with key login) and as the Rex host of the same name, and expects the clone at `~/Projects/rex-agent-teams` there. Change either in `lineups/server.json` (`ssh_host`, `host_repo`). Showing the session and opening the board need the app's Remote Control; without it the script prints the session to pick and the board URL. On the server itself, `launch/server ~/Projects/my-repo` starts the same session.
+
+In the orchestrator tab: `/rex-agent-team:start-backlog` to work a `brief.md` the lineup's `templates` supplies, `/rex-agent-team:start-backlog <Linear project URL>` to work a Linear project, or `/rex-agent-team:start-backlog <issue URL>` to work a GitHub issue. Details in [docs/server.md](docs/server.md); trackers in [docs/trackers.md](docs/trackers.md).
+
+### Issue lanes
+
+In a terminal on the Mac:
+
+```
+launch/lanes --dry-run --dir ~/Projects/my-repo
+launch/lanes --dir ~/Projects/my-repo
+```
+
+`--dir` defaults to the current directory. You get the Rex session `lanes`. In its orchestrator tab: `/rex-issue-lanes:start-team work the bugs label` (or a master-list issue URL, or `pick up where we left off`). See [../rex-issue-lanes/README.md](../rex-issue-lanes/README.md).
+
+### Alert triage
+
+Write the "The job" section of `templates/alert-triage/brief.md` first: what the team does each round, what counts as done, and what it never touches. Until you do, the seats ask the orchestrator before starting anything. Then, in a terminal on the Mac:
+
+```
+launch/alert-triage --dry-run --dir ~/Projects/my-repo
+launch/alert-triage --dir ~/Projects/my-repo
+```
+
+It opens the Rex session `triage-lanes`: `orchestrator`, `opus`, `sonnet`, `haiku`, `astra`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its own session name lets it run beside the issue lanes on the same Mac, and its board uses port 8898. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+
+In its orchestrator tab, name the lineup when you start the work: `/rex-issue-lanes:start-team lineup <this folder>/lineups/alert-triage.json, <what to triage>`. Without it, `start-team` reads the issue lanes' lineup and coordinates their seats instead of the `triage-*` ones.
+
+### Cloud lane
+
+Rex shells look for installed mise tools last on PATH. The image includes `file`. Below 3 GiB free,
+the lane warns the lead once per shortage. Owners confirm cleanup of merged worktrees and finished scratch.
+
+One repo and the whole team in a VM in Docker's cloud, watched from the Mac's Rex app. After its [one-time setup](docker-sandbox-environments/README.md#set-up-once-per-mac), from `plugins/rex-agent-team/docker-sandbox-environments` in your clone:
+
+```
+./lane up billing     # clones the repo in .env's LANE_REPO
+```
+
+Name a lane after its board: the name is the team's. A lane starts with the board of the last lane of that name, as the Mac saved it (tickets, report cards, notes, comments, messages, logbook), even when it clones another repo. A name never used before starts an empty board. `LANE_ROSTER=b ./lane up billing` runs that lane with roster B, another orchestrator (Neon, as shipped) over the same seats, on the same board and report cards; [the rosters table](docker-sandbox-environments/docs/starting.md#rosters) lists them all.
+
+`local/plugins/<name>/` ships a plugin your repo's rules call to every seat (see [`docker-sandbox-environments/docs/starting.md`](docker-sandbox-environments/docs/starting.md#making-it-yours)).
+
+Your Mac [warns you about quiet lanes](docker-sandbox-environments/docs/starting.md#how-long-it-lasts) after `LANE_IDLE` seconds (default 1200). A started team gets one nudge per quiet spell and a wrap-up warning with an hour left. Before the team starts, the warnings go to you alone. The Mac keeps a receipt in `sync/` for each lane’s latest nudge.
+
+To stop a cloud lane yourself, run `./lane rm billing`. Choose `y` to ask every seat directly for a handoff and wait for acknowledgements. If a seat cannot reply, `now` stops the team and starts the same checked save. The save archives independent nested Git checkouts separately and respects each checkout’s ignore rules. [Manual shutdown](docker-sandbox-environments/docs/ending.md#ending-one-yourself) explains how to leave it running.
+
+When a lane ends, the Mac saves it as a run in a folder named for the lane: `~/.local/share/rex-lanes/<lane>/<date>-<time>-<id>/`, where `<id>` is the first 8 characters of the orchestrator's session id (the VM id's last 8 when none ran). Each run's `run.json` gives the lane, the session (null when none ran), the VM and the save time, so a tool reading saved lanes takes the lane from there, and a lane's runs sort oldest first. Folders saved before this layout stay where they are. [Ending a lane](docker-sandbox-environments/docs/ending.md#what-is-saved) lists what a run holds. The last step of a save is a row in the `saved` table of the Mac's `lanes` database, which notifies Postgres channel `run_saved`, so a listener such as trace-to-skill learns of each run as it lands.
+
+While a lane runs, `lane-usage` writes a line every 15 seconds to `.local/state/rex-agent-team/usage.tsv`, which each run keeps: the 1-minute load, the CPUs, the memory available and in all, the swap used, the processes killed for memory and the share of time spent waiting on memory. Read it to choose the VM size (`LANE_CPUS` and `LANE_MEMORY` in `.env`, one of Docker's shapes) before the next `./build && ./lane upload`.
+
+To try [rtk](https://github.com/rtk-ai/rtk), which shortens the output of the shell commands a seat runs before the seat reads it, start a lane with `LANE_RTK=true ./lane up <lane>` for every seat, or `LANE_RTK=opus,terra` for only those seats (by roster name or by tab, as `agent3`), so the others are the run's comparison. Claude Code, Codex, Pi and Antigravity seats get its hook; Grok seats do not, as rtk has no hook for Grok. Each seat keeps its own record. `./lane rtk <lane>` shows what rtk has saved each seat so far, and every 10 minutes a line per seat goes to `.local/state/rex-agent-team/rtk.jsonl`, which the run keeps with each seat's record in `rtk/` (read one on the Mac with `RTK_DB_PATH=<run>/.local/state/rex-agent-team/rtk/agent3.db rtk gain`). rtk's figures are its estimate of the command output it cut, so compare the seats' own token counts in their session logs too. Without `LANE_RTK`, nothing calls rtk.
+
+Paste the address it prints into the Rex app (Shift-Cmd-P, Add Remote Host…), then use `/rex-agent-team:start-team` in the `orchestrator` pane. Setup, logins and fixes are in [cloud lanes](docker-sandbox-environments/README.md).
+
+### Plan a big change first
+
+`/rex-agent-team:plan-epic <note>` works on any machine. It turns your note into an epic: a README and one spec per PR, with rounds of questions for you, each carrying a recommendation. When the specs are settled, `board.py import-epic <epic folder>` puts one ticket per spec on the board.
+
+## The person running the team
+
+Set your name once, in the shell profile of every machine that runs a team:
+
+```
+export AGENT_TEAM_HUMAN="Sam"
+```
+
+- Your seat on the board is the name in lower case (`sam`). Like the orchestrator, that seat may act on any ticket and grade.
+- Seats do not ask you what the code's established patterns already answer: they decide it and write `decided: <question>; options; picked <x> because <why>` on the ticket with `board.py note` (and on its Linear issue), where you reverse it with a comment. A vague ticket or an unsettled design question becomes a research ticket for the seat best graded at research. Only an action that needs your yes, or a sign-in or permission no seat has, comes to you with `board.py block <id> "<question>" --human`. Those tickets sit in the board's **Waiting on Sam** column. A seat that can work around the question adds `--keep`: the ticket stays taken and the question shows under Needs attention. The orchestrator never opens a question menu in its seat during a run; the guard hook refuses `AskUserQuestion` there, and the question goes on the board.
+- Your comments reach seats as `[from sam] Sam commented on T12 ...`.
+- In an epic, a spec's questions for you go under any `## For ...` heading. The template writes `## For the user`; you may put your name there instead. `epic.py questions` gathers the open ones, and `epic.py` JSON lists them under `for_human`.
+
+Unset, the seat is `user` and the text says "the user". The board server and the seats read the variable when they start, so restart them after changing it.
+
+## Lineups and rosters
+
+Each setup reads a lineup, and the lineup names a roster:
+
+| Setup | Lineup | Roster |
+|---|---|---|
+| Mac | `lineups/mac.json` (or `$AGENT_TEAM_MAC_LINEUP`) | `lineups/mac-roster.json` |
+| MacB | `lineups/mac-b.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json` |
+| Linux server | `lineups/server.json` (or `$AGENT_TEAM_SERVER_LINEUP`) | `lineups/server-roster.json` |
+| Linux server B | `lineups/server-b.json`, through `$AGENT_TEAM_SERVER_LINEUP` | `lineups/server-roster.json` |
+| Issue lanes | `../rex-issue-lanes/lineups/lanes.json` | `../rex-issue-lanes/lineups/lanes-roster.json` |
+| Alert triage | `lineups/alert-triage.json` | none: it lists its own `agents` |
+
+A roster has an `orchestrator` and a list of `seats`. Each entry has `cli`, `model`, `reasoning`, `model_window` (a short name for tab labels) and `command`. Seats are named by position: `agent1`, `agent2`, ... (`lane1`, ... for the lanes). The shipped rosters put a Claude orchestrator over Claude, Codex, Antigravity (`agy`), Grok and DeepSeek-on-`pi` seats; `--dry-run` shows exactly what a launcher would start.
+
+### Change a model
+
+Edit the seat's `model` and `reasoning`. The `command` must start with the seat's `cli` and write them as `{model}` and `{reasoning}`, which the launcher fills in; a command that spells out a model or effort is refused. An `agy` seat has no effort flag, so its `{reasoning}` sits inside the model name (`gemini-4-neon-{reasoning}`).
+
+A running seat keeps the model it started with. Restart it to switch:
+
+| Setup | Restart one seat |
+|---|---|
+| Mac | close its pane (never the tab, which holds every seat), then run `launch/mac <repo>` |
+| Issue lanes, alert triage | close its tab, then run the launcher |
+| Linux server | `rex window close -s server <seat>`, then run `launch/server` |
+
+On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.3-astra (high)', the lineup asks for ...` so the board never records the wrong model.
+
+### Drop a CLI you don't have
+
+Add `without` to the lineup, naming seats by `model_window`:
+
+```json
+{"lineup": "mac", "roster": "mac-roster.json", "without": ["grok", "deepseek"], ...}
+```
+
+Or delete the seat from the roster. Either way the later seats move up a number, so do it before the first start, or restart the whole team afterwards.
+
+### Add a seat or a tab
+
+Add new seats at the **end** of `seats`, so no one is renumbered. An extra tab that reuses a roster seat's model goes in the lineup as `"extra": {"watch": "haiku"}`, as the lanes do. A lineup may skip the roster and list its own `"agents": {"<tab>": {...}}`, as alert triage does; a lineup with both is refused.
+
+Other lineup keys: `workspace` (the Rex session's label on the Mac), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`), `paths`, `sessions` (a session-label prefix for a second team on one machine), and for the server `ssh_host`, `host_repo` and `host_lineup`.
+
+### QA on released work
+
+A merge does not ship: the orchestrator gathers merged PRs, about 5 to 10 at a time, and cuts a release (`gh release create`), sooner when a PR depends on one being live or a fix is urgent. A PR that touches migrations or release infrastructure gets a release of its own. After a release, a seat on MEDIUM or higher that did not build the changes checks them on the running app, once per release. Close each build ticket at merge and keep one QA ticket for the release, and the tracker issues, open until QA passes. Record failures and checks not run, file fixes against the same issue, and ask for any user-provided access as soon as the work is planned. Changes with nothing running to check close at merge with a reason. The `live-qa` skill describes the QA step.
+
+### Group skills and rungs
+
+A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/rex-agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
+
+Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus and Neon are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. Every roster launches Opus and Neon at xhigh, so both sit on XHIGH and still take HIGH work, and Astra at high, so it sits on HIGH. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
+
+```json
+{"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon"], "HIGH": ["opus", "neon", "astra"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
+```
+
+Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. The template's `team.toml` puts `review` on XHIGH; `research`, `hard` and `database` on HIGH; `build` and `qa` on MEDIUM; `mechanical` and `trace` on LOW. A run keeps the `team.toml` it was started with, so one started before a template change keeps its old rungs until the orchestrator edits that file. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
+
+Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the hook below is the guard. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first. `push_check` is the command that runs the repo's pre-push test selection without pushing: `board take` prints it, and seats run it before every push. `setup_check` is a command the orchestrator runs once at the start of a run, so a broken toolchain shows before any seat pushes. Both are empty by default; a cloud lane sets `setup_check` to `lane-ready --check`, which names what the repo's pre-push hook still lacks, and, on a lane with an MCP gateway (`LANE_MCP`), `lane-mcp --check` too, which names each CLI whose seats have no tracker tools.
+
+Cloud lane preparation supports exact Bun pins and verifies each Bun tool's install receipt offline. Checkouts with pnpm pins or legacy pnpm tools still get pnpm on demand through Corepack. See the [pre-push hook setup guide](docker-sandbox-environments/README.md#the-repos-pre-push-hook).
+
+## What the plugin enforces
+
+### Hooks
+
+Hooks are scripts a seat's CLI runs at set moments, so a rule does not depend on the seat remembering it. They act only in a session with `TEAM_RUN` set, which the launchers export in every seat (a Claude seat also needs `TEAM_TRANSPORT=rex`); anywhere else they do nothing. The plugin needs no other plugin or skill.
+
+| When | What happens | File |
+| --- | --- | --- |
+| A session starts, or is cleared or compacted | The seat is told its name, who leads, which skills to read, which ticket it has, and what the team has already got wrong (with Postgres, in its earlier runs too) | `hooks/team_start.py` |
+| The orchestrator is given a message | Its first message from its person in a run is recorded on the board, once, as a hidden `started` event; a line one of the run's scripts typed (`[from minder] ...`) is not one. `board.orchestrator_started` reads it, together with any seat's or the person's own event in the run, or a comment in it, never a carried board's earlier runs | `hooks/team_prompt.py` |
+| Before a tool runs | Refused: a subagent or workflow; a headless agent CLI (`claude -p`, `codex exec` and the like); a push past the defect-class stop; `gh pr merge` of a commit that did not pass `board ready`; anything a held seat could ship; deleting a folder that is not in a git worktree; a forced push to main or master; writing over a disk; reading a private key (`~/.ssh/id_*`, or `~/.ssh` and `~/.aws` whole) or the machine's AWS or Claude credentials; a search (`grep -r`, `rg`, `find` without `-maxdepth`) of the home folder or above, or with `grep -r` or `find` without `-maxdepth` of a checkout with worktrees in it. It is for slips: a seat set on getting around it can, and the orchestrator holds it. | `hooks/team_guard.py` |
+| After a tool runs | Keys, tokens and passwords in the result are hidden before the model reads it (in Claude Code, not in what a failed command printed). A commit, a push, a PR opened or a ticket assigned starts the second AI | `hooks/team_after.py` |
+| A seat is about to end its turn | It is sent back, once, if its PR has open threads, a conflict or failing required checks, a server it started is still up, or a warning has no answer. The second AI starts | `hooks/team_stop.py` |
+
+Each CLI gets them its own way, and the launchers do it, in a Rex team and in a cloud lane alike. Nothing is installed.
+
+| CLI | How it gets the hooks | What it lacks |
+| --- | --- | --- |
+| Claude Code | with the plugin | hiding secrets in what a failed command printed: it takes a changed result only from a tool that worked |
+| Codex | `hooks/codex` adds them to its launch line | |
+| Grok (`cursor-agent`) | the launcher writes `.grok/hooks/agent-team.json` in the folder it starts in, kept out of git, and starts it with `--trust`, without which Grok skips the folder's hooks | the message at the start of a session: Grok passes on nothing a start hook says, so the seat gets it with its first tool's result, and not again after a compaction |
+| Antigravity (`agy`) | `--add-dir hooks/antigravity`, a folder the launcher also trusts | |
+| Pi | `-e hooks/pi.ts` | |
+
+They have been tried in real Claude Code and Codex sessions; in Grok 2.0.15 and Antigravity 1.5.29, the start message and the hidden secrets (in a command's output and a file read). The rest, and Pi, are written from each CLI's documentation and not yet tried.
+
+A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string (not a placeholder there, such as `{password}`), as the value in `SOME_TOKEN=value`, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. In those last two it has at least 16 characters: a shorter one could be part of an ordinary word. Any other password looks like any other word, and is not hidden.
+
+### The second AI
+
+`scripts/checker.py` reads what a seat said against what it ran, and calls out its mistakes: tests it says pass and did not run, a change it says works and never ran, a "ready" that isn't, skipped checks, feedback ignored and others. It also records when you or the orchestrator had to correct a seat. One check records a kind once. `skills/mistakes.toml` lists them, each with what it is and what it is not; edit that file to change what is looked for. Haiku does the reading, with the ticket's spec (its first 6000 characters, secrets hidden), on your own Claude login, in the background: the seat never waits, and one check takes about a minute. A mistake counts only when the line it quotes is really in the session, and Sonnet, which reads more of the session and looks for what makes the call wrong, lets it stand. Sonnet also gets the text of each file under the run folder or the ticket's worktree that a call names by an absolute path or a `plans/`, `ran/` or `notes/` one (secrets hidden), as it is now, with its modification time, within its share of what it reads.
+
+Each one is saved with the run's record (Postgres, on a Postgres run), listed on the board under "Needs attention" until its ticket is done (one on no ticket, until the run ends), and counted beside the seat's name. The seat gets a warning at once: what it did, the line it said, what shows it, and what to do now. A seat that cannot take the message is tried again each minute. The warning stays red until the seat answers it with `board answer <number> "<what it did>"`, and a worker that ends its turn without answering is sent back, once. The same kind again goes to the orchestrator too. On a Postgres run a mistake outlives its run: every session that starts is told what the team has got wrong so far, a line for each kind, and one line of the kinds that seat itself repeated this run. None of this holds a seat: `board hold` does.
+
+It can be wrong. `board wrong <number> "<why>"` (the orchestrator or the person) strikes a call. To see what it would say about a session you have: `scripts/checker.py --try <session file>` records nothing. On a Postgres run, every call is a row: `psql <the lineup's store> -v team=<team>`, then
+
+```sql
+select body->>'ts' as at, body->>'for_seat' as seat, body->>'kind' as kind, body->>'what' as what,
+       body->>'quote' as line, body->>'proof' as proof, body->>'fix' as fix
+from events where team = :'team' and body->>'op' = 'mistake' order by n desc;
+```
+
+### Watching PRs
+
+No seat watches a PR. `hooks/pr_queue.py`, a script with no AI in it, reads the open PRs of the repo (`TEAM_REPO=OWNER/NAME`, else the repo the run was started in) once a minute, and at once when a board change concerns a PR or the run starts (`scripts/wake.py` nudges it; where the run folder cannot hold that named pipe, it says so in its log and reads once a minute only). Each PR of the repo's own people (owner, member or collaborator: a stranger's PR is not watched) that GitHub is done with at its head (every check finished and every review bot reviewed, or a check failed, or a conflict) is written to the board's "Clear on GitHub" column with the time, and a second step messages the orchestrator about each row on one of the run's tickets it has not been told, with the open threads' text, and records that it did. A PR on no ticket stays on the page only, marked "on no ticket: not told". A row whose PR has closed since, or has a newer head, is not told, and one whose ticket waits on the user is told once per head, in an earlier run of a carried board too. Nothing is sent until anyone but the run's own scripts has written to the run (`board.orchestrator_started`: the orchestrator's first message from its person, a seat's or the person's event, a comment): the rows are on the page meanwhile, and the first of these sends the ones held. A review bot still reviewing twenty minutes after the head was pushed (the first check suite or commit status made at it, else, in a repo with neither, its commit date) gives a `reviewing` row instead, which says to wait, as `board ready` does, and a check run (a build as much as a review, one the base requires included) or review bot still unfinished an hour after it gives a `stalled` row, which names each and says, if one is stuck, to re-run that check or re-request that bot's review, or use `board ready <pr> --without <bot>` when a review bot cannot review and has commented on the PR; a repo with no checks holds a PR up for five. A bot whose checks at the head all ended skipped or neutral did not review, and holds nothing up even if every bot declined. A PR with nothing else left on it whose base branch has since changed a file the PR also changes (Markdown aside: no test runs it, and nearly every PR adds a CHANGELOG line) gives a `stale` row naming the files, which says to rebase, run the tests and push, since its tests ran on the older base. A comparison GitHub cuts short (it lists at most 300 files) is `stale` too, as unknown; a compare GitHub refuses leaves the PR clean. A new row is written when the head, the state or the open threads change. The orchestrator passes the message to the seat. So a seat pushes and ends its turn. Its log is the run's `locks/pr_queue.log`.
+
+The open threads' text is passed on only when a bot installed on the repo or one of its people (owner, member or collaborator) wrote it, because what reaches a seat instructs it, and anyone can comment on a public repo. Bot messages omit HTML comments, images and collapsed details, including prompts for agents. The thread link stays in the message. When the default branch breaks, the orchestrator hears it too, on the same terms. `scripts/minder.py`, also with no AI in it, sleeps on its named pipe (`<run>/locks/minder.wake`, `scripts/wake.py`; where the run folder cannot hold that named pipe, it says so in its log and sleeps on the clock, up to a minute) with an adaptive clock (up to ten minutes when idle, a minute while held messages, queued inbox messages, untold mistakes or active `running` holds remain, and the exact deadline of the next taken ticket about to go quiet or held message about to pass ten minutes). On a wake it tells a seat each mistake the second AI called out, sends each message held with `team send --when-idle` once its seat's open prompt is gone, types an inbox message still queued for an idle seat that is not Claude (its hooks run only in a turn), and releases a `running` hold as soon as its server exits. Once the orchestrator has received its first message from its person (`board.orchestrator_started`) and its pane is not busy, it sends the roster's lead tab one line of counts only when the line changes (recorded as a hidden `counted` event): free seats while the board holds a ticket they may take, idle seats with nothing on the board at their rung, taken tickets gone quiet, and messages held over ten minutes, plus a ten-minute reminder for any server still left running. On turn end (`Stop` / `StopFailure`) or every ten minutes it also reads each seat's screen: a seat whose CLI ends on a model API error is recorded on the board (the orchestrator even before it starts, so on a cloud lane your Mac still shows a notification) and failing workers are named to the lead once started. Each launcher starts both.
+
+### Holds
+
+A seat that breaks one of these rules is held until it fixes it. A hold is recorded on the board, shown in red under "Needs attention" at the bottom of the page, counted beside the seat's name, sent to the orchestrator, and listed under "What went wrong" in `board handoff`. A held seat can always read, send messages and use the board.
+
+| Rule | What is refused | How it ends |
+| --- | --- | --- |
+| Read your skills | edits, commits, pushes, opening or merging a PR, `team assign` | the hook sees the seat open each skill its ticket names, in this session and since its last compaction |
+| Stopped by the orchestrator or the person (`board hold <seat> "<why>"`) | the same | `board release <seat> "<why>"`; only the person releases the orchestrator |
+| Finish your own PR | a new ticket, while a PR of the seat's in review has open threads, a conflict or failing required checks | the PR is clean, or its ticket is blocked |
+| Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>`, run in the ticket's worktree (a ticket with no PR: else its `$HOME/.cache/<id>` scratch, recorded with no commit, which a PR attached later does not count), works (`ran --bg` runs it detached and messages the seat when it ends), or the orchestrator records `board norun <id> "<why>"` |
+| No servers left up | `put`, `note --pr`, `drop`, `block` and `done`, while a server the seat started listens in the ticket's worktree | it is stopped |
+
+A PR that needs work and has no seat on it also comes before any new ticket.
+
+A compaction re-arms the skill-read hold on a CLI whose session-start hook says the session was compacted (Claude Code): `team_start.py` records a `compacted` event, and only reads after it count. Codex, Antigravity, Grok and Pi report no compaction to the hook, so their seats are unchanged.
+
+The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. What a script file does when a seat runs it is not read, and not refused. Only `rm -r`, `find` and `git clean` are read as deleting a folder. A board or a GitHub that cannot be read refuses nothing.
+
+### Assigning, handing off and reopening
+
+`team send` masks recognized secrets in the message before holding, storing, logging or delivering it,
+including delivery to Claude.
+
+Seats run the board and the messages as `bin/board` and `bin/team`, which find a Python that is new enough whatever CLI runs them.
+
+- `team assign <seat> <ticket>` checks that the seat may take the ticket, shows the ticket's class and rung, clears the seat, and sends one message with the brief, the ticket and the skills for its role (`skills/roles.toml`). It also delivers a ticket `board reassign` gave the seat, telling it the ticket is already its own. The message names the ticket's scratch, `$HOME/.cache/<ID>`, in the board id's exact case. `team send ... --log "<event>"` sends a message and logs it. `team send` does not refuse a busy seat: a Claude seat gets an inbox message, and so does a busy Codex, Antigravity, Grok, Cursor or Pi seat over Rex, whose `team_after.py` hook hands it over with its next tool result and whose `team_stop.py` hook holds its turn until it has read it, secrets hidden; the output says `delivered`, or `queued: it takes it at its next tool call`. An idle one on those CLIs gets the line typed (an Antigravity seat once its draft is gone), and the minder types a message still queued for one that went idle. Over tmux or cmux a busy Pi seat is refused, or held with `--when-idle`. `--when-idle` and `--force` are still accepted: `--when-idle` holds a message only for a seat with an open prompt (a typed line would answer it), or a busy Pi seat outside Rex, and the minder sends it once the prompt is gone or Pi is idle. `inbox.py post` refuses only a seat whose CLI has none of these hooks. A Claude, Antigravity, Codex, Grok, Cursor or Pi seat whose prompt holds a draft, idle or busy, is never typed over, `--force` or not: a line that would be typed is held and the minder sends it once the prompt is empty. An inbox message is not held for a draft.
+- `board take <ticket>` by name also starts a ticket on top of one in review. `board note <ticket> "<line>" --pr <n>` moves a ticket to review. `board note <ticket> --spec <path>` (the orchestrator or you) gives a ticket a new spec.
+- `board handoff <ticket> "<state; what's left; next step>"` is shown under the ticket. `board handoff` alone prints the text for the project's "Pick up here" issue and names the started tickets with no handoff; `--seat <seat>` prints a seat's history.
+- `board left` names what stops the team from ending: a merged PR with no `board outcome`, a ticket still taken, a started ticket with no handoff (a PR still open needs only its ticket's handoff). It also names a done ticket whose PR is still open, and needs a handoff written since the ticket was last taken. It exits 1 while any is left. In a cloud lane, `lane-done` runs `board left --end`. Manual wind-down does the same once all seats reply. This checks for unfinished work and closes a clear board to changes and comments under one lock. The orchestrator or the person can close a board or reopen it with `board left --resume`. Only tickets this run picked up count.
+- After `board done` and a merged `board outcome`, the board prompts the owner to run `board worktree-rm <ticket>` from the root checkout. Use it only for a worktree you created. Stop services and save needed output first. **Ignored files go with the tree.** The command checks the registered linked checkout against the PR branch and head, refuses dirty trees or ones still in use by open tickets, keeps the branch and verifies removal from Git and disk. A running `board bg` or `board ran` in the directory prevents removal until the job ends. If Git succeeded but the board could not save the receipt, rerun the command to verify removal and finish the record. Send the lead the receipt or the reason you kept the tree.
+- `board bg <ticket> -- <command>` runs any command (a push, a review, tests) detached in the ticket's worktree (or, for a ticket with none, its `$HOME/.cache/<ticket>` scratch when that folder exists), logs it to `RUN/ran/<ticket>-bg-<UTC>.log` and messages the seat its exit code and the commit it ran on (with "with uncommitted edits" when the worktree had any, `unknown` in a scratch that is no git folder) when it ends; it records no real run. The guard judges the command as if typed in the folder it runs in, so a push for a ticket at the defect-class stop is refused wherever the line is typed. `board scratch-rm <ticket>` deletes the ticket's `$HOME/.cache/<ticket>` scratch, the id in its exact case, for a CLI that refuses `rm -rf`.
+- A note, block, round, ruling or `put`/`done` note over 300 characters, or a handoff or answer over 600, is kept whole in `RUN/notes/<ticket>-<UTC>.md`, and its row holds the first 240 characters (540 for a handoff or answer) and that path. `board add`, `import-epic` and `note --spec` keep a spec's text (secrets hidden) with its path, so `board take` of a ticket carried from an earlier run whose spec file is gone writes it back to `RUN/plans/issues/<ticket>.md`; one whose worktree is gone is taken with the `git worktree add` line for its branch printed first. A carried ticket with neither is refused, by `team assign` before it clears the seat.
+- `board reopen <ticket> "<why>"` sends a ticket back. Add `--defect` when the work was wrong: only that costs the grade. The ticket keeps its recorded real run.
+
+### Grades, the defect-class stop and the toolkit
+
+The orchestrator records each review round as it ends, with its cause: `board round <id> fix|spec|rebase|note|repeat "<line>"`. Only a `fix` round lowers a grade; a round on GitHub that nobody recorded costs what it always did. The report cards show every PR's rounds and causes, this run's grade apart from all time, and any defect class a seat has had on two or more tickets. `board cards` also lists the PRs whose rounds are missing from the record.
+
+A ticket's grade is measured from its merged PR (`board.py outcome`), then judged deductions come off it, each with its event (`board.py grade <id> "<event>" --deduct <code>`); the codes are in the run's `report-cards.md`, and the orchestrator has a card of its own. For each valid review finding the seat records its defect class (`board.py finding <id>` lists the run's classes, and the seat picks one by number or adds one with `--new "<why it is different>"`); at the second finding of one class the ticket stops until the orchestrator records `board.py ruling <id> redesign "<what changes>"`, and the redesign lands in the same PR. There is no review-round limit. `board.py ready <pr>` and `board.py size <id>` check a PR before merge and a spec before it is built.
+
+`board.py ready <pr>` reads the PR's head, its unresolved review threads, whether every review bot finished at the head, whether it conflicts with its base branch, its checks and the default branch's checks, and exits 1 with what is not ready. Only checks the base branch requires hold a PR: a failing or running check it does not require (a security scan, a review bot's check) is printed as not waited on, from GitHub's `mergeStateStatus` (`UNSTABLE`) at the head and each check's `isRequired` on the default branch, and a repo that requires none is held by none. `isRequired` answers for the PR's own base, so for a PR stacked on another branch the default branch's checks are read whole; when the head moves while it reads, it stops with an error (exit 2) and asks to be run again. A review bot finished at the head when its summary comment says so, or it left a review on the head commit, or it left no review because it found nothing and its check suites say so: every suite of its app that GitHub matches to the PR succeeded or was skipped at the head, and every workflow of that app that ran (was not skipped) on the commit the bot last reviewed succeeded at the head too, so a review workflow that failed there on findings cannot go missing now. A failed run, no run, or nothing readable on that older commit refuses. Any check run still queued or running at the head holds the PR, whoever owns it and whether or not it has posted yet. A bot whose check runs at the head all ended, with one failed or none passed (out of quota, most often), did not finish a review, and waiting cannot change that: `ready` prints `did not review: <bot>: <the run's own title>` and never holds the PR for it, whether or not another bot reviewed the head. A bot with a run still going is waited for. A run list longer than one read returns is never taken as a decline. A bot that leaves no check run when it cannot review, only a comment, still holds the PR, and so does a PR where every bot only commented (`no review bot has reported on it`). `--without <bot>` (repeatable) is the explicit override: it clears the reason of each bot it names, and clears `no review bot has reported on it` when it names a bot that only commented. It prints `not waited on: <bot>, <the first line of its newest comment>`, refuses a name that is not a bot on the PR, and leaves that bot's open threads counted.
+
+`board ready` also prints `approval:`, GitHub's review decision (`none required` when the base asks for none), and, when every check above passes but GitHub's `mergeStateStatus` is still `BLOCKED`, a line saying GitHub still blocks the merge; its exit code does not change. Every seat pushes and reviews as one GitHub account, so on a repo whose base branch requires an approving review no seat can approve: the project adds the team's account or app as a bypass actor on that rule, or the user gives the orchestrator a ruling for the run to merge with `--admin` once `board ready` passed and says the approval is all GitHub blocks it on (the `orchestrator-loop` skill, "Merging"); any other branch rule is asked about on its own. The guard still requires `board ready` at the merged head.
+
+Seats read their skills by path, whatever their CLI. The skills are sorted by who reads them: `skills/everyone`, `skills/builder`, `skills/qa`, `skills/research` and `skills/orchestrator`. `skills/roles.toml` says which ones each role and step class reads, and `board take` names a ticket's. `skills/everyone/noslop` is read on demand, not at start: it checks or rewrites prose for AI writing tells (adapted from compound-engineering's `ce-noslop`, MIT, its license beside it).
+
+## The board and comments
+
+`board ran` prints the checkout revision and whether it had edits, or identifies scratch and flags a
+missing registered worktree. A successful `ran --bg` message points to that scope in the log.
+`board ready` names declined and explicitly excluded reviewers. With exclusions and no pending reviews,
+it says so without counting the exclusions as completed reviews. The readiness rules stay the same.
+
+| Setup | Board | Who can read it | Comments |
+|---|---|---|---|
+| Mac | `http://127.0.0.1:8897/` | this Mac only (unless `board_bind` changes it) | yes |
+| Linux server | `http://<server's tailnet name>:8897/` | devices on your tailnet | yes |
+| Issue lanes | `http://<Mac's tailnet name>:8899/`, or `http://127.0.0.1:8899/` without Tailscale, and `board.py show` in the `board` window | devices on your tailnet, or this Mac alone | yes |
+| Alert triage | the same, on port 8898 | the same | yes |
+
+Issue lanes or alert triage with `store` taken out of their lineup keep their board in the run folder, with no comments. With Tailscale it is at `/board.html` on the tailnet address, served with the whole run folder ([SECURITY.md](../../SECURITY.md)); without Tailscale nothing is served, and the `board` window shows it with `board.py show`.
+
+The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` (`show <id>` for one ticket, its notes and handoff) and `board.py --run <run folder> cards`. Every `board` verb takes `--seat` and `--run` before or after it, and an unknown flag prints that verb's own usage.
+
+On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first, then sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
+
+Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. Every post must also come from the board's own page (its Host and Origin are the board's address or tailnet name), so another website open in your browser cannot post.
+
+The board follows the open tabs: a watcher (`board.py watch`, started by each launcher) rereads the tabs every 10 seconds, adds new ones, and marks a closed seat that still holds a ticket `SEAT GONE` so the orchestrator can reassign it. It never reads a workspace that another run of the team recorded as its own, and it ends by itself when its run's workspace is closed and another run has opened one with the same title; the launcher starts a watcher again for the next run.
+
+## Recovery and restarts
+
+| What happened | Mac | Issue lanes, alert triage | Linux server |
+|---|---|---|---|
+| A seat's pane or tab closed | that seat ends; closing the tab ends every seat | that seat ends | that seat ends |
+| The Rex app quit | seats keep running | seats keep running | seats keep running |
+| The machine rebooted | every seat ends | every seat ends | every seat ends |
+| The board, tickets and roster | kept | kept | kept |
+
+The fix is the same everywhere: run the launcher again with the same arguments. It finds the run, starts what is missing, and restarts the board server.
+
+- **Mac:** Rex's server keeps the session when the app quits, so reopen the app and pick `Mac Orchestra`. A pane whose CLI exited is a plain shell, and the launcher sees it as present: press up-arrow and Enter in it to rerun its start line. If the roster lost a seat's block (you closed a pane and opened it again by hand), run `python3 scripts/orchestra.py roster --run <run folder>`.
+- **Issue lanes:** seats you restarted by hand get back into the roster with `launch/lanes --roster`.
+- **Linux server:** a seat whose CLI exits ends its session; the launcher restarts it into the same run.
+
+A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrator `pick up where we left off`; it reads the board and reassigns. `board.py recover --repo <repo> --since <date>` lists worktrees a dead session left with unfinished work, so a seat can take one over. To resume a conversation instead, use the CLI's own picker (`claude --resume`, `codex resume`). Avoid `claude --continue`: every seat starts in the same directory, so the most recent conversation there is usually another seat's. The orchestrator's conversation is the one most worth resuming, since it holds the plan.
+
+To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes` (or `launch/lanes --fresh`, which also starts over in a new run folder), `rex kill triage-lanes`, and on the server `rex -S server kill server`. `rex ls` lists the sessions. Closing the app stops nothing.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `launch/mac`, `launch/server`, `launch/server-from-mac`, `launch/lanes`, `launch/alert-triage` | the launchers; each takes `--dry-run` (server-from-mac takes `--check`) |
+| `lineups/` | the lineups and rosters above |
+| `scripts/orchestra.py` | starts a lineup as windows of one Rex session (`up`); rereads the blocks (`roster`) |
+| `scripts/rexcli.py`, `scripts/inbox.py`, `hooks/hooks.json` | the Rex calls; the message inbox and the hooks that deliver it |
+| `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
+| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, bg, scratch-rm, worktree-rm, norun, hold, release, wrong, handoff, left, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
+| `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
+| `hooks/`, `scripts/shell_commands.py`, `scripts/secrets_hidden.py` | the team-run hooks, for every CLI |
+| `scripts/holds.py` | the rules a seat is held by |
+| `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |
+| `hooks/pr_queue.py` | watches the repo's PRs, writes each one GitHub is done with to the board, and tells the orchestrator |
+| `scripts/minder.py` | wakes on `<run>/locks/minder.wake` and an adaptive clock to tell seats mistakes, deliver held/queued messages, release cleared `running` holds, and (once started, on change only, and never mid-turn) tell the lead tab counts, running servers and failing models |
+| `scripts/wake.py` | the one-letter nudge a writer (a board change, a held or inbox message, a seat ending its turn) sends a watcher that sleeps, over a named pipe at `<run>/locks/<name>.wake`; with no watcher listening it does nothing |
+| `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
+| `scripts/epic.py` | an epic's specs: list, check, questions, status |
+| `scripts/board_server.py` | the live board and its comment box |
+| `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py` | the record in files or Postgres, schema migrations, server runs |
+| `scripts/human.py` | reads `AGENT_TEAM_HUMAN` |
+| `server/` | the Linux server's starter (`rex-start-agents`), the Mac's view (`rex-server-orchestra`) and `setup-db` |
+| `schema/` | the Postgres tables |
+| `templates/team-run/`, `templates/epic/`, `templates/alert-triage/` | what a new run, an epic and the Alert Triage run start from |
+| `commands/`, `skills/` | the slash commands, and the skills by who reads them; `skills/roles.toml` and `scripts/roles.py` say which |
+| `se.toml` | how the team runs, for trace-to-skill: its seats, messaging, how each CLI loads the plugin, and how a run is saved (see Team evals) |
+
+## Team evals (se.toml)
+
+The [User Model replay](../../evals/task_rex-agent-team_umpyj30k/SETUP.md) needs a private service installation. Simulated code review and agents use the shared proxy by default. You can override the agent login per provider or per member in the eval’s private `.env`. Set `SE_API_KEY` and `SE_SAVED_KEY_CLAUDE` or `SE_SAVED_KEY_CODEX` for saved SE credentials. Gemini uses a native endpoint. The Claude Code judge can use the proxy, an API key or a CLI login independently.
+
+The [User and Organization Model hybrid eval](../../evals/task_rex-agent-team_6gebtfwm/README.md) has an offline `./start.sh --smoke` check. Its live team needs separate service setup.
+
+The [Harbor roll call](../../evals/task_rex-agent-team_zjzk2evx/README.md) shows a complete eleven-seat exchange with inbox receipts and a final sign-off. Each published eval has its own directory under `evals/`. Its `task/` contains the runnable snapshot, `gate.json` records the audit, and `jobs/` holds results for that task. Run `./start.sh --help` for options before setup. Copy `.env.example` to `.env` and follow the [setup instructions](../../evals/task_rex-agent-team_zjzk2evx/SETUP.md). Run `./start.sh --setup`, `./start.sh --check` and `./start.sh --dry-run` to install the locked runtime with uv, check the CLI API proxy and validate the job before starting agents. The roll call includes an ATIF file for each seat at `jobs/team/<trial>/agent/<seat>/trajectory.json`.
+
+`se.toml` tells trace-to-skill how this team runs, so it can take in a lane's saved runs and run the team in containers for a team eval (trace-to-skill MAC evals, run by the team harness). Nothing in the plugin reads it. The format is trace-to-skill's `docs/team-plugins.md`; check the file with `python -m trace_to_skill.se_manifest se.toml`. Every line copies what a lane does:
+
+- `[team] roster`: the seats are `lineups/mac-roster.json`'s orchestrator and seats (`agent1` to `agent10` in roster order), read into members at intake, so a roster change reaches evals with nothing copied into `se.toml`.
+- `[team.bus]`: every seat replies with `team send orchestrator "<line>"`, and an idle seat is typed to.
+- `[team.load.<cli>]`: `setup` from `docker-sandbox-environments/lane.dockerfile`, `wrap` and `args` from `scripts/orchestra.py` (`trust_flags`, `guarded`). `install` downloads a CLI when its image is built: the lineup's `cursor-agent` is Grok's unified build started by its Cursor name, so the name alone would install Cursor's own CLI. Each `install` names the version `lane.dockerfile` installs (Claude `2.1.348`, Codex `0.178.0`, Grok `2.0.21`, Pi `1.10.0`), so an eval runs the CLIs a lane does, and `tests/test_lane.py` fails when the two differ; to upgrade a CLI, raise its version in both. Antigravity's installer takes no version, so a lane and an eval both install its newest (Harbor's installer, with no `install` line). Pi's `args` load the team's hooks (`-e hooks/pi.ts`), as `guarded` does. A seat's `setup` has no internet. For Grok and Pi it runs `docker-sandbox-environments/bin/seat-proxy`, which points them at the team's model proxy as `lane-proxy` does on a lane. A Grok seat reads the skills from `~/.agents/skills` and installs the plugin for its commands (`/start-team` and the rest), with the installed copy's Claude hooks removed: the launcher writes Grok its own hook file.
+- `[runs]`: the lane script's teardown saves each run as `<lane>/<date>-<time>-<id>/` under `LANE_SAVED`, moved into place whole with `run.json` in it, so `run.json` marks a run done.
+
+## Troubleshooting
+
+| What you see | Why | What to do |
+|---|---|---|
+| `did not finish` from `team.py clear`, exit 1 | Codex's `/new` and Antigravity's `/clear` open a menu; `clear` presses Enter on it once, and only when the row it wants is highlighted at the end of the screen | `team.py peek <seat>`, then pick the row yourself |
+| `not on PATH: cursor-agent` | the roster names a CLI this machine lacks | [drop it](#drop-a-cli-you-dont-have) |
+| `<seat> runs '<old>', the lineup asks for '<new>'` | the roster changed under a running seat | restart that seat ([above](#change-a-model)) |
+| `is Postgres set up? ...` | the database is down or missing | `launch/mac --setup-db` or `launch/server --setup-db` |
+| `port 8897 is taken by another program; set board_port in the lineup` | something else holds the port | change `board_port`, close the `board` tab, run the launcher |
+| `board: not served (tailscale ...)` on the server | Tailscale is down; the seats still start | bring Tailscale up, run the launcher again |
+| Two lanes sessions | a session from an earlier lineup or prefix is still running | `rex ls`, end it with `rex kill <label>`, then start |
+| "The server did not return an orchestrator tab first." | the server's clone is old or missing | pull the clone at `host_repo` on the server |
+| "The agent registry changed during refresh" | two starts ran at once | run it again |
+| A slash command or a Claude seat's hooks act like an older version | the installed plugin is older than your clone, or the seat started before the update | update it from `/plugin`, then end the seat and start it again; on a server, see [Updating the server](docs/server.md#updating-the-server) |
+| A Codex, Grok, Pi or Antigravity seat's hooks act like an older version | the seat started before the clone was pulled | pull the clone, then end the seat and start it again |
+
+## Tests
+
+```
+uv run --with pytest pytest -q tests
+```
+
+Run it in this folder (and in `../rex-issue-lanes`). The tests put a fake `rex` (and `scp` and `gh`) first on `PATH`, so nothing reaches a real terminal or GitHub. The Postgres tests make a throwaway cluster and skip when no Postgres server is installed.

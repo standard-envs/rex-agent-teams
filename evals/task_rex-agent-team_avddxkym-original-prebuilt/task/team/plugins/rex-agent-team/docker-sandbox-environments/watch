@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Show a cloud lane's orchestrator in a terminal on this Mac, for a phone that reaches only the Mac's Rex.
+#   ./watch <lane>    press any key to write to the orchestrator: Enter sends, an empty line cancels
+# Any connection keeps a lane billing and wakes a stopped one, so this looks only while ./lane's copying runs.
+set -uo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+. "$here/settings"
+lane=${1:?usage: watch <lane>}
+[[ $lane =~ ^[a-z0-9-]+$ ]] || { echo "watch: not a lane name: $lane" >&2; exit 2; }
+seat() {  # read every time: a new lane, or a new pane, has a new one
+    psql -XqAt -d "${LANE_DB:-lanes}" -c "select row->'body'->>'block' from record join lane using (vm)
+        where name = '$lane' and tbl = 'seats' and row->>'tab' = 'orchestrator' order by lane.copied desc limit 1"
+}
+[[ -n $(seat) ]] || { echo "watch: no orchestrator on record for $lane" >&2; exit 1; }
+live() { pgrep -qf "lane follow $lane sbx_"; }
+while :; do
+    rows=$(tput lines) cols=$(tput cols) note="any key: write to the orchestrator"
+    if ! live; then
+        note="$lane is not being copied, so this is not looking (./lane sync $lane)"
+    elif seat=$(seat) && [[ -n $seat ]] && new=$(rex -S "$lane" capture -s "$seat" -b "$seat" --trim 2>/dev/null); then
+        screen=$new
+    else
+        note="could not read the lane just now, trying again"
+    fi
+    clear
+    printf '%s\n' "${screen-}" | grep -vE '^[─ ]+$' | fold -s -w "$cols" | tail -n $((rows - 3))
+    printf '\n[%s] %s' "$(date +%T)" "${note:0:$((cols - 12))}"
+    key=
+    IFS= read -rsn1 -t 4 key || continue
+    # macOS's own bash, which Rex starts this with, cannot hand `read` a first character, so it is put back after.
+    [[ $key == [[:cntrl:]] ]] && { IFS= read -rsn2 -t 1; key=; }
+    printf '\n\n'
+    IFS= read -re -p "to orchestrator> $key" text || continue
+    text=$key$text
+    [[ -n $text ]] && live || continue
+    seat=$(seat) && [[ -n $seat ]] && rex -S "$lane" send -s "$seat" -b "$seat" "$text" && sleep 1 && rex -S "$lane" send-key -s "$seat" -b "$seat" enter || { echo "not sent"; sleep 3; }
+done

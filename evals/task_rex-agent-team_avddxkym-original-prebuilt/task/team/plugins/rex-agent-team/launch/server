@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Start (or reconnect) the team on this Linux machine: one Rex session with a window per seat of
+# lineups/server.json (or $AGENT_TEAM_SERVER_LINEUP).
+#   launch/server [--dry-run] [--start-agents] [directory]
+#   launch/server --setup-db   (once per machine: the team's Postgres record, server/setup-db)
+# The session lives in this machine's Rex server (`rex server install`), so it keeps running
+# with no app attached; look at it from the Rex app (`rex hosts add`, or launch/server-from-mac).
+# --dry-run prints what would start and changes nothing.
+# --start-agents also starts the lineup in `directory` when its seats already run elsewhere.
+# --cmux and --tmux are accepted and ignored: the Rex session is the one view.
+# With no seat running this starts a new run; with seats running it reconnects to their run and
+# starts only the missing ones. Either way it then opens the live board.
+set -euo pipefail
+
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+dry=false
+start_agents=false
+while [[ "${1-}" == --* ]]; do
+    case "$1" in
+        --dry-run) dry=true ;;
+        --setup-db) exec "$plugin/server/setup-db" ;;
+        --start-agents) start_agents=true ;;
+        --cmux|--tmux) printf '%s is ignored: the Rex session is the one view.\n' "$1" >&2 ;;
+        *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+setup=(--missing-only)
+if [[ "$start_agents" == true ]]; then
+    setup=()
+fi
+if [[ "$dry" == true ]]; then
+    exec "$plugin/server/rex-start-agents" --dry-run ${setup[@]+"${setup[@]}"} "$@"
+fi
+if url=$("$plugin/server/rex-start-agents" --board-url 2>&1); then
+    # `rex open` opens it on the machine of the Rex app you are using; xdg-open is this desktop's
+    open_board() { sleep 2; rex open "$url" >/dev/null 2>&1 || xdg-open "$url" >/dev/null 2>&1 || printf 'board: %s\n' "$url"; }
+    open_board &
+else
+    printf 'board: not opened (%s)\n' "$url" >&2
+fi
+exec "$plugin/server/rex-start-agents" ${setup[@]+"${setup[@]}"} --refresh-routing "$@"

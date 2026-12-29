@@ -1,0 +1,14 @@
+{
+  "save_id": "fc69aa067c7f1cb147c474bdddc4da37d9531f3d13455760e845cc6862cb23c8",
+  "work_repo": "davidbzyk/general-environments",
+  "initial_checkout": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+  "files": {
+    "STA-993.bundle": "1284f5a2993cd97d5a808c0ba3ceec83fb8a894d5cb2d0b49a93f8028d66fb5c",
+    "board.json": "b238d29d263ad7bb3e051c5f5e905bbeb520fed3ab0a0dddc04fd1efc5f9f546",
+    "history.pack": "0917dae44e665e7becf1f0deeb4f9605e96f586610aa949b0c2c5dc7ec553143",
+    "initial-state.json": "5ff60247acf496b6d5bc9bc519ddde7809b8de809297d5be467200c080008551",
+    "prior-job.json": "8be2a89503c1b270d0df0e1ee799863b020e9b7d9f128983b8fac0568a5ad971",
+    "shallow": "26901d33d5577e2d82ed3caf28d918906fe70c3780303049410ded23fe4265be"
+  },
+  "git_history": "history.pack"
+}

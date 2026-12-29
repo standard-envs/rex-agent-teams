@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Set up the team's Postgres record on this machine, once; safe to run again (it checks first).
+#   server/setup-db           (launch/server --setup-db runs this)
+# Installs the postgresql package when no server is installed, without the package's default
+# cluster (port 5432 is left to any Postgres already there), then makes a cluster `agent_team` on
+# localhost port $AGENT_TEAM_PG_PORT (default 5433), a role for this user with peer login over the
+# local socket (no password anywhere), the database `agent_team`, and the plugin's schema.
+set -euo pipefail
+
+port=${AGENT_TEAM_PG_PORT:-5433}
+cluster=agent_team
+db=rex_agent_team
+user=$(id -un)
+here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+dsn="postgresql:///$db?port=$port"
+
+say() { printf '%s\n' "$*"; }
+
+server_version() {
+    local v
+    for v in $(ls -1 /usr/lib/postgresql 2>/dev/null | sort -rn); do
+        [[ -x /usr/lib/postgresql/$v/bin/postgres ]] && { printf '%s\n' "$v"; return; }
+    done
+}
+
+if [[ -z "$(server_version)" ]]; then
+    # the package's own cluster would take port 5432; turn that off before installing
+    sudo mkdir -p /etc/postgresql-common
+    conf=/etc/postgresql-common/createcluster.conf
+    if ! sudo grep -qs '^create_main_cluster *= *false' "$conf"; then
+        printf 'create_main_cluster = false\n' | sudo tee -a "$conf" >/dev/null
+    fi
+    say "installing postgresql (no default cluster)"
+    sudo apt-get update -q >/dev/null  # a fresh box may have no package lists yet
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql >/dev/null
+else
+    say "postgresql: already installed"
+fi
+version=$(server_version)
+[[ -n "$version" ]] || { say "postgresql did not install a server" >&2; exit 2; }
+
+if ! pg_lsclusters -h 2>/dev/null | awk '{print $2}' | grep -qx "$cluster"; then
+    say "creating cluster $cluster ($version) on localhost:$port"
+    sudo pg_createcluster "$version" "$cluster" -p "$port" \
+        -o listen_addresses=localhost -- --auth-local=peer --auth-host=scram-sha-256 >/dev/null
+else
+    say "cluster $cluster: already there"
+fi
+have_port=$(pg_lsclusters -h | awk -v c="$cluster" '$2 == c {print $3}')
+if [[ "$have_port" != "$port" ]]; then
+    say "cluster $cluster is on port $have_port, not $port; fix it with pg_conftool" >&2
+    exit 2
+fi
+if ! pg_lsclusters -h | awk -v c="$cluster" '$2 == c {print $4}' | grep -qx online; then
+    say "starting cluster $cluster"
+    sudo pg_ctlcluster "$version" "$cluster" start
+else
+    say "cluster $cluster: already running"
+fi
+
+as_postgres() { sudo -u postgres psql -X -q -A -t -p "$port" -v ON_ERROR_STOP=1 "$@"; }
+if [[ "$(as_postgres -v u="$user" <<<"select 1 from pg_roles where rolname = :'u'")" != 1 ]]; then
+    say "creating role $user"
+    sudo -u postgres createuser -p "$port" "$user"
+else
+    say "role $user: already there"
+fi
+if [[ "$(as_postgres -c "select 1 from pg_database where datname = '$db'")" != 1 ]]; then
+    say "creating database $db"
+    sudo -u postgres createdb -p "$port" -O "$user" "$db"
+else
+    say "database $db: already there"
+fi
+
+python3 "$here/../scripts/pg.py" migrate --dsn "$dsn"
+say "ready: $dsn"

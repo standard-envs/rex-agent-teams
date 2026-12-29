@@ -1,0 +1,62 @@
+{
+  "run": "test-run",
+  "ssh_host": "server",
+  "tmux_socket": "default",
+  "messaging": {"server": "tmux -L default send-keys -t \"<agent.tmux_target>\" -l -- \"message\""},
+  "agents": {
+    "orchestrator": {
+      "tab_title": "orchestrator",
+      "role": "orchestrator",
+      "tmux_target": "%23",
+      "cli": "claude",
+      "model": "claude-fable-5-2",
+      "reasoning": "high",
+      "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model claude-fable-5-2 --effort high"
+    },
+    "agent1": {
+      "tab_title": "agent1",
+      "role": "agent",
+      "tmux_target": "%24",
+      "cli": "claude",
+      "model": "claude-opus-5-5",
+      "reasoning": "xhigh",
+      "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model claude-opus-5-5 --effort xhigh"
+    },
+    "agent2": {
+      "tab_title": "agent2",
+      "role": "agent",
+      "tmux_target": "%25",
+      "cli": "claude",
+      "model": "claude-sonnet-5-5",
+      "reasoning": "xhigh",
+      "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model claude-sonnet-5-5 --effort xhigh"
+    },
+    "agent4": {
+      "tab_title": "agent4",
+      "role": "agent",
+      "tmux_target": "%27",
+      "cli": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
+    },
+    "agent7": {
+      "tab_title": "agent7",
+      "role": "agent",
+      "tmux_target": "%30",
+      "cli": "agy",
+      "model": "gemini-4-carbon-high",
+      "reasoning": "high",
+      "command": "agy --dangerously-skip-permissions --model gemini-4-carbon-high"
+    },
+    "agent10": {
+      "tab_title": "agent10",
+      "role": "agent",
+      "tmux_target": "%33",
+      "cli": "grok",
+      "model": "grok-4.7",
+      "reasoning": "high",
+      "command": "grok --always-approve --model grok-4.7 --effort high"
+    }
+  }
+}

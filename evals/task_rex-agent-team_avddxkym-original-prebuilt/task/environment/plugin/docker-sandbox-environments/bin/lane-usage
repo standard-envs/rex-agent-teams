@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# How busy this VM is, one line every 15 seconds for as long as the lane runs, so a run says whether a smaller VM
+# would do. It goes in the team's state folder, which the lane's save keeps:
+#   time  load over 1 minute  CPUs  MiB available  MiB in all  MiB of swap used  processes killed for memory since it
+#   started  and the share of the last 10 seconds that some task waited on memory
+# lane-start runs it in the background; the save runs lane-usage --stop before it checks its copy.
+set -uo pipefail
+root=${LANE_ROOT-}  # the tests' own /proc and /dev/shm
+out=~/.local/state/rex-agent-team/usage.tsv
+# Its id and its command line, in memory that a stopped VM loses. A process that took the id over after this one died
+# runs another command, so it is never the one stopped; and a sampler's id is not reused while it runs, up to the kill.
+# Not when it started: ps works that out from the wall clock, and a sampler outlived the save once the VM set its
+# clock again, 23 hours into a lane (2026-12-17).
+pid=$root/dev/shm/lane-usage.pid
+runs() { ps -p "$1" -o args= 2>/dev/null; }
+if [[ ${1-} == --stop ]]; then
+    if [[ -s $pid ]] && read -r id cmd <"$pid" && [[ $(runs "$id") == "$cmd" ]]; then kill "$id"; fi
+    rm -f "$pid"
+    exit 0
+fi
+# Made only if it is not there, in one step: of two started at once, one runs.
+(set -o noclobber; echo "$$ $(runs $$)" >"$pid") 2>/dev/null || exit 0
+mkdir -p "${out%/*}"
+proc=$root/proc
+cpus=$(getconf _NPROCESSORS_ONLN)
+oom_kills() { awk '$1 == "oom_kill" { print $2 }' "$proc/vmstat"; }
+before=$(oom_kills)  # the count is since the VM booted
+told=0 toldat=-600  # the kills last told to the orchestrator, and when: at most one line every 10 minutes
+low=
+reserve=$((3 * 1024 * 1024))  # KiB: a full lane disk stopped board writes on 2026-12-17
+# lane-start clears this file and launch/mac publishes the run after writing its roster.
+active_run() {
+    local run
+    IFS= read -r run 2>/dev/null < "$root/dev/shm/lane-usage.run" && [[ -n $run ]] || return 1
+    printf '%s' "$run"
+}
+tell() {
+    "$root/opt/lane/plugin/bin/team" --run "$1" send orchestrator "$2" --from minder --when-idle >/dev/null 2>&1
+    local r=$?; ((r == 0 || r == 3 || r == 4))  # as in wrap(): 3 and 4 went, and are not sent twice
+}
+[[ -s $out ]] || printf 'time\tload1\tcpus\tmem_available_mib\tmem_total_mib\tswap_used_mib\toom_kills\tmem_wait_avg10\n' >>"$out"
+while :; do
+    read -r load _ <"$proc/loadavg"
+    mem=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } /^SwapTotal:/ { st = $2 } /^SwapFree:/ { sf = $2 }
+        END { printf "%d\t%d\t%d", a / 1024, t / 1024, (st - sf) / 1024 }' "$proc/meminfo")
+    oom=$(oom_kills)
+    [[ -n $oom && -n $before ]] && oom=$((oom - before)) || oom=-
+    if [[ $oom != - ]] && ((oom > told && SECONDS - toldat >= 600)) && \
+        run=$(active_run) && tell "$run" "VM killed $((oom - told)) process(es) for memory (total $oom, ${mem%%$'\t'*} MiB free, load $load on $cpus CPUs): hold new pushes and full test runs until free memory is back over 1 GB"; then
+        told=$oom toldat=$SECONDS
+    fi
+    if free=$(LC_ALL=C df -Pk / 2>/dev/null | awk 'NR == 2 {print $4}') && [[ $free =~ ^[0-9]+$ ]]; then
+        if ((10#$free >= reserve)); then
+            low=
+        elif run=$(active_run) && [[ $run != "$low" ]] &&
+            tell "$run" "Low disk space on / ($free KiB free, below 3 GiB). Defer heavy work and ask owners to clean up merged worktrees and finished scratch."; then
+            low=$run
+        fi
+    fi
+    wait=$(sed -n 's/^some avg10=\([0-9.]*\).*/\1/p' "$proc/pressure/memory" 2>/dev/null)
+    # A full disk loses a line, never the lane.
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$load" "$cpus" "$mem" "$oom" "${wait:--}" >>"$out" 2>/dev/null
+    # LANE_RTK: what rtk has saved each seat, every 10 minutes (lane-rtk); stopped with this, before the save copies it.
+    if [[ -n ${LANE_RTK-} ]] && ((SECONDS - ${rtkat:--600} >= 600)); then
+        rtkat=$SECONDS
+        lane-rtk sample 2>/dev/null || :
+    fi
+    sleep 15
+done

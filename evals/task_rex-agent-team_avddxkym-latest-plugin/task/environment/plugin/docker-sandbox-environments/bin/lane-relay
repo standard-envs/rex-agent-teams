@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# <ip>'s <port>, served on this lane's own port through Tailscale's SOCKS5 port, and started again whenever it stops.
+# lane-join runs it, and names your proxy this lane, so every seat calls it by its name as before.
+#   lane-relay <ip> <port>
+while :; do
+    socat TCP-LISTEN:"$2",bind=127.0.0.1,fork,reuseaddr SOCKS5-CONNECT:localhost:1055:"$1":"$2"
+    sleep 2
+done

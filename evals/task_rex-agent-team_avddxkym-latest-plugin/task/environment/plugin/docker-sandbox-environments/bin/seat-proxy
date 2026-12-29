@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Point one CLI of a team-eval seat at the team's model proxy, as lane-proxy points a lane's at
+LANE_PROXY: the harness gives every seat TEAM_MODEL_PROXY and its key TEAM_MODEL_PROXY_KEY.
+Writes config files only (a seat's setup has no internet). se.toml runs it.
+  seat-proxy pi|cursor-agent <roster.json>
+"""
+
+import json
+import os
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+
+def table(header):
+    """The key path a TOML table header names, such as ("model", "grok-4.7-high"); None if not one."""
+    try:
+        node, path = tomllib.loads(header), []
+    except tomllib.TOMLDecodeError:
+        return None
+    while isinstance(node, dict) and len(node) == 1:
+        key, node = next(iter(node.items()))
+        path.append(key)
+    return tuple(path) or None
+
+
+cli, roster = sys.argv[1], json.loads(Path(sys.argv[2]).read_text())
+base, home = os.environ["TEAM_MODEL_PROXY"] + "/v1", Path.home()
+os.umask(0o077)
+
+if cli == "pi":
+    (home / ".pi/agent").mkdir(parents=True, exist_ok=True)
+    lane_dir = Path(__file__).resolve().parents[1]  # docker-sandbox-environments/
+    settings = lane_dir / "home/.pi/agent/settings.json"
+    (home / ".pi/agent/settings.json").write_text(settings.read_text())
+    (home / ".pi/agent/models.json").write_text(json.dumps({"providers": {"deepseek": {
+        "baseUrl": base, "apiKey": os.environ["TEAM_MODEL_PROXY_KEY"]}}}))
+elif cli == "cursor-agent":
+    # Grok knows a model by its name and effort together, so each pair the roster can ask for is
+    # a table of its own, replacing any table of that name already there (see lane-proxy).
+    seats = [roster["orchestrator"], *roster["seats"]]
+    models = sorted({re.sub(r"-\{reasoning\}$", "", s["model"]) for s in seats
+                     if s["cli"] == "cursor-agent"})
+    tables = {}
+    for m in models:
+        extra = 'context_window = 500000\nmodel_family = "xai"\n' if m.startswith("grok-4.7") else ""
+        for e in ("low", "medium", "high", "xhigh"):
+            tables[f'[model."{m}-{e}"]'] = (
+                f'model = "{m}"\nbase_url = "{base}"\nenv_key = "TEAM_MODEL_PROXY_KEY"\n'
+                f'reasoning_effort = "{e}"\n{extra}')
+    config = home / ".grok/config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    kept, skip, names = [], False, {table(t) for t in tables}
+    for line in (config.read_text().splitlines() if config.exists() else []):
+        if line.lstrip().startswith("["):  # a header is matched by the table it names, however it is written
+            skip = table(line) in names
+        if not skip:
+            kept.append(line)
+    config.write_text("\n".join([*kept, *(f"\n{t}\n{body}" for t, body in tables.items())]) + "\n")
+else:
+    sys.exit(f"seat-proxy: no proxy settings for {cli}")

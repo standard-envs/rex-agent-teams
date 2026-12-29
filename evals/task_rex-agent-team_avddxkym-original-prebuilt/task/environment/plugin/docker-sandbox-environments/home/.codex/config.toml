@@ -1,0 +1,13 @@
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+check_for_update_on_startup = false
+
+[features]
+apps = false
+plugins = false
+
+[notice]
+hide_full_access_warning = true
+
+[projects."/home/agent/workspace"]
+trust_level = "trusted"

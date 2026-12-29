@@ -1,0 +1,31 @@
+{
+  "base_ref": "main",
+  "base_sha": "415c3041b1542374ab08b9d8fdbe9441dca94c3d",
+  "shallow": "04ef54d88c962de749bd509db18a40440523220d",
+  "open_pulls": [
+    {
+      "number": 4012,
+      "head": "sta-983-queue-transfer-stripe-deliveries",
+      "sha": "1c20d379275822e45bacd25e110e0488d6a8be64",
+      "issue": "STA-983"
+    },
+    {
+      "number": 4019,
+      "head": "sta-993-cloud-nat-processing-sku",
+      "sha": "b471b2c8e0963b6034b6d8991bad4e4d89d3bc80",
+      "issue": "STA-993"
+    }
+  ],
+  "attachment": {
+    "issue": "STA-993",
+    "id": "4d1edb20-a12b-433f-b6bb-ef006df4d30f",
+    "filename": "STA-993-recovery.bundle",
+    "bytes_file": "STA-993.bundle"
+  },
+  "capture": "Linear export 20:03\u201320:06 UTC after 19:53 kickoff. Last recorded issue/comment update 19:08 UTC. Approximate snapshot.",
+  "services": {
+    "linear": "@pome-sh/twin-linear 0.3.3",
+    "github": "fullsend-ai/github-emulator 344fa29825afc4cd8ef5804a55d1647804436fe7",
+    "review": "davidbzyk/open-code-review bc7b189da8dd3455a2780302840c22cdd474332b"
+  }
+}
