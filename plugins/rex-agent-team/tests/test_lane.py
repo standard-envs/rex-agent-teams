@@ -1369,7 +1369,7 @@ def test_service_up_starts_follow_before_guest_database_is_ready(tmp_path):
     assert any(c.startswith("ssh ") and "psql" in c for c in calls)
     assert (tmp_path / "started").read_text().startswith(f"se {tmp_path}/lane follow x-2 {SANDBOX} ")
     assert any(c.startswith("ssh -fN ") and c.endswith(f"{SANDBOX}.sandbox") for c in calls)
-    assert "once its database is up" in run.stdout and "Board of x-2:" in run.stdout
+    assert "not copied to this Mac yet" in run.stdout and "sync/x-2.log says" in run.stdout and "Board of x-2:" in run.stdout
     assert "psql: error" not in run.stdout + run.stderr
     assert "psql: error" in (tmp_path / "sync/x-2.log").read_text()
 

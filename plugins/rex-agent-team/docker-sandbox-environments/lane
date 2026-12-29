@@ -743,7 +743,7 @@ sync() {  # <lane> [new sandbox id]: start following it, unless something alread
         echo "Record of $1: copied to this Mac as it changes (psql $db)"
     elif [[ -n $new ]] && state=$(service_state "$vm") && [[ $state == running ]]; then
         # The follower's stream starts from the Mac's last saved block.
-        echo "Record of $1: copied to this Mac once its database is up (psql $db). See sync/$1.log"
+        echo "Record of $1: not copied to this Mac yet, as is usual while a new sandbox starts. It is tried again while the lane runs; sync/$1.log says what went wrong"
     else
         echo "lane: could not copy $1's record to this Mac${new:+. See sync/$1.log}" >&2
         return 1
