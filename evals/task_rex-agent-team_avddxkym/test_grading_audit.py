@@ -315,19 +315,15 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(rows[0]["evidence"][0].startswith("No proof"))
         self.assertEqual(rows[0]["evidence"][-1], "Missing forge/review")
 
-    def test_every_published_check_carries_its_reason(self):
+    def test_every_measured_check_hands_reward_kit_its_reason(self):
         rows = [
-            dict(name="ci", **audit["decision"]([("Suites passed", False)], ["CI job 7 failed"])),
-            dict(name="tone", **audit["decision"]([("Judge rating", 0.5)], ["Clear enough"])),
+            dict(item="ci:4012", **audit["decision"]([("Suites passed", False)], ["CI job 7 failed"])),
+            dict(item="judge:tone", status="pending", value=None, assertions={}, evidence=[]),
         ]
-        details = {
-            "pull": {"kind": "group", "components": [{"detail": {"criteria": [dict(name="ci:4012", value=0.0)]}}]},
-            "quality": {"criteria": [dict(name="tone", value=0.5, reasoning="Clear enough")]},
-        }
-        audit["explain"](dict(criteria=rows), details)
-        fixed = details["pull"]["components"][0]["detail"]["criteria"][0]
-        self.assertEqual(fixed["reasoning"], "Suites passed · False\nCI job 7 failed")
-        self.assertEqual(details["quality"]["criteria"][0]["reasoning"], "Clear enough")
+        self.assertEqual(
+            audit["assessed"](dict(criteria=rows)),
+            {"ci:4012": dict(score=0.0, reasoning="Suites passed · False\nCI job 7 failed")},
+        )
 
     def test_run_and_job_are_distinct_and_verified(self):
         head = "a" * 40

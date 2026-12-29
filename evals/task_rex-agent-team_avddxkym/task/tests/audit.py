@@ -317,14 +317,13 @@ def reasons(row):
     ] + row["evidence"]
 
 
-def explain(report, details):
-    """Put each check's reason beside its score. RewardKit only carries the judge's."""
-    rows = {row["name"]: row for row in report["criteria"]}
-    for detail in details.values():
-        items = [detail] if "criteria" in detail else [part["detail"] for part in detail["components"]]
-        for verdict in (v for entry in items for v in entry["criteria"]):
-            if not verdict.get("reasoning"):
-                verdict["reasoning"] = "\n".join(reasons(rows[verdict["name"].split(":")[0]]))
+def assessed(report):
+    """Each measured check's score and reason, in the form a RewardKit criterion returns."""
+    return {
+        r["item"]: dict(score=r["value"], reasoning="\n".join(reasons(r)))
+        for r in report["criteria"]
+        if r["value"] is not None
+    }
 
 
 def publish_report(folder, report):
@@ -479,7 +478,7 @@ def rewardkit(report, folder, full, judge=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         rubric = root / "rubric"
-        measured = {r["item"]: r["value"] for r in report["criteria"] if r["value"] is not None}
+        measured = assessed(report)
         if not measured:
             raise ValueError("No measured criteria")
         (root / "assessed.json").write_text(json.dumps(measured, allow_nan=False))
@@ -510,12 +509,8 @@ def rewardkit(report, folder, full, judge=False):
             check=True,
         )
         details = root / "reward-details.json"
-        published = read(details)
-        validate(report, published, read(output), full, judge)
-        explain(report, published)
-        (folder / ("reward-details.json" if full else "diagnostic-details.json")).write_text(
-            json.dumps(published, indent=2, allow_nan=False) + "\n"
-        )
+        validate(report, read(details), read(output), full, judge)
+        shutil.copyfile(details, folder / ("reward-details.json" if full else "diagnostic-details.json"))
         if full or judge:
             publish_report(folder, report)
         if full:
