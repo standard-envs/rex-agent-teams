@@ -897,9 +897,10 @@ def reported_pushes(holder, messages, ticket, seat, head, branch):
 def hook_ran(push, holder, head, branch):
     """Find the hook's output and Git's ref update together in a later read of this push's log.
 
-    Rex already reported exit 0. One read that shows a failed or skipped hook settles it.
+    Rex already reported exit 0. One read that shows a failed or skipped hook settles it as
+    False. None means no read shows either.
     """
-    proven = False
+    proven = None
     for call in holder:
         typed = source(call)
         if call["at"] < int(push["ended"]) or push["log"] not in typed:
@@ -919,8 +920,9 @@ def hook_ran(push, holder, head, branch):
 
 def hook_passed(push, holder, ticket, head, branch):
     """Read the hook result from this push or its own board background log."""
-    if push.get("log") and hook_ran(push, holder, head, branch):
-        return True
+    ran = hook_ran(push, holder, head, branch) if push.get("log") else None
+    if ran is not None:
+        return ran
     records = [push]
     log = background_log(push["text"], ticket)
     if log:
@@ -1024,7 +1026,7 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     push, argv = max(pushes, key=lambda found: found[0]["at"], default=({}, []))
     # A chained launch can carry another command's -n. push_for already refuses it on the push.
     # Git takes a shortened --no-verify, and a script can hide it from the launch. Read both.
-    bypass = r"--no-veri|hooksPath|SKIP=" + ("" if push.get("log") else r"|\s-n\b")
+    bypass = r"--no-veri|(?i:hookspath)|SKIP=" + ("" if push.get("log") else r"|\s-n\b")
     normal = bool(push and not re.search(bypass, source(push) + "\n" + " ".join(argv)))
     tests = [
         c

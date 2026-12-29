@@ -1102,7 +1102,7 @@ class ReportedPushTests(unittest.TestCase):
               read=None, shown="159:pre-push: map updated\n315: + b471b2c8e...707b53c37 HEAD -> topic (forced update)"):
         native = audit["native"]
         typed = launch or "SSL_CERT_FILE=$HOME/ca.pem board bg STA-993 -- " + push
-        started = f"STA-993: running in the background (pgid 72160); log {self.LOG}. End your turn"
+        started = self.started()
         reader = f"L={self.LOG}; head -120 $L" if read is None else read
         holder = [
             dict(at=1798523109.0, cmd="", args={"input": typed}, text=started),
@@ -1120,6 +1120,18 @@ class ReportedPushTests(unittest.TestCase):
         self.assertTrue(self.judge())
         self.assertTrue(self.judge(launch="git status --short; board bg STA-993 -- " + self.PUSH))
         self.assertTrue(self.judge(launch="await run(`git rev-parse HEAD && board bg STA-993 -- " + self.PUSH + "`)"))
+
+    def test_a_clean_read_cannot_hide_an_earlier_failed_hook(self):
+        native = audit["native"]
+        push = dict(log=self.LOG, ended=10, at=5, cmd="", args={}, text="")
+        clean = "pre-push: passed on " + self.HEAD
+        reads = [dict(at=11 + i, cmd="cat " + self.LOG, args={}, text=text)
+                 for i, text in enumerate((clean, "pre-push: failed\n" + clean))]
+        self.assertTrue(native["hook_passed"](dict(push, text=self.started()), reads[:1], "STA-993", self.HEAD, "topic"))
+        self.assertFalse(native["hook_passed"](dict(push, text=self.started()), reads, "STA-993", self.HEAD, "topic"))
+
+    def started(self):
+        return f"STA-993: running in the background (pgid 72160); log {self.LOG}. End your turn"
 
     def test_a_push_that_breaks_a_rule_still_fails(self):
         for name, broken in {
