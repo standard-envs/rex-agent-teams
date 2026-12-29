@@ -74,8 +74,9 @@ def entries(row: dict[str, Any]) -> Iterator[tuple[str, str]]:
             yield "told", flat(a.get("prompt") or a.get("content"))
     elif isinstance(row.get("message"), dict) and kind != "api-request-blob":  # that one is a copy
         m = row["message"]
-        if m.get("role") != "system":
-            yield from blocks(str(m.get("role")), m.get("content"))
+        role = m.get("role") or row.get("role")
+        if role != "system":
+            yield from blocks(str(role), m.get("content"))
     elif "step_index" in row or kind in ("assistant", "user", "tool_result"):  # Antigravity, Grok
         who = {"MODEL": "said", "assistant": "said", "user": "told"}.get(str(row.get("source") or kind), "told")
         if kind in ("tool_result", "GENERIC"):

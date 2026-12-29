@@ -1,9 +1,9 @@
 """secrets_hidden: a tool's result with its secrets hidden.
 
 A secret is a token in one of the forms its issuer gives it, a private key, the password in a
-connection string, the value in SOME_TOKEN=value, or the value of one of this machine's own secret
-environment variables, wherever it is printed. Any other password looks like any other word, and is
-not found.
+connection string, the value in SOME_TOKEN=value or a URL query token=/access_token=, or the value
+of one of this machine's own secret environment variables, wherever it is printed. Any other
+password looks like any other word, and is not found.
 """
 
 from __future__ import annotations
@@ -30,7 +30,9 @@ TOKENS = re.compile(
     r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|(?:\\n|[A-Za-z0-9+/=\s,:-]){60,})"
     r"|(?i:(?<=secret_access_key)|(?<=secretaccesskey))(?P<is>[\"']?\s*[=:]\s*[\"']?)[A-Za-z0-9/+=]{40}"
     # SOME_TOKEN=value, as `env` and `ps` print it; a real one has a digit, and a place for one does not
-    r"|(?:(?<=KEY)|(?<=TOKEN)|(?<=SECRET)|(?<=PASSWORD)|(?<=PASSWD))(?P<eq>=[\"']?)(?=[^\s\"']*\d)[A-Za-z0-9+/=_.~-]{16,}",
+    r"|(?:(?<=KEY)|(?<=TOKEN)|(?<=SECRET)|(?<=PASSWORD)|(?<=PASSWD))(?P<eq>=[\"']?)(?=[^\s\"']*\d)[A-Za-z0-9+/=_.~-]{16,}"
+    # URL query ?token=... / &access_token=... (such as GitHub raw download_url); includes %XX escapes, stops before &, #, quotes or \
+    r"|(?i:(?<=[?&]token=)|(?<=[?&]access_token=))(?=(?:%[0-9A-Fa-f]{2}|[A-Za-z0-9+/=_.~-])*(?:\d|%[0-9A-Fa-f]{2}))(?:%[0-9A-Fa-f]{2}|[A-Za-z0-9+/=_.~-]){16,}",
     re.DOTALL,
 )
 PASSWORD = re.compile(  # scheme://user:password@host
@@ -58,7 +60,7 @@ FIXED = (
     "xoxp-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "lin_api_", "hf_", "npm_", "eyJ", "/gateways/sk/", "//lane-keys:7070/", "PRIVATE KEY",
     "KEY=", "TOKEN=", "SECRET=", "PASSWORD=", "PASSWD=", "\\u", "\\/",  # the last two: JSON can spell any of these with them
 )  # fmt: skip
-FIXED_ANY_CASE = ("cookie", "secret_access_key", "secretaccesskey")
+FIXED_ANY_CASE = ("cookie", "secret_access_key", "secretaccesskey", "?token=", "&token=", "?access_token=", "&access_token=")
 
 
 def own() -> list[str]:

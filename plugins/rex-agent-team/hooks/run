@@ -1,6 +1,42 @@
 #!/usr/bin/env bash
 # Run one of this folder's hooks: run HOOK.py. One short path, because a seat's launch line is typed
 # into a terminal, and macOS cuts a typed line at 1,024 characters.
+if [[ -n "${HOME-}" && -r "$HOME/.lane-env" ]] && {
+    [[ -z "${BASH_ENV-}" ]] || [[ -z "${ANTHROPIC_AUTH_TOKEN-}${ANTHROPIC_API_KEY-}${CLAUDE_CODE_OAUTH_TOKEN-}" ]]
+}; then
+    # Restore missing lane env vars from $HOME/.lane-env without letting it overwrite
+    # seat/workflow context variables or live Claude credentials/base URL.
+    _had_claude_cred=
+    [[ -z "${ANTHROPIC_AUTH_TOKEN-}${ANTHROPIC_API_KEY-}${CLAUDE_CODE_OAUTH_TOKEN-}" ]] || _had_claude_cred=1
+    _saved_names=()
+    _saved_vals=()
+    for _v in "${!TEAM_@}" SE_WORKFLOW_RUN SE_WORKFLOW_SEAT; do
+        if [[ -n ${!_v+x} ]]; then
+            _saved_names+=("$_v")
+            _saved_vals+=("${!_v}")
+        fi
+    done
+    if [[ -n $_had_claude_cred ]]; then
+        for _v in ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL; do
+            if [[ -n ${!_v+x} ]]; then
+                _saved_names+=("$_v")
+                _saved_vals+=("${!_v}")
+            fi
+        done
+    fi
+    # shellcheck disable=SC1091
+    . "$HOME/.lane-env" >/dev/null 2>&1 || true
+    for _v in "${!TEAM_@}" SE_WORKFLOW_RUN SE_WORKFLOW_SEAT; do unset "$_v"; done
+    if [[ -n $_had_claude_cred ]]; then
+        unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL
+    fi
+    if (( ${#_saved_names[@]} )); then
+        for _i in "${!_saved_names[@]}"; do
+            export "${_saved_names[$_i]}=${_saved_vals[$_i]}"
+        done
+    fi
+    unset _had_claude_cred _saved_names _saved_vals _v _i
+fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 "$here/../scripts/with-python" "$here/$1"
 code=$?
