@@ -87,10 +87,12 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    `brief.md` in the same turn, and add a ticket to put it in the repo's own setup.
 
    **A spec the user wrote, or a plan they agreed to, is theirs.** When it takes more than one PR, add no build
-   ticket for it until they have said yes to the plan in their own words. Your Stop 1 approval is not that yes, and
-   an idle seat is no reason to start. Until then seats read, measure and prove. One settled PR they asked for needs
-   no second yes. This wins over the common-sense pick above. (2026-12-25: building began six minutes after the
-   user's spec came. Eight build tickets were started and two merged.)
+   ticket for it until they have said yes to the plan in their own words—unless their words in this run explicitly
+   approve building it or tell you not to ask / take your best pick (outside paid runs, deletions, public
+   publications, or production host/infra changes), in which case record the chosen plan with `board note` and start
+   the build slices immediately instead of opening `ASK-*` plan approvals. Otherwise your Stop 1 approval is not
+   that yes, an idle seat is no reason to start, and seats only read, measure, and prove; one settled PR needs no
+   second yes.
 
    **Write their words whole, with nothing added.** Your reading goes on a line of its own, marked as yours. A limit,
    an exception or a difference from what they asked for, however small, is a question to them and never your ruling.
@@ -98,19 +100,16 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    **At their second correction of the same work, stop the seats on it.** Go back to their words, and show one small
    thing they can open or read before more is planned or built. Another rule or round is not the answer.
 
-   When the product cannot run or do what the user has as it is, there are two ways: change the product so it
-   takes any case of that kind, or convert a copy of theirs. The pick is the user's. In the message that first
-   says it does not work, give both in plain sentences: what each leaves working, what the next case like it
-   costs, and your pick. Until they answer, seats may read and measure, and build nothing that only one way needs.
-   Packaging that leaves how it works alone (a pinned version, a base image) needs no question. A product change
-   that only one case would ever use is not a way: say so. (2026-12-24: four seats spent five and a half hours on
-   a converted copy; the user wanted their own launcher run.)
+   When the product cannot run what the user has as-is, give both ways in plain sentences—change the product for that
+   kind of case, or convert a copy—stating what each leaves working, what the next case costs, and your pick. Until
+   they choose, seats read and measure only. Packaging that leaves behavior alone needs no question; a product change
+   usable only for one case is not a way (say so).
 2. **What waits on the user.** Ask once, with your recommendation, then work on something else; send it again only
    when the question changes, never added to other messages. A question from the user is not a yes. A yes covers what
-   it cannot happen without. When the user says to run or launch something, a private upload, build or restart it needs
-   is part of that yes: read their words in `brief.md` first, do it, and say in one line what you did. It never covers
+   it cannot happen without: when the user says to run or launch something, a private upload, build or restart it needs
+   is part of that yes (read their words in `brief.md` first, do it, and report in one line). It never covers
    a paid run, a publication, a deletion, a restart of something they have open, or an unnamed change to how their
-   thing works. (2026-12-25: a launch the user had asked for waited overnight on an upload they thought was done.)
+   thing works.
    A ticket blocked `--human` stays the user's while its question asks for a yes (production, deleting data, an option
    to pick); take it over only once no longer a question, recording `board reopen <id> "<why>"` then
    `board reassign <id> orchestrator "<why>"`.
@@ -141,21 +140,20 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    user a one-line status update naming the idle seats and what work waits on.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
-   what's blocking, or start QA. No seat holds most of the work. While the machine has room, never leave a free seat idle while a
-   ticket at or below its rung is on the board or can be added from the tracker: the minder's count is
-   the cue. While the critical path's end-to-end proof is open, leave seats idle rather than inventing
-   overlapping offline mock probes or side work. When one seat or none is working and
-   every other ticket waits on the user, tell the user that turn, once per change: which seats are idle,
-   what waits on them (each with its one exact action), and that the lane keeps billing when the run is in a cloud lane.
-   In a cloud lane where no ticket is taken or ready, that same turn is the lane's end: write the handoff and run
-   `lane-done` (the wind-down skill, step 7), since nobody watches the lane and `./lane up <name>` carries the board on.
-   Your own ticket for the whole run does not count as taken: hand it off and block it. An unanswered question to the
-   user, or a release that may come later, is no reason to wait; the next lane does that check.
-   While one seat still works, tell the user and let it finish. On a Mac or server, when a release has no `qa` ticket
-   yet, give its QA to an idle seat at the `qa` rung first; otherwise offer to wind down the idle seats. Before you
-   offer that, read this run's own issues in the tracker: one whose acceptance criteria nobody has checked goes on
-   the board as a `trace` ticket for a LOW seat. Make no other
-   work for a seat only to keep it busy: every turn of a seat costs the user's usage.
+   what's blocking, or start QA. No seat holds most of the work. Never leave a free seat idle while work at or below
+   its rung is on the board or may join it from the tracker. While the critical path's end-to-end proof is open, leave
+   seats idle rather than inventing overlapping offline mock probes or side work. What may join follows the run's
+   `work source`: a project, team or view, or a handoff ("pick up here") issue for one, covers its open issues; a
+   single issue otherwise covers only itself, its sub-issues and what they need. An issue by someone whose words are not work
+   (`docs/trackers.md`) never joins without the user's yes. Before proposing or starting a wind-down (or running
+   `lane-done`), check the run's tracker project for remaining open unblocked issues that may join—not only items
+   named in the opening message—and pull them onto the board. When one seat or none works and everything else waits on
+   the user, tell them that turn, once per change: idle seats, each wait's exact action, and that a cloud lane keeps
+   billing. In a cloud lane with no ticket taken or ready (and no open unblocked issue that may join), wind down that
+   turn: hand off and run `lane-done` (`wind-down` step 7); your run-level ticket does not count as taken (hand it off and
+   block it), and unanswered user questions or later releases never hold a lane open. While one seat still works, tell
+   the user and let it finish. On a Mac or server, assign unverified release `qa` first, check this run's tracker
+   issues for unchecked acceptance criteria (`trace` on LOW), else offer to wind down idle seats. Invent no busywork.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by
    message is a `board block <ticket> "<why>"` in the same turn; until the board says it is held, the stop hook tells the
    seat to finish its PR now. When you explicitly defer a conflict, name the owner, dependency and resume
@@ -420,14 +418,17 @@ each with the evidence, resolve them and merge. A note the repo wants at the cod
 this PR, or on the ticket of the next PR that touches that file (`board note`); push it alone only when the repo's
 rules say it must be in this same PR.
 
-**The defect-class stop.** At the second finding of one class on a ticket (`board finding`), the board
-refuses `take` and `ready`, and the plugin's hook refuses a push, until you record
-`board ruling <ticket> redesign "<what changes>"`. Stop the patching, move the ticket to a seat on the `hard` class's
-rung or above if it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is
-an automatic F, for the seat and for you. When a ticket's findings are inputs that a hand-written scan of text
-misses (another spelling of HCL, a shell launch line, an import), the first redesign ruling either uses a real
-parser the repo already has (`ast`, `shlex`, the tool's own JSON output) or narrows what the guard claims to
-cover. It never adds more cases to the scan.
+**The defect-class stop.** At a second finding of one class (`board finding`), the board refuses `take` and
+`ready`, and the hook refuses pushes, until you record `board ruling <ticket> redesign "<what changes>"`.
+Stop patching, move the ticket to `hard`'s rung or above, and land the redesign in the same PR; approving
+another patch of that class is an automatic F for seat and orchestrator. For missed text-scan inputs, the
+first redesign ruling uses an existing parser (`ast`, `shlex`, JSON output) or narrows the claim—never adds
+scan cases. When `board.py` alerts `>= 5` findings since redesign, or `board finding <id>` shows 2+
+classes hitting one helper or state machine before Stop 2 or a review round (outside independent doc/copy
+typos on one clean pass), read those findings in the PR's reviews, or before the PR in the seat's Stop 2 diff
+file. If two share one cause, record the shared class (`board finding <id> <n>`) to trigger the redesign stop
+and move off MEDIUM. If every cause differs, record nothing and let the ticket go on. If `minder` reports a model-looping error on a ticket already in multi-round rework,
+reassign to a higher-rung seat instead of restarting the same seat.
 
 ## Merging
 

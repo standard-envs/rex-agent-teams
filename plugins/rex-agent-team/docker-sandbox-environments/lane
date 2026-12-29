@@ -391,9 +391,11 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             keep "its copy could not be checked"
         [[ -z $lost ]] || keep "a trace or unpushed work did not come whole"
         [[ ! -s lane-saved/not-saved ]] || keep "work in $(paste -sd ' ' lane-saved/not-saved) is not on GitHub and could not be saved"
+        # Where each CLI keeps a session's log is listed once, in pack.sh.
+        eval "$(sed -n '/^has_session_log() {$/,/^}$/p' "$here/sync/pack.sh")"
         session=$(cat lane-saved/session 2>/dev/null || true)
         if [[ $session =~ ^[0-9a-f-]{36}$ ]]; then
-            ls .claude/projects/*/"$session.jsonl" >/dev/null || keep "the orchestrator's own log is missing"
+            has_session_log "$session" || keep "the orchestrator's own log is missing"
         else
             session=$vm  # no orchestrator was running
         fi
