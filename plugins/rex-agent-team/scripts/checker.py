@@ -60,6 +60,7 @@ HUNG = 900  # seconds after which a reading, which takes up to three minutes, is
 SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where the claims are
 COOLDOWN_DEFAULT = 600  # seconds to wait when HTTP 429 gives no reset duration: 196 consecutive 429s in 3.5h (2026-12-25)
 RATE_LIMIT = re.compile(r"\b(?:429|rate_limit_error|rate limit exceeded)\b", re.IGNORECASE)
+NO_CREDENTIAL = re.compile(r'"api_error"\s*:\s*"no_credential"|not logged in', re.IGNORECASE)
 RESET_AFTER = re.compile(r"reset\s+after\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", re.IGNORECASE)
 
 
@@ -69,6 +70,10 @@ class RateLimited(board.BoardError):
     def __init__(self, message: str, wait_sec: float) -> None:
         super().__init__(message)
         self.wait_sec = wait_sec
+
+
+class NoCredential(board.BoardError):
+    """The checker's `claude -p` call had no usable Claude login or credentials."""
 
 
 def retry_after(detail: str) -> float | None:
@@ -125,6 +130,32 @@ def set_cooldown(run: Path, wait_sec: float, detail: str) -> None:
         " Transcript checking resumes on later turns once the cooldown expires."
     )
     minder.send(run, minder.lead(run), note, "checker", when_idle=True)
+
+
+def no_cred_marker(run: Path, seat: str) -> Path:
+    return run / "locks" / f"checker-no-cred-{minder.team.safe_name(seat)}"
+
+
+def note_no_credential(run: Path, seat: str, detail: str) -> None:
+    """Alert the lead once per seat on `no_credential` without pausing other seats."""
+    (run / "locks").mkdir(exist_ok=True)
+    path = no_cred_marker(run, seat)
+    try:
+        with path.open("x") as f:
+            f.write(f"{time.time():.0f}\n")
+    except FileExistsError:
+        return
+    note = hide(
+        f"Checker has no Claude credentials for {seat} ({detail})."
+        f" Transcript checking for {seat} is skipped until credentials return; other seats continue checking."
+    )
+    try:
+        sent = minder.send(run, minder.lead(run), note, "checker", when_idle=True)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    if not sent:
+        path.unlink(missing_ok=True)
 # a file a call names: an absolute path, or one in the run folder's plans, ran or notes
 NAMED_FILE = re.compile(r"(?<![\w./-])(?:/|(?:plans|ran|notes)/)[^\s'\"`()<>,;]+")
 LABEL = {"told": "TOLD", "said": "SAID", "ran": "RAN", "got": "RESULT"}
@@ -266,6 +297,8 @@ def answer(model: str, text: str, fields: dict[str, Any]) -> list[dict[str, Any]
         detail = hide((r.stderr or r.stdout).strip())[-400:]
         if (wait := retry_after(raw)) is not None:
             raise RateLimited(f"the checker hit HTTP 429: {detail}", wait)
+        if NO_CREDENTIAL.search(raw):
+            raise NoCredential(f"the checker has no credentials: {detail}")
         raise board.BoardError(f"the checker got no answer: {detail}")
 
 
@@ -349,8 +382,12 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
             except RateLimited as e:
                 set_cooldown(run, e.wait_sec, str(e))
                 return
+            except NoCredential as e:
+                note_no_credential(run, seat, str(e))
+                return
             except _CoolingDown:
                 return
+            no_cred_marker(run, seat).unlink(missing_ok=True)
             got = []
             for m in calls:
                 if m["kind"] not in made and line(m["quote"]) not in lines:

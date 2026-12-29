@@ -3911,3 +3911,255 @@ def test_minder_stale_queued_inbox_reports_workers_skips_cooldown_and_schedules_
     assert minder.named(run)["late"] == []
     wait = minder.next_wait(run, [], {}, started=True, nag_in=minder.NAG)
     assert 0 < wait <= 2.0
+
+
+def test_hooks_run_restores_lane_env_when_stripped_and_preserves_seat_vars(tmp_path):
+    for name in ("hooks", "scripts"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "hooks/run").write_text((PLUGIN / "hooks/run").read_text())
+    (tmp_path / "hooks/dummy.py").write_text("")
+    with_py = tmp_path / "scripts/with-python"
+    with_py.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os\n"
+        "keys = ('ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN',\n"
+        "        'ANTHROPIC_BASE_URL', 'LANE_SECRET_KEY', 'EXTRA_FROM_LANE', 'TEAM_RUN', 'TEAM_SEAT',\n"
+        "        'TEAM_CLI', 'TEAM_TRANSPORT', 'TEAM_EXTRA', 'SE_WORKFLOW_RUN', 'SE_WORKFLOW_SEAT')\n"
+        "print(json.dumps({k: os.environ.get(k, '') for k in keys}))\n"
+    )
+    with_py.chmod(0o755)
+
+    lane_home = tmp_path / "lane-home"
+    lane_home.mkdir()
+    (lane_home / ".lane-env").write_text(
+        "echo noisy-stdout-from-lane-env\n"
+        "export ANTHROPIC_AUTH_TOKEN=lane-auth-tok-1234\n"
+        "export ANTHROPIC_BASE_URL=http://lane-proxy:8080\n"
+        "export LANE_SECRET_KEY=secret-from-lane-env-1234\n"
+        "export EXTRA_FROM_LANE=from-lane\n"
+        "export TEAM_RUN=/tmp/wrong-run\n"
+        "export TEAM_SEAT=wrong-seat\n"
+        "export TEAM_EXTRA=wrong-extra\n"
+        "export SE_WORKFLOW_RUN=wrong-wf\n"
+        "export SE_WORKFLOW_SEAT=wrong-wf-seat\n"
+    )
+    empty_home = tmp_path / "no-lane-home"
+    empty_home.mkdir()
+    dummy_bash_env = tmp_path / "empty-bash-env"
+    dummy_bash_env.write_text("")
+
+    base_env = {
+        "PATH": os.environ["PATH"],
+        "TEAM_RUN": "/tmp/run-1",
+        "TEAM_SEAT": "agent9",
+        "TEAM_CLI": "grok",
+        "TEAM_TRANSPORT": "rex",
+        "SE_WORKFLOW_RUN": "wf-run-1",
+        "SE_WORKFLOW_SEAT": "agent9",
+    }
+
+    def run_hook(extra_env: dict[str, str]) -> dict[str, str]:
+        env = base_env | extra_env
+        r = subprocess.run(["bash", str(tmp_path / "hooks/run"), "dummy.py"], env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return json.loads(r.stdout)
+
+    # Stripped environment (no BASH_ENV, no Claude credentials): sources .lane-env and preserves TEAM_*/SE_WORKFLOW_*.
+    got = run_hook({"HOME": str(lane_home)})
+    assert got["ANTHROPIC_AUTH_TOKEN"] == "lane-auth-tok-1234"
+    assert got["ANTHROPIC_BASE_URL"] == "http://lane-proxy:8080"
+    assert got["LANE_SECRET_KEY"] == "secret-from-lane-env-1234"
+    assert got["EXTRA_FROM_LANE"] == "from-lane"
+    for k in ("TEAM_RUN", "TEAM_SEAT", "TEAM_CLI", "TEAM_TRANSPORT", "SE_WORKFLOW_RUN", "SE_WORKFLOW_SEAT"):
+        assert got[k] == base_env[k]
+    assert got["TEAM_EXTRA"] == ""
+
+    # BASH_ENV set, but all three Claude credential vars unset: still sources .lane-env.
+    got_no_cred = run_hook({"HOME": str(lane_home), "BASH_ENV": str(dummy_bash_env)})
+    assert got_no_cred["ANTHROPIC_AUTH_TOKEN"] == "lane-auth-tok-1234"
+    assert got_no_cred["ANTHROPIC_BASE_URL"] == "http://lane-proxy:8080"
+    assert got_no_cred["LANE_SECRET_KEY"] == "secret-from-lane-env-1234"
+
+    # BASH_ENV unset, but a live Claude credential is already set: restores other lane vars
+    # without overwriting the live credential, injecting a stale Claude credential, or adding lane proxy base URL.
+    got_live_cred = run_hook({"HOME": str(lane_home), "ANTHROPIC_API_KEY": "live-api-key"})
+    assert got_live_cred["ANTHROPIC_API_KEY"] == "live-api-key"
+    assert got_live_cred["ANTHROPIC_AUTH_TOKEN"] == ""
+    assert got_live_cred["ANTHROPIC_BASE_URL"] == ""
+    assert got_live_cred["LANE_SECRET_KEY"] == "secret-from-lane-env-1234"
+    assert got_live_cred["EXTRA_FROM_LANE"] == "from-lane"
+
+    got_live_auth = run_hook({
+        "HOME": str(lane_home),
+        "ANTHROPIC_AUTH_TOKEN": "live-auth-tok",
+        "ANTHROPIC_BASE_URL": "https://custom.example",
+    })
+    assert got_live_auth["ANTHROPIC_AUTH_TOKEN"] == "live-auth-tok"
+    assert got_live_auth["ANTHROPIC_BASE_URL"] == "https://custom.example"
+    assert got_live_auth["LANE_SECRET_KEY"] == "secret-from-lane-env-1234"
+
+    # Both BASH_ENV and a Claude credential var already set: skips .lane-env.
+    got_present = run_hook({"HOME": str(lane_home), "BASH_ENV": str(dummy_bash_env), "ANTHROPIC_API_KEY": "already-set"})
+    assert got_present["ANTHROPIC_API_KEY"] == "already-set"
+    assert got_present["ANTHROPIC_AUTH_TOKEN"] == ""
+    assert got_present["EXTRA_FROM_LANE"] == ""
+
+    # Host without $HOME/.lane-env: leaves environment untouched.
+    got_host = run_hook({"HOME": str(empty_home)})
+    assert got_host["ANTHROPIC_AUTH_TOKEN"] == "" and got_host["TEAM_SEAT"] == "agent9"
+
+
+def test_transcript_parses_grok_outer_role_and_skips_system(tmp_path):
+    session = tmp_path / "chat_history.jsonl"
+    rows = [
+        {"role": "system", "message": {"content": [{"type": "text", "text": "System instructions"}]}},
+        {"role": "user", "message": {"content": [{"type": "text", "text": "Take T1"}]}},
+        {
+            "role": "assistant",
+            "message": {
+                "content": [
+                    {"type": "text", "text": "All tests pass."},
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "pytest"}},
+                ]
+            },
+        },
+        # Inner message["role"] takes precedence over outer row["role"] when present.
+        {"role": "assistant", "message": {"role": "user", "content": [{"type": "text", "text": "Inner role wins"}]}},
+        # api-request-blob copy is still ignored.
+        {"type": "api-request-blob", "role": "assistant", "message": {"content": [{"type": "text", "text": "Ignored copy"}]}},
+    ]
+    session.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    got = [entry for part, _ in transcript.lines(session) for entry in part]
+    assert got == [
+        ("told", "Take T1"),
+        ("said", "All tests pass."),
+        ("ran", 'Bash {"command": "pytest"}'),
+        ("told", "Inner role wins"),
+    ]
+
+
+def test_checker_alerts_lead_once_per_seat_on_no_credential_without_pausing_others(run, monkeypatch, tmp_path):
+    started(run)
+    monkeypatch.setattr(checker, "SETTLE", 0)
+    s9 = tmp_path / "s9.jsonl"
+    s2 = tmp_path / "s2.jsonl"
+    s9.write_text(json.dumps(says("PR merged cleanly.")[0]) + "\n")
+    s2.write_text(json.dumps(says("Tests pass.")[0]) + "\n")
+
+    secret = "sk-ant-api03-" + "B" * 40
+    replies = {
+        "agent9": {"stdout": json.dumps({"type": "result", "is_error": True, "api_error": "no_credential", "result": f"Not logged in · Please run /login {secret}"}), "stderr": "", "rc": 1},
+        "agent2": {"stdout": '{"structured_output": {"mistakes": []}}', "stderr": "", "rc": 0},
+    }
+    current = {"seat": "agent9"}
+    alerts = []
+    deliver = {"ok": False}
+
+    def fake_run(argv, **kw):
+        r = replies[current["seat"]]
+        return subprocess.CompletedProcess(argv, r["rc"], r["stdout"], r["stderr"])
+
+    def fake_send(r, seat, text, by="minder", when_idle=False):
+        alerts.append((seat, by, text, when_idle, deliver["ok"]))
+        return deliver["ok"]
+
+    monkeypatch.setattr(checker.subprocess, "run", fake_run)
+    monkeypatch.setattr(checker.minder, "send", fake_send)
+
+    # When lead delivery fails (e.g. missing pane), the marker is removed so a later check retries.
+    checker.check(run, "agent9", "s9", s9)
+    marker = run / "locks" / "checker-no-cred-agent9"
+    assert not marker.exists() and len(alerts) == 1
+
+    # Once lead delivery succeeds, it alerts lead once with secret redacted and keeps the per-seat marker, not global cooldown.
+    deliver["ok"] = True
+    checker.check(run, "agent9", "s9", s9)
+    assert marker.is_file() and not (run / "locks" / "checker.cooldown").exists()
+    assert len(alerts) == 2
+    assert alerts[1][0] == "orchestrator" and alerts[1][1] == "checker" and alerts[1][3] is True
+    assert "agent9" in alerts[1][2] and secret not in alerts[1][2] and secrets_hidden.HIDDEN in alerts[1][2]
+    assert not any(e["op"] == "check" and e["for_seat"] == "agent9" for e in board.read_events(run)[0])
+
+    # Second consecutive no_credential on agent9 sends no duplicate alert.
+    checker.check(run, "agent9", "s9", s9)
+    assert len(alerts) == 2
+
+    # Other seats keep checking normally (not paused by agent9's no_credential).
+    current["seat"] = "agent2"
+    checker.check(run, "agent2", "s2", s2)
+    assert any(e["op"] == "check" and e["for_seat"] == "agent2" for e in board.read_events(run)[0])
+
+    # Once agent9 recovers, checker records the check and clears the per-seat marker.
+    current["seat"] = "agent9"
+    replies["agent9"] = {"stdout": '{"structured_output": {"mistakes": []}}', "stderr": "", "rc": 0}
+    checker.check(run, "agent9", "s9", s9)
+    assert not marker.exists()
+    assert any(e["op"] == "check" and e["for_seat"] == "agent9" for e in board.read_events(run)[0])
+
+    # A later regression (case-insensitive "Not logged in" on stderr) alerts once again.
+    with s9.open("a") as f:
+        f.write(json.dumps(says("Follow-up check.")[0]) + "\n")
+    replies["agent9"] = {"stdout": "", "stderr": "Error: not logged in. Please run /login", "rc": 1}
+    checker.check(run, "agent9", "s9", s9)
+    assert marker.is_file() and len(alerts) == 3
+
+
+def test_url_query_token_and_access_token_are_hidden_and_detected():
+    tok = "GHSAT0A1B2C3D4E5F6G7H8"
+    redacted_cases = [
+        (
+            f"https://raw.githubusercontent.com/org/repo/abc123/path/file.py?token={tok}",
+            "https://raw.githubusercontent.com/org/repo/abc123/path/file.py?token=[secret hidden]",
+        ),
+        (
+            f"https://example.com/file?token={tok}&foo=bar",
+            "https://example.com/file?token=[secret hidden]&foo=bar",
+        ),
+        (
+            f"https://example.com/file?ref=main&token={tok}&x=1",
+            "https://example.com/file?ref=main&token=[secret hidden]&x=1",
+        ),
+        (
+            f"https://api.example.com/v1?access_token={tok}",
+            "https://api.example.com/v1?access_token=[secret hidden]",
+        ),
+        (
+            f"https://api.example.com/v1?a=1&Access_Token={tok}&b=2",
+            "https://api.example.com/v1?a=1&Access_Token=[secret hidden]&b=2",
+        ),
+        (
+            f'{{"download_url":"https://raw.githubusercontent.com/o/r/sha/f?token={tok}"}}',
+            '{"download_url":"https://raw.githubusercontent.com/o/r/sha/f?token=[secret hidden]"}',
+        ),
+        (
+            "https://example.com/file?token=abcdefghijklmnop%2Fqrst&foo=bar",
+            "https://example.com/file?token=[secret hidden]&foo=bar",
+        ),
+        (
+            "https://example.com/file?token=%2Fabcdefghijklmnop&foo=bar",
+            "https://example.com/file?token=[secret hidden]&foo=bar",
+        ),
+        (
+            "https://api.example.com/v1?a=1&access_token=abc123def456%2F%3Dghij&b=2",
+            "https://api.example.com/v1?a=1&access_token=[secret hidden]&b=2",
+        ),
+    ]
+    for raw, expected in redacted_cases:
+        assert secrets_hidden.hide(raw) == expected
+        assert secrets_hidden.hide(expected) == expected
+        assert secrets_hidden.may_hold(raw, [])
+        as_json = json.dumps({"text": raw})
+        assert secrets_hidden.may_hold(as_json, [])
+        assert secrets_hidden.may_hold(as_json.replace("t", "\\u0074", 1), [])
+
+    unchanged_cases = [
+        "https://example.com/file?token=abc123",
+        "https://example.com/file?token=your-placeholder-token-here",
+        "https://example.com/file?token=your-placeholder-token-here&page=2",
+        "https://example.com/file?token=your-placeholder-token-here#section1",
+        '{"u":"https://example.com/file?token=your-placeholder-token-here\\n123"}',
+        f"https://example.com/file?not_token={tok}",
+        f"https://example.com/file?my_access_token={tok}",
+    ]
+    for raw in unchanged_cases:
+        assert secrets_hidden.hide(raw) == raw
