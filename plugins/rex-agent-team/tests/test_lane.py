@@ -4870,8 +4870,11 @@ def test_a_failed_npm_install_is_one_problem_that_names_the_folder(tmp_path, npm
     repo, env = npm_checkout(tmp_path, npm, **{"tool/package.json": "{}", "tool/package-lock.json": NPM_LOCK})
     for again in ((), (), ("--check",)):  # npm writes its record before the project's own install scripts run
         result = lane_ready(repo, env, *again)
-        assert result.returncode == 1
-        assert result.stderr.count("tool/package.json is not installed") == 1 and "1 thing(s) not ready" in result.stderr
+        assert result.returncode == 1 and "1 thing(s) not ready" in result.stderr
+        if again == ("--check",) or npm == "exit 0":
+            assert result.stderr.count("tool/package.json is not installed") == 1
+        else:
+            assert result.stderr.count("npm ci failed in tool/") == 1 and "Run lane-ready" not in result.stderr
 
 
 def test_an_npm_folder_with_another_lockfile_a_setup_script_or_no_tracked_lockfile_is_left_alone(tmp_path):
@@ -4906,6 +4909,69 @@ def test_an_npm_folder_that_also_has_a_pnpm_lockfile_is_pnpms(tmp_path):
     (tmp_path / "bin/npm").chmod(0o755)
     assert lane_ready(repo, env).returncode == 0
     assert (repo / "tool/ready").exists() and not (tmp_path / "npm-called").exists()
+
+
+@pytest.mark.parametrize("example", ["examples/vendor/", "an [example]/vendor/"])
+@pytest.mark.parametrize("args", [(), ("--check",), ("--check", "."), (".", "--check")])
+def test_vendored_npm_folder_ignored_only_by_its_own_gitignore_is_skipped(tmp_path, example, args):
+    files = {
+        ".gitignore": "*.pyc\n",
+        example + ".gitignore": "node_modules/\n",
+        example + "package.json": "{}",
+        example + "package-lock.json": NPM_LOCK,
+    }
+    repo, env = npm_checkout(tmp_path, "echo 'npm error EUSAGE out of sync' >&2; exit 1", **files)
+    result = lane_ready(repo, env, *args)
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize("example", ["examples/vendor/", "an [example]/vendor/"])
+@pytest.mark.parametrize("args", [(), ("--check",), ("--check", "."), (".", "--check")])
+def test_vendored_pnpm_folder_ignored_only_by_its_own_gitignore_is_skipped(tmp_path, example, args):
+    repo, env = locked_checkout(tmp_path, example, **{".gitignore": "*.pyc\n", example + ".gitignore": "node_modules/\n"})
+    result = lane_ready(repo, env, *args)
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+@pytest.mark.parametrize("folder,ignores", [
+    ("", {".gitignore": "node_modules/\n"}),
+    ("tool/", {".gitignore": "/tool/node_modules/\n"}),
+    ("tool/", {".gitignore": "/tool/node_modules/\n", "tool/.gitignore": "node_modules/\n"}),
+    ("apps/web/", {".gitignore": "*.pyc\n", "apps/.gitignore": "node_modules/\n"}),
+    ("apps/web/", {".gitignore": "*.pyc\n", "apps/.gitignore": "/web/node_modules/\n", "apps/web/.gitignore": "node_modules/\n"}),
+    ("apps/web/", {".gitignore": "node_modules/\n", "apps/web/.gitignore": "node_modules/\n"}),
+    ("an [example]/vendor/", {".gitignore": "/an \\[example\\]/vendor/node_modules/\n", "an [example]/vendor/.gitignore": "node_modules/\n"}),
+])
+def test_enclosing_gitignore_still_installs_and_verifies_npm_and_pnpm_folders(tmp_path, folder, ignores):
+    (tmp_path / "npm").mkdir()
+    (tmp_path / "pnpm").mkdir()
+    repo, env = npm_checkout(tmp_path / "npm", **{**ignores, folder + "package.json": "{}", folder + "package-lock.json": NPM_LOCK})
+    for check_args in (("--check",), ("--check", str(repo)), (str(repo), "--check")):
+        res = lane_ready(repo, env, *check_args)
+        assert res.returncode == 1 and f"{folder}package.json is not installed" in res.stderr
+    assert lane_ready(repo, env).returncode == 0
+    assert (repo / folder / "node_modules/.package-lock.json").exists()
+    assert lane_ready(repo, env, "--check").returncode == 0
+
+    prepo, penv = locked_checkout(tmp_path / "pnpm", folder, **ignores)
+    assert lane_ready(prepo, penv, "--check").returncode == 1
+    assert lane_ready(prepo, penv).returncode == 0
+    assert (prepo / folder / "ready").exists()
+    assert lane_ready(prepo, penv, str(prepo), "--check").returncode == 0
+
+
+def test_npm_ci_failure_reports_stderr_without_run_lane_ready_on_non_check(tmp_path):
+    npm_cmd = "echo 'npm error EUSAGE: package.json and lockfile out of sync' >&2; exit 1"
+    repo, env = npm_checkout(tmp_path, npm_cmd, **{"tool/package.json": "{}", "tool/package-lock.json": NPM_LOCK})
+    result = lane_ready(repo, env)
+    assert result.returncode == 1
+    assert "npm ci failed in tool/" in result.stderr
+    assert "package.json and lockfile out of sync" in result.stderr
+    assert "Run lane-ready" not in result.stderr
+    check = lane_ready(repo, env, "--check")
+    assert check.returncode == 1 and "tool/package.json is not installed as its package-lock.json says. Run lane-ready" in check.stderr
 
 
 def test_interrupted_list_owner_leaves_a_reusable_lock(tmp_path):

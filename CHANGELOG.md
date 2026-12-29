@@ -4,6 +4,9 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `team.py` detects both Codex 0.179+ busy screens—the working spinner (`• ... (... • esc to interrupt)`) and the streaming footer (`← for agents · esc to interrupt`)—alongside legacy ` · Working · `, while keeping idle screens and plain or parenthetical prose idle.
+- `lane-ready` skips nested npm and standalone pnpm folders whose `node_modules/` is ignored only by their own `.gitignore` (still installing folders covered by a root or parent ignore rule, including path-specific enclosing rules alongside a local `.gitignore`), and reports failed `npm ci` runs with their stderr tail instead of printing `Run lane-ready`. Needs `./build && ./lane upload`, or `./build-portable`.
+- Skills: `orchestrator-loop` requires a read-only hot-stage timing breakdown at realistic scale in Stop 1 before approving latency/throughput SLA fixes, and immediately parking or carving out the oscillating surface if a PR narrowed after a second redesign hits another non-rebase round or opposing-bot oscillation.
 - `scripts/secrets_hidden.py` hides plain-Docker `rex-keys` MCP URL stand-in path tokens (`http://lane-keys:7070/<token>/...`) alongside Docker `sbx` `/gateways/sk/` tokens, while leaving tokenless `http://lane-keys:7070/api/mcp` paths unchanged.
 - Skills: `orchestrator-loop` prohibits opening `--human` `ASK-*` blockers for review-bot questions already settled by the user's ticket or approved plan, and requires checking Pick-up-here and linked tracker comments on wake while any `--human` `ASK-*` ticket is open.
 - Lanes on the sandbox service get the 50 GB disk that comes with `size = "large"`, in place of 100 GB. The manifest no longer sets `disk_gb`. A new launch gets it; a running lane keeps its disk.

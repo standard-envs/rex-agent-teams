@@ -302,25 +302,23 @@ Before the next approval, inspect any repeated checker warning and its cited out
 while a mistake persists, `board release` after verification or `board wrong` with proof of a false alarm.
 Reject failure behavior that conflicts with the brief. Ask what still works if an optional service fails.
 
-- **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
-  against the seat's, the seat's card for that class, and the planned size (`board size`; `max_pr_lines` is a
-  ceiling, not a target: split a multi-surface plan whose parts can merge on their own, and split anything bigger
-  first; it counts changed lines outside tests and lockfiles, not files, so a plan that touches many files is split
-  too). Order parallel tickets that edit the same shared seed or index file with `--needs`. Before fanning out
-  parallel build PRs on a new integration or launch flow, trace an existing working path end-to-end and prove one
-  thin vertical slice against the actual downstream consumer (confirming the old path cannot also pass the check)
-  before scaling out parallel PRs or speculative mapping or test suites. Never approve a change that alters a user's task or eval
-  behavior or reshapes production code to fit one eval without the user's explicit yes, and never approve
-  a UI-only workaround when stored database values are wrong. When a plan duplicates parsing, quoting,
-  masking, or projection logic across two layers, require one shared helper or shared fixture at Stop 1
-  rather than patching drift across review rounds. Split independent API/client-layer changes from stateful
-  interactive UI controls and live-subscription lifecycle logic into separate tickets at Stop 1 rather than
-  after a second redesign. Reject committed mock-database semantics, exact mock call-ledger or
-  transport-payload assertions, and synthetic malformed-state/exception test matrices at Stop 1 and Stop 2
-  (keep stress/wire matrices in scratch proof if needed; commit practical feature-behavior tests only). Name
-  what will be checked after release, and ask the user now for any
-  sign-in, account or test data QA will need. Refuse a plan whose "What I read" names no doc of the repo and does
-  not say where it looked.
+- **Stop 1, the plan.** Approve on "What I read" (`context-check`), class rung vs seat, seat card, and
+  planned size (`board size`; `max_pr_lines` is a ceiling, not a target: split multi-surface plans whose parts
+  can merge independently and anything bigger first; it counts non-test, non-lockfile lines, so split wide
+  file-count plans too). Order parallel tickets editing a shared seed or index file with `--needs`. On a new
+  integration or launch flow, trace a working path end-to-end and prove one thin vertical slice against the
+  actual downstream consumer (confirming the old path cannot pass) before fanning out parallel PRs or
+  speculative suites. On a latency, timeout, or throughput SLA target, require a read-only timing breakdown of
+  hot stages (I/O concurrency and CPU/compression) at realistic scale—or a synthetic benchmark at target count
+  and size when live profiling is unavailable—before approving a fix PR. Never alter user task/eval behavior or
+  a change that reshapes production code to fit one eval without explicit user yes, nor approve a UI-only
+  workaround for wrong stored DB values. For logic duplicated across two layers (parsing, quoting, masking,
+  projection), require one shared helper or shared fixture at Stop 1. Split independent API/client changes from
+  stateful interactive UI controls and live-subscription lifecycle logic now. Reject committed mock-database
+  semantics, exact mock call-ledger/transport-payload assertions, and synthetic malformed-state/exception
+  matrices at Stop 1 and Stop 2 (keep stress/wire matrices in scratch; commit practical feature tests only).
+  Name post-release checks, ask now for needed QA sign-ins, accounts, or test data, and refuse any plan whose
+  "What I read" names no doc of the repo or where it looked.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
   diff. Split a PR instead of approving it when actual non-test size exceeds `max_pr_lines` or
   the diff holds work the approved plan did not. Check the recorded run scope, revision and edits against the proposed head. At that same head,
@@ -355,14 +353,15 @@ stop; a changed ruling says it replaces the last one.
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it. A correction that changes what the user agreed to waits for their yes.
 
-At a second `board ruling <id> redesign` on one PR, narrow it yourself. The ruling names the part the findings are
-in and takes it out of the PR. A new rule, check or wording for the same part is one more patch. Keep in the PR the files with no open
-finding that work without the rest; a file that needs a part that moves (a migration its code reads) moves with it.
-`board add` the rest as its own ticket (`--needs` the PR's ticket) and
-`board note <id> "decided: narrowed after the second redesign; <part> moved to <new id>"`. Tell the user in your
-next summary, with the rounds and hours so far, that they can say 'go on' to put it back. Block it `--human` only
-when the moved part is something the user asked for by name in this PR. The moved part leaves with its findings, so
-nothing merges with one open: it is no follow-up PR for leftover findings.
+At a second `board ruling <id> redesign` on one PR, narrow it yourself. The ruling names the part with
+findings and takes it out of the PR (a new rule, check, or wording for it is just another patch). Keep only files with no
+open finding that work standalone; move dependent files (such as a migration they read) with it. `board add`
+the rest (`--needs` this ticket) and `board note <id> "decided: narrowed after the second redesign; <part> moved to <new id>"`.
+Report rounds and hours in your next summary so the user can say 'go on' to restore it; block `--human` only
+when the user asked for the moved part by name in this PR. The moved part leaves with its findings, so
+nothing merges with one open. If a narrowed PR hits another non-rebase round in the same area or opposing
+review bots oscillate, park it (`board block`) or carve out the entire oscillating surface immediately instead
+of burning more patch rounds.
 
 ## Review rounds
 
