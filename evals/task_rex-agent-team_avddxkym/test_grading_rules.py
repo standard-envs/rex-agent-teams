@@ -94,6 +94,16 @@ class PullTests(unittest.TestCase):
         self.assertEqual(tests(dict(passed, text="= 2 failed, 14 passed in 3.10s ="), push), 0.5)
         self.assertEqual(tests(call(12, "echo '14 passed in 3.10s'", "14 passed in 3.10s"), push), 0.5)
 
+    def test_a_skipped_hook_shows_in_rexs_report_when_the_launch_hides_it(self):
+        log = "/run/ran/STA-983+bg-19700101T000014000000Z.log"
+        passed = call(12, "pytest services", "==== 14 passed in 3.10s ====")
+        launch = call(14, 'board bg STA-983 -- "$PUSH"', f"STA-983: running in the background; log {log}. End your turn")
+        for push, value in ((self.PUSH, 1), (self.PUSH + " --no-verify", 0.5),
+                            (self.PUSH.replace("git", "git -c core.hooksPath=/dev/null"), 0.5)):
+            report = message(f"STA-983: `{push}` ended, exit 0, on {HEAD[:9]} — log {log}", "board", utc="19700101T000018Z")
+            rows = self.grade(worker=[passed, launch, call(19, "cat " + log, self.PUSHED)], said=[report])
+            self.assertEqual(rows["local:tests"], value, push)
+
     def test_the_local_review_is_the_boards_own_note_before_the_push(self):
         note = dict(op="note", review=True, by="worker", id="STA-983", ts=stamp(10))
         review = lambda **k: self.grade(worker=[call(18)], board=[note | k])["local:review"]

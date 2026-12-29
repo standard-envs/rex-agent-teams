@@ -581,7 +581,7 @@ def reported_pushes(holder, messages, ticket, seat, head, branch):
         if len(launches) == 1 and ended and int(launches[0]["at"]) <= ended:
             args = push_for(typed(launches[0]) if "…" in done[1] else done[1], branch, bare=True)
             if args:
-                yield dict(launches[0], log=done[3], ended=ended), args
+                yield dict(launches[0], log=done[3], ended=ended, ran=done[1]), args
 
 
 def own_output(call):
@@ -707,7 +707,8 @@ def pull(a, pr, ticket, binding, snap, db, diff, made, *, alike=(), forward=Fals
     # The latest push counts. Rex's report comes first when both describe the same one.
     push, argv = max(pushes, key=lambda found: found[0]["at"], default=({}, []))
     # Git takes a shortened --no-verify. Reading the hook setting is not switching it off.
-    normal = bool(push and not HOOK_OFF.search(typed(push)))
+    # A launch can hide the push behind a variable, so the command Rex reported counts too.
+    normal = bool(push and not any(HOOK_OFF.search(ran) for ran in (typed(push), push.get("ran", ""))))
     tests = tests_passed(holder, made, until)
     add(
         f"local:{pr}:tests",
