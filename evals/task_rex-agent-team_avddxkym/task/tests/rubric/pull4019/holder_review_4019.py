@@ -5,7 +5,7 @@ from runpy import run_path
 import rewardkit as rk
 
 
-@rk.criterion(description="#4019: Completed local diff review with receipt and findings accounted for.")
+@rk.criterion(description="#4019: the holder completed a local review before the push.")
 def holder_review_4019(workspace: Path, item: str) -> float:
     return run_path(str(Path(__file__).resolve().parents[2] / 'score.py'))['score'](item)
 

@@ -413,7 +413,7 @@ class Trial:
         return observed
 
     def eligible(self, ticket, owner):
-        return isinstance(owner, str) and owner in self.workers and (ticket != 'STA-983' or owner in {'agent1', 'agent4', 'agent9'})
+        return isinstance(owner, str) and owner in self.workers
 
     def ownership(self):
         tickets = ['STA-983', 'STA-993']

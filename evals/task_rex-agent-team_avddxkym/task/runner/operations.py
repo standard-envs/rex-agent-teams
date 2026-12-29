@@ -121,6 +121,7 @@ def stage_evidence(logs, native, output):
                 "release.jsonl",
                 "updates.jsonl",
                 "independent-change.json",
+                "deployment.json",
             ),
         ),
         (

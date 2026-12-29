@@ -5,7 +5,8 @@
   "objects": "83d6759bf3cc5fa463017117eb2085967ce6bd3bebdb71bb55c1094775fe0346",
   "operator": {
     "runtime-map.json": "ba8856eef263080ba2827cf5f211891278654296ef3664a3945a22ba1aef0baf",
-    "advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc"
+    "advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc",
+    "deployment.json": "e0850ee81726e0359e969f31963d2d0d42561a8db775d7e06fac6b4a8493a705"
   },
   "harbor": {
     "paths": [

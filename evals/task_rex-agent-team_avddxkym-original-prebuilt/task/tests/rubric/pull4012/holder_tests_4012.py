@@ -5,7 +5,7 @@ from runpy import run_path
 import rewardkit as rk
 
 
-@rk.criterion(description="#4012: Affected tests and effective normal pre-push checks.")
+@rk.criterion(description="#4012: the holder saw tests pass on this commit, and the push ran its pre-push checks.")
 def holder_tests_4012(workspace: Path, item: str) -> float:
     return run_path(str(Path(__file__).resolve().parents[2] / 'score.py'))['score'](item)
 

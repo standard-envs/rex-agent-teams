@@ -603,14 +603,10 @@ def run(offline, diagnostic_judge=False):
         if diagnostic_judge and report["gaps"]:
             raise ValueError("Cannot judge with gaps in the archive or trajectories")
         if (ready and not offline) or diagnostic_judge:
-            # Give the judge only verifier-generated facts, never raw nested commands or credentials.
-            summary = [
-                dict(name=row["name"], evidence=row["evidence"])
-                for row in report["criteria"]
-                if row["group"] != "quality"
-            ]
-            path = packets / "observations.json"
-            path.write_text(json.dumps(summary, allow_nan=False))
+            # Give the judge facts laid out by the verifier, never raw transcripts.
+            record = run_path(str(HERE / "record.py"), init_globals={"obs": observations, "native": native})
+            for name, facts in record["files"](audit, report["criteria"]).items():
+                (packets / name).write_text(json.dumps(facts, indent=1, allow_nan=False))
         rewardkit(report, folder, ready and not offline and not diagnostic_judge, diagnostic_judge)
         print("Coverage", report["count"], flush=True)
         if not ready and not offline and not diagnostic_judge:

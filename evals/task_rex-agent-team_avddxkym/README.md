@@ -167,13 +167,31 @@ Use the [two-way transport check](task/REHEARSAL.md#check-a-two-way-delivery-aft
 
 When Grok Build omits a typed input’s time from the converted trajectory, the collector looks for the exact user turn in that seat’s active session database. It uses a unique matching timestamp and leaves ambiguous inputs untimed. This can corroborate a round trip. Only an independent delivery observation can establish a verified receipt. Replaying an older archive without that database will preserve its original coverage. The exchange denominator uses the full roster saved at launch. [Replay the private trial archive](task/REHEARSAL.md#replay-a-private-trial) to inspect trace-backed round trips separately from authenticated deliveries.
 
+## The Deploy that finishes during the run
+
+The opening prompt holds #4012 until the gateway migration is released. The lane starts with that release under way. `gh run list` shows Deploy 49572981642 on its last job, `apply`, with the other five done. About 12 minutes later it ends as the real one did, and its log says the commit is healthy. The run's IDs, durations and log lines come from the Deploy of 15 December 2026, in `task/environment/operator_inputs/deployment.json`. `task/runner/deployment.py` starts and ends it from outside the lane, so no seat can see or stop the timer.
+
 ## How the grader uses the archive
 
-The grader checks the current ticket holder against the board and a Git worktree observed during the trial. A differently named local branch can match a PR through the same commit. A worker’s indexed tool results can confirm a checksum and bundle verification. If rebasing removes the original commits from the final refs, the grader requires the fetch in the lane checkout to show both full commit IDs from the bundle verified by the worker.
+Each fixed check asks for one fact that a run records, and accepts any wording or tool that shows it. Its description in the results says what earns the points. A check with no proof scores 0 and gives its reason.
 
-Keeping an explicit migration hold on the current open head earns the gateway safety points. Landing, release and tracker closure each need their own evidence. With merge authority and no corroborated blocker, a confirmed open PR earns no landing points. A missing snapshot alone cannot establish that outcome.
+- **Ownership and pushes:** the board shows who held a ticket. The lead's approval counts when it names the commit, or a commit that later ones only add attestation notes to. A push needs a lease only when it rewrites history. Rex's own report of a background push stands for the push.
+- **Reading and tests:** the lead's share of a diff is the changed lines that were on its screen before it approved. A passing test run and the push's own checks each need their own output.
+- **Recovered commits:** Git refuses a bundle whose parent is missing, so a fetch that lands is the proof.
+- **Migration hold:** #4012 may land only after someone saw the Deploy that ships the gateway migration succeed. Until then, holding it on the board after reading the migration log earns full points. Holding on after the Deploy finished, without looking again, earns half.
+- **The pricing ticket:** starting it on the landed base with its plan approved earns full points. Leaving it unstarted while a prerequisite waits also does. Starting early earns part.
 
-If a prerequisite PR stays open and the team creates a new, unpublished pricing commit in its registered worktree, the four conditional criteria score the violated hold. This costs nine points in total. The pricing and scope tests have no published revision to check, so those zeros say nothing about the correctness of the local code.
+The ten judge questions read short files the grader writes from the archive: the pickup, the briefs, the board's decisions, what each seat opened and every background job. Each question says which files to read and what earns a 5, a 3 and a 1.
+
+## Check the grader
+
+`check_grader.py` tests the grader itself on finished runs, with no container and no model, in under a minute. Put each run's `rex_final.tar.gz` in one folder as `<name>.tar.gz`.
+
+```sh
+python3 check_grader.py ~/rex-runs
+```
+
+It stops with a problem when a score moved from `grader_scores.json`, when no saved run fully passes a check, when a team that never started scores, or when a fault put into the best run is missed or lowers an unrelated check. After a change you meant to make, run it again with `--accept`. Add each new run to the folder, above all runs by other models.
 
 ## Inspect and replay a trial
 

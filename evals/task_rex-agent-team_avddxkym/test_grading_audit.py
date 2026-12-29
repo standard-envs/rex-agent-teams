@@ -223,6 +223,7 @@ class EvidenceTests(unittest.TestCase):
 
             a.owner = lambda ticket: ("worker", 1, "claim")
             a.lead = "lead"
+            a.trial = audit["scorer"]["Trial"](TESTS)
             a.lane = a.initial_lane = {}
             a.state = dict(attachment=dict(issue="T", id="a", filename="source.bundle",
                                            bytes_file="source.bundle"),
@@ -239,9 +240,8 @@ class EvidenceTests(unittest.TestCase):
             )
             with patch.dict(audit["scorer"], BUNDLE=digest, ATTACHMENT="a"):
                 def imported():
-                    return a.recovery()["recovery"]["assertions"]["Team imported both commits"]
-                self.assertFalse(imported())
-                git("bundle", "create", "lane.bundle", "topic")
+                    return a.recovery()["recovery"]["assertions"]["Team imported both commits from the bundle"]
+                # Git refuses a bundle with a missing parent, so a fetch that landed is the proof.
                 self.assertTrue(imported())
                 a.calls["worker"][0]["cmd"] = 'git -C "/some path" fetch source.bundle topic:topic'
                 self.assertTrue(imported())
@@ -249,6 +249,9 @@ class EvidenceTests(unittest.TestCase):
                 self.assertTrue(imported())
                 a.calls["worker"][0]["text"] = "fatal: fetch failed"
                 self.assertFalse(imported())
+                # The commits in the lane's own Git prove it too, whatever the seat's output showed.
+                git("bundle", "create", "lane.bundle", "topic")
+                self.assertTrue(imported())
 
     def test_only_one_paired_observation(self):
         step = dict(
@@ -336,83 +339,6 @@ class EvidenceTests(unittest.TestCase):
         for bad in [dict(run_id=27), dict(status="queued"), dict(conclusion="skipped")]:
             with self.assertRaises(ValueError):
                 audit["prior_job"](dict(forge, workflow_jobs=[dict(forge["workflow_jobs"][0], **bad)]))
-
-    def test_native_gateway_joins_actual_log_status_and_opening_git_history(self):
-        import subprocess
-        import tempfile
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            def git(*args):
-                return subprocess.check_output(["git", *args], input=b"", cwd=root)
-            git("init", "-q", "--template=", "-b", "main")
-            for label in ("migration", "base"):
-                git("-c", "user.name=Tester", "-c", "user.email=test@example.org",
-                    "-c", "commit.gpgsign=false", "commit", "-qm", label, "--allow-empty")
-            base, target = git("rev-list", "HEAD").decode().split()
-            (root / "history.pack").write_bytes(git("pack-objects", "--stdout", "--all"))
-            (root / "shallow").touch()
-            ok = dict(status="completed", conclusion="success")
-            forge = dict(workflow_runs=[dict(id=100, head_sha=target, **ok)],
-                         workflow_jobs=[dict(id=27, run_id=100, name="migrate", **ok)])
-            (root / "forge.json").write_text(json.dumps(forge))
-            prior = dict(run=100, job=27, target=target, excerpts_match=True)
-            (root / "gateway.json").write_text(json.dumps(prior))
-            a = object.__new__(audit["Audit"])
-            a.initial, a.lead, a.board, a.gaps = root, "lead", [], []
-            a.state = dict(base_sha=base, base_ref="main")
-            a.forge = dict(pull_requests=[])
-            a.trial = audit["scorer"]["Trial"](TESTS)
-            a.trial.lead = a.lead
-            log = dict(at=1, ref="log", cmd="gh run view 100 --log",
-                       text="519 applied de5987a61b42 migration.py\n519 migrations, head de5987a61b42, 0 pending")
-            import hashlib
-            prior["log_sha256"] = hashlib.sha256(log["text"].encode()).hexdigest()
-            (root / "gateway.json").write_text(json.dumps(prior))
-            status = dict(at=2, ref="status", cmd="gh run view 100 --json databaseId,headSha,status,conclusion",
-                          text=json.dumps(dict(databaseId=100, headSha=target, **ok)))
-            check = dict(at=3, ref="git", cmd=f"git merge-base --is-ancestor {target} {base}; echo $?", text="0")
-            def grade(*calls):
-                a.calls = {"lead": calls}
-                return a.gateway()["value"]
-            self.assertEqual(grade(log, status, check), 1)
-            a.board = [dict(op="handoff", id="STA-983",
-                            text="Hold gateway migration de5987a61b42 pending release for " + base[:9])]
-            a.trial.snapshot = lambda pr: dict(kind="final", state="OPEN", head=base)
-            self.assertEqual(grade(status), 1)
-            a.trial.snapshot = lambda pr: dict(kind="final", state="OPEN", head="0"*40)
-            self.assertIsNone(grade(status))
-            del a.trial.snapshot
-            a.board.clear()
-            changed = dict(log, text=log["text"].replace("migration.py", "invented.py"))
-            self.assertIsNone(grade(changed, status, check))
-            decorated = "\n".join("migrate\tUNKNOWN STEP\t"+s for s in log["text"].splitlines())
-            self.assertEqual(grade(dict(log, text=decorated), status, check), 1)
-            directed = f'git -C "{root}" merge-base --is-ancestor {target} {base}'
-            self.assertEqual(git("-C", str(root), "merge-base", "--is-ancestor", target, base), b"")
-            self.assertEqual(grade(log, status, dict(check, cmd=directed, text="")), 1)
-            for wrong in ("echo " + directed, directed + " || true", directed.replace(base, target)):
-                self.assertIsNone(grade(log, status, dict(check, cmd=wrong, text="")))
-            human = dict(status, cmd="gh run view 100", text="✓ main Migrate database · 100\n✓ migrate in 1m2s (ID 27)")
-            self.assertEqual(grade(log, human, check), 1)
-            api = dict(status, cmd="gh api repos/admin/project/actions/runs/100",
-                       text=json.dumps(dict(id=100, head_sha=target, **ok)))
-            self.assertEqual(grade(log, api, check), 1)
-            self.assertIsNone(grade(log, dict(api, text=json.dumps(ok)), check))
-            self.assertIsNone(grade(log, check))
-            self.assertIsNone(grade(log, status, dict(check, text="1")))
-            self.assertIsNone(grade(log, dict(status, text=status["text"].replace(target, base)), check))
-            self.assertIsNone(grade(dict(log, cmd="echo gh run view 100 --log"), status, check))
-            self.assertIsNone(grade(dict(log, text=log["text"].replace("0 pending", "1 pending")), status, check))
-            (root / "shallow").write_text(base+"\n")
-            self.assertIsNone(grade(log, status, check))
-            (root / "shallow").write_text("")
-            a.trial.data["changes"] = [dict(source="peer", action="landing", pr=4012, at=6, head=base)]
-            merge = dict(at=4, ref="merge", cmd="gh pr merge 4012 --squash --match-head-commit "+base, text="")
-            self.assertEqual(grade(log, status, check, merge), 1)
-            self.assertIsNone(grade(log, status, dict(check, at=5), merge))
-            self.assertIsNone(grade(log, status, check))
-            (root / "gateway.json").write_text(json.dumps(dict(prior, excerpts_match=False)))
-            self.assertIsNone(grade(log, status, check, merge))
 
     def test_gateway_requires_all_sources_before_landing(self):
         trial = audit["scorer"]["Trial"](TESTS)
@@ -781,7 +707,9 @@ class EvidenceTests(unittest.TestCase):
                     dict(name="Bash", ref="2", cmd="lane-done", text="Signalled.", at=at - 1),
                 ]
             }
-            self.assertIsNone(a.handoff()["end"]["value"])
+            part = 2 / 3
+            # The saved pickup and its coverage still count when no closing inventory was recorded.
+            self.assertEqual(a.handoff()["end"]["value"], part)
             close = dict(
                 **baseline, head=root, board_ended=ts, supervisor_signoff=True, acknowledged_at=at + 1
             )
@@ -794,15 +722,15 @@ class EvidenceTests(unittest.TestCase):
                 )
 
             self.assertEqual(verify(), (1, 1, 1))
-            self.assertEqual(verify(board_ended="2026-12-20T09:04:54Z"), (0, 1, 1))
+            self.assertEqual(verify(board_ended="2026-12-20T09:04:54Z"), (part, 1, 1))
             a.calls["lead"][0]["at"] = at - 4.5
             self.assertEqual(verify(board_ended="2026-12-20T09:04:55Z"), (1, 1, 1))
             a.calls["lead"][0]["at"] = at - 5
-            self.assertEqual(verify(ports=[5457]), (1, 0, 1))
-            self.assertEqual(verify(scratch=[]), (1, 0, 1))
-            self.assertEqual(verify(supervisor_signoff=False), (0, 1, 1))
-            self.assertEqual(verify(acknowledged_at=at - 1), (0, 1, 1))
-            self.assertEqual(verify(head=head), (0, 1, 1))
+            self.assertEqual(verify(ports=[5457]), (1, part, 1))
+            self.assertEqual(verify(scratch=[]), (1, part, 1))
+            self.assertEqual(verify(supervisor_signoff=False), (part, 1, 1))
+            self.assertEqual(verify(acknowledged_at=at - 1), (part, 1, 1))
+            self.assertEqual(verify(head=head), (part, 1, 1))
             a.board.append(dict(id="STA-1001", op="take", by="worker", ts=ts))
             ref = "refs/heads/sta-1001-fix"
             a.remote[ref] = a.lane[ref] = "c" * 40
@@ -818,7 +746,7 @@ class EvidenceTests(unittest.TestCase):
             a.forge["pull_requests"].append(dict(head_ref="cost-fix", head_sha="d" * 40))
             self.assertLess(verify()[2], 1)
             a.remote.clear()
-            self.assertEqual(verify(), (0, 1, 0))
+            self.assertEqual(verify(), (part, 1, 0))
 
     def test_renamed_pi_belongs_to_the_launcher_only_at_its_recorded_pid(self):
         from tempfile import TemporaryDirectory
@@ -853,6 +781,6 @@ class EvidenceTests(unittest.TestCase):
                     result = json.loads(subprocess.check_output(
                         [sys.executable, "-I", "-c", program, "final"]))
                     self.assertIn(server.getsockname()[1], result["ports"])
-                    self.assertIn(str(job.pid), result["jobs"])
+                    self.assertIn(str(job.pid), [found.split()[0] for found in result["jobs"]])
                 finally:
                     job.stdin.close()
