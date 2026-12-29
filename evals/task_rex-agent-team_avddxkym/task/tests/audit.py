@@ -298,6 +298,35 @@ def assess(audit):
     )
 
 
+def settle(report):
+    """A check with no proof in the trial fails, so a finished trial always gets a score."""
+    for row in report["criteria"]:
+        if row["status"] == "incomplete":
+            row.update(
+                status="fail",
+                value=0.0,
+                unproven=True,
+                evidence=["No proof in the trial, so this check fails.", *row["evidence"]],
+            )
+
+
+def reasons(row):
+    """What each assertion found, then the evidence behind it."""
+    return [
+        f"{key} · {'unknown' if val is None else val}" for key, val in row["assertions"].items()
+    ] + row["evidence"]
+
+
+def explain(report, details):
+    """Put each check's reason beside its score. RewardKit only carries the judge's."""
+    rows = {row["name"]: row for row in report["criteria"]}
+    for detail in details.values():
+        items = [detail] if "criteria" in detail else [part["detail"] for part in detail["components"]]
+        for verdict in (v for entry in items for v in entry["criteria"]):
+            if not verdict.get("reasoning"):
+                verdict["reasoning"] = "\n".join(reasons(rows[verdict["name"].split(":")[0]]))
+
+
 def publish_report(folder, report):
     """Show all line items and source observations even when no score can be issued."""
     rows = report["criteria"]
@@ -322,11 +351,7 @@ def publish_report(folder, report):
                     "",
                 ]
             )
-            summary.extend(
-                "- " + key + " · " + ("unknown" if val is None else str(val))
-                for key, val in row["assertions"].items()
-            )
-            summary.extend("- " + s for s in row["evidence"])
+            summary.extend("- " + s for s in reasons(row))
             summary.append("")
     if "reward" not in report:
         summary[4:4] = [
@@ -345,6 +370,7 @@ def publish_report(folder, report):
         ]
     report["groups"] = totals
     report["count"] = dict(Counter(r["status"] for r in rows))
+    unproven = [r for r in rows if r.get("unproven") or r["status"] == "incomplete"]
     summary[4:4] = [
         "**Reward withheld**" if "reward" not in report else f"**Reward {report['reward']}**",
         "",
@@ -359,16 +385,20 @@ def publish_report(folder, report):
         "",
         "Observed failures",
         *(
-            [f"- **{r['name']}** — {r['evidence'][-1]}" for r in rows if r["status"] == "fail"]
+            [
+                f"- **{r['name']}** — {r['evidence'][-1]}"
+                for r in rows
+                if r["status"] == "fail" and not r.get("unproven")
+            ]
             or ["None"]
         ),
         "",
-        "## Evidence still needed" if report["count"].get("incomplete") else "",
+        "## Checks with no proof" if unproven else "",
         "",
         *(
-            f"- {r['name']} — {next((s for s in r['evidence'] if s.startswith(('Missing', 'No ', 'Resource', 'Could not', 'Unmatched'))), r['evidence'][-1])}"
-            for r in rows
-            if r["status"] == "incomplete" and r["evidence"]
+            f"- {r['name']} — {next((s for s in r['evidence'] if s.startswith(('Missing', 'No ', 'Resource', 'Could not', 'Unmatched')) and not s.startswith('No proof')), r['evidence'][-1])}"
+            for r in unproven
+            if r["evidence"]
         ),
         *report["gaps"],
         "",
@@ -480,8 +510,12 @@ def rewardkit(report, folder, full, judge=False):
             check=True,
         )
         details = root / "reward-details.json"
-        validate(report, read(details), read(output), full, judge)
-        shutil.copyfile(details, folder / ("reward-details.json" if full else "diagnostic-details.json"))
+        published = read(details)
+        validate(report, published, read(output), full, judge)
+        explain(report, published)
+        (folder / ("reward-details.json" if full else "diagnostic-details.json")).write_text(
+            json.dumps(published, indent=2, allow_nan=False) + "\n"
+        )
         if full or judge:
             publish_report(folder, report)
         if full:
@@ -564,6 +598,9 @@ def run(offline, diagnostic_judge=False):
         report = assess(audit)
         if inputs:
             report["operator_supplied_diagnostic_inputs"] = inputs
+        # A replay keeps the unknowns visible. Only a damaged archive still stops a live score.
+        if not offline and not diagnostic_judge and not report["gaps"]:
+            settle(report)
         publish_report(folder, report)
         ready = not report["gaps"] and not report["count"].get("incomplete")
         # Explicit paid diagnostics can bound an unknown criterion (e.g. pre-run
