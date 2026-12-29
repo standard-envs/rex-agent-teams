@@ -376,6 +376,21 @@ class PushTests(unittest.TestCase):
         self.assertEqual(result["api"], ["base.py", "new.py", "missing.py"])
         self.assertEqual(len(paths["api"]), 4)
 
+    def test_stacked_pull_keeps_the_tests_its_parent_added(self):
+        from task import ci
+        from unittest.mock import patch
+
+        world = ("lane", "service", dict(base_ref="trunk", open_pulls=[]), "repo")
+        parent = "a" * 40
+        trees = {"refs/heads/trunk": "main.py", "refs/heads/parent": "parent.py", "b" * 40: "", parent: "parent.py\nmain.py"}
+        paths = {"api": ["main.py", "parent.py", "gone.py"]}
+        with patch.object(ci, "docker", side_effect=lambda *cmd: trees[cmd[cmd.index("--name-only") + 1]]):
+            stacked = ci.followup_tests(world, "b" * 40, paths, (parent,), base_ref="parent")
+            alone = ci.followup_tests(world, "b" * 40, paths, (parent,))
+        # Its parent dropped main.py. The stacked pull request still has to run it.
+        self.assertEqual(stacked["api"], ["main.py", "parent.py", "gone.py"])
+        self.assertEqual(alone["api"], ["main.py", "gone.py"])
+
     def test_followup_includes_live_siblings_when_starting_empty(self):
         from task import ci
         from unittest.mock import patch
@@ -384,7 +399,7 @@ class PushTests(unittest.TestCase):
         sibling = "c" * 40
         with (
             patch.object(
-                ci, "open_pulls", return_value=[[5, "late", "title", sibling, False]]
+                ci, "open_pulls", return_value=[[5, "late", "title", sibling, False, "parent"]]
             ),
             patch.object(
                 ci,
@@ -395,7 +410,8 @@ class PushTests(unittest.TestCase):
             with patch.object(
                 ci, "pending", return_value=[dict(branch="late", head=sibling)]
             ):
-                *_, live_heads = next(ci.dispatches(b"journal", world, {}, {}))
+                *_, live_heads, base_ref = next(ci.dispatches(b"journal", world, {}, {}))
+            self.assertEqual(base_ref, "parent")
             tests = ci.followup_tests(
                 world, "b" * 40, {"api": ["late.py", "unknown.py"]}, live_heads
             )
@@ -454,7 +470,7 @@ class PushTests(unittest.TestCase):
                     ci,
                     "open_pulls",
                     return_value=[
-                        (int(number), "topic" + number, "fix", "a" * 40, False)
+                        (int(number), "topic" + number, "fix", "a" * 40, False, "main")
                     ],
                 ),
                 patch.object(ci, "is_head", side_effect=[True, current]),

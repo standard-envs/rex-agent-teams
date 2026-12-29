@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parent
 pulls = runpy.run_path(str(root / "forge_pulls.py"))
 
 
-def changed_pulls(previous, current, base):
+def changed_pulls(previous, current, base=None):
     """Refresh pre-landing evidence on PR, ref, CI and review transitions."""
 
     def identities(snapshot):
@@ -47,7 +47,12 @@ def changed_pulls(previous, current, base):
                 if comment["pull_request_id"] == row.get("pull_request_id")
             }
             result[row["number"]] = (
-                row, refs.get(row["head_ref"]), refs.get(base), jobs, reviews, threads
+                row,
+                refs.get(row["head_ref"]),
+                refs.get(row.get("base_ref") or base),
+                jobs,
+                reviews,
+                threads,
             )
         return result
 
@@ -95,7 +100,7 @@ def record(lane, folder, active, changed, *, deadline=None):
     # The next change must still wake the observer after a persistent failure.
     for attempt in range(2):
         try:
-            rows = pulls["open_pulls"](forge, active["repo"], active["base_ref"], timeout=remaining())
+            rows = pulls["open_pulls"](forge, active["repo"], timeout=remaining())
             break
         except sp.TimeoutExpired:
             missing("discovery timeout")
@@ -105,15 +110,16 @@ def record(lane, folder, active, changed, *, deadline=None):
             if attempt:
                 missing("discovery")
                 return
-    for pr, branch, title, _, _ in rows:
+    for pr, branch, title, _, _, base_ref in rows:
         if pr not in changed:
             continue
+        target_base = base_ref or active["base_ref"]
         old, ticket = opening.get(
             (str(pr), branch), (None, pulls["issue"](branch, title))
         )
         try:
             proc = sp.run(
-                ["docker", "exec", "-i", forge, "python", "-", disk, str(pr), branch, active["base_ref"]],
+                ["docker", "exec", "-i", forge, "python", "-", disk, str(pr), branch, target_base],
                 input=(root / "snapshot.py").read_bytes(),
                 capture_output=True, timeout=remaining(),
             )

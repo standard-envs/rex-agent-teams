@@ -93,8 +93,11 @@ class Pipeline:
             )
         return rows
 
-    def read_pull(self, pr, branch):
+    def read_pull(self, pr, branch, base_ref=None):
         """Check the pull request and its Git refs together at collection time."""
+        args = [self.disk, pr, branch]
+        if base_ref is not None:
+            args.append(base_ref)
         return json.loads(
             docker(
                 "exec",
@@ -102,10 +105,7 @@ class Pipeline:
                 self.forge,
                 "python",
                 "-",
-                self.disk,
-                pr,
-                branch,
-                self.base_ref,
+                *args,
                 data=(HERE / "snapshot.py").read_bytes(),
             )
         )
@@ -159,7 +159,7 @@ def verify(environment, logs):
     lane, service, state, repo = environment.world
     lookup = runpy.run_path(str(HERE / "forge_pulls.py"))["open_pulls"]
     discovered = {
-        (n, branch) for n, branch, *_ in lookup(service, repo, state["base_ref"])
+        (n, branch) for n, branch, *_ in lookup(service, repo)
     }
     if any(
         (int(pr["number"]), pr["head"]) not in discovered for pr in state["open_pulls"]

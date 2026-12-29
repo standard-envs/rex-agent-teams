@@ -487,7 +487,7 @@ class ReviewRepairs(TestCase):
                 patch.object(ci, "docker", return_value="image"),
                 patch.object(subprocess, "check_output", return_value=journal),
                 patch.object(
-                    ci, "open_pulls", return_value=[(123, "topic", "fix", sha, False)]
+                    ci, "open_pulls", return_value=[(123, "topic", "fix", sha, False, "main")]
                 ),
                 patch.object(ci, "jobs", return_value={"123": ["unit"]}),
                 patch.object(ci, "is_head", return_value=True),

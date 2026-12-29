@@ -39,6 +39,8 @@ def deliver(watcher, change):
     )
     for pr, pull in watcher.opening.items():
         observed = watcher.read_pull(pr, pull["head"])
+        if (observed.get("base_ref") or watcher.base_ref) != watcher.base_ref:
+            continue
         if observed["main"] != change["tip"] or observed["base"] != change["tip"]:
             raise RuntimeError("The forge and pull API disagree on the new main")
 

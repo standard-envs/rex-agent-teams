@@ -5,7 +5,7 @@ from task.runner import peer
 
 
 class ForgeQueries(unittest.TestCase):
-    def test_observed_pulls_match_the_trial_repository_and_base(self):
+    def test_observed_pulls_match_the_trial_repository_on_any_base(self):
         import sqlite3
         from task.runner import forge_pulls
 
@@ -22,8 +22,8 @@ class ForgeQueries(unittest.TestCase):
             INSERT INTO pull_requests VALUES(1,1,NULL,'main',1),(2,2,NULL,'main',1),
               (3,3,NULL,'main',1),(4,1,NULL,'dev',1),(5,1,3,'main',1);
         """)
-        result = db.execute("SELECT p.id " + forge_pulls.SCOPE, ("repo", "main"))
-        self.assertEqual(result.fetchall(), [(1,)])
+        result = db.execute("SELECT p.id " + forge_pulls.SCOPE, ("repo",))
+        self.assertEqual(result.fetchall(), [(1,), (4,)])
 
     def test_stalled_snapshot_obeys_collection_budget(self):
         import subprocess
@@ -51,6 +51,16 @@ class PeerEvents(unittest.TestCase):
         for stale in [dict(review, commit_id="old"), dict(review, pull_request_id=80)]:
             other = dict(passed, reviews=[stale])
             self.assertEqual(peer.changed_pulls(passed, other, "main"), set())
+
+    def test_a_stacked_pull_follows_its_own_base_not_main(self):
+        stacked = dict(number=4, pull_request_id=11, state="open", head_ref="child",
+                       head_sha="cc", base_ref="topic")
+        before = dict(refs=["aa refs/heads/main", "bb refs/heads/topic", "cc refs/heads/child"],
+                      pulls=[stacked])
+        main_moved = dict(before, refs=["a1 refs/heads/main", *before["refs"][1:]])
+        base_moved = dict(before, refs=[before["refs"][0], "b1 refs/heads/topic", before["refs"][2]])
+        self.assertEqual(peer.changed_pulls(before, main_moved, "main"), set())
+        self.assertEqual(peer.changed_pulls(before, base_moved, "main"), {4})
 
     def test_resolving_a_thread_refreshes_only_its_pull_without_another_push(self):
         initial = dict(refs=["aa refs/heads/main", "bb refs/heads/topic"],

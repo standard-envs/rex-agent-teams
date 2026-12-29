@@ -42,8 +42,8 @@ class Boundaries(unittest.TestCase):
                 ci,
                 "open_pulls",
                 return_value=[
-                    (123, "topic", "fix", "a" * 40, False),
-                    (129, "other", "another fix", "a" * 40, False),
+                    (123, "topic", "fix", "a" * 40, False, "trunk"),
+                    (129, "other", "another fix", "a" * 40, False, "trunk"),
                 ],
             ),
             patch.object(ci, "jobs", return_value={"123": ["unit"]}),
@@ -221,7 +221,7 @@ class Boundaries(unittest.TestCase):
         second = first + push(b)
 
         def pull(head, draft=False):
-            return [(5001, "docs/typos", "Correct spelling", head, draft)]
+            return [(5001, "docs/typos", "Correct spelling", head, draft, "trunk")]
 
         discover = Mock(
             side_effect=[[], pull(a, True), pull(a), pull(a), pull(a), pull(b)]
@@ -259,7 +259,7 @@ class Boundaries(unittest.TestCase):
                 review,
                 stopping=done,
             )
-            discover.assert_called_with("service", "repo", "trunk")
+            discover.assert_called_with("service", "repo")
             self.assertTrue(
                 all(
                     json.loads(f.read_text())["ticket"] is None
@@ -272,7 +272,7 @@ class Boundaries(unittest.TestCase):
             )
             self.assertEqual(len(list(Path(tmp).rglob("report.json"))), 2)
 
-    def test_discovery_tracks_repository_and_base_without_ticket_or_seed(self):
+    def test_discovery_finds_stacked_pulls_but_no_fork_closed_or_foreign_one(self):
         import sqlite3
         import sys
         from task.runner.forge_pulls import QUERY
@@ -292,15 +292,21 @@ class Boundaries(unittest.TestCase):
                 (1,1,1,'docs','a',0,'trunk',0),
                 (2,1,1,'closed','b',0,'trunk',0),
                 (1,1,2,'fork','c',0,'trunk',0),
-                (1,1,1,'release','d',0,'stable',0),
+                (1,1,1,'stacked','d',0,'docs',0),
                 (1,2,2,'foreign','e',0,'trunk',0),
                 (1,1,1,'merged','f',0,'trunk',1);
                 """)
             query = QUERY.replace("/tmp/ghdata/github_emulator.db", str(path))
             data = subprocess.check_output(
-                [sys.executable, "-c", query, "library", "trunk"]
+                [sys.executable, "-c", query, "library"]
             )
-            self.assertEqual(json.loads(data), [[42, "docs", "Spelling", "a", 0]])
+            self.assertEqual(
+                json.loads(data),
+                [
+                    [42, "docs", "Spelling", "a", 0, "trunk"],
+                    [42, "stacked", "Spelling", "d", 0, "docs"],
+                ],
+            )
 
     def test_pi_resolves_each_process_key_before_cli_launch(self):
         import runpy
