@@ -33,7 +33,7 @@ se auth --url https://example.org/api/ge
 se sandbox setup ssh
 ```
 
-The [manifest](sandbox.se.toml) requests `GITHUB`, `ANTHROPIC_PROXY` and Linear MCP. Set up that access on the service. Use `LANE_TAILNET` to request a tailnet by name. Use `LANE_MCP` to name the MCP servers one lane gets, such as `LANE_MCP=linear,cloudflare`. The launcher skips Docker's `./secrets`, proxy checks and `lane-join`. The staged build takes your scripts in `local/bin/`, such as `lane-setup` and `lane-review`, and leaves out the rest of `local/`. Keep secrets out of those scripts, setup commands and roster files.
+The [manifest](sandbox.se.toml) requests `GITHUB`, `ANTHROPIC_PROXY` and Linear MCP. Set up that access on the service. Use `LANE_TAILNET` to request a tailnet by name. Use `LANE_MCP` to name the MCP servers one lane gets, such as `LANE_MCP=linear,cloudflare`. With `LANE_SLACK_TOKEN` and `LANE_SLACK_USER` set it also requests the secret `TEAM_SLACK_TOKEN`, so [save that on the service](../docs/slack.md#set-up-once) first. The launcher skips Docker's `./secrets`, proxy checks and `lane-join`. The staged build takes your scripts in `local/bin/`, such as `lane-setup` and `lane-review`, and leaves out the rest of `local/`. Keep secrets out of those scripts, setup commands and roster files.
 
 Set `LANE_CLOUD=se` in `.env` or put it before each command. Builds and launches can cost money.
 

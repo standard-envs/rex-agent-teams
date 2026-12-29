@@ -69,6 +69,8 @@ Every ticket has a comments line (`add a comment`, or `N comments`). Done and No
 
 Seats see a ticket's last 10 comments when they take it, and `board.py comments T12` prints all of them (`--json` for the rows). From your own terminal, `board.py --run <run folder> --seat user comment T12 "<text>"` (`-` reads stdin) records one without messaging anyone; use your own seat if you set `AGENT_TEAM_HUMAN`.
 
+The orchestrator can also ask you in Slack what it is blocked on you for. Your replies in the thread become comments here, and what it writes on the ticket shows there: [Slack](slack.md).
+
 **Who may post.** On 127.0.0.1 the board takes comments only from this Mac, and only when the request's Host and Origin are the board's own address, so another website open in your browser cannot post. If you set `board_bind` to this Mac's tailnet address, it takes comments from devices signed in to the tailnet as your user instead, never from tagged devices; that check needs the `tailscale` command on the PATH, or its path in `BOARD_TAILSCALE`.
 
 ## The server, seen from the Mac

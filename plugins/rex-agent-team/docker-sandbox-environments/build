@@ -78,6 +78,11 @@ if [[ ${1-} == stage ]]; then
             awk '/^mcp = / { print ENVIRON["servers"]; next } 1' "$stage/se.toml" > "$stage/se.toml.new"
         mv "$stage/se.toml.new" "$stage/se.toml"
     fi
+    if [[ -n ${LANE_SLACK_TOKEN-} && -n ${LANE_SLACK_USER-} ]]; then  # the service has the token as a secret (docs/slack.md)
+        printf 'export TEAM_SLACK_USER=%q\n' "$LANE_SLACK_USER" >> "$stage/lane.env"
+        sed -E 's/^(secrets = \[.*)\]$/\1, "TEAM_SLACK_TOKEN"]/' "$stage/se.toml" > "$stage/se.toml.new"
+        mv "$stage/se.toml.new" "$stage/se.toml"
+    fi
     if [[ -n ${LANE_TAILNET-} ]]; then
         tailnet=$(jq -n --arg tailnet "$LANE_TAILNET" '$tailnet')
         printf 'tailnet = %s\n' "$tailnet" >> "$stage/se.toml"

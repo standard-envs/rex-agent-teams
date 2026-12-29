@@ -42,6 +42,10 @@ def copy_of(files, listed=None, link=None):
     return out.getvalue()
 
 
+# For a script run where it is, whose .env may be set up for Slack: what is given wins, empty too.
+NO_SLACK = {"LANE_SLACK_TOKEN": "", "LANE_SLACK_USER": ""}
+
+
 def lane_in(tmp):
     """The scripts that run on the Mac, in a folder with no one's own .env."""
     scripts = tmp.parent / "scripts"
@@ -1482,7 +1486,7 @@ def test_stage_distinguishes_empty_from_unset_on_system_bash(tmp_path):
     assert not re.search(r"\[\[\s*!?\s*-v\s", build.read_text())
     stage = tmp_path / "stage"
     result = subprocess.run(["/bin/bash", build, "stage", stage], text=True, capture_output=True, check=False,
-                            env={"HOME": str(tmp_path), "PATH": os.environ["PATH"], "LANE_SETUP": ""})
+                            env={"HOME": str(tmp_path), "PATH": os.environ["PATH"], "LANE_SETUP": ""} | NO_SLACK)
     assert result.returncode == 0, result.stderr
     assert (stage / "lane.env").read_text() == "export LANE_SETUP=''\n"
 
@@ -1890,7 +1894,7 @@ def test_secrets_puts_the_workflow_key_after_the_other_secrets_even_when_sbx_ref
     shutil.copy(HERE / "secrets", tmp_path / "secrets")
     (tmp_path / "secrets").chmod(0o755)
     (tmp_path / ".env").write_text(
-        "ANTHROPIC_API_KEY=anthropic-secret\nOPENAI_API_KEY=openai-secret\nDEEPSEEK_API_KEY=deepseek-secret\n"
+        "ANTHROPIC_API_KEY=anthropic-secret\nOPENAI_API_KEY=openai-secret\nDEEPSEEK_API_KEY=deepseek-secret\nLANE_SLACK_TOKEN=xoxb-secret\n"
         "LANE_WORKFLOW_ID=12345678-1234-4234-8234-123456789abc\n"
         "LANE_WORKFLOW_URL=https://example.test/api/ge\nLANE_WORKFLOW_KEY=workflow-secret\n"
     )
@@ -1904,6 +1908,7 @@ def test_secrets_puts_the_workflow_key_after_the_other_secrets_even_when_sbx_ref
         "--cloud secret set --force anthropic",
         "--cloud secret set --force openai",
         "--cloud secret set-custom --env DEEPSEEK_API_KEY --host api.deepseek.com --value-stdin",
+        "--cloud secret set-custom --env TEAM_SLACK_TOKEN --host slack.com --value-stdin",
         "--cloud secret set-custom --env LANE_WORKFLOW_KEY --host example.test --value-stdin",
     ]
 
@@ -3609,6 +3614,15 @@ def test_a_seats_shell_goes_out_through_dockers_proxy_where_there_is_one(tmp_pat
         assert subprocess.run(shell, env=env, capture_output=True, text=True, check=True).stdout.strip() == out
 
 
+def test_a_lanes_shells_have_what_its_slack_tab_needs(tmp_path):
+    start = (HERE / "bin/lane-start").read_text()
+    step = "for v in HTTP_PROXY" + start.split("for v in HTTP_PROXY")[1].split("\ndone > ~/.lane-env\n")[0] + "\ndone > ~/.lane-env\n"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}
+    subprocess.run(["bash", "-c", step], env=env | {"TEAM_SLACK_TOKEN": "xoxb-made-up", "TEAM_SLACK_USER": "U1"}, check=True)
+    shell = ["bash", "-c", '. ~/.lane-env; echo "${TEAM_SLACK_TOKEN-none} ${TEAM_SLACK_USER-none}"']
+    assert subprocess.run(shell, env=env, capture_output=True, text=True, check=True).stdout.strip() == "xoxb-made-up U1"
+
+
 def test_a_lane_prepares_its_repo():
     assert '"$ready" ||' in (HERE / "bin" / "lane-repo").read_text()  # the absolute path, resolved before lane-repo changes folder
 
@@ -4196,6 +4210,16 @@ def test_up_lists_each_key_dockers_proxy_holds_by_its_variable_and_hosts_and_nev
     assert listed == "STRIPE_SECRET_KEY api.stripe.com\nEXAMPLE_KEY api.example.com up.example.com\n"
     assert "placeholder" not in listed and "sbx-cs" not in listed
     assert did.index(".lane-keys") < did.index("lane-start")
+
+
+@pytest.mark.parametrize(("dotenv", "on"), [("LANE_SLACK_TOKEN=xoxb-REAL\nLANE_SLACK_USER=U1\n", True), ("LANE_SLACK_TOKEN=xoxb-REAL\n", False)])
+def test_up_tells_an_sbx_lane_who_its_slack_bot_asks_and_no_agent_of_its_key(tmp_path, dotenv, on):
+    """Docker gives the lane the token's stand-in itself; the list of keys is what agents are told they can use."""
+    held = json.dumps([[{"scope": "global", "hosts": ["slack.com"], "env": "TEAM_SLACK_TOKEN"}, {"scope": "global", "hosts": ["a.test"], "env": "A_KEY"}]])
+    did, run = up(tmp_path, "LANE_REPO=o/r\n" + dotenv, keys=f"echo '{held}'")
+    assert run.returncode == 0, run.stderr
+    assert ("export TEAM_SLACK_USER=U1\n" in did) is on
+    assert "\nA_KEY a.test\n" in did and "TEAM_SLACK_TOKEN" not in did and "xoxb-REAL" not in did
 
 
 def test_up_starts_the_lane_when_dockers_keys_cannot_be_listed(tmp_path):

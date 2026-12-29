@@ -28,6 +28,7 @@ STORE_KEYS = ("store", "board_port", "board_bind")
 REAL_RUN = subprocess.run  # before any test swaps it for the in-process fake
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
+import board  # noqa: E402
 import orchestra  # noqa: E402
 import rexstub  # noqa: E402
 import store  # noqa: E402
@@ -369,6 +370,13 @@ def write_lineup(env, agents: dict) -> Path:
                 "board": {"cli": "claude", "command": "claude"},
             },
             "cannot be a tab name",
+        ),
+        (
+            {
+                "orchestrator": {"cli": "claude", "command": "claude"},
+                "slack": {"cli": "claude", "command": "claude"},  # the tab that asks the person
+            },
+            "'slack' cannot be a tab name",
         ),
         (
             {
@@ -858,6 +866,28 @@ def test_a_postgres_dry_run_changes_nothing(pg_env, capsys):
     assert "and http://127.0.0.1:8897/ opens in the browser" in out
     assert store.run_ids(env["dsn"]) == set()
     assert not env["runs"].exists() or not any(env["runs"].iterdir())
+
+
+def test_slack_gets_a_tab_of_its_own_that_is_no_seat(pg_env, capsys, monkeypatch):
+    env = pg_env
+    monkeypatch.setenv("TEAM_SLACK_TOKEN", "xoxb-S3CRET")
+    assert up(env, "--dry-run", lineup=env["pg"]) == 0
+    assert "slack.py --run" not in capsys.readouterr().out  # nobody to mention, whose answers alone count
+    monkeypatch.setenv("TEAM_SLACK_USER", "U1")
+    assert up(env, "--dry-run", lineup=env["pg"]) == 0
+    assert "  slack: " in capsys.readouterr().out
+    for _ in range(2):  # an up later finds it open
+        assert up(env, lineup=env["pg"]) == 0
+    out = capsys.readouterr().out
+    run = Path(out.splitlines()[0])
+    assert [w["label"] for w in session(env)["windows"]] == ["Mac Orchestra", "board", "slack"]
+    assert typed(env, "slack").endswith(f"/scripts/slack.py --run {run}") and "S3CRET" not in out + typed(env, "slack")
+    monkeypatch.setenv("BOARD_LIVE", "1")
+    assert sorted(board.live_tabs(run)) == sorted(SEATS) == sorted(store.store_for(run).roster_data()["agents"])
+    # a run on files keeps no comments, so an answer would have nowhere to go
+    close_sessions(env)
+    assert up(env, "--workspace", "files") == 0
+    assert "slack" not in tabs(env)
 
 
 def test_a_store_lineup_tops_up_a_file_run_on_files(pg_env, capsys):

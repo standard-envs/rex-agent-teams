@@ -161,15 +161,15 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def notify(run: Path, t: dict[str, Any], text: str) -> str:
-    """Tell the seat the comment concerns; returns what happened, for the page's notice."""
+def notify(run: Path, t: dict[str, Any], text: str, more: str = "") -> str:
+    """Tell the seat the comment concerns, with `more` at the end; returns what happened, for the page's notice."""
     try:
         tab = board.recipient(t, board.roster(run))
     except (board.BoardError, pg.PgError, OSError) as e:  # the comment is already saved
         return f"nobody was messaged: cannot read the roster: {e}"
     message = (
         f"{human.title()} commented on {t['id']} ({one_line(t['title'])}): "
-        f"{one_line(text)} · all of it: board.py comments {t['id']}"
+        f"{one_line(text)} · all of it: board.py comments {t['id']}{more}"
     )
     exe = shlex.split(os.environ.get("BOARD_TEAM_PY") or "") or [sys.executable, str(SCRIPTS / "team.py")]
     try:

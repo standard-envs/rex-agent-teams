@@ -221,6 +221,7 @@ import team
 import wake
 
 BOARD_TAB = "board"  # the tab that shows the board, never a seat
+SLACK_TAB = "slack"  # the tab that asks the person in Slack (slack.py), never a seat
 
 STATES = ("open", "taken", "review", "blocked", "waiting", "done")
 GRADES = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
@@ -969,12 +970,12 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
         tabs = rexcli.tabs(str(session["session_id"]), server)
     except rexcli.RexError:
         return None, False
-    # the board's own tab is a terminal too, but never a seat
+    # the board's own tab and Slack's are terminals too, but never seats
     board = str(data.get("board_block") or "")
     return {
         label: t["block_id"]
         for label, t in tabs.items()
-        if label != BOARD_TAB and t["block_id"] != board
+        if label not in (BOARD_TAB, SLACK_TAB) and t["block_id"] != board
     }, False
 
 
@@ -1772,6 +1773,7 @@ def add_comment(run: Path, seat: str, tid: str, text: str | None) -> dict[str, A
     # a comment can be the run's first word (orchestrator_started): a listening minder or PR queue hears of it
     wake.nudge(run, "minder", b"b")
     wake.nudge(run, "pr_queue", b"p")
+    wake.nudge(run, "slack", b"w")
     return t
 
 

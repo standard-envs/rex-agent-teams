@@ -43,6 +43,8 @@ up:
   - the board tab runs `board.py show` every 15 s (Rex has no browser block), and up asks the Rex
     app to open the board's page in this Mac's browser (`rex open`; the app refuses while its
     Remote Control is off, and up says so). Either way it prints the page's address;
+  - when $TEAM_SLACK_TOKEN and $TEAM_SLACK_USER are set, a Postgres run also gets a `slack` tab: slack.py
+    posts what the orchestrator is blocked on the person for, and brings the answers back (docs/slack.md);
   - reads the session back and writes RUN_DIR/agents.json, the roster team.py and board.py read:
     transport rex, the session's id and label, and per tab its block id, role, cli, model,
     reasoning and command. A different roster already there is kept first as agents.<utc>.json.
@@ -122,6 +124,7 @@ import teamrun
 
 TAB = board.SEAT_NAME
 BOARD_TAB = board.BOARD_TAB
+SLACK_TAB = board.SLACK_TAB
 RESULT = (
     "orchestra-result: "  # the line a remote step's JSON is on, past any shell banner
 )
@@ -274,7 +277,7 @@ def load_lineup(path: Path, *, written: bool = True) -> tuple[bytes, list[dict[s
         if not isinstance(r, dict):
             raise OrchestraError(f"{path}: agent {key!r} is not an object")
         tab = str(r.get("tab_title") or key or "")
-        if not TAB.match(tab) or tab in (BOARD_TAB, rexcli.UNNAMED):  # UNNAMED reads as no seat
+        if not TAB.match(tab) or tab in (BOARD_TAB, SLACK_TAB, rexcli.UNNAMED):  # UNNAMED reads as no seat
             raise OrchestraError(f"{path}: {tab!r} cannot be a tab name")
         if tab in seen:
             raise OrchestraError(f"{path}: tab {tab} appears twice")
@@ -1064,23 +1067,24 @@ def open_tabs(
     opened: Callable[[dict[str, Any]], Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Each wanted seat, (name, line, cwd) in order, as a pane of the session's one team window,
-    which has the session's label, and a wanted board as a tab of its own, each with its line typed
+    which has the session's label, and a wanted board and Slack as tabs of their own, each with its line typed
     into its fresh shell (a shell, not the CLI exec'd: up-arrow and Enter restart a CLI that exits).
     With no session, the first one makes it. Every pane opens before any line is typed, and
     `opened` is called with the session in between. Returns the session and what was done."""
-    todo = [w for w in wanted if w[0] != BOARD_TAB]
-    tabs = [w for w in wanted if w[0] == BOARD_TAB]
+    own = (BOARD_TAB, SLACK_TAB)
+    todo = [w for w in wanted if w[0] not in own]
+    tabs = [w for w in wanted if w[0] in own]
     typed: list[tuple[str, str]] = []
     panes: list[str] = []
     if session is None:
         if not wanted:
             raise OrchestraError(f"session {label!r} is missing and there is no seat to open it with")
         first, line, cwd = (todo or tabs).pop(0)
-        window = first if first == BOARD_TAB else label
+        window = first if first in own else label
         sid, _, block = rexcli.new_session(label, str(cwd), window, server)
         session, note = {"session_id": sid, "label": label}, "created"
         typed.append((block, line))
-        if first != BOARD_TAB:
+        if first not in own:
             rexcli.name_block(block, first, server)
             typed += [(b, w[1]) for b, w in zip(open_grid(block, todo, server), todo)]
             todo = []
@@ -1203,6 +1207,9 @@ def cmd_up(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     board_line = remote_board_line(run, [sys.executable])
+    # Slack takes answers as comments, which only a Postgres run keeps
+    slack = on_pg and SLACK_TAB not in have and all(map(os.environ.get, ("TEAM_SLACK_TOKEN", "TEAM_SLACK_USER")))
+    slack_line = shlex.join([sys.executable, str(Path(__file__).resolve().parent / "slack.py"), "--run", str(run)])
     trust = trust_folders(workdir)
 
     if args.dry_run:
@@ -1220,6 +1227,8 @@ def cmd_up(args: argparse.Namespace) -> int:
             if not serve:
                 print(f"  {BOARD_TAB}: {board_line}")
             print(f"  and {url} opens in the browser")
+        if slack:
+            print(f"  {SLACK_TAB}: {slack_line}")
         return 0
 
     notes = write_hook_files(workdir, [s["cli"] for s in seats])
@@ -1236,6 +1245,8 @@ def cmd_up(args: argparse.Namespace) -> int:
     wanted = [(s["tab"], launch_line(s, run, trust), workdir) for s in new]
     if want_board and not serve:
         wanted.append((BOARD_TAB, board_line, run))
+    if slack:
+        wanted.append((SLACK_TAB, slack_line, run))
     made = session is None
 
     def record(s: dict[str, Any]) -> None:
