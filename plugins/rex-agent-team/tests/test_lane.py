@@ -5771,6 +5771,27 @@ def test_pack_captures_non_claude_orchestrator_session_from_postgres(tmp_path, l
     assert sent.get("lane-saved/session") == f"{SESSION}\n".encode()
 
 
+def test_pack_names_the_newest_runs_orchestrator_and_keeps_one_already_captured(tmp_path, pg_dsn):
+    other = SESSION.replace("6a79b069", "11111111")  # a carried run's, started last, so only the run filter leaves it out
+    rows = ("insert into runs (id, team, scratch) values ('this-run', 't', ''), ('carried', 't', ''); "
+            "insert into sessions (team, run_id, seat, session_id, started) values "
+            f"('t', 'this-run', 'orchestrator', '{SESSION}', now() - interval '1 hour'), ('t', 'carried', 'orchestrator', '{other}', now())")  # fmt: skip
+    subprocess.run(["psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", rows], check=True, capture_output=True)
+    ask = (f'q=$(cat); [[ $q == *"from sessions"* ]] || {{ echo "events|1"; exit; }}; '
+           f'exec {shutil.which("psql")} "${{@:1:$#-1}}" "{pg_dsn}" <<<"$q"')  # pack.sh's own query and flags, on this database
+
+    def saved(home, **commands):
+        for path in (f".codex/sessions/2026/12/29/rollout-{SESSION}.jsonl", f".codex/sessions/2026/12/28/rollout-{other}.jsonl",
+                     ".local/state/rex-agent-team/mac/runs/this-run/lineup.json"):  # fmt: skip
+            (home / path).parent.mkdir(parents=True)
+            (home / path).write_text("{}")
+        return packed(home, psql=ask, **commands)[0]["lane-saved/session"].decode().strip()
+
+    assert saved(tmp_path / "a") == SESSION
+    captured = f'echo {other} > {tmp_path}/b/shm/lane-saved/session; exec {shutil.which("mktemp")} "$@"'  # as the Claude loop leaves it
+    assert saved(tmp_path / "b", mktemp=captured) == other
+
+
 def test_pack_omits_orchestrator_session_when_no_matching_trace_exists(tmp_path):
     fake_psql = (
         f'q=$(cat); '

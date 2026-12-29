@@ -3219,7 +3219,7 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
                 for n, c in enumerate(known, 1)
                 if (here := t["findings"].count(c))
             )
-            print(f"on {t['id']} ({len(t['findings'])} since redesign): {summary}")
+            print(f"on {t['id']} ({len(t['findings'])} active): {summary}")
         print(f'board finding {t["id"]} <number>, or "<class>" --new "<why it is different>"')
         return 0
     seat = seat_of(args, run)

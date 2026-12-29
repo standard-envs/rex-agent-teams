@@ -1995,7 +1995,7 @@ def test_finding_listing_summarizes_ticket_active_classes_and_keeps_stable_numbe
         "1. quoting\n"
         "2. race (1 on T2)\n"
         "3. timeout (1 on T2)\n"
-        "on T2 (2 since redesign): 2. race (1), 3. timeout (1)\n"
+        "on T2 (2 active): 2. race (1), 3. timeout (1)\n"
         'board finding T2 <number>, or "<class>" --new "<why it is different>"\n'
     )
 
