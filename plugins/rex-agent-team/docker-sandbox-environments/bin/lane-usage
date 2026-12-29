@@ -87,6 +87,7 @@ told=0 toldat=-600  # the kills last told to the orchestrator, and when: at most
 low=
 reserve=$((3 * 1024 * 1024))  # KiB: a full lane disk stopped board writes on 2026-12-17
 rearm=$((4 * 1024 * 1024))  # KiB that end a shortage: one run got 28 warnings as free space moved between 2.0 and 3.0 GiB (2026-12-22)
+RUNAWAY_PROCS=${LANE_RUNAWAY_PROCS:-256}  # 2026-12-29: scratch mutation fork bomb spawned ~2,700 pytest processes and OOM-killed Rex and all 11 seats
 # lane-start clears this file and launch/mac publishes the run after writing its roster.
 active_run() {
     local run
@@ -96,6 +97,94 @@ active_run() {
 tell() {
     "$root/opt/lane/plugin/bin/team" --run "$1" send orchestrator "$2" --from minder --when-idle >/dev/null 2>&1
     local r=$?; ((r == 0 || r == 3 || r == 4))  # as in wrap(): 3 and 4 went, and are not sent twice
+}
+scan_proc() {
+    local rescan=${1-}
+    (
+        shopt -s nullglob; set -- "$proc"/[0-9]*/stat; (($#)) || exit 0
+        awk -v thresh="$RUNAWAY_PROCS" -v self="$$" -v rescan="$rescan" 'BEGIN {
+            for (i = 1; i < ARGC; i++) {
+                f = ARGV[i]; rc = (getline line < f); if (rc >= 0) close(f); if (rc <= 0) continue
+                lp = index(line, "("); if (lp < 2) continue
+                p = substr(line, 1, lp - 1) + 0; rest = substr(line, lp + 1)
+                if (!match(rest, /^.*\)/)) continue
+                c = substr(rest, 1, RLENGTH - 1); gsub(/[[:cntrl:]]/, "?", c)
+                split(substr(rest, RLENGTH + 1), fld)
+                seen[p] = 1; comm[p] = c; ppid[p] = fld[2] + 0
+            }
+            ARGC = 1
+            split("lane-usage rex postgres sshd tailscaled claude codex agy cursor-agent pi", pn)
+            for (i in pn) pnames[pn[i]] = 1
+            for (p in seen) {
+                c = comm[p]; pp = ppid[p]
+                if (p == 1 || p == self || (c in pnames) ||
+                    (c ~ /^-?(ba|z|da)?sh$/ && (pp == 1 || comm[pp] == "rex" || comm[pp] == "sshd" || comm[pp] == "login" || substr(c, 1, 1) == "-")))
+                    direct[p] = 1
+            }
+            for (p in direct) {
+                cur = p; mark++
+                while ((cur in seen) && vis[cur] != mark) { vis[cur] = mark; prot[cur] = 1; cur = ppid[cur] }
+            }
+            if (rescan == "") {
+                for (p in seen) {
+                    cur = p; d = 0; mark++
+                    while ((cur in seen) && vis[cur] != mark) { vis[cur] = mark; subsize[cur]++; d++; cur = ppid[cur] }
+                    depth[p] = d
+                }
+                target = 0; best_d = -1; best_s = -1
+                for (p in seen) {
+                    if ((p in prot) || subsize[p] < thresh) continue
+                    if (depth[p] > best_d || (depth[p] == best_d && (subsize[p] > best_s || (subsize[p] == best_s && p < target)))) {
+                        target = p; best_d = depth[p]; best_s = subsize[p]
+                    }
+                }
+                if (!target) exit 0
+                printf "%d %s\n", target, comm[target]
+            } else {
+                target = rescan + 0; if (target in prot) exit 0
+            }
+            out = ((target in seen) && !(target in prot)) ? target : ""
+            for (p in seen) {
+                if (p == target || (p in prot)) continue
+                cur = ppid[p]; mark++
+                while (cur > 0 && vis[cur] != mark) {
+                    if (cur == target) { out = (out ? out " " : "") p; break }
+                    if (!(cur in seen)) break
+                    vis[cur] = mark; cur = ppid[cur]
+                }
+            }
+            if (out) print out
+        }' "$@"
+    )
+}
+guard_runaway() {
+    [[ $RUNAWAY_PROCS =~ ^[0-9]+$ ]] && ((RUNAWAY_PROCS > 0)) || return 0
+    local found head pid_line root_pid root_comm seat= more p seen_pids run msg
+    local -a pids=() more_pids=() stragglers=() all_pids=()
+    found=$(scan_proc) || return 0
+    [[ -n $found ]] || return 0
+    { IFS= read -r head && IFS= read -r pid_line; } <<<"$found" || return 0
+    IFS=' ' read -r root_pid root_comm <<<"$head"
+    read -ra pids <<<"$pid_line" || return 0
+    ((${#pids[@]})) || return 0
+    if [[ -r $proc/$root_pid/environ ]]; then
+        seat=$(tr '\0' '\n' <"$proc/$root_pid/environ" 2>/dev/null | awk -F= '$1 == "TEAM_SEAT" { print $2; exit }')
+        [[ $seat =~ ^[A-Za-z0-9._-]+$ ]] || seat=
+    fi
+    "${LANE_KILL:-kill}" -STOP "${pids[@]}" 2>/dev/null || :
+    more=$(scan_proc "$root_pid") || more=
+    read -ra more_pids <<<"$more" || :
+    all_pids=("${pids[@]}")
+    seen_pids=" ${pids[*]} "
+    for p in ${more_pids[@]+"${more_pids[@]}"}; do
+        [[ $seen_pids == *" $p "* ]] || { stragglers+=("$p"); all_pids+=("$p"); seen_pids+="$p "; }
+    done
+    ((${#stragglers[@]} == 0)) || "${LANE_KILL:-kill}" -STOP "${stragglers[@]}" 2>/dev/null || :
+    "${LANE_KILL:-kill}" -KILL "${all_pids[@]}" 2>/dev/null || :
+    if run=$(active_run); then
+        msg="Stopped runaway process tree${seat:+ on $seat}: killed ${#all_pids[@]} process(es) rooted at PID $root_pid ($root_comm). Inspect ${seat:-the affected seat} before retrying or reassigning."
+        tell "$run" "$msg" || :
+    fi
 }
 # Where the space went, for the warning: an orchestrator ran 157 commands to find out (2026-12-24). One folder du may
 # not read whole fails it, and the rest still count; one that runs out of time has not seen them all, and says nothing.
@@ -107,6 +196,7 @@ largest() {
 }
 [[ -s $out ]] || printf 'time\tload1\tcpus\tmem_available_mib\tmem_total_mib\tswap_used_mib\toom_kills\tmem_wait_avg10\n' >>"$out"
 while :; do
+    guard_runaway
     # Linux cgroups do not virtualize 1-minute load average (without LXCFS), so load1 stays /proc/loadavg
     # for usage.tsv schema parity with sbx VMs while cpus/memory/OOM use cgroup v2/v1 container limits.
     read -r load _ <"$proc/loadavg"

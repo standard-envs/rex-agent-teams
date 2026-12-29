@@ -37,7 +37,6 @@ Each item here cost a seat a turn or more in an earlier run.
 - Whenever a `team send` message contains backticks, `$`, or shell commands, pass it via a single-quoted heredoc
   (`team send <seat> - <<'EOF'`), never inside double quotes: bash expands backticks and `$` inside double quotes
   before `team send` runs.
-- No push before the orchestrator's Stop 2 "approved".
 - Stage only explicit edited file paths (`git add <file>...`), never `git add .` or whole directories (`git add web/`)
   that can sweep in untracked test or cache artifacts.
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself
@@ -45,10 +44,11 @@ Each item here cost a seat a turn or more in an earlier run.
   docs or contract check when it takes under a minute. A test file that names a function, route, command, table
   or file you changed is one of them (`git grep -l <name>`), and so are the repo's generated inventories and
   lists. Run the hook's checks by hand only when the hook cannot run in this checkout, and say so.
-- When a push stops only on tests of files your diff does not touch, run each of them alone three times on the same
-  head. If all pass, start the same push again at once and tell the orchestrator in one line; the Stop 2 approval
-  still holds and `--no-verify` is not needed. A second stop on the same test, a failure alone, or a test your diff
-  touches goes to the orchestrator first.
+- No push without the orchestrator's Stop 2 "approved" for that exact head. Retry immediately (no `--no-verify`;
+  tell the orchestrator) only if a push fails on untouched-file tests passing 3/3 alone on the same head; repeat,
+  solo, or touched-file failures go to the orchestrator first. Any new commit after a failed push (hook, freshness,
+  or test fix) creates a new head, voids Stop 2 approval, and requires `board ran`, `review.py --again`, and fresh
+  Stop 2 approval.
 - Before a push, when the repo has a linter configured, also run it (for Python, `ruff check`) on the changed files,
   from the worktree's root. A formatter does not wrap long comments or docstrings.
 - List environment variable names only, never values (`env | cut -d= -f1`).

@@ -731,7 +731,7 @@ def test_docker_up_starts_container_bootstraps_ssh_and_pipes_secrets_without_sbx
 
     dlog = (tmp_path / "docker-log").read_text()
     lane_run = next(line for line in dlog.splitlines() if line.startswith("> run -d --network rex-lane-x "))
-    assert lane_run.endswith(" --name rex-lane-x --hostname x --label rex.lane=true --label rex.lane.name=x --cpus 8 --memory 16384m --shm-size=1g lane-docker:latest sleep infinity")
+    assert lane_run.endswith(" --name rex-lane-x --hostname x --label rex.lane=true --label rex.lane.name=x --cpus 8 --memory 16384m --pids-limit 4096 --shm-size=1g lane-docker:latest sleep infinity")
     assert "-e HTTPS_PROXY=http://lane-keys:3128" in lane_run and "-e NO_PROXY=localhost,127.0.0.1,::1,lane-keys" in lane_run
     keys_run = next(line for line in dlog.splitlines() if line.startswith("> run -d --name rex-keys-x "))
     assert "rex.lane=true" not in keys_run  # it is no lane, and ./lane ls lists none
@@ -993,6 +993,35 @@ def test_docker_up_preserves_fractional_cpu_quota_without_false_undersize_warnin
         assert "asked for" not in run.stderr, run.stderr
     else:
         assert expect_warn in run.stderr, run.stderr
+
+
+@pytest.mark.parametrize("source", ["env", "dotenv"])
+def test_docker_up_forwards_custom_lane_pids_limit(tmp_path, source):
+    """Custom LANE_PIDS_LIMIT overrides the default 4096 --pids-limit on plain-Docker docker run."""
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    dotenv = "LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\n"
+    if source == "dotenv":
+        dotenv += "LANE_PIDS_LIMIT=2048\n"
+    (tmp_path / ".env").write_text(dotenv)
+    env = fake(
+        tmp_path,
+        docker=fake_docker(has_overlay=True),
+        ssh=TO_BOX,
+        gh="echo ghp_testtoken",
+        psql="cat >/dev/null",
+        createdb="",
+        rex="",
+        pgrep="exit 1",
+        nohup="",
+    )
+    if source == "env":
+        env |= {"LANE_PIDS_LIMIT": "2048"}
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    dlog = (tmp_path / "docker-log").read_text()
+    lane_run = next(line for line in dlog.splitlines() if " --name rex-lane-x " in line)
+    assert " --pids-limit 2048 --shm-size=1g " in lane_run
 
 
 def test_docker_lane_in_lanes_csv_is_woken_saved_and_deleted_without_setting_lane_runtime(tmp_path):

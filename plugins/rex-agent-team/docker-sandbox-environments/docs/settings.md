@@ -53,6 +53,7 @@ So a team with no Codex is `LANE_WITHOUT=astra,terra,luna`. It leaves out seats,
 |---|---|---|---|
 | `LANE_CPUS` | CPUs for each lane | `8` | `./lane upload` for the cloud, `./lane up` on your own machine |
 | `LANE_MEMORY` | Memory for each lane, in MiB | `16384` | The same |
+| `LANE_PIDS_LIMIT` | Plain Docker lanes: task cap (`--pids-limit`) to stop fork bursts before host OOM | `4096` | Plain-Docker `./lane up` |
 | `LANE_IMAGE` | The image's name. Two projects need two | `lane` | `./build`, `./build-portable`, `./lane upload`, `./lane up` |
 | `LANE_TAILNET` | Tailnet name to request in the sandbox service manifest | No tailnet requested | `./build stage` |
 | `LANE_PORTABLE_IMAGE` | Multi-arch image for `LANE_RUNTIME=docker` and `./build-portable --push`. Pin to `:sha-<12>` (published alongside `:latest`) or `@sha256:<digest>` for reproducible runs or rollbacks | `ghcr.io/standard-envs/rex-agent-teams:latest` | `./build-portable`, `./lane upload`, `./lane up` |
