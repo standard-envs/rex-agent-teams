@@ -799,6 +799,20 @@ def test_docker_up_holds_app_keys_beside_the_lane_at_their_addresses_only(tmp_pa
     assert "UNSET_KEY, but it is not set" in run.stderr and "not: bad=entry;" in run.stderr and "not: *;" in run.stderr and "names GH_TOKEN, which ./lane gives x itself" in run.stderr
 
 
+def test_docker_up_shares_the_folders_of_lane_mounts_with_the_lane_alone(tmp_path):
+    """Each is at its own path in the lane, with Docker's options after a colon. The container with the keys gets none."""
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text('LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\nLANE_MOUNTS="/home/me /mnt/data:rslave /srv/*:ro"\n')
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, gh="echo ghp_testtoken", psql="cat >/dev/null", createdb="", rex="",
+               pgrep="exit 1", nohup="")
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    started = {name: next(c for c in (tmp_path / "docker-log").read_text().splitlines() if f"--name {name} " in c) for name in ("rex-lane-x", "rex-keys-x")}
+    assert "-v /home/me:/home/me -v /mnt/data:/mnt/data:rslave -v /srv/*:/srv/*:ro " in started["rex-lane-x"]
+    assert " -v " not in started["rex-keys-x"]
+
+
 @pytest.mark.parametrize(("stage", "gone"), [("rex-keys-x", "rm --force rex-keys-x"), ("rex-lane-x", "rm --force rex-keys-x")])
 def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, gone):
     lane_in(tmp_path)
