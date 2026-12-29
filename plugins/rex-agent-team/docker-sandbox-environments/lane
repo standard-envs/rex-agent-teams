@@ -731,18 +731,21 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
     [[ $why == "is saved and deleted" ]] || { workflow=$(workflow_id) && ended "$1" "$workflow" "$run"; } || true
 }
 sync() {  # <lane> [new sandbox id]: start following it, unless something already does
-    local vm since state
+    local vm since state new= rc=0
     vm=${2:-$(id "$1")}
+    [[ $runtime != se ]] || new=${2-}
     hold "$1"
     setup
     since=$(date -u '+%F %T+00')  # follow tells the down rows this first copy brings
-    if copy "$1" "$vm"; then
+    # SSH opens before lane-start has set up a new sandbox's Postgres: what psql says of that goes to the follower's log.
+    if [[ -n $new ]]; then copy "$1" "$vm" 2>>"$here/sync/$1.log" || rc=$?; else copy "$1" "$vm" || rc=$?; fi
+    if ((!rc)); then
         echo "Record of $1: copied to this Mac as it changes (psql $db)"
-    elif [[ $runtime == se && -n ${2-} ]] && state=$(service_state "$vm") && [[ $state == running ]]; then
-        # SSH can open before lane-start has set up Postgres. The stream starts from the Mac's last saved block.
-        echo "lane: first copy of $1 failed. The follower will retry while running. See sync/$1.log" >&2
+    elif [[ -n $new ]] && state=$(service_state "$vm") && [[ $state == running ]]; then
+        # The follower's stream starts from the Mac's last saved block.
+        echo "Record of $1: copied to this Mac once its database is up (psql $db). See sync/$1.log"
     else
-        echo "lane: could not copy $1's record to this Mac" >&2
+        echo "lane: could not copy $1's record to this Mac${new:+. See sync/$1.log}" >&2
         return 1
     fi
     if ! pgrep -qf -- "lane follow $1 $vm"; then
