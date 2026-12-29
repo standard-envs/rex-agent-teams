@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `scripts/secrets_hidden.py` hides plain-Docker `rex-keys` MCP URL stand-in path tokens (`http://lane-keys:7070/<token>/...`) alongside Docker `sbx` `/gateways/sk/` tokens, while leaving tokenless `http://lane-keys:7070/api/mcp` paths unchanged.
+- Skills: `orchestrator-loop` prohibits opening `--human` `ASK-*` blockers for review-bot questions already settled by the user's ticket or approved plan, and requires checking Pick-up-here and linked tracker comments on wake while any `--human` `ASK-*` ticket is open.
 - Lanes on the sandbox service get the 50 GB disk that comes with `size = "large"`, in place of 100 GB. The manifest no longer sets `disk_gb`. A new launch gets it; a running lane keeps its disk.
 - The Sprint eval's grader always gives a finished run a score. A check it finds no proof for now fails; before, one such check held back the whole score. Every check's reason is written beside its score. Regrade older runs before comparing them.
 - Lanes on the sandbox service can send their traces to a chosen workflow with `LANE_WORKFLOW` or `LANE_WORKFLOW_ID`: `./build stage` resolves a name with `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` from `.env` and bakes only the UUID into the staged image as `SE_WORKFLOW_ID`; the key never enters the stage or image, an unresolved name fails the build, and unset falls back to the setup's workflow. Changing it needs a new `LANE_CLOUD=se ./lane build` or `up`, and a host image with the workflow-override relay.

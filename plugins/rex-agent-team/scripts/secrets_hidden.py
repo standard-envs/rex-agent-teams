@@ -24,6 +24,7 @@ TOKENS = re.compile(
     r"|lin_api_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}"  # Linear, Hugging Face, npm
     r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"  # JWT
     r"|(?<=/gateways/sk/)[A-Za-z0-9_-]{16,}"  # a Docker MCP gateway URL's key, as `pi mcp list` prints it (2026-12-19)
+    r"|(?<=//lane-keys:7070/)[0-9a-fA-F]{48}(?![A-Za-z0-9_-])"  # a plain-Docker rex-keys MCP URL's 48-hex stand-in token
     # a private key, or the start of one that was cut off, with any Proc-Type and DEK-Info lines
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
     r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|(?:\\n|[A-Za-z0-9+/=\s,:-]){60,})"
@@ -54,7 +55,7 @@ NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
 # What every match of the patterns above contains, for `may_hold`: a new pattern needs its fixed part here.
 FIXED = (
     "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "AKIA", "ASIA", "AIza", "ya29.", "xoxa-", "xoxb-",
-    "xoxp-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "lin_api_", "hf_", "npm_", "eyJ", "/gateways/sk/", "PRIVATE KEY",
+    "xoxp-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "lin_api_", "hf_", "npm_", "eyJ", "/gateways/sk/", "//lane-keys:7070/", "PRIVATE KEY",
     "KEY=", "TOKEN=", "SECRET=", "PASSWORD=", "PASSWD=", "\\u", "\\/",  # the last two: JSON can spell any of these with them
 )  # fmt: skip
 FIXED_ANY_CASE = ("cookie", "secret_access_key", "secretaccesskey")

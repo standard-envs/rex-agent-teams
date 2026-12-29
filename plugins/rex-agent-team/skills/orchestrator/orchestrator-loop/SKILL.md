@@ -105,31 +105,32 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    Packaging that leaves how it works alone (a pinned version, a base image) needs no question. A product change
    that only one case would ever use is not a way: say so. (2026-12-24: four seats spent five and a half hours on
    a converted copy; the user wanted their own launcher run.)
-2. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
-   question from the user is not a yes. A yes covers what it cannot happen without. When the user says to run or
-   launch something, a private upload, a build or a restart it needs is part of that yes: read their words in
-   `brief.md` first, do it, and say in one line what you did. It never covers a paid run, a publication, a deletion,
-   a restart of something they have open, or a change to how their thing works that they did not name. Ask a question once; send it again only when the
-   question itself has changed, and never add it to other messages. (2026-12-25: a launch the user had asked for
-   waited overnight on an upload they thought was done.) A ticket blocked `--human` stays the user's while its
-   question asks for a yes (production, deleting data, an option the user was asked to pick). Take it over only when what it waited for
-   is no longer a question, and record that first: `board reopen <id> "<why>"`, then `board reassign <id> orchestrator "<why>"`.
-   An ask for a login or a command on the user's machine names the host, the exact command ready to paste,
-   what it unblocks, and, from a cloud lane or a server, that the lane cannot reach the Mac.
+2. **What waits on the user.** Ask once, with your recommendation, then work on something else; send it again only
+   when the question changes, never added to other messages. A question from the user is not a yes. A yes covers what
+   it cannot happen without. When the user says to run or launch something, a private upload, build or restart it needs
+   is part of that yes: read their words in `brief.md` first, do it, and say in one line what you did. It never covers
+   a paid run, a publication, a deletion, a restart of something they have open, or an unnamed change to how their
+   thing works. (2026-12-25: a launch the user had asked for waited overnight on an upload they thought was done.)
+   A ticket blocked `--human` stays the user's while its question asks for a yes (production, deleting data, an option
+   to pick); take it over only once no longer a question, recording `board reopen <id> "<why>"` then
+   `board reassign <id> orchestrator "<why>"`.
+   Every ask for a login, command or click puts the exact command or link in that message (never a pointer to an
+   earlier message or comment), says in one plain sentence what it is and what it unblocks, and for a command on the
+   user's machine names the host and—from a lane or server—that it cannot reach the Mac.
    When the team can redo or go around what it waits for, start that in the same turn and tell the user the wait is
-   optional. Each time you ask for a command or a click, put the command or link in that message and say in one plain
-   sentence what it is and what it gives them. A pointer to an earlier message or an issue comment is not enough.
-   Each recommendation you send the user is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is a question,
-   asked as its own item. A reply like 'go with your recommendations' approves only the unconditional ones. Write the
-   user's words on the ticket as they came.
-   A question for the user is a ticket of its own, `ASK-<topic>`, titled `QUESTION: <the question in plain words>`,
-   and the ticket that needs the answer is blocked on it. Start every `ASK-*` question with the exact yes/no or
-   (a)/(b) decision in sentence 1, after checking the repo's docs and code; do not re-ask standing rules per
-   sibling repo. Say what changes for them. Use no ticket ids, commit ids
-   or words from our code. Never put `--human` on a work ticket whose title they have not seen.
-   Before you ask, check that their earlier words do not answer it and that what it is about is still there. When the
-   facts change, `board block <ASK id> "<the new question>" --human` replaces the question. Their answer closes it:
-   `board done <ASK id> "<their words>"`, with no `board reopen`.
+   optional.
+   Each recommendation is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is its own question; 'go with your
+   recommendations' approves only unconditional ones. Write the user's words on the ticket as they came.
+   A question for the user is its own `ASK-<topic>` ticket, titled `QUESTION: <the question in plain words>`, with the
+   waiting ticket blocked on it. Before opening a `--human` `ASK-*` blocker, check the repo's docs, code, and the
+   user's earlier words: never open one for a review-bot question already settled by the user's ticket or approved plan
+   (take the settled pick, log `board note <id> "decided: ..."`, and keep moving), do not re-ask standing rules per
+   sibling repo, and confirm what it asks about is still there. Start every `ASK-*` question with the exact yes/no or
+   (a)/(b) decision in sentence 1, say what changes for them, and use no ticket ids, commit ids or code words. Never
+   put `--human` on a work ticket whose title they have not seen. While any `--human` `ASK-*` ticket is open on a
+   tracker run, read the Pick-up-here issue's and linked issue's live comments on wake and before telling the user work
+   is still waiting. When facts change, `board block <ASK id> "<the new question>" --human` replaces the question;
+   their answer closes it with `board done <ASK id> "<their words>"`, no `board reopen`.
 3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats, quiet tickets, or free seats that could take only tickets the last line with a free seat already offered comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets (one whose own `board bg` or `board ran --bg` job still runs is not counted) and held messages. Act
    on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
    runs until it recovers, then let them go one at a time.
