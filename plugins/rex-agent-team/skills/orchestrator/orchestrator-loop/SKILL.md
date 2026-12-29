@@ -425,9 +425,9 @@ another patch of that class is an automatic F for seat and orchestrator. For mis
 first redesign ruling uses an existing parser (`ast`, `shlex`, JSON output) or narrows the claim—never adds
 scan cases. When `board.py` alerts `>= 5` findings since redesign, or `board finding <id>` shows 2+
 classes hitting one helper or state machine before Stop 2 or a review round (outside independent doc/copy
-typos on one clean pass), read those findings in the PR's reviews. If two share one cause, record the shared
-class (`board finding <id> <n>`) to trigger the redesign stop and move off MEDIUM. If every cause differs, record
-nothing and let the ticket go on. If `minder` reports a model-looping error on a ticket already in multi-round rework,
+typos on one clean pass), read those findings in the PR's reviews, or before the PR in the seat's Stop 2 diff
+file. If two share one cause, record the shared class (`board finding <id> <n>`) to trigger the redesign stop
+and move off MEDIUM. If every cause differs, record nothing and let the ticket go on. If `minder` reports a model-looping error on a ticket already in multi-round rework,
 reassign to a higher-rung seat instead of restarting the same seat.
 
 ## Merging

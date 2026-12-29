@@ -393,6 +393,7 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                        "covers only itself, its sub-issues and what they need",
                                        "never joins without the user's yes",
                                        "`board finding <id>` shows 2+ classes hitting one helper",
+                                       "read those findings in the PR's reviews, or before the PR in the seat's Stop 2 diff file",
                                        "If every cause differs, record nothing"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line",
