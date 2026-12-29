@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+import fnmatch
 import hashlib
 import json
 import os
@@ -21,25 +22,46 @@ ENV = TASK / "environment"
 API = runpy.run_path(str(TASK / "application.py"))
 
 VALID_PLUGIN_SOURCES = ("original", "current")
-_PLUGIN_SKIP_NAMES = frozenset(
-    {
-        ".git",
-        ".DS_Store",
-        "__pycache__",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".venv",
-        "venv",
-        "node_modules",
-        ".worktrees",
-        "evals",
-        ".env",
-        "lanes.csv",
-        "lanes.csv.lock",
-        ".playwright-cli",
-        "local",
-    }
+_PLUGIN_SKIP_PATTERNS = (
+    # Credential and private files matching team_task._NEVER_COPIED (case-insensitive).
+    ".git",
+    ".env",
+    ".env.*",
+    ".ds_store",
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    ".aws",
+    ".ssh",
+    ".gnupg",
+    ".kube",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "id_rsa",
+    "id_rsa.*",
+    "id_ed25519",
+    "id_ed25519.*",
+    "id_ecdsa",
+    "id_ecdsa.*",
+    "id_dsa",
+    "id_dsa.*",
+    # Build, cache, and local workspace artifacts.
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "node_modules",
+    ".worktrees",
+    "evals",
+    "lanes.csv",
+    "lanes.csv.lock",
+    ".playwright-cli",
+    "local",
+    "*.pyc",
 )
 _SANDBOX_SAFE_DIRS = ("home", "bin", "etc")
 _SANDBOX_SAFE_FILES = ("lane.json", "sandbox.md", "sync/carry-in.sql")
@@ -58,22 +80,28 @@ _PROTECTED_TAR_ROOTS = frozenset(
 
 
 def _skip_plugin_entry(name):
-    return name in _PLUGIN_SKIP_NAMES or name.startswith(".env.") or name.endswith(".pyc")
+    lowered = name.lower()
+    return any(fnmatch.fnmatchcase(lowered, pattern) for pattern in _PLUGIN_SKIP_PATTERNS)
 
 
 def resolve_plugin_source(plugin_source=None, plugin_dir=None, default_plugin=None):
     """Resolve `(mode, plugin_path)` for runtime plugin injection (`original` vs `current`)."""
-    raw_source = (
-        plugin_source
-        or os.environ.get("REX_PLUGIN_SOURCE")
-        or os.environ.get("GYM_PLUGIN_SOURCE")
-        or ""
-    ).strip().lower()
-    raw_dir = (
-        str(plugin_dir)
-        if plugin_dir is not None and str(plugin_dir).strip()
-        else (os.environ.get("REX_PLUGIN_DIR") or os.environ.get("GYM_PLUGIN_DIR") or "")
-    ).strip()
+    arg_source = (plugin_source or "").strip().lower()
+    arg_dir = str(plugin_dir).strip() if plugin_dir is not None else ""
+    if arg_source or arg_dir:
+        raw_source = arg_source
+        raw_dir = arg_dir
+    else:
+        raw_source = (
+            os.environ.get("REX_PLUGIN_SOURCE")
+            or os.environ.get("GYM_PLUGIN_SOURCE")
+            or ""
+        ).strip().lower()
+        raw_dir = (
+            os.environ.get("REX_PLUGIN_DIR")
+            or os.environ.get("GYM_PLUGIN_DIR")
+            or ""
+        ).strip()
     if not raw_source:
         mode = "current" if raw_dir else "original"
     elif raw_source in VALID_PLUGIN_SOURCES:

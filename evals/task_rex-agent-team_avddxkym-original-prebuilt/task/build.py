@@ -58,9 +58,6 @@ LOCKFILE_NAMES = frozenset(
 PREBUILT_SERVICES_REPO = "rex-prebuilt-services"
 PREBUILT_RUNTIME_REPO = "rex-prebuilt-runtime"
 PREBUILT_DEPS_REPO = "rex-prebuilt-deps"
-PREBUILT_LANE_REPO = "rex-prebuilt-lane"
-# Backward-compatible alias retained for callers expecting the prior repo constant name.
-PREBUILT_LANE_BASE_REPO = PREBUILT_RUNTIME_REPO
 
 _BASE_STAGE_RE = re.compile(
     r"(?m)^(?:ARG\s+BASE_IMAGE=[^\n]+\n)?FROM\s+(?:docker\.io/sbx/shell-image:latest|\$\{BASE_IMAGE\})\s+AS\s+lane$"
@@ -73,9 +70,73 @@ _LEGACY_PREP_BLOCK_RE = re.compile(
     r"^RUN\s+env\s*\|\s*grep\s+-E\s+[^\n]*sandbox-persistent\.sh[^\n]*\n"
 )
 _IMAGE_REF_RE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(?:@sha256:[a-f0-9]{64})?$"
+    r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]{1,5})?/)?"
+    r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?"
+    r"(?:@sha256:[a-f0-9]{64})?$"
 )
-_REGISTRY_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*(?:/[A-Za-z0-9._-]+)*$")
+_REGISTRY_PREFIX_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]{1,5})?(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$"
+)
+_HISTORY_REPO_RE = re.compile(r"^https://[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+$")
+_HISTORY_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _validate_history_repository(repo):
+    cleaned = (repo or "").strip()
+    if (
+        not cleaned
+        or ".." in cleaned
+        or "@" in cleaned
+        or any(ch.isspace() for ch in cleaned)
+        or not _HISTORY_REPO_RE.fullmatch(cleaned)
+    ):
+        raise ValueError(f"Invalid HISTORY_REPOSITORY: {repo!r}")
+    return cleaned
+
+
+def _validate_history_commit(commit):
+    cleaned = (commit or "").strip()
+    if not _HISTORY_COMMIT_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid HISTORY_COMMIT: {commit!r}")
+    return cleaned
+
+
+def _dockerfile_needs_history(services):
+    dockerfile = Path(services) / "Dockerfile"
+    if not dockerfile.is_file() or dockerfile.is_symlink():
+        return False
+    text = dockerfile.read_text(encoding="utf-8", errors="ignore")
+    return "HISTORY_REPOSITORY" in text or "HISTORY_COMMIT" in text
+
+
+def _history_inputs(env, *, required=False):
+    """Read and validate full-history build args from `sources.json` and `initial-state.json`."""
+    env = Path(env)
+    sources_path = env / "sources.json"
+    opening_path = env / "initial_state" / "initial-state.json"
+    repo = None
+    if sources_path.is_file() and not sources_path.is_symlink():
+        repo = json.loads(sources_path.read_text(encoding="utf-8")).get("repository")
+    commit = None
+    if opening_path.is_file() and not opening_path.is_symlink():
+        commit = json.loads(opening_path.read_text(encoding="utf-8")).get("base_sha")
+    if not repo:
+        if required:
+            raise ValueError(
+                "Missing 'repository' in environment/sources.json required to fetch full Git history."
+            )
+        return {}
+    if not commit:
+        if required:
+            raise ValueError(
+                "Missing 'base_sha' in environment/initial_state/initial-state.json required to fetch full Git history."
+            )
+        return {}
+    return {
+        "HISTORY_REPOSITORY": _validate_history_repository(repo),
+        "HISTORY_COMMIT": _validate_history_commit(commit),
+    }
 
 
 def _validate_image_ref(ref):
@@ -181,7 +242,7 @@ def _split_lane_recipe(raw_recipe):
     return runtime_head, overlay_body, check_tail
 
 
-def services_key(services, platform):
+def services_key(services, platform, *, history_repository=None, history_commit=None):
     """Content key for the state-free services image (excludes runtime-injected release.json)."""
     services = Path(services)
     digest = hashlib.sha256()
@@ -189,6 +250,16 @@ def services_key(services, platform):
     digest.update(platform.encode("utf-8"))
     digest.update(b"\0")
     _hash_tree(digest, services, exclude_rel=("release.json",))
+    if history_repository or history_commit:
+        digest.update(b"history-v1\0")
+        digest.update(
+            (_validate_history_repository(history_repository) if history_repository else "").encode("utf-8")
+        )
+        digest.update(b"\0")
+        digest.update(
+            (_validate_history_commit(history_commit) if history_commit else "").encode("ascii")
+        )
+        digest.update(b"\0")
     return digest.hexdigest()[:16]
 
 
@@ -207,30 +278,6 @@ def runtime_key(plugin, platform):
     digest.update(b"\0")
     digest.update(runtime_head.encode("utf-8"))
     return digest.hexdigest()[:16]
-
-
-def overlay_key(plugin, platform):
-    """Content key for the thin plugin/sandbox overlay applied on top of `deps` (~3s build)."""
-    plugin = Path(plugin)
-    sandbox = plugin / "docker-sandbox-environments"
-    _, overlay_body, _ = _split_lane_recipe((sandbox / "lane.dockerfile").read_text())
-    digest = hashlib.sha256()
-    digest.update(b"lane-overlay-v1\0")
-    digest.update(platform.encode("utf-8"))
-    digest.update(b"\0")
-    digest.update(overlay_body.encode("utf-8"))
-    digest.update(b"\0")
-    for name in ("home", "bin", "etc"):
-        _hash_tree(digest, sandbox / name, prefix=f"sandbox/{name}")
-    for name in ("lane.json", "sandbox.md", "check", "sync/carry-in.sql"):
-        _hash_entry(digest, f"sandbox/{name}", sandbox / name)
-    _hash_tree(digest, plugin, prefix="plugin", exclude_top=("docker-sandbox-environments",))
-    return digest.hexdigest()[:16]
-
-
-def lane_base_key(plugin, platform):
-    """Backward-compatible helper returning the runtime key (decoupled from plugin files)."""
-    return runtime_key(plugin, platform)
 
 
 def _parse_tree(entries):
@@ -447,18 +494,6 @@ def deps_key(runtime_identity, packages_recipe, lock_digest, packages_dir, platf
     return digest.hexdigest()[:16]
 
 
-def lane_key(d_key, ov_key, platform):
-    """Content key for the final runnable lane image (thin plugin/sandbox overlay over `deps`)."""
-    digest = hashlib.sha256()
-    digest.update(b"lane-v3\0")
-    digest.update(platform.encode("utf-8"))
-    digest.update(b"\0")
-    digest.update(d_key.encode("ascii"))
-    digest.update(b"\0")
-    digest.update(ov_key.encode("ascii"))
-    return digest.hexdigest()[:16]
-
-
 def _inspect_image_id(ref):
     done = subprocess.run(
         ["docker", "image", "inspect", "--format", "{{.Id}}", ref],
@@ -475,27 +510,43 @@ def _has_image(tag):
     return _inspect_image_id(tag) is not None
 
 
-def _resolve_base_runtime(base_image, platform):
-    """Ensure `--base-image` is available locally (pulling if absent) and return `(ref, identity)`."""
+def _pinned_digest(ref):
+    """Return the immutable `sha256:...` digest from a digest-pinned ref, or None."""
+    _, sep, digest = ref.partition("@")
+    return digest if sep and digest.startswith("sha256:") else None
+
+
+def _resolve_base_runtime(base_image, platform, *, cold=False):
+    """Ensure `--base-image` is available locally (re-pulling when `cold`) and return `(ref, identity)`."""
     ref = _validate_image_ref(base_image)
-    img_id = _inspect_image_id(ref)
+    pinned = _pinned_digest(ref)
+    img_id = None if cold else _inspect_image_id(ref)
     if not img_id:
         print(f"Pulling prebuilt base image {ref} ({platform})...", flush=True)
         subprocess.run(["docker", "pull", "--platform", platform, ref], check=True)
         img_id = _inspect_image_id(ref)
         if not img_id:
             raise RuntimeError(f"Base image {ref} could not be inspected after pull")
-    return ref, f"base:{img_id}"
+    return ref, f"base:{pinned or img_id}"
 
 
-def prebuilt_tags(platform, *, base_image=None, runtime_identity=None):
+def prebuilt_tags(platform, *, base_image=None, runtime_identity=None, cold=False):
     """Content-addressed local Docker tags for services, runtime, and deps (final prebuilt lane)."""
-    svc_key = services_key(ENV / "services", platform)
+    history = _history_inputs(ENV, required=_dockerfile_needs_history(ENV / "services"))
+    svc_key = services_key(
+        ENV / "services",
+        platform,
+        history_repository=history.get("HISTORY_REPOSITORY"),
+        history_commit=history.get("HISTORY_COMMIT"),
+    )
     if base_image:
         clean_base = _validate_image_ref(base_image)
         if runtime_identity is None:
-            img_id = _inspect_image_id(clean_base) if shutil.which("docker") else None
-            runtime_identity = f"base:{img_id}" if img_id else f"base-ref:{clean_base}"
+            pinned = _pinned_digest(clean_base)
+            if pinned:
+                runtime_identity = f"base:{pinned}"
+            else:
+                _, runtime_identity = _resolve_base_runtime(clean_base, platform, cold=cold)
         runtime_tag = clean_base
     else:
         rt_key = runtime_key(ENV / "plugin", platform)
@@ -685,7 +736,7 @@ def _try_pull_cached(local_tag, registry, platform):
 def _push_cached(local_tag, registry):
     """Push a newly built content-addressed layer to `<registry>/<local_tag>`."""
     if not registry:
-        return
+        raise ValueError("--push-prebuilt requires --registry.")
     remote = f"{registry}/{local_tag}"
     subprocess.run(["docker", "tag", local_tag, remote], check=True)
     subprocess.run(["docker", "push", remote], check=True)
@@ -703,15 +754,21 @@ def build(
     push_prebuilt=False,
 ):
     """Only send build inputs to Docker. Never include trial data or grading files."""
+    clean_registry = _validate_registry(registry) if registry else None
+    if push_prebuilt and not clean_registry:
+        raise ValueError(
+            "--push-prebuilt requires --registry (or REX_PREBUILT_REGISTRY / GYM_PREBUILT_REGISTRY)."
+        )
     stage_plugin(TASK)
     verify_dependencies(ENV / "services")
-    clean_registry = _validate_registry(registry) if registry else None
+    history = _history_inputs(ENV, required=_dockerfile_needs_history(ENV / "services"))
+    history_args = [f"--build-arg={name}={value}" for name, value in history.items()]
     cmd = ["docker", "build", "--platform", platform]
     if cold:
         cmd.extend(["--no-cache", "--pull"])
     if not prebuilt:
         subprocess.run(
-            [*cmd, "-t", prefix + ":services", str(ENV / "services")], check=True
+            [*cmd, *history_args, "-t", prefix + ":services", str(ENV / "services")], check=True
         )
         with tempfile.TemporaryDirectory() as tmp:
             lane_context(Path(tmp), include_opening=True)
@@ -732,8 +789,18 @@ def build(
 
     resolved_base_ref = None
     resolved_runtime_id = None
+    base_resolved = False
     if base_image:
-        resolved_base_ref, resolved_runtime_id = _resolve_base_runtime(base_image, platform)
+        clean_base = _validate_image_ref(base_image)
+        pinned = _pinned_digest(clean_base)
+        if pinned and not cold:
+            resolved_base_ref = clean_base
+            resolved_runtime_id = f"base:{pinned}"
+        else:
+            resolved_base_ref, resolved_runtime_id = _resolve_base_runtime(
+                clean_base, platform, cold=cold
+            )
+            base_resolved = True
         print(f"Using prebuilt base runtime {resolved_base_ref} ({resolved_runtime_id})", flush=True)
 
     tags = prebuilt_tags(
@@ -755,7 +822,7 @@ def build(
         subprocess.run(["docker", "tag", svc_tag, prefix + ":services"], check=True)
     else:
         subprocess.run(
-            [*cmd, "-t", svc_tag, "-t", prefix + ":services", str(ENV / "services")],
+            [*cmd, *history_args, "-t", svc_tag, "-t", prefix + ":services", str(ENV / "services")],
             check=True,
         )
     if push_prebuilt and not svc_pulled:
@@ -796,6 +863,8 @@ def build(
                     )
             if push_prebuilt and not rt_pulled:
                 _push_cached(rt_tag, clean_registry)
+        elif not base_resolved:
+            _resolve_base_runtime(resolved_base_ref, platform, cold=cold)
 
         # 2b. Layer packages.dockerfile onto runtime/base image (never pass --pull for local tags).
         deps_cmd = ["docker", "build", "--platform", platform]
@@ -889,13 +958,19 @@ if __name__ == "__main__":
     args = parser.parse_args()
     platform = args.platform or engine_platform()
     if args.print_keys:
-        print(json.dumps(prebuilt_tags(platform, base_image=args.base_image), indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                prebuilt_tags(platform, base_image=args.base_image, cold=args.cold),
+                indent=2,
+                sort_keys=True,
+            )
+        )
     else:
         build(
             platform,
             args.prefix,
             args.cold,
-            prebuilt=bool(args.prebuilt or args.base_image or args.push_prebuilt),
+            prebuilt=bool(args.prebuilt or args.base_image or args.registry or args.push_prebuilt),
             base_image=args.base_image,
             registry=args.registry,
             push_prebuilt=args.push_prebuilt,

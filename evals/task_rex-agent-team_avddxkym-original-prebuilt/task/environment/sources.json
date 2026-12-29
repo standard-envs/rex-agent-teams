@@ -5,6 +5,7 @@
     "runtime-map.json": "ff111727988f977634f3e88c060aa86db0429c317c4b45a3106694e7d59a2384",
     "advance.pack": "a957d2e8c3c919a342a269c74d6362e7f042c4c08b4b75800097229f4eec8cbc"
   },
+  "repository": "https://github.com/standard-envs/standard-environments",
   "ocr": {
     "repository": "https://github.com/davidbzyk/open-code-review"
   },

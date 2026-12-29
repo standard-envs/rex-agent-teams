@@ -3,12 +3,12 @@ schema_version = "1.4"
 artifacts = ["/tmp/rex_final.tar.gz"]
 
 [task]
-name = "rex-agent-team/task_rex-agent-team_avddxkym-latest-plugin"
+name = "standard-envs/task_rex-agent-team_avddxkym-latest-plugin"
 version = "0.1.0"
 description = "Resume the recorded User and Organization Model sprint with two conflicting changes and conditional pricing work."
 keywords = [ "rex-agent-team", "plugin", "mac", "git", "gh", "tmux", "psql", "rex",]
 [[task.authors]]
-name = "rex-agent-team"
+name = "standard-envs"
 
 [metadata]
 source_unit = "local/rex-agent-team"

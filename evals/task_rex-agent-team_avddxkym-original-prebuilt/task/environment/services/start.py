@@ -18,6 +18,7 @@ from refresh import refresh
 
 SEED = Path("/seed")
 LAB = Path("/lab")
+HISTORY = Path("/opt/history")
 STORE = Path("/tmp/ghdata")
 PG = Path("/tmp/database")
 READY = Path("/tmp/ready")
@@ -65,7 +66,9 @@ def import_forge(board, opening, repo, auth):
 
     with (SEED / "history.pack").open("rb") as pack:
         git("index-pack", "--stdin", stdin=pack, stdout=subprocess.DEVNULL)
-    shutil.copyfile(SEED / "shallow", disk / "shallow")
+    # The image holds every earlier commit, so the forge serves the whole history.
+    for part in HISTORY.iterdir():
+        shutil.copyfile(part, disk / "objects/pack" / part.name)
     git("symbolic-ref", "HEAD", "refs/heads/" + base)
 
     def restore_branch(name, sha):

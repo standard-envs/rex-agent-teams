@@ -1,4 +1,8 @@
 """Run one team eval. Read only the declared settings and never execute an env file."""
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import hashlib
 import http.client
 import ipaddress
@@ -51,9 +55,14 @@ FIELDS = {
     "GYM_PLUGIN_SOURCE", "GYM_PLUGIN_DIR",
 }
 _IMAGE_REF_RE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(?:@sha256:[a-f0-9]{64})?$"
+    r"^(?:[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]{1,5})?/)?"
+    r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?"
+    r"(?:@sha256:[a-f0-9]{64})?$"
 )
-_REGISTRY_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*(?:/[A-Za-z0-9._-]+)*$")
+_REGISTRY_PREFIX_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*(?::[0-9]{1,5})?(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$"
+)
 
 
 # Only opt in through the task file. An unrelated login in the parent shell
@@ -155,6 +164,51 @@ def workspace_sources(workspace):
     return sources
 
 
+def _verify_vendored_runtime(pin, lock, lines):
+    """Verify `task/wheels.json` and local wheel digests for an offline/site vendored runtime."""
+    wheels_path = HERE / "task" / "wheels.json"
+    if wheels_path.is_symlink() or not wheels_path.is_file():
+        sys.exit("Missing task/wheels.json for vendored runtime.")
+    wheels_bytes = wheels_path.read_bytes()
+    lock_bytes = lock.read_bytes()
+    expected = "vendored:" + hashlib.sha256(wheels_bytes + lock_bytes).hexdigest()
+    if pin != expected:
+        sys.exit("The launcher, task/wheels.json, and requirements.lock do not match.")
+    try:
+        records = json.loads(wheels_bytes)
+    except ValueError:
+        sys.exit("Invalid task/wheels.json.")
+    if not isinstance(records, dict) or not records:
+        sys.exit("Invalid task/wheels.json.")
+    task_root = (HERE / "task").resolve()
+    for rel_name, record in records.items():
+        if (
+            not isinstance(rel_name, str)
+            or not isinstance(record, dict)
+            or not isinstance(record.get("sha256"), str)
+        ):
+            sys.exit(f"Invalid wheel entry in task/wheels.json: {rel_name}")
+        rel = Path(rel_name)
+        if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+            sys.exit(f"Invalid wheel path in task/wheels.json: {rel_name}")
+        cur = HERE / "task"
+        for part in rel.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                sys.exit(f"Refusing linked wheel: {rel_name}")
+        if (
+            not cur.is_file()
+            or not cur.resolve().is_relative_to(task_root)
+            or hashlib.sha256(cur.read_bytes()).hexdigest() != record["sha256"]
+        ):
+            sys.exit(f"Missing or changed wheel: {rel_name}")
+    if any(
+        line.strip().startswith(("harbor @ git+", "harbor-rewardkit @ git+", "team-harness @ git+"))
+        for line in lines
+    ):
+        sys.exit("Vendored requirements.lock must not reference private git URLs.")
+
+
 def runtime(pin, path):
     # Private launchers use the exact interpreter selected during generation.
     if pin == "local":
@@ -167,15 +221,25 @@ def runtime(pin, path):
     version = lines[0].removeprefix("# Python ")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         sys.exit("Expected a Python release in the requirements.lock header.")
-    # Team Harness and Harbor come with the eval, because their repositories are private.
-    wheels = HERE / "task/vendor/launcher"
-    records = json.loads((wheels / "wheels.json").read_text())
-    if pin not in {record["commit"] for record in records.values()}:
-        sys.exit("The launcher and wheels.json specify different Team Harness versions.")
-    for name, record in records.items():
-        wheel = wheels / name
-        if wheel.is_symlink() or not wheel.is_file() or hashlib.sha256(wheel.read_bytes()).hexdigest() != record["sha256"]:
-            sys.exit(f"Missing or changed wheel: {name}")
+    vendored = pin.startswith("vendored:")
+    if vendored:
+        _verify_vendored_runtime(pin, lock, lines)
+        env = base_env()
+    else:
+        if f"team-harness @ git+${{TEAM_HARNESS_GIT_URL}}@{pin}" not in lines:
+            sys.exit("The launcher and requirements.lock specify different Team Harness versions.")
+        values = settings(path) if path.is_file() else {}
+        keys = ("TEAM_HARNESS_GIT_URL", "HARBOR_GIT_URL")
+        sources = {k: os.environ.get(k) or values.get(k) for k in keys}
+        workspace = os.environ.get("TRACE_TO_SKILL_WORKSPACE")
+        if workspace and not all(sources.values()):
+            saved = workspace_sources(workspace)
+            sources = {k: v or saved.get(k) for k, v in sources.items()}
+        for name, url in sources.items():
+            if not url or not re.fullmatch(r"https://[\w.-]+/[\w./-]+", url):
+                sys.exit(f"Set {name} to the credential-free HTTPS clone URL in .env. See README.md.")
+        env = installer_env()
+        env.update(sources)
 
     # uv syncs only the launcher's own environment. Model credentials stay out of setup.
     root = HERE / ".eval-venv"
@@ -185,15 +249,28 @@ def runtime(pin, path):
     python = bindir / "python"
     os.environ.pop("PYTHONPATH", None)
     os.environ.pop("PYTHONHOME", None)
-    env = installer_env()
-    if not python.is_file():
-        subprocess.run(["uv", "venv", "--python", version, str(root), "--no-config"],
-                       check=True, env=env)
-    elif subprocess.check_output([python, "-I", "-c", "import platform; print(platform.python_version())"],
-                                 text=True, env=env).strip() != version:
-        sys.exit(f"Recreate .eval-venv with Python {version}. See README.md.")
-    subprocess.run(["uv", "pip", "sync", "--python", str(python), "--strict", "--no-config", str(lock)],
-                   check=True, cwd=HERE, env=env)
+
+    def _sync():
+        if not python.is_file():
+            subprocess.run(["uv", "venv", "--python", version, str(root), "--no-config"],
+                           check=True, env=env)
+        elif subprocess.check_output([python, "-I", "-c", "import platform; print(platform.python_version())"],
+                                     text=True, env=env).strip() != version:
+            sys.exit(f"Recreate .eval-venv with Python {version}. See README.md.")
+        subprocess.run(["uv", "pip", "sync", "--python", str(python), "--strict", "--no-config", str(lock)],
+                       check=True, cwd=HERE, env=env)
+
+    lock_file = HERE / ".eval-venv.lock"
+    if fcntl is not None:
+        if lock_file.is_symlink():
+            sys.exit("Refusing linked .eval-venv.lock.")
+        flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(lock_file, flags, 0o600)
+        with os.fdopen(fd, "a") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            _sync()
+    else:
+        _sync()
     return str(python), [str(bindir / "harbor")]
 
 
@@ -418,15 +495,36 @@ def model_replacements(values):
     return out
 
 
-def _native_lineup_rows(task_dir, members):
+def _native_lineup_rows(task_dir, members, *, env_values=None):
     """Return `(seat_name, cli, model)` rows from the active Rex plugin lineup after lineup.py overrides."""
+    fallback = env_values or {}
     candidates = []
-    active_source = (
-        os.environ.get("REX_PLUGIN_SOURCE") or os.environ.get("GYM_PLUGIN_SOURCE") or ""
+    env_source = (
+        os.environ.get("REX_PLUGIN_SOURCE")
+        or os.environ.get("GYM_PLUGIN_SOURCE")
+        or ""
     ).strip().lower()
-    active_dir = (
-        os.environ.get("REX_PLUGIN_DIR") or os.environ.get("GYM_PLUGIN_DIR") or ""
+    env_dir = (
+        os.environ.get("REX_PLUGIN_DIR")
+        or os.environ.get("GYM_PLUGIN_DIR")
+        or ""
     ).strip()
+    if env_source or env_dir:
+        active_source = env_source or "current"
+        active_dir = "" if active_source == "original" else env_dir
+    else:
+        fb_source = (
+            fallback.get("REX_PLUGIN_SOURCE")
+            or fallback.get("GYM_PLUGIN_SOURCE")
+            or ""
+        ).strip().lower()
+        fb_dir = (
+            fallback.get("REX_PLUGIN_DIR")
+            or fallback.get("GYM_PLUGIN_DIR")
+            or ""
+        ).strip()
+        active_source = fb_source or ("current" if fb_dir else "")
+        active_dir = "" if active_source == "original" else fb_dir
     if active_source == "current" and active_dir:
         cand = Path(active_dir).expanduser()
         if not cand.is_symlink() and cand.is_dir():
@@ -493,7 +591,7 @@ def _native_lineup_rows(task_dir, members):
     return rows
 
 
-def _validate_replacements_against_task(replacements, *, override=""):
+def _validate_replacements_against_task(replacements, *, override="", env_values=None):
     """Verify runtime model overrides match task/task.toml, native lineup, and opening CLI rules before containers start."""
     if not replacements and not override:
         return
@@ -516,7 +614,7 @@ def _validate_replacements_against_task(replacements, *, override=""):
         for m in members
         if m.get("model")
     }
-    for sname, cli, model in _native_lineup_rows(task_dir, members):
+    for sname, cli, model in _native_lineup_rows(task_dir, members, env_values=env_values):
         if sname:
             known_seats.add(sname)
         if cli:
@@ -570,7 +668,7 @@ def configure(path):
     # Validate model overrides early so a typo stops before containers or billing start.
     override = model_override({**values, **{k: os.environ[k] for k in ("TEAM_MODEL_OVERRIDE",) if k in os.environ}})
     replacements = model_replacements({**values, **{k: os.environ[k] for k in ("TEAM_MODEL_REPLACEMENTS",) if k in os.environ}})
-    _validate_replacements_against_task(replacements, override=override)
+    _validate_replacements_against_task(replacements, override=override, env_values=values)
     url, key = proxy_pair(values)
     for name, value in values.items():
         if not team_field(name) and not name.startswith("LANE_PROXY"):
@@ -653,9 +751,32 @@ def _task_prebuilt_meta(task):
         import tomllib
         with task_toml.open("rb") as handle:
             meta = tomllib.load(handle).get("metadata", {}).get("prebuilt")
-    except (ImportError, OSError, ValueError):
+        return meta if isinstance(meta, dict) else {}
+    except ImportError:
+        pass
+    except (OSError, ValueError):
         return {}
-    return meta if isinstance(meta, dict) else {}
+    # Fallback for hosts whose outer system python3 predates 3.11 (before .eval-venv exists).
+    try:
+        lines = task_toml.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    in_section = False
+    meta = {}
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("["):
+            in_section = stripped == "[metadata.prebuilt]"
+            continue
+        if in_section and "=" in stripped:
+            key, _, val = stripped.partition("=")
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                meta[key] = val[1:-1]
+    return meta
 
 
 def _build_supports_flag(script, flag):
@@ -670,6 +791,89 @@ def _build_supports_flag(script, flag):
 def _build_supports_prebuilt(script):
     """Older published tasks predate --prebuilt and exit on an unknown build flag."""
     return _build_supports_flag(script, "--prebuilt")
+
+
+def _resolve_own_image_plan(
+    task,
+    launch,
+    *,
+    prebuilt=False,
+    base_image=None,
+    registry=None,
+    push_prebuilt=False,
+    env=None,
+):
+    """Resolve prebuilt image policy and build flags from CLI args, environment, task metadata, and build.py."""
+    source_env = os.environ if env is None else env
+    build_script = task / launch["build"]
+    meta = _task_prebuilt_meta(task)
+    eff_base = (
+        base_image
+        or source_env.get("REX_BASE_IMAGE")
+        or source_env.get("GYM_PREBUILT_BASE_IMAGE")
+        or meta.get("base_image")
+        or ""
+    ).strip()
+    eff_registry = (
+        registry
+        or source_env.get("REX_PREBUILT_REGISTRY")
+        or source_env.get("GYM_PREBUILT_REGISTRY")
+        or meta.get("registry")
+        or ""
+    ).strip()
+    eff_push = (
+        push_prebuilt
+        or source_env.get("REX_PREBUILT_PUSH") == "1"
+        or source_env.get("GYM_PREBUILT_PUSH") == "1"
+    )
+    want_prebuilt = (
+        prebuilt
+        or bool(eff_base)
+        or bool(eff_registry)
+        or eff_push
+        or source_env.get("REX_PREBUILT") == "1"
+        or source_env.get("GYM_PREBUILT") == "1"
+    )
+    use_prebuilt = want_prebuilt and _build_supports_prebuilt(build_script)
+    notices = []
+    if want_prebuilt and not use_prebuilt:
+        notices.append(f"Task {launch['build']} does not support --prebuilt; rebuilding images fresh.")
+    clean_base = _valid_image_ref(eff_base) if (use_prebuilt and eff_base) else ""
+    clean_reg = _valid_registry(eff_registry) if (use_prebuilt and eff_registry) else ""
+    if use_prebuilt and eff_push and not clean_reg:
+        sys.exit("--push-prebuilt requires --registry (or REX_PREBUILT_REGISTRY / GYM_PREBUILT_REGISTRY).")
+    kinds = launch.get("images", {})
+    use_cached = bool(
+        use_prebuilt
+        and not eff_push
+        and kinds
+        and all(source_env.get(variable) for variable in kinds.values())
+    )
+    build_flags = []
+    if use_prebuilt:
+        build_flags.append("--prebuilt")
+        if clean_base:
+            if _build_supports_flag(build_script, "--base-image"):
+                build_flags.extend(["--base-image", clean_base])
+            else:
+                notices.append(f"Task {launch['build']} does not support --base-image; ignoring {clean_base}.")
+        if clean_reg:
+            if _build_supports_flag(build_script, "--registry"):
+                build_flags.extend(["--registry", clean_reg])
+                if eff_push and _build_supports_flag(build_script, "--push-prebuilt"):
+                    build_flags.append("--push-prebuilt")
+            else:
+                notices.append(f"Task {launch['build']} does not support --registry; ignoring {clean_reg}.")
+    return {
+        "want_prebuilt": want_prebuilt,
+        "use_prebuilt": use_prebuilt,
+        "use_cached": use_cached,
+        "base_image": clean_base,
+        "registry": clean_reg,
+        "push_prebuilt": eff_push,
+        "build_flags": build_flags,
+        "notices": notices,
+    }
 
 
 def own_images(
@@ -688,64 +892,28 @@ def own_images(
     env = {**base_env(), **{k: os.environ[k] for k in DOCKER_FIELDS if k in os.environ},
            "PYTHONDONTWRITEBYTECODE": "1"}
     build_script = task / launch["build"]
-    meta = _task_prebuilt_meta(task)
-    want_prebuilt = (
-        prebuilt
-        or bool(base_image)
-        or bool(push_prebuilt)
-        or bool(meta.get("base_image") or meta.get("registry"))
-        or os.environ.get("REX_PREBUILT") == "1"
-        or os.environ.get("GYM_PREBUILT") == "1"
+    plan = _resolve_own_image_plan(
+        task,
+        launch,
+        prebuilt=prebuilt,
+        base_image=base_image,
+        registry=registry,
+        push_prebuilt=push_prebuilt,
+        env=os.environ,
     )
-    use_prebuilt = want_prebuilt and _build_supports_prebuilt(build_script)
-    if want_prebuilt and not use_prebuilt:
-        print(f"Task {launch['build']} does not support --prebuilt; rebuilding images fresh.", flush=True)
+    for notice in plan["notices"]:
+        print(notice, flush=True)
     kinds = launch.get("images", {})
     if "setup" in launch:
         subprocess.run([python, "-I", str(task / launch["setup"])], check=True, env=env)
-    if use_prebuilt and kinds and all(os.environ.get(variable) for variable in kinds.values()):
+    if plan["use_cached"]:
         images = {variable: subprocess.check_output(
             ["docker", "image", "inspect", "--format", "{{.Id}}", os.environ[variable]], text=True, env=env).strip()
             for variable in kinds.values()}
         return {**images, "PYTHONDONTWRITEBYTECODE": "1"}
     prefix = "gym-" + secrets.token_hex(8)
     kept = "gym-" + hashlib.sha256(str(task).encode()).hexdigest()[:12]
-    build_cmd = [python, "-I", str(build_script), "--prefix", prefix]
-    if use_prebuilt:
-        build_cmd.append("--prebuilt")
-        eff_base = (
-            base_image
-            or os.environ.get("REX_BASE_IMAGE")
-            or os.environ.get("GYM_PREBUILT_BASE_IMAGE")
-            or meta.get("base_image")
-            or ""
-        ).strip()
-        eff_registry = (
-            registry
-            or os.environ.get("REX_PREBUILT_REGISTRY")
-            or os.environ.get("GYM_PREBUILT_REGISTRY")
-            or meta.get("registry")
-            or ""
-        ).strip()
-        eff_push = (
-            push_prebuilt
-            or os.environ.get("REX_PREBUILT_PUSH") == "1"
-            or os.environ.get("GYM_PREBUILT_PUSH") == "1"
-        )
-        if eff_base:
-            clean_base = _valid_image_ref(eff_base)
-            if _build_supports_flag(build_script, "--base-image"):
-                build_cmd.extend(["--base-image", clean_base])
-            else:
-                print(f"Task {launch['build']} does not support --base-image; ignoring {clean_base}.", flush=True)
-        if eff_registry:
-            clean_reg = _valid_registry(eff_registry)
-            if _build_supports_flag(build_script, "--registry"):
-                build_cmd.extend(["--registry", clean_reg])
-                if eff_push and _build_supports_flag(build_script, "--push-prebuilt"):
-                    build_cmd.append("--push-prebuilt")
-            else:
-                print(f"Task {launch['build']} does not support --registry; ignoring {clean_reg}.", flush=True)
+    build_cmd = [python, "-I", str(build_script), "--prefix", prefix, *plan["build_flags"]]
     try:
         subprocess.run(build_cmd, check=True, env=env)
         images = {variable: subprocess.check_output(
@@ -933,28 +1101,46 @@ With no arguments, run a live trial. See README.md for configuration.""")
                "print('Team Harness is ready with Harbor', m.version('harbor'))"]
         os.execve(cmd[0], cmd, harbor_env(""))
 
-    # Apply CLI plugin-toggle flags before configure() so early lineup checks see the active plugin.
+    # Apply plugin-toggle settings before configure() so early lineup checks see the active plugin.
+    # Precedence: CLI flags > exported environment > .env > [metadata.prebuilt] in task.toml.
     meta = _task_prebuilt_meta(HERE / "task")
-    eff_plugin_dir = plugin_dir or (
-        os.environ.get("REX_PLUGIN_DIR")
-        or os.environ.get("GYM_PLUGIN_DIR")
-        or ""
-    ).strip() or None
-    eff_plugin_source = plugin_source or (
+    dotenv_values = settings(path) if path.is_file() else {}
+    env_src = (
         os.environ.get("REX_PLUGIN_SOURCE")
         or os.environ.get("GYM_PLUGIN_SOURCE")
         or ""
     ).strip().lower() or None
-    if not eff_plugin_source and not eff_plugin_dir:
-        meta_dir = str(meta.get("plugin_dir") or "").strip() or None
-        meta_src = str(meta.get("plugin_source") or "").strip().lower() or None
-        if meta_dir:
-            eff_plugin_dir = _valid_plugin_dir(meta_dir)
-        if meta_src:
-            eff_plugin_source = _valid_plugin_source(meta_src)
-    elif eff_plugin_source == "original":
-        # An explicit --plugin-source original overrides any inherited plugin_dir.
-        eff_plugin_dir = None
+    env_dir = (
+        os.environ.get("REX_PLUGIN_DIR")
+        or os.environ.get("GYM_PLUGIN_DIR")
+        or ""
+    ).strip() or None
+    dotenv_src = (
+        dotenv_values.get("REX_PLUGIN_SOURCE")
+        or dotenv_values.get("GYM_PLUGIN_SOURCE")
+        or ""
+    ).strip().lower() or None
+    dotenv_dir = (
+        dotenv_values.get("REX_PLUGIN_DIR")
+        or dotenv_values.get("GYM_PLUGIN_DIR")
+        or ""
+    ).strip() or None
+    meta_src = str(meta.get("plugin_source") or "").strip().lower() or None
+    meta_dir = str(meta.get("plugin_dir") or "").strip() or None
+
+    eff_plugin_source = None
+    eff_plugin_dir = None
+    for tier_src, tier_dir in (
+        (plugin_source, plugin_dir),
+        (env_src, env_dir),
+        (dotenv_src, dotenv_dir),
+        (meta_src, meta_dir),
+    ):
+        if tier_src or tier_dir:
+            eff_plugin_source = tier_src or "current"
+            eff_plugin_dir = None if eff_plugin_source == "original" else tier_dir
+            break
+
     if eff_plugin_dir:
         eff_plugin_dir = _valid_plugin_dir(eff_plugin_dir)
         if not eff_plugin_source:
@@ -966,12 +1152,14 @@ With no arguments, run a live trial. See README.md for configuration.""")
     if eff_plugin_dir:
         os.environ["REX_PLUGIN_DIR"] = eff_plugin_dir
         os.environ["GYM_PLUGIN_DIR"] = eff_plugin_dir
-    elif eff_plugin_source == "original":
+    elif eff_plugin_source:
         os.environ.pop("REX_PLUGIN_DIR", None)
         os.environ.pop("GYM_PLUGIN_DIR", None)
 
     url, key, routes = configure(path)
-    # Re-resolve if .env supplied REX_PLUGIN_SOURCE / REX_PLUGIN_DIR without CLI flags.
+    if eff_plugin_source and not eff_plugin_dir:
+        os.environ.pop("REX_PLUGIN_DIR", None)
+        os.environ.pop("GYM_PLUGIN_DIR", None)
     final_src = (
         os.environ.get("REX_PLUGIN_SOURCE") or os.environ.get("GYM_PLUGIN_SOURCE") or "original"
     ).strip().lower()
