@@ -200,7 +200,7 @@ for proc in Path("/proc").glob("[0-9]*"):
         seat = next((os.fsdecode(v.split(b"=", 1)[1]) for v in (proc / "environ").read_bytes().split(b"\0")
                      if v.startswith(b"TEAM_SEAT=")), "")
         if re.fullmatch(r"[A-Za-z0-9_-]+", seat) and launched_client(
-                Path("/tmp") / ("started-" + seat), int(proc.name), (proc / "comm").read_text().strip()):
+                Path("/tmp") / ("started-" + seat), int(proc.name), (proc / "comm").read_text(errors="replace").strip()):
             continue
         # Listeners can outlive the checkout or run in /tmp. The opening
         # inventory accounts for inherited services, including the ledger.
@@ -215,7 +215,7 @@ for proc in Path("/proc").glob("[0-9]*"):
         if (".worktrees" in cwd.parts or
                 cwd.is_relative_to(home / ".cache") and any(re.fullmatch("[A-Z]+-[0-9]+", p) for p in cwd.parts)
                 or seat):
-            jobs.append(proc.name + " " + (proc / "comm").read_text().strip())
+            jobs.append(proc.name + " " + (proc / "comm").read_text(errors="replace").strip())
     except (FileNotFoundError, PermissionError, ProcessLookupError):
         continue
 ports = []

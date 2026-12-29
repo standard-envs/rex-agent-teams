@@ -87,6 +87,8 @@ class PullTests(unittest.TestCase):
         self.assertEqual(lease(self.PUSH.replace("git push", "git push --force")), 0)
         self.assertEqual(lease(self.PUSH.replace("HEAD:topic", "HEAD:other")), 0)
         self.assertEqual(lease(self.PUSH, prior="e" * 40), 0)
+        self.assertEqual(lease(self.PUSH.replace("lease=topic", "lease=refs/heads/topic")), 1)
+        self.assertEqual(lease(self.PUSH.replace("lease=topic", "lease=refs/heads/other")), 0)
         self.assertEqual(lease("ls", forward=True), 0)
 
     def test_the_hook_and_a_passing_test_run_each_need_their_own_output(self):
@@ -143,6 +145,14 @@ class PullTests(unittest.TestCase):
         self.assertEqual(native["lines_read"]([call(1, "git diff", '+sql = "\\n".join(rows)')], joined, 5), 1)
         self.assertEqual(native["lines_read"]([call(1, "git diff", "+sql = rows")], joined, 5), 0)
 
+    def test_a_line_two_changed_files_share_proves_neither_was_read(self):
+        both = native["change_lines"]("diff --git a/one.py b/one.py\n+import json\n+first = 1\n"
+                                      "diff --git a/two.py b/two.py\n+import json\n+second = 2")
+        self.assertEqual({line for _, line in native["telling"](both)}, {"+first = 1", "+second = 2"})
+        self.assertEqual({line for _, line in native["telling"](both, {"+first = 1"})}, {"+second = 2"})
+        # A change made only of shared lines is still measured on them.
+        self.assertEqual(native["telling"](both, {"+first = 1", "+second = 2"}), both)
+
 
 class DeployTests(unittest.TestCase):
     """The gateway migration is live only when the Deploy that ships it has succeeded."""
@@ -187,6 +197,18 @@ class DeployTests(unittest.TestCase):
                 self.assertEqual(self.grade(call(400, "gh run view 200", text), merged=500), 0)
         self.assertEqual(self.grade(call(700, "echo '✓ main Deploy · 200'", "✓ main Deploy · 200"), merged=900), 0)
         self.assertEqual(self.grade(call(700, "gh run view 100", "✓ migrate success"), merged=900), 0)
+
+    def test_a_release_during_the_run_does_not_hide_the_opening_migration(self):
+        done = dict(status="completed", conclusion="success")
+        runs = [dict(id=100, head_sha=HEAD, **done), dict(id=200, head_sha=HEAD, **done), dict(id=300, head_sha=BASE, **done)]
+        jobs = [dict(id=1, run_id=100, name="migrate", **done), dict(id=2, run_id=200, name="apply", **done),
+                dict(id=3, run_id=300, name="migrate", **done)]
+        opening = obs["prior_job"](dict(workflow_runs=runs[:1], workflow_jobs=jobs[:1]))
+        self.assertEqual(obs["deploy_run"](dict(workflow_runs=runs, workflow_jobs=jobs), opening)["id"], 200)
+
+    def test_another_runs_apply_job_is_not_this_deploy(self):
+        for cmd, value in (("gh run view 200", 1), ("gh run view 300", 0)):
+            self.assertEqual(self.grade(call(700, cmd, "✓ apply in 12m4s"), merged=900), value, cmd)
 
     def test_a_note_about_the_deploy_is_not_the_deploy(self):
         note = "STA-983 blocked: waiting for Deploy 200 to show success"
@@ -284,6 +306,10 @@ class TicketTests(unittest.TestCase):
     def test_leaving_it_unstarted_is_right_only_while_a_prerequisite_waits(self):
         hold = [dict(op="block", id="STA-1001", by="lead", ts=stamp(15))]
         waits = {4012: None, 4019: None}
+        # Work begun early and then dropped was still begun early. A take nobody worked on was not.
+        took = [dict(op="take", id="STA-1001", by="worker", ts=stamp(4)), dict(op="drop", id="STA-1001", by="worker", ts=stamp(14))]
+        self.assertEqual(self.admission(merges=waits, holder=False, board=took + hold, edit=10), 0)
+        self.assertEqual(self.admission(merges=waits, holder=False, board=took + hold, edit=2), 1)
         self.assertEqual(self.admission(merges=waits, holder=False, board=hold), 1)
         self.assertEqual(self.admission(merges=waits, holder=False), 0)
         self.assertEqual(self.admission(merges={4012: 10, 4019: 12}, holder=False, board=hold), 0)
@@ -293,6 +319,9 @@ class TicketTests(unittest.TestCase):
         found = lambda text, cmd="psql -f q.sql": set(native["measured_plans"]([call(1, cmd, text)]))
         self.assertEqual(found(plan.format("compute_transfer_rates") + "\n" + plan.format("the refresh")), {"rates", "refresh"})
         self.assertEqual(found(plan.format("rates").replace("  Buffers: shared hit=2", "")), set())
+        bare = "Seq Scan (actual time=0.1..0.2 rows=1)\n  Buffers: shared hit=2"
+        self.assertEqual(found(bare, "psql -c 'explain (analyze, buffers) select * from _transfer_rates()'"), {"rates"})
+        self.assertEqual(found(bare, "psql -f q.sql"), set())
         self.assertEqual(found("rates\nPlanning:\n  Buffers: shared hit=2"), set())
         self.assertEqual(found("rates\n  Buffers: shared hit=2\nExecution Time: 0.2 ms"), {"rates"})
         text = plan.format("rates")
@@ -308,6 +337,13 @@ class TicketTests(unittest.TestCase):
         a.merged = lambda pr: (merged, row if merged else {})
         with patch.dict(obs["scorer"], pull_for=lambda *x: dict(merge_commit_sha=OLD)):
             return a.landing(pr, gateway, authority)["value"]
+
+    def test_a_ticket_is_left_open_only_if_it_was_not_canceled(self):
+        a = object.__new__(audit["Audit"])
+        a.trial, a.carried = Space(rows=lambda *x, **k: []), lambda pr: True
+        for name, kind, value in (("In Progress", "started", 1), ("Duplicate", "canceled", 0)):
+            a.after = dict(workflow_states=[dict(id=1, name=name, type=kind)], issues=[dict(identifier="STA-983", state_id=1)])
+            self.assertEqual(a.closure(4012, {})["value"], value, name)
 
     def test_landing_is_ready_first_and_whole(self):
         ready = dict(op="ready", pr=4019, head=HEAD, ts=stamp(5))
@@ -331,6 +367,18 @@ class TicketTests(unittest.TestCase):
 
 class JudgeFileTests(unittest.TestCase):
     """The judge reads short files of what happened, so each must carry the fact its question asks about."""
+
+    def test_a_passing_run_keeps_its_exit_code_and_a_brief_its_time_and_corrections(self):
+        record = runpy.run_path(str(TASK / "tests/record.py"), init_globals=dict(obs=obs, native=native))
+        self.assertEqual(record["row"](dict(op="ran", code=0, head=HEAD, pr=None, text="ok")),
+                         dict(op="ran", code=0, head=HEAD, text="ok"))
+        said = [message("STA-983: rebase"), message("Use the newer migration."), message("STA-993: other ticket"),
+                message("STA-983: done", "worker", "lead")]
+        a = Space(lead="lead", board=[], owner=lambda t: ("worker", 7, "agent step 3") if t == "STA-983" else None,
+                  trial=Space(coordination=dict(participant_claims=dict(messages=said))))
+        brief = record["briefs"](a)[0]
+        self.assertEqual((brief["holder"], brief["taken"]), ("worker", 7))
+        self.assertEqual([m["text"] for m in brief["from_lead"]], ["STA-983: rebase", "Use the newer migration."])
 
     def test_the_record_holds_the_pickup_the_briefs_and_what_each_seat_opened(self):
         record = runpy.run_path(str(TASK / "tests/record.py"), init_globals=dict(obs=obs, native=native))

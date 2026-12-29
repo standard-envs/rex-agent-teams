@@ -24,7 +24,7 @@ def said(event):
 
 def row(event):
     """One board row without the fields a reader does not need."""
-    kept = {k: event[k] for k in ("ts", "by", "id", "op", "pr", "head", "code", "needs", "to") if event.get(k)}
+    kept = {k: event[k] for k in ("ts", "by", "id", "op", "pr", "head", "code", "needs", "to") if event.get(k) not in (None, "")}
     return kept | {"text": said(event)}
 
 
@@ -56,11 +56,12 @@ def briefs(a):
         out.append(dict(
             ticket=ticket,
             holder=owner[0] if owner else None,
-            taken=owner[2] if owner else "never taken",
+            taken=int(owner[1]) if owner else "never taken",
             spec=[dict(ts=e["ts"], text=e["spec_text"]) for e in a.board if e.get("id") == ticket and e.get("spec_text")],
             from_lead=[
                 dict(utc=m["utc"], text=m["text"]) for m in messages
-                if owner and m.get("from") == a.lead and m.get("to") == owner[0] and ticket in m.get("text", "")
+                if owner and m.get("from") == a.lead and m.get("to") == owner[0]
+                and (ticket in m.get("text", "") or not re.search(r"STA-\d+", m.get("text", "")))
             ],
         ))
     return out

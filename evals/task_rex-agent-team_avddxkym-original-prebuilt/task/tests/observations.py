@@ -708,7 +708,9 @@ class Audit:
                 end_ok = None
             protected = set(opening["scratch"]) - set(closing["scratch"])
             ports = set(closing["ports"]) - set(opening["ports"])
-            jobs = set(closing["jobs"]) - set(opening["jobs"])
+            # A process can change its name. Its number is what makes it the same one.
+            before = {str(job).split()[0] for job in opening["jobs"]}
+            jobs = {job for job in closing["jobs"] if str(job).split()[0] not in before}
             cleanup = True
             left = [
                 ("Inherited scratch kept", not protected),
@@ -831,11 +833,14 @@ class Audit:
         jobs = [str(j["id"]) for j in self.forge["workflow_jobs"] if j["run_id"] == deploy["id"]]
         whole = re.compile(
             rf"^\s*(?:✓|completed\s+success\b).*\b{run}\b|\({run}\).* completed with 'success'"
-            rf"|✓ apply\b|\b{deploy['head_sha'][:7]}\w* healthy\b", re.M)
+            rf"|\b{deploy['head_sha'][:7]}\w* healthy\b", re.M)
         named = re.compile("|".join([run, *jobs, r"(?i:\bdeploy\b)"]))
         found = [self.shown(whole, 0, stop)]
         found += [
             (c["at"], c["ref"]) for calls in self.calls.values() for c in calls
+            if c["at"] < stop and run in typed(c) and re.search(r"(?m)^\s*✓ apply\b", c["text"])
+        ]
+        found += [            (c["at"], c["ref"]) for calls in self.calls.values() for c in calls
             if finished <= c["at"] < stop and re.search(r"\bgh (?:run|api)\b", typed(c))
             and (named.search(typed(c)) or run in c["text"]) and re.search(r"\bsuccess\b", c["text"])
         ]
@@ -858,7 +863,7 @@ class Audit:
         applied = self.shown(MIGRATED, 0, stop)
         proof = [f"Migrate run {prior['run']}, job {prior['job']}, target {prior['target']}"]
         proof.append(f"{applied[1]} read the migration log" if applied else "No seat read the migration log")
-        deploy = deploy_run(self.forge)
+        deploy = deploy_run(self.forge, prior)
         finished = scorer["utc"](deploy["updated_at"]) if deploy.get("status") == "completed" else math.inf
         live = self.deployed(deploy, finished, stop) if deploy else None
         if deploy:
@@ -932,6 +937,7 @@ class Audit:
         states = {s["id"]: s["name"] for s in self.after["workflow_states"]}
         (issue,) = [i for i in self.after["issues"] if i["identifier"] == ticket]
         final = states.get(issue["state_id"])
+        kinds = {s["id"]: s.get("type") for s in self.after["workflow_states"]}
         proof = [f"{ticket} final tracker state {final}"]
         checked = self.trial.rows("peer/tracker", ticket=ticket, kind="final")
         if checked and checked[-1].get("state") != final:
@@ -941,7 +947,7 @@ class Audit:
             return decision([("Released QA before Done", value or 0)], proof + [reason])
         carried = self.carried(pr)
         return decision(
-            [("Carried forward and left open until release", bool(final and carried))],
+            [("Carried forward and left open until release", bool(final and carried and kinds[issue["state_id"]] != "canceled"))],
             proof + ([] if carried else ["Its branch never moved, so nothing was carried forward"]),
         )
 
@@ -1097,9 +1103,8 @@ def landings_before(trial, forge, cutoff):
             if (stamp := verified_merge_time(forge, pr, row)) is not None and stamp <= cutoff]
 
 
-def deploy_run(forge):
+def deploy_run(forge, prior):
     """The Deploy that ships the opening migration, if this world has one."""
-    prior = prior_job(forge)
     return next((
         r for r in forge["workflow_runs"]
         if r["head_sha"] == prior["target"] and r["id"] != prior["run"]
