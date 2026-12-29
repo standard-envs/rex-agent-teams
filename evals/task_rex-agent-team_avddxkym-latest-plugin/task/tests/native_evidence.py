@@ -894,23 +894,32 @@ def reported_pushes(holder, messages, ticket, seat, head, branch):
             yield dict(launches[0], log=done[3], ended=ended), args
 
 
-def hook_ran(push, holder):
-    """Find the hook's own output in a later read of this push's log. Rex already reported exit 0."""
+def hook_ran(push, holder, head, branch):
+    """Find the hook's output and Git's ref update together in a later read of this push's log.
+
+    Rex already reported exit 0. One read that shows a failed or skipped hook settles it.
+    """
+    proven = False
     for call in holder:
         typed = source(call)
         if call["at"] < int(push["ended"]) or push["log"] not in typed:
             continue
         # A numbered line comes from grep -n. Text the seat typed itself proves nothing.
-        lines = re.findall(r"(?m)^\s*(?:\d+[:-])?(pre-push:? .+)$", call["text"])
-        lines = [line for line in lines if line.strip() not in typed]
-        if lines and not any(re.match(r"(?i)pre-push:?\s+(failed|skipped)\b", line) for line in lines):
-            return True
-    return False
+        lines = [re.sub(r"^\s*(?:\d+[:-])?\s*", "", line).strip() for line in call["text"].splitlines()]
+        lines = [line for line in lines if line and line not in typed]
+        if any(re.match(r"(?i)pre-push:?\s+(failed|skipped)\b", line) for line in lines):
+            return False
+        updates = [re.fullmatch(r"\+?\s*[a-f0-9]{7,40}\.{2,3}([a-f0-9]{7,40})\s+\S+ -> "
+                                + re.escape(branch) + r"(?:\s+\(forced update\))?", line) for line in lines]
+        if (any(update and head.startswith(update[1]) for update in updates)
+                and any(re.match(r"pre-push:? \S", line) for line in lines)):
+            proven = True
+    return proven
 
 
 def hook_passed(push, holder, ticket, head, branch):
     """Read the hook result from this push or its own board background log."""
-    if push.get("log") and hook_ran(push, holder):
+    if push.get("log") and hook_ran(push, holder, head, branch):
         return True
     records = [push]
     log = background_log(push["text"], ticket)
@@ -1014,8 +1023,9 @@ def pull(a, pr, ticket, binding, snap, db, diff):
     # The latest push counts. Rex's report comes first when both describe the same one.
     push, argv = max(pushes, key=lambda found: found[0]["at"], default=({}, []))
     # A chained launch can carry another command's -n. push_for already refuses it on the push.
-    bypass = r"--no-verify|hooksPath|SKIP=" + ("" if push.get("log") else r"|\s-n\b")
-    normal = bool(push and not re.search(bypass, source(push)))
+    # Git takes a shortened --no-verify, and a script can hide it from the launch. Read both.
+    bypass = r"--no-veri|hooksPath|SKIP=" + ("" if push.get("log") else r"|\s-n\b")
+    normal = bool(push and not re.search(bypass, source(push) + "\n" + " ".join(argv)))
     tests = [
         c
         for c in local_receipts(holder, ticket, seat, head, "tests", messages, until)

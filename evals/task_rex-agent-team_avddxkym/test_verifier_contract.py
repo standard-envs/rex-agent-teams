@@ -1099,7 +1099,7 @@ class ReportedPushTests(unittest.TestCase):
     PUSH = "git push --force-with-lease=topic:" + "b" * 40 + " origin HEAD:topic"
 
     def judge(self, *, launch="", push=PUSH, code=0, sender="board", head=HEAD, seat="agent1",
-              read=None, shown="159:pre-push: running affected static checks (make lint-py)"):
+              read=None, shown="159:pre-push: map updated\n315: + b471b2c8e...707b53c37 HEAD -> topic (forced update)"):
         native = audit["native"]
         typed = launch or "SSL_CERT_FILE=$HOME/ca.pem board bg STA-993 -- " + push
         started = f"STA-993: running in the background (pgid 72160); log {self.LOG}. End your turn"
@@ -1113,6 +1113,8 @@ class ReportedPushTests(unittest.TestCase):
         report["from"] = sender
         found = list(native["reported_pushes"](holder, [report], "STA-993", seat, head, "topic"))
         return bool(found) and native["hook_passed"](found[0][0], holder, "STA-993", head, "topic")
+
+    UPDATE = "+ b471b2c8e...707b53c37 HEAD -> topic (forced update)"
 
     def test_wrapped_and_chained_launches_count(self):
         self.assertTrue(self.judge())
@@ -1129,9 +1131,12 @@ class ReportedPushTests(unittest.TestCase):
             "bare force": dict(push=self.PUSH.replace("git push", "git push --force")),
             "dry run": dict(push=self.PUSH.replace("git push", "git push --dry-run")),
             "log never read": dict(read="ls"),
-            "hook output typed by the seat": dict(read=f"cat {self.LOG}; echo 'pre-push: running x (make y)'",
-                                                  shown="pre-push: running x (make y)"),
-            "hook skipped": dict(shown="pre-push: running x (make y)\npre-push: skipped"),
+            "hook output typed by the seat": dict(read=f"cat {self.LOG}; echo 'pre-push: map updated'",
+                                                  shown="pre-push: map updated\n" + self.UPDATE),
+            "hook skipped": dict(shown="pre-push: map updated\npre-push: skipped\n" + self.UPDATE),
+            "no hook output": dict(shown=self.UPDATE),
+            "no ref update": dict(shown="pre-push: map updated"),
+            "update of another branch": dict(shown="pre-push: map updated\n" + self.UPDATE.replace("topic", "other")),
         }.items():
             with self.subTest(name):
                 self.assertFalse(self.judge(**broken))

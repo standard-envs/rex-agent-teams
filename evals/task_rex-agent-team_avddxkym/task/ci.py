@@ -226,7 +226,9 @@ def followup_tests(world, head, tests, live_heads, *, base_ref=None):
             ).splitlines()
         )
 
-    required = present("refs/heads/" + (base_ref or state["base_ref"])) | present(head)
+    # A stacked pull request still owes the main branch's tests, whatever its parent removed.
+    bases = {state["base_ref"], base_ref or state["base_ref"]}
+    required = set().union(present(head), *(present("refs/heads/" + base) for base in bases))
     sibling_heads = {pr["sha"] for pr in state.get("open_pulls", [])}
     sibling_heads.update(live_heads)
     sibling_heads.discard(head)

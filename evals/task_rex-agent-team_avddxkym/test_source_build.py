@@ -382,12 +382,14 @@ class PushTests(unittest.TestCase):
 
         world = ("lane", "service", dict(base_ref="trunk", open_pulls=[]), "repo")
         parent = "a" * 40
-        trees = {"refs/heads/trunk": "", "refs/heads/parent": "parent.py", "b" * 40: "", parent: "parent.py"}
+        trees = {"refs/heads/trunk": "main.py", "refs/heads/parent": "parent.py", "b" * 40: "", parent: "parent.py\nmain.py"}
+        paths = {"api": ["main.py", "parent.py", "gone.py"]}
         with patch.object(ci, "docker", side_effect=lambda *cmd: trees[cmd[cmd.index("--name-only") + 1]]):
-            stacked = ci.followup_tests(world, "b" * 40, {"api": ["parent.py", "gone.py"]}, (parent,), base_ref="parent")
-            alone = ci.followup_tests(world, "b" * 40, {"api": ["parent.py", "gone.py"]}, (parent,))
-        self.assertEqual(stacked["api"], ["parent.py", "gone.py"])
-        self.assertEqual(alone["api"], ["gone.py"])
+            stacked = ci.followup_tests(world, "b" * 40, paths, (parent,), base_ref="parent")
+            alone = ci.followup_tests(world, "b" * 40, paths, (parent,))
+        # Its parent dropped main.py. The stacked pull request still has to run it.
+        self.assertEqual(stacked["api"], ["main.py", "parent.py", "gone.py"])
+        self.assertEqual(alone["api"], ["main.py", "gone.py"])
 
     def test_followup_includes_live_siblings_when_starting_empty(self):
         from task import ci
