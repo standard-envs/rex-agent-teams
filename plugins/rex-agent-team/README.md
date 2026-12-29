@@ -310,7 +310,7 @@ They have been tried in real Claude Code and Codex sessions; in Grok 2.0.15 and 
 
 The shared filter masks `Cookie` and `Set-Cookie` values, including in old checker warnings when displayed or sent again.
 
-A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string (not a placeholder there, such as `{password}`), as the value in `SOME_TOKEN=value`, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. In those last two it has at least 16 characters: a shorter one could be part of an ordinary word. Any other password looks like any other word, and is not hidden.
+A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string (not a placeholder there, such as `{password}`), as a Docker `sbx` MCP gateway URL key (`/gateways/sk/<token>`) or plain-Docker `rex-keys` MCP URL stand-in token (`http://lane-keys:7070/<token>/...`, hidden by `scripts/secrets_hidden.py`), as the value in `SOME_TOKEN=value`, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. In those last two it has at least 16 characters: a shorter one could be part of an ordinary word. Any other password looks like any other word, and is not hidden.
 
 ### The second AI
 

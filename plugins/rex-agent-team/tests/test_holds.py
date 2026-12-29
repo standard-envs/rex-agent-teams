@@ -1120,6 +1120,13 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         # A Docker MCP gateway URL keeps its address and loses its key.
         ("docker: https://mcp.example/gateways/sk/" + "Ab3_dE5-fG7hI9jK1lM2/mcp (connected)",
          "docker: https://mcp.example/gateways/sk/[secret hidden]/mcp (connected)"),
+        # A plain-Docker rex-keys MCP URL keeps its address and loses its stand-in path token; a tokenless path stays.
+        ("http://lane-keys:7070/" + "a1b2c3d4" * 6 + "/api/mcp",
+         "http://lane-keys:7070/[secret hidden]/api/mcp"),
+        ("LANE_MCP_URL=http://lane-keys:7070/" + "a1b2c3d4" * 6 + "/api/mcp",
+         "LANE_MCP_URL=http://lane-keys:7070/[secret hidden]/api/mcp"),
+        ("http://lane-keys:7070/api/mcp", "http://lane-keys:7070/api/mcp"),
+        ("http://lane-keys:7070/modelcontextprotocol/mcp", "http://lane-keys:7070/modelcontextprotocol/mcp"),
         # A cookie's value goes, and only its value: what follows it on the line stays.
         ('{"Cookie":"sid=x1","status":200}', '{"Cookie":"[secret hidden]","status":200}'),
         ("curl -H 'Cookie: a=b; c=d' https://x/y | jq .status", "curl -H 'Cookie: [secret hidden]' https://x/y | jq .status"),
@@ -1161,13 +1168,18 @@ def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
     "sk-ant-" + "a1" * 12, *(f"gh{c}_" + "a1" * 16 for c in "pousr"), "github_pat_" + "a1" * 16, "AKIA" + "A1" * 8, "ASIA" + "A1" * 8,
     "AIza" + "a" * 35, "ya29." + "a1" * 12, *(f"xox{c}-" + "a1" * 8 for c in "abprs"), "sk_live_" + "a1" * 10, "rk_live_" + "a1" * 10,
     "lin_api_" + "a1" * 16, "hf_" + "a1" * 16, "npm_" + "a1" * 16, ".".join(["eyJ" + "a1" * 8, "eyJ" + "b1" * 8, "c1" * 8]),
-    "x/gateways/sk/" + "a1" * 10, *(f"MY_{n}=" + "a1" * 10 for n in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD")),
+    "x/gateways/sk/" + "a1" * 10, "http://lane-keys:7070/" + "a1b2c3d4" * 6 + "/api/mcp",
+    *(f"MY_{n}=" + "a1" * 10 for n in ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD")),
     "AWS_SECRET_ACCESS_KEY: " + "q1W2/" * 8, "HTTPS://u:" + "hunter2@h/db", "COOKIE: sid=opaque",
 ])
 def test_the_quick_look_finds_every_kind_of_secret(text):
     assert secrets_hidden.hide(text) != text
     assert secrets_hidden.may_hold(json.dumps({"text": text}), [])
     assert secrets_hidden.may_hold(json.dumps({"text": text}).replace(text[1], f"\\u{ord(text[1]):04x}"), [])  # spelled in JSON escapes
+    if "/" in text:
+        escaped = json.dumps({"text": text}).replace("/", "\\/")
+        assert secrets_hidden.may_hold(escaped, [])
+        assert secrets_hidden.hide(json.loads(escaped))["text"] == secrets_hidden.hide(text)
 
 
 def test_stored_rows_come_back_hidden_and_plain_ones_as_they_are(run, monkeypatch):
