@@ -59,6 +59,8 @@ def no_inherited_lane_env(monkeypatch):
     either sets it explicitly."""
     monkeypatch.delenv("SE_WORKFLOW_LANE", raising=False)
     monkeypatch.delenv("TEAM_PLUGINS_ROOT", raising=False)
+    for name in ("TEAM_SLACK_TOKEN", "TEAM_SLACK_USER"):  # a lane with Slack has both in every shell
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -10,7 +10,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from test_lane import single_list_pack
+from test_lane import NO_SLACK, single_list_pack
 
 HERE = Path(__file__).resolve().parents[1] / "docker-sandbox-environments"
 
@@ -98,10 +98,39 @@ def test_stage_tailnet_is_opt_in_and_quoted(tmp_path, tailnet):
 def test_stage_names_the_mcp_servers_of_one_lane(tmp_path, asked, servers):
     """LANE_MCP replaces the manifest's servers as data, and an unset or empty one keeps them."""
     stage = tmp_path / "stage"
-    env = {k: v for k, v in os.environ.items() if k != "LANE_MCP"} | ({} if asked is None else {"LANE_MCP": asked})
+    env = {k: v for k, v in os.environ.items() if k != "LANE_MCP"} | NO_SLACK | ({} if asked is None else {"LANE_MCP": asked})
     subprocess.run([HERE / "build", "stage", stage], check=True, env=env, text=True, capture_output=True)
     sandbox = tomllib.loads((stage / "se.toml").read_text())["sandbox"]
     assert sandbox["access"]["mcp"] == servers and sandbox["access"]["secrets"] == ["GITHUB", "ANTHROPIC_PROXY"]
+    assert sorted(p.name for p in stage.glob("se.toml*")) == ["se.toml"]
+
+
+def test_the_documented_command_sends_the_service_the_token_as_the_scripts_read_it(tmp_path):
+    """docs/slack.md: quotes around the value in .env are not part of the token."""
+    (command,) = re.findall(r"`([^`]*se sandbox secret set-custom[^`]*)`", (HERE.parent / "docs/slack.md").read_text())
+    (tmp_path / ".env").write_text("LANE_SLACK_TOKEN='xoxb-made-up'  # the bot's\n")
+    (tmp_path / "se").write_text('#!/bin/bash\nprintf "%s\\n" "$*"\ncat\n')
+    (tmp_path / "se").chmod(0o755)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    run = subprocess.run(["bash", "-c", command.replace("\\|", "|")], cwd=tmp_path, env=env, text=True, capture_output=True, check=True)
+    assert run.stdout == "sandbox secret set-custom --env TEAM_SLACK_TOKEN --host slack.com\nxoxb-made-up"
+
+
+@pytest.mark.parametrize("names", [(), ("LANE_SLACK_TOKEN",), ("LANE_SLACK_TOKEN", "LANE_SLACK_USER")])
+def test_stage_gives_a_lane_its_slack_bot_when_both_settings_are_there(tmp_path, names):
+    """The service holds the token: the staged files name the secret and the person, never its value."""
+    given = {name: f"{name}-{os.urandom(4).hex()}" for name in names}  # in no file the stage copies, as these tests are
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)} | NO_SLACK | given
+    subprocess.run([HERE / "build", "stage", stage], check=True, env=env, text=True, capture_output=True)
+    on = len(given) == 2
+    access = tomllib.loads((stage / "se.toml").read_text())["sandbox"]["access"]
+    assert access["secrets"] == ["GITHUB", "ANTHROPIC_PROXY"] + ["TEAM_SLACK_TOKEN"] * on and access["mcp"] == ["linear"]
+    said = subprocess.run(["bash", "-c", '. "$1"; printf %s "${TEAM_SLACK_USER-none}"', "bash", stage / "lane.env"], env=env, text=True, capture_output=True, check=True).stdout
+    assert said == (given["LANE_SLACK_USER"] if on else "none")
+    if given:
+        token = given["LANE_SLACK_TOKEN"].encode()
+        assert not [p for p in stage.rglob("*") if p.is_file() and token in p.read_bytes()]
     assert sorted(p.name for p in stage.glob("se.toml*")) == ["se.toml"]
 
 

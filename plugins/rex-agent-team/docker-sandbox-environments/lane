@@ -1006,6 +1006,11 @@ EOF
                 keys_mode=reverse:https://$a_site@7070 mcp_url=http://lane-keys:7070/$standin${a_path:-/}$a_query
             fi
             [[ -z $mcp_url ]] || keys+=$'\n'"export LANE_MCP_URL=$(printf %q "$mcp_url")"
+            if [[ -n ${LANE_SLACK_TOKEN-} && -n ${LANE_SLACK_USER-} ]]; then  # for the lane's slack tab, and no more than it calls
+                standin=xoxb-$(openssl rand -hex 24)
+                hold_key "$LANE_SLACK_TOKEN" "$standin" POST slack.com/api/{users.conversations,conversations.history,conversations.replies,chat.postMessage}
+                keys+=$'\n'"export TEAM_SLACK_TOKEN=$standin"$'\n'"export TEAM_SLACK_USER=$(printf %q "$LANE_SLACK_USER")"
+            fi
             app_keys= made=  # LANE_APP_KEYS: keys of your app's own services, each for the addresses given with it and no others
             read -ra entries <<<"${LANE_APP_KEYS-}"  # as written: a bare list would take a * as file names
             for entry in ${entries[@]+"${entries[@]}"}; do
@@ -1127,7 +1132,7 @@ EOF
         # The keys Docker's proxy holds for every lane: $HOME/.lane-keys names each one's variable and hosts, never its value.
         # A machine's own sbx keeps them in custom_secrets, each with targets. A plain Docker lane has those of LANE_APP_KEYS.
         if [[ $runtime == sbx ]]; then
-            { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env) | "\(.env) \(.hosts // .targets | join(" "))"' |
+            { dock secret ls --json | jq -r '(.custom_secrets? // flatten)[] | select(.scope == "global" and .env and .env != "TEAM_SLACK_TOKEN") | "\(.env) \(.hosts // .targets | join(" "))"' |
                 dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys'; } || echo "lane: could not list Docker's keys for $2" >&2
         elif [[ -n $app_keys ]]; then
             printf %s "$app_keys" | dock exec -i "$2" bash -lc 'umask 077; cat > $HOME/.lane-keys' || echo "lane: could not list the app keys for $2" >&2
@@ -1135,6 +1140,8 @@ EOF
         grant "$2" "$(id "$2")" || echo "lane: $2 got no key for LANE_SSH_HOSTS" >&2
         [[ -z $copying ]] || wait "$copying" ||
             echo "lane: this run's eval has no Linear board to start from; ./lane linear copies it as it stands now" >&2
+        # Docker gives the lane its stand-in for the token; ./secrets sent it.
+        [[ $runtime != sbx || -z ${LANE_SLACK_TOKEN-} || -z ${LANE_SLACK_USER-} ]] || keys+=$'\n'"export TEAM_SLACK_USER=$(printf %q "$LANE_SLACK_USER")"
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | dock exec -i "$2" bash -lc \
             'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"

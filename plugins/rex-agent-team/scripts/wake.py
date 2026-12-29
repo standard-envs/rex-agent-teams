@@ -23,6 +23,8 @@ BOARD_WAKE_OPS = frozenset(
 )
 # board ops after which the PR queue has something to look at again
 PR_WAKE_OPS = frozenset({"put", "done", "ready", "reopen", "block", "started"})
+# board ops whose words, when the orchestrator wrote them, go in the ticket's Slack thread
+SLACK_OPS = frozenset({"note", "block", "reopen", "done"})
 
 
 def fifo_path(run: Path, name: str) -> Path:
@@ -92,3 +94,7 @@ def nudge_events(run: Path, events: list[dict[str, Any]]) -> None:
         nudge(run, "minder", b"b")
     if ops & PR_WAKE_OPS or any(e.get("op") == "note" and e.get("pr") for e in events):
         nudge(run, "pr_queue", b"p")
+    if "block" in ops:
+        nudge(run, "slack", b"q")
+    if any(e.get("by") == "orchestrator" and e.get("op") in SLACK_OPS for e in events):
+        nudge(run, "slack", b"w")

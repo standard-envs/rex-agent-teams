@@ -799,6 +799,23 @@ def test_docker_up_holds_app_keys_beside_the_lane_at_their_addresses_only(tmp_pa
     assert "UNSET_KEY, but it is not set" in run.stderr and "not: bad=entry;" in run.stderr and "not: *;" in run.stderr and "names GH_TOKEN, which ./lane gives x itself" in run.stderr
 
 
+def test_docker_up_gives_the_lane_a_made_up_slack_token_for_what_its_listener_calls(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=box\nLANE_REPO=o/r\nLANE_SLACK_TOKEN=xoxb-S3CRET\nLANE_SLACK_USER=U1\n")
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, curl="", gh="exit 1", psql="cat >/dev/null", createdb="", rex="",
+               pgrep="exit 1", nohup="")
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    (key,) = json.loads((tmp_path / "keys-stdin").read_text())
+    called = re.findall(r'(?:ask|messages)\("([a-zA-Z.]+)"', (HERE.parent / "scripts/slack.py").read_text())
+    assert (key["real"], key["methods"], sorted(key["at"])) == ("xoxb-S3CRET", ["POST"], sorted(f"slack.com/api/{m}" for m in set(called)))
+    piped = (tmp_path / "exec-stdin").read_text()
+    assert f"export TEAM_SLACK_TOKEN={key['standin']}\nexport TEAM_SLACK_USER=U1\n" in piped
+    for text in (piped, run.stdout, run.stderr, (tmp_path / "docker-log").read_text()):
+        assert "S3CRET" not in text
+
+
 def test_docker_up_shares_the_folders_of_lane_mounts_with_the_lane_alone(tmp_path):
     """Each is at its own path in the lane, with Docker's options after a colon. The container with the keys gets none."""
     lane_in(tmp_path)
