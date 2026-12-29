@@ -4939,7 +4939,79 @@ def test_lane_image_checks_the_seats_tools():
 def test_the_lane_image_installs_the_pinned_workflow_cli():
     image = (HERE / "lane.dockerfile").read_text()
     _, seat = image.split("USER agent", 1)
-    assert "RUN uv tool install standardenvs==0.2.4\n" in seat
+    assert "RUN uv tool install standardenvs==0.2.6\n" in seat
+
+
+def stage_workflow(tmp_path, env=None, dotenv="", curl=None):
+    """Run ./build stage from a copy of the lane folder with stand-in git and app commands."""
+    here = tmp_path / "lane"
+    shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("local", ".env"))
+    (here / ".env").write_text(dotenv)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    (commands / "git").write_text(
+        '#!/bin/bash\ncase "$*" in *" archive "*) tar -cf - -T /dev/null ;; *" remote get-url "*) exit 1 ;; *) echo abc ;; esac\n'
+    )
+    (commands / "git").chmod(0o755)
+    if curl is not None:
+        (commands / "curl").write_text(f"#!/bin/bash\n{curl}\n")
+        (commands / "curl").chmod(0o755)
+    stage = tmp_path / "stage"
+    run = subprocess.run(
+        [here / "build", "stage", str(stage)],
+        check=False,
+        env={"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}", "TMPDIR": str(tmp_path)} | (env or {}),
+        text=True,
+        capture_output=True,
+    )
+    return run, stage
+
+
+@pytest.mark.parametrize("variable", ["LANE_WORKFLOW_ID", "LANE_WORKFLOW"])
+def test_stage_bakes_a_workflow_uuid_for_the_sandbox_service(tmp_path, variable):
+    """A service image carries the chosen workflow id as an env var in its final stage."""
+    run, stage = stage_workflow(tmp_path, {variable: WORKFLOW})
+    assert run.returncode == 0, run.stderr
+    dockerfile = (stage / "lane.dockerfile").read_text()
+    assert f"ENV SE_WORKFLOW_ID={WORKFLOW}\n" in dockerfile.rsplit("FROM lane AS sandbox", 1)[1]
+    assert "workflow-secret" not in dockerfile
+
+
+@pytest.mark.parametrize("env", [{}, {"LANE_WORKFLOW": "", "LANE_WORKFLOW_ID": ""}])
+def test_stage_leaves_the_setup_workflow_when_no_workflow_is_set(tmp_path, env):
+    """Unset stays optional: the service falls back to the setup's own workflow."""
+    run, stage = stage_workflow(tmp_path, env)
+    assert run.returncode == 0, run.stderr
+    assert "SE_WORKFLOW_ID" not in (stage / "lane.dockerfile").read_text()
+
+
+def test_stage_resolves_a_workflow_name_and_never_stages_its_key(tmp_path):
+    """A name is resolved with the key on stdin; only the UUID reaches the stage."""
+    dotenv = (
+        'LANE_WORKFLOW="Rex Agent Teams"\n'
+        "LANE_WORKFLOW_URL=https://example.test/api/ge/\n"
+        "LANE_WORKFLOW_KEY=workflow-secret\n"
+    )
+    run, stage = stage_workflow(tmp_path, dotenv=dotenv, curl=named_app(tmp_path))
+    assert run.returncode == 0, run.stderr
+    assert f"ENV SE_WORKFLOW_ID={WORKFLOW}\n" in (stage / "lane.dockerfile").read_text()
+    assert asked(tmp_path) == ["trace-folders", f"workflows/{SHARED}", f"workflows/{WORKFLOW}"]
+    assert all(b"workflow-secret" not in p.read_bytes() for p in stage.rglob("*") if p.is_file())
+    assert "workflow-secret" not in run.stdout + run.stderr
+
+
+def test_stage_stops_when_no_workflow_opens_with_the_name(tmp_path):
+    """An unresolved name fails the stage instead of routing traces to the setup workflow."""
+    dotenv = (
+        'LANE_WORKFLOW="Rex Agent Team"\n'
+        "LANE_WORKFLOW_URL=https://example.test/api/ge/\n"
+        "LANE_WORKFLOW_KEY=workflow-secret\n"
+    )
+    run, stage = stage_workflow(tmp_path, dotenv=dotenv, curl=named_app(tmp_path))
+    assert run.returncode != 0
+    assert 'no workflow named "Rex Agent Team" opens with LANE_WORKFLOW_KEY' in run.stderr
+    assert "workflow-secret" not in run.stdout + run.stderr
+    assert not stage.exists()
 
 
 def test_the_lane_image_holds_claudes_tracing_plugin_outside_the_folder_every_claude_seat_loads():

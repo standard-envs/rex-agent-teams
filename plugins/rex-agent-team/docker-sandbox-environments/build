@@ -9,6 +9,7 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/settings"
+workflow=
 if [[ ${1-} == stage ]]; then
     stage=${2:?usage: ./build stage <dir>}
     if [[ -d $stage ]]; then
@@ -17,6 +18,11 @@ if [[ ${1-} == stage ]]; then
             echo "build: staging directory must be empty: $stage" >&2
             exit 2
         done
+    fi
+    if [[ -n ${LANE_WORKFLOW-} ]]; then
+        workflow=$(workflow_id) || exit 1
+        [[ $workflow =~ $uuid ]] ||
+            { echo "build: workflow id must be a UUID: $workflow" >&2; exit 2; }
     fi
     mkdir -p "$stage"
 else
@@ -27,6 +33,8 @@ cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" 
 mkdir "$stage/plugins"
 if [[ ${1-} == stage ]]; then
     portable_dockerfile "$here" > "$stage/lane.dockerfile"
+    # The service guest reads SE_WORKFLOW_ID from the image env to route this lane's traces.
+    [[ -z $workflow ]] || printf 'ENV SE_WORKFLOW_ID=%s\n' "$workflow" >> "$stage/lane.dockerfile"
     touch "$stage/plugins/.keep"  # se uploads files only, and the image's COPY fails on a folder that is not there
     # Your lane-setup and lane-review go with it. The rest of local/ can hold logins, and a saved setup can be shared.
     [[ ! -d $here/local/bin ]] || cp -RL "$here/local/bin/." "$stage/bin/"  # -L: se uploads no links

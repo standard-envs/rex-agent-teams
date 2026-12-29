@@ -42,7 +42,7 @@ RUN if ! command -v uvx || ! command -v uv; then curl -fsSL https://astral.sh/uv
 RUN file --version && uvx --version && uv tool run --help >/dev/null
 # se, for live workflow tracing (lane-start), and the Claude Code plugin whose hooks call it. The plugin stays out of
 # /opt/lane/plugins, which every Claude seat loads: lane-start puts it there on a lane connected to a workflow.
-RUN uv tool install standardenvs==0.2.4
+RUN uv tool install standardenvs==0.2.6
 # What lane-start's se_add_hooks uses of se: a release without it stops the build here, not a lane's tracing.
 RUN "$(uv tool dir)/standardenvs/bin/python" -I -c 'from ge_cli._workflow import _INSTALLERS, _replace_settings'
 RUN git clone -q https://github.com/standard-envs/live-traces ~/.local/share/live-traces \

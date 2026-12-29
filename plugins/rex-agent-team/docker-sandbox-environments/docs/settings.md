@@ -10,7 +10,7 @@ The command line wins over `.env`, also when it is empty: `LANE_HOST= ./lane up 
 
 ## Which lane, and who is in it
 
-Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses the staged manifest for size, access and MCP. Docker host, runtime, image, proxy and workflow instructions apply to Docker lanes. Both modes validate `LANE_IMAGE`, `LANE_RUNTIME` and `LANE_HOST` before selecting the provider.
+Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses the staged manifest for size, access and MCP. Docker host, runtime, image and proxy instructions apply to Docker lanes; live tracing applies to both, with the sandbox-service difference under [Live tracing](#live-tracing). Both modes validate `LANE_IMAGE`, `LANE_RUNTIME` and `LANE_HOST` before selecting the provider.
 
 | Setting | What it does | Not set |
 |---|---|---|
@@ -67,15 +67,15 @@ Put these in `.env`, not in front of a command, where your shell's history would
 
 ## Live tracing
 
-All three or none: [how to set it up](setup.md#live-to-a-standard-environments-workflow).
+[How to set it up](setup.md#live-to-a-standard-environments-workflow). On Docker lanes all three of `LANE_WORKFLOW`, `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` are set, or none. On `LANE_CLOUD=se`, set `LANE_WORKFLOW` to a name or UUID, or `LANE_WORKFLOW_ID` to a UUID: `./build stage` resolves a name with `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` from `.env` and bakes only the UUID into the staged image as `SE_WORKFLOW_ID`; the key never enters the stage or image, and an unresolved name fails the build. Unset on `se`, the lane uses the setup's workflow. Changing the choice needs a new `LANE_CLOUD=se ./lane build` or `up`, and a host image that supports the override.
 
 | Setting | What it is | Read by |
 |---|---|---|
-| `LANE_WORKFLOW` | The workflow's name in the app, in quotes: `"Rex Agent Teams"`. `LANE_WORKFLOW_ID` is its older name, and still works | `./lane up`, `./secrets` |
-| `LANE_WORKFLOW_URL` | The app's API address | `./lane up`, `./secrets`, the save |
-| `LANE_WORKFLOW_KEY` | A key mapped to that workflow. Keep it in `.env` too | `./secrets`, `./lane up`, the save |
+| `LANE_WORKFLOW` | The workflow's name in the app, in quotes: `"Rex Agent Teams"`, or its UUID. `LANE_WORKFLOW_ID` is its older name, and still works | `./lane up` (Docker), `./build stage` and `./lane up` (`se`), `./secrets` (Docker) |
+| `LANE_WORKFLOW_URL` | The app's API address; on `se` used to resolve a name into a UUID | `./lane up`, `./secrets`, the save |
+| `LANE_WORKFLOW_KEY` | A key mapped to that workflow. Keep it in `.env` too; on `se` it is used only to resolve a name and is never baked into the image | `./secrets`, `./lane up`, `./build stage` (name lookup only), the save |
 
-To start one lane without tracing, empty all three: `LANE_WORKFLOW= LANE_WORKFLOW_URL= LANE_WORKFLOW_KEY= ./lane up billing`. With the older name in `.env`, empty that too: `LANE_WORKFLOW_ID=`.
+To start one Docker lane without tracing, empty all three: `LANE_WORKFLOW= LANE_WORKFLOW_URL= LANE_WORKFLOW_KEY= ./lane up billing`. With the older name in `.env`, empty that too: `LANE_WORKFLOW_ID=`. On `LANE_CLOUD=se`, emptying `LANE_WORKFLOW` and `LANE_WORKFLOW_ID` returns the lane to the setup's workflow.
 
 ## On this Mac
 

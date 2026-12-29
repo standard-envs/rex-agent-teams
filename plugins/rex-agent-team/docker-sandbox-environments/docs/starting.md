@@ -136,7 +136,7 @@ One workflow holds all your lanes. Make it once in the app, name it after the te
 
 As the lane starts, `lane-start` connects it with `se`, gives Claude Code seats the [live-traces](https://github.com/standard-envs/live-traces) plugin, and has `se` add its hooks for Codex, Antigravity, Pi and Grok. It says so if tracing is off for the lane, or for one CLI's seats. The team starts either way.
 
-On the [sandbox service](../README.md#sandbox-service) you set none of this: the service gives each lane its workflow, named after the setup, and a stand-in key. `lane-start` adds the same hooks, names the lane, its run and each seat in what they send, and `lane-done` tells the workflow that the run ended.
+On the [sandbox service](../README.md#sandbox-service), by default the service gives each lane the setup's workflow and a stand-in key. Set `LANE_WORKFLOW` or `LANE_WORKFLOW_ID` to send the lane to another workflow: `./build stage` resolves a name with `LANE_WORKFLOW_URL` and `LANE_WORKFLOW_KEY` from `.env`, bakes only the UUID into the staged image as `SE_WORKFLOW_ID`, and fails if the name opens none. Changing it needs a new `LANE_CLOUD=se ./lane build` or `up`, and a host image that supports the override. `lane-start` adds the same hooks, names the lane, its run and each seat in what they send, and `lane-done` tells the workflow that the run ended.
 
 For a private Linear download, supply a personal API key on the Mac and restrict its proxy entry to
 `uploads.linear.app`. The orchestrator can then [stage the file](../../docs/trackers.md) when the

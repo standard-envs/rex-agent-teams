@@ -272,22 +272,6 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
         sleep 3
     done
 }
-uuid='^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'
-workflow_id() {  # the id of the workflow in LANE_WORKFLOW, which may be its name. A workflow someone shared can have the same name, so it
-    # is one that LANE_WORKFLOW_KEY opens. The key goes to curl on a pipe, so no process list shows it.
-    local name=$LANE_WORKFLOW
-    [[ -n $name && ! $name =~ $uuid ]] || { printf %s "$name"; return; }
-    (
-        . "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]] ||
-            { echo "lane: LANE_WORKFLOW_URL in .env must be https://, or http:// on localhost only" >&2; exit 1; }
-        ask() { printf 'Authorization: Bearer %s\n' "$LANE_WORKFLOW_KEY" | curl -fsS -m 20 --retry 2 -H @- "${LANE_WORKFLOW_URL%/}/$1"; }
-        for id in $(ask trace-folders | jq -r --arg name "$name" --arg uuid "$uuid" '.[] | select(.name == $name).folder_id | select(test($uuid))'); do
-            ! ask "workflows/$id" >/dev/null || { printf %s "$id"; exit; }
-        done
-        echo "lane: no workflow named \"$name\" opens with LANE_WORKFLOW_KEY. Copy the name from the app's Workflows page" >&2
-        exit 1
-    )
-}
 ended() {  # <lane> <workflow id> <run> [event]: tell the workflow at LANE_WORKFLOW_URL that its run is over; with the event, that it
     # is saved too, which can start a round there. Either may be sent twice. The key goes to curl on a pipe, so no process list shows it.
     local body answer code= try bad=0
@@ -950,7 +934,7 @@ EOF
             { echo "lane: name a lane after its board, in letters, digits and '-': $2 has others" >&2; exit 2; }
         repo=${3:-${LANE_REPO-}}
         [[ -n $repo ]] || { echo "lane: which repo? ./lane up $2 <owner/name>, or set LANE_REPO in .env" >&2; exit 2; }
-        # The service manages its own workflow run. LANE_WORKFLOW and its key belong to Docker lanes.
+        # The service builds the staged image, where LANE_WORKFLOW is resolved and baked as SE_WORKFLOW_ID; its relay manages the run.
         if [[ $runtime == se ]]; then service_up "$2" "$repo"; exit; fi
         workflow_set=()
         for v in LANE_WORKFLOW LANE_WORKFLOW_KEY LANE_WORKFLOW_URL; do [[ -z ${!v-} ]] || workflow_set+=("$v"); done
