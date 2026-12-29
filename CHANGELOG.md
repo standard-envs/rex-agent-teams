@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `LANE_CLOUD=se ./lane up` no longer prints psql's `No such file or directory` while a new sandbox is still setting up its database. It says the record is not copied yet and is tried again, and what psql said is in `sync/<lane>.log`.
 - `hooks/run` restores `$HOME/.lane-env` when a CLI strips hook environment variables (`BASH_ENV` or Claude credentials), preserving already-set Claude credentials as well as `TEAM_*` and `SE_WORKFLOW_RUN`/`SE_WORKFLOW_SEAT`; `scripts/transcript.py` falls back to outer `row["role"]` so Grok (`cursor-agent`) assistant turns classify as `SAID` and system prompts are skipped; `scripts/checker.py` alerts the lead once per seat (with secrets hidden, via `locks/checker-no-cred-<seat>`) on `no_credential`/`Not logged in` without pausing other seats, clearing the marker on recovery.
 - `scripts/secrets_hidden.py` hides URL query `token=` and `access_token=` credentials (at least 16 characters including a digit or percent-escape, such as GitHub raw `download_url` or percent-encoded tokens) across plain and JSON-escaped lines while preserving trailing query parameters.
 - `team.py` detects both Codex 0.179+ busy screens—the working spinner (`• ... (... • esc to interrupt)`) and the streaming footer (`← for agents · esc to interrupt`)—alongside legacy ` · Working · `, while keeping idle screens and plain or parenthetical prose idle.

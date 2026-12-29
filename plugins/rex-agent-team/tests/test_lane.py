@@ -1310,7 +1310,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
         rex='echo "rex $*" >> "$HOME/log"; [[ $* != "hosts add "* ]] || exit "${REX_STATUS:-0}"',
         ssh="""echo "ssh $*" >> "$HOME/log"; cat >/dev/null
             if [[ $1 == -fN ]]; then exit "${BOARD_STATUS:-0}"; fi
-            if [[ -n $DB_STARTING && $* == *psql* ]]; then exit 2; fi
+            if [[ -n $DB_STARTING && $* == *psql* ]]; then echo "psql: error: No such file or directory" >&2; exit 2; fi
             if [[ $* == *"bash -s stream" ]]; then
                 sed -i.bak s/running/stopped/ "$HOME/rows"
                 printf 'notes\\tx-2/lane-done\\t{"team":"x-2","key":"lane-done","value":"true","ts":"2026-12-22T12:31:00Z"}\\nend\\t1\\t{}\\n\\n'
@@ -1369,7 +1369,9 @@ def test_service_up_starts_follow_before_guest_database_is_ready(tmp_path):
     assert any(c.startswith("ssh ") and "psql" in c for c in calls)
     assert (tmp_path / "started").read_text().startswith(f"se {tmp_path}/lane follow x-2 {SANDBOX} ")
     assert any(c.startswith("ssh -fN ") and c.endswith(f"{SANDBOX}.sandbox") for c in calls)
-    assert "first copy" in run.stderr and "Board of x-2:" in run.stdout
+    assert "not copied to this Mac yet" in run.stdout and "sync/x-2.log says" in run.stdout and "Board of x-2:" in run.stdout
+    assert "psql: error" not in run.stdout + run.stderr
+    assert "psql: error" in (tmp_path / "sync/x-2.log").read_text()
 
 
 @pytest.mark.parametrize("command", ["sync", "up"])
