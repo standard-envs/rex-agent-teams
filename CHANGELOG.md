@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The loopback board opens from sandbox Ports links at `*.localhost` on its port. On the sandbox service, `lane-start` reports the port as **Board** to the local relay and continues if the report fails.
 - A sandbox-service trigger can choose its team: put `LANE_ROSTER=<name>` in front of `lane-start` in its Command box, as in the terminal. The image now carries every file in `rosters/`, and the box starts with the roster of the last cloud build. `LANE_RTK`, `LANE_WITHOUT`, `LANE_SETUP` and `LANE_REVIEW` work there too, and win over the built-in ones. It takes one `LANE_CLOUD=se ./lane up` or `./lane build` first. The README says how to open a lane that a trigger started on your Mac.
 - A slash command in the prompt of a sandbox-service launch or trigger now runs. `lane-start` sent it as a message, `[from launcher] /rex-agent-team:start-team …`, which the orchestrator only read; it is now typed into the orchestrator's pane as written, once its input box shows. Other prompts still arrive as a message. Cloud lanes get it with the next `LANE_CLOUD=se ./lane up` or `./lane build`.
 - A lane on the sandbox service installs a repo's private GitHub dependencies at its start. `lane-ready` drops the lane's tokens before it runs the repo's own setup, and the service's git login needs one, so `uv sync` ended with `could not read Username for 'https://github.com'` and the lane started without its Python packages. Git now falls back to the login `gh` saved.

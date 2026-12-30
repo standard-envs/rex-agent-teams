@@ -1,18 +1,65 @@
 """Service sandbox staging and lane hooks."""
 
 import io
+import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tarfile
+import threading
 import tomllib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from test_lane import NO_SLACK, single_list_pack
 
 HERE = Path(__file__).resolve().parents[1] / "docker-sandbox-environments"
+
+
+@pytest.mark.parametrize("reply", [204, 404])
+def test_lane_start_reports_board_port(tmp_path, reply):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index("port=$((20000"):start.index("# LANE_WITHOUT:")]
+    received = []
+
+    class Relay(BaseHTTPRequestHandler):
+        timeout = 1
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append((self.path, self.headers["Content-Type"], json.loads(body)))
+            self.send_response(reply)
+            self.end_headers()
+
+    def launch(relay_port, service):
+        script = step.replace("http://127.0.0.1:7070/", f"http://127.0.0.1:{relay_port}/")
+        env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "http_proxy": "http://127.0.0.1:1"}
+        if service:
+            env["SE_NAME"] = "lane-a"
+        result = subprocess.run(
+            ["bash", "-c", "set -euo pipefail\nlane=lane-a\n" + script + '\necho "$port"'],
+            env=env, check=True, capture_output=True, text=True, timeout=3,
+        )
+        assert result.stdout == "26592\n" and result.stderr == ""
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Relay) as relay:
+        thread = threading.Thread(target=relay.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        try:
+            launch(relay.server_port, service=False)
+            assert received == []
+            launch(relay.server_port, service=True)
+            assert received == [("/ports", "application/json", {"name": "Board", "port": 26592})]
+        finally:
+            relay.shutdown()
+            thread.join(timeout=1)
+
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        launch(closed.getsockname()[1], service=True)
 
 
 def test_stage_writes_context_without_building_or_including_credentials(tmp_path):
@@ -270,6 +317,7 @@ def test_service_start_delivers_prompt_once_and_keeps_service_environment(tmp_pa
         "lane-roster": f'printf "%s\\n" "{roster}"',
         "lane-usage": "exit 0",
         "lane-mcp": "exit 0",
+        "curl": "exit 22",
         "rex": "exit 0",
         "lane-repo": '[[ -e $HOME/gh-ready ]] || exit 23; umask > "$HOME/repo-umask"; printf "%s\\n" "$HOME/workspace/project"',
         "gh": 'if [[ $* == "auth setup-git" ]]; then touch "$HOME/gh-ready"; else cat >/dev/null; fi',

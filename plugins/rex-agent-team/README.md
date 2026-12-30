@@ -17,6 +17,8 @@ With `SE_NAME` and `SE_REPO` set, `lane-start` links a service clone with a `.gi
 
 Of the service's `SE_*` variables, `lane-start` saves only `SE_NAME`, `SE_REPO`, `SE_BRANCH`, `SE_WORKFLOW_ID`, `SE_WORKFLOW_URL` and the stand-in `SE_WORKFLOW_KEY` in `~/.lane-env`, and adds `SE_WORKFLOW_LANE`, the lane's name. The run and seat in a trace come from each seat's launch line. It removes `SE_PROMPT` from the environment before starting the team. After a successful launch, it makes one attempt to send a nonempty prompt to the orchestrator on standard input and reports the result. The send waits up to 60 seconds for the orchestrator's input box. A prompt that starts with `/` is typed into its pane as written, so its CLI runs the command; any other prompt arrives as a message `[from launcher]`. The `se-on-warning` hook forwards the service's expiry notice to the active run. Both scripts treat an unconfirmed or unlogged send as successful.
 
+With `SE_NAME` set, `lane-start` reports the board's computed port as **Board** to the local sandbox relay. Startup continues if that request fails.
+
 On finish, `lane-pack` includes a board dump when `SE_NAME` is set and saves unpushed work from workspace clones. A failed board dump, checkout save, trace listing or archive command makes the service finish fail so it can retry.
 
 One more team, Alert Triage, is the issue-lanes engine with its own lineup (`launch/alert-triage`).
@@ -429,7 +431,7 @@ The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready 
 
 On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first and shows at once, without leaving the page, then is sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
 
-Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. Every post must also come from the board's own page (its Host and Origin are the board's address or tailnet name), so another website open in your browser cannot post.
+Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. See [the board's Host and Origin rules](../../SECURITY.md#what-these-plugins-do-on-your-machine).
 
 The board follows the open tabs: a watcher (`board.py watch`, started by each launcher) rereads the tabs every 10 seconds, adds new ones, and marks a closed seat that still holds a ticket `SEAT GONE` so the orchestrator can reassign it. It never reads a workspace that another run of the team recorded as its own, and it ends by itself when its run's workspace is closed and another run has opened one with the same title; the launcher starts a watcher again for the next run.
 
