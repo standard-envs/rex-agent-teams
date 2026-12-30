@@ -89,7 +89,7 @@ grades, and are proposed as edits to this skill.
 - `no-subagents.md`: the ban, per CLI
 - `lane-handbook.md`: commands, shell and report format for every seat
 - `waiting-and-messaging.md`: cheap waits, one message per moment
-- `shared-box.md`: CPU share, disk floor, shared mounts, egress
+- `shared-box.md`: CPU share, disk floor, which drive to use, shared mounts, egress
 - `merge-and-wrapup.md`: merge rules, leaving nothing broken, learnings
 - `test-driven-development/`, `systematic-debugging/`: bundled skills (MIT, from superpowers), read
   by path when a ticket needs them

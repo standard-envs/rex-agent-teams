@@ -4122,7 +4122,11 @@ def test_bg_bounds_pre_run_git_status_timeout_and_launches_command(run, tmp_path
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     slow_git = fake_bin / "git"
-    slow_git.write_text(f"#!/bin/sh\nif [ \"$1\" = status ]; then sleep 30; exit 0; fi\nexec {shlex.quote(real_git)} \"$@\"\n")
+    # as git does: status locks the index to refresh it, unless told not to, and a kill leaves the lock
+    slow_git.write_text(f"""#!/bin/sh
+if [ "$1" = status ]; then [ "$GIT_OPTIONAL_LOCKS" = 0 ] || : > .git/index.lock; sleep 30; exit 0; fi
+exec {shlex.quote(real_git)} "$@"
+""")
     slow_git.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(board, "GIT_STATUS_TIMEOUT", 0.2)
@@ -4150,6 +4154,16 @@ def test_bg_bounds_pre_run_git_status_timeout_and_launches_command(run, tmp_path
     assert Path(log).read_text().splitlines() == ["launched"]
     said = json.loads(sent.read_text().splitlines()[-1])[-1]
     assert said == f"T1: `echo launched` ended, exit 0, on {sha} (git status timed out) — log {log}"
+    assert not (wt / ".git/index.lock").exists()  # it would refuse the seat's next commit
+
+
+def test_a_git_status_that_times_out_leaves_no_lock(tmp_path, monkeypatch):
+    slow_git = tmp_path / "git"
+    slow_git.write_text('#!/bin/sh\n[ "$GIT_OPTIONAL_LOCKS" = 0 ] || : > index.lock\nexec sleep 30\n')
+    slow_git.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    assert board.ask([str(slow_git), "status"], timeout=0.2) is None
+    assert not (tmp_path / "index.lock").exists()
 
 
 @pytest.mark.parametrize("order", [
@@ -4157,7 +4171,7 @@ def test_bg_bounds_pre_run_git_status_timeout_and_launches_command(run, tmp_path
     ["ran", "--seat", "agent1", "T1", "true"],
     ["ran", "T1", "--seat", "agent1", "true"],
 ])
-def test_ran_fails_closed_when_git_status_times_out(run, tmp_path, monkeypatch, capsys, order):
+def test_ran_says_edits_were_not_checked_when_git_status_times_out(run, tmp_path, monkeypatch, capsys, order):
     wt = tmp_path / "wt"
     git(tmp_path, "init", "-q", str(wt))
     git(wt, "commit", "-q", "--allow-empty", "-m", "one")
@@ -4168,10 +4182,9 @@ def test_ran_fails_closed_when_git_status_times_out(run, tmp_path, monkeypatch, 
     monkeypatch.setattr(board, "ask", lambda argv: f"{sha}\n" if "rev-parse" in argv else None)
     capsys.readouterr()
     assert b(run, *order) == 0
-    assert "with uncommitted edits" in capsys.readouterr().err
+    assert f"scope: worktree at {sha}, uncommitted edits not checked: git status failed or took over 10 seconds" in capsys.readouterr().err
     t1 = tickets(run)["T1"]
-    assert t1["ran"]["head"] == sha and t1["ran"]["dirty"] is True
-    assert "uncommitted changes" in (board.run_problem(t1, sha, remote=True) or "")
+    assert t1["ran"]["head"] == sha and board.run_problem(t1, sha, remote=True) is None  # a slow disk holds no merge
 
     # Fast clean status still records clean.
     monkeypatch.setattr(board, "ask", lambda argv: f"{sha}\n" if "rev-parse" in argv else "")

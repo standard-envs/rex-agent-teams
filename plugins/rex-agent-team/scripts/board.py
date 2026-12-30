@@ -908,7 +908,8 @@ def ask(argv: list[str], timeout: int = 10) -> str | None:
             check=False,
             text=True,
             timeout=timeout,
-            env={**os.environ, "CMUX_QUIET": "1"},
+            # a git status killed at the timeout would leave index.lock behind, and the next commit is refused
+            env={**os.environ, "CMUX_QUIET": "1", "GIT_OPTIONAL_LOCKS": "0"},
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -2079,12 +2080,9 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     with using_directory(where_) as fd:
         if args.bg:
             return ran_in_background(run, seat, t["id"], argv, fd)
-        head = (ask(["git", "-C", where_, "rev-parse", "HEAD"]) or "").strip() if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
-        if git_ and head:
-            status = ask(["git", "-C", where_, "status", "--porcelain"])
-            dirty = status is None or bool(status)  # fail closed on timeout or git error
-        else:
-            dirty = False
+        head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
+        edits = ask(["git", "-C", where_, "status", "--porcelain"]) if git_ else ""  # None: git failed, or a slow disk took too long
+        dirty = bool(edits)  # it ran edits no commit holds
         try:  # pipefail: `tests | tail` failed when the tests did
             code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,), env=child_env(run, seat)).returncode
         except OSError as e:
@@ -2105,6 +2103,8 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
         scope = f"worktree at {e['head']}" if e.get("head") else "worktree with unknown head"
         if e.get("dirty"):
             scope += " with uncommitted edits"
+        elif edits is None:
+            scope += ", uncommitted edits not checked: git status failed or took over 10 seconds"
         elif e.get("head"):
             scope = "clean " + scope
     print(secrets_hidden.hide(f"{t['id']}: scope: {scope}"), file=sys.stderr)
@@ -2288,7 +2288,8 @@ _BG_GIT_PROBE = (
     "import os, signal, subprocess, sys\n"
     "t = float(sys.argv[1])\n"
     "def run(argv):\n"
-    "    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True) as p:\n"
+    "    env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}\n"  # as in ask()
+    "    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True, env=env) as p:\n"
     "        try:\n"
     "            out, _ = p.communicate(timeout=t)\n"
     "            return p.returncode, out, False\n"
@@ -2307,7 +2308,9 @@ _BG_GIT_PROBE = (
     "    print('unknown'); raise SystemExit\n"
     "if timed:\n"
     "    print(f'{head} (git status timed out)')\n"
-    "elif rc != 0 or out.strip():\n"
+    "elif rc != 0:\n"
+    "    print(f'{head} (git status failed)')\n"
+    "elif out.strip():\n"
     "    print(f'{head} with uncommitted edits')\n"
     "else:\n"
     "    print(head)\n"

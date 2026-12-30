@@ -20,9 +20,9 @@ Before the first assignment:
   message.
 - In a cloud lane, read `$HOME/.lane-sign-ins` and ask once in your first reply for any missing
   browser sign-in (`./lane sign-in <lane> <name>` on their Mac); open one page per needed sign-in to check
-  expiry. For missing, empty, or expired ones, give the steps:
+  expiry. It only sends a file already saved on the Mac: for missing, empty, or expired ones, give all the steps:
   `PLAYWRIGHT_CLI_SESSION=<name> npx -y @playwright/cli@0.1.25 open --headed https://<site>`, sign in until the app
-  shows, run `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
+  shows, the same command with `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
 - In a cloud lane, read `$HOME/.lane-keys` and in the same first reply name any needed service key it lacks
   (including `uploads.linear.app` for private Linear files; `docs/trackers.md`). Ask for proxy config, never a secret in chat.
 - Open this run's Pick-up-here issue, in every setup. Search the project for one titled with this run; if there is
@@ -444,12 +444,12 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    open thread does not mean no open finding.
 4. Run `gh pr merge <pr> --squash --match-head-commit <sha>` in its own Bash call after `board ready` prints ready
    (chaining `board ready ... && gh pr merge ...` is refused by the guard; the hook refuses unverified heads). A
-   merge does not ship; merged PRs batch into releases below. Approve `--no-verify` only for a reason in the repo's
+   merge does not ship: merge each PR as it is ready; merged PRs batch into releases below. Approve `--no-verify` only for a reason in the repo's
    rules (quoted), after the hook actually failed and you read its log—never in advance, never merely for a pre-push
    gate lock wait, and never on a release/publish tag push. When a rebase or squash-merged parent invalidates the
    old local review, run `review.py --again`, not `--no-verify`; retry transport failures normally and test any
    `--no-verify` PR at its head first. When `board ready` reports only `approval: review_required` blocking merge:
-   with the run's yes, merge with `--admin` (the guard still checks `board ready` at that head); with no,
+   with the run's yes, add `--admin` to that command (the guard still checks `board ready` at that head); with no,
    `board block <ticket> "approval: needs a person's approving review" --human` without re-asking; with no answer
    yet, ask non-blockingly (never inside a status message) and `board block <ticket> "approval: <question>" --human`.
    Never use `--admin` for any other branch-rule block—ask about that rule. Before recommending required approvals or

@@ -474,4 +474,6 @@ def test_lane_cleanup_protects_open_work():
 
 def test_edited_skills_stay_within_word_budget():
     assert len((roles.SKILLS / "builder/review-findings/SKILL.md").read_text().split()) <= 1478
-    assert len((roles.SKILLS / "orchestrator/orchestrator-loop/SKILL.md").read_text().split()) <= 8119
+    loop = roles.SKILLS / "orchestrator/orchestrator-loop/SKILL.md"
+    assert len(loop.read_text().split()) <= 8119
+    assert loop.stat().st_size <= 46_080  # what Antigravity reads in one call: a lead got it cut (2026-12-29)
