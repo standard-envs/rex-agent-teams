@@ -48,6 +48,23 @@ The service traces each lane into a workflow of its own, named after the setup, 
 
 A launch from the service, by hand or by a trigger, can give the orchestrator its first prompt. Start the prompt with the start-team command and the orchestrator runs it, as if you had typed it in its pane: `/rex-agent-team:start-team <your task>` for Claude Code, `/rex-agent-team-cmd-start-team <your task>` for Antigravity.
 
+A trigger's **Command** box takes the settings a terminal does, in front of `lane-start`, and they win over the ones the image was built with. `LANE_ROSTER` picks the team, by the name of a file that was in your `rosters/` when the image was built, and the trigger's **Name** is the lane's:
+
+```
+LANE_ROSTER=b lane-start {name} # $SE_PROMPT
+```
+
+The box starts with the roster of the last `LANE_CLOUD=se ./lane up` or `./lane build`. Without `LANE_ROSTER` the lane starts roster A. The settings that work there are `LANE_ROSTER`, `LANE_RTK`, `LANE_WITHOUT`, `LANE_SETUP` and `LANE_REVIEW`. The rest, such as `LANE_MCP`, belong to the image or the setup.
+
+`up` also opens the lane on your Mac, which a launch from the service cannot do. Once its page says it is running, open it yourself, with its name in place of `billing`:
+
+```
+LANE_CLOUD=se ./lane show billing
+LANE_CLOUD=se ./lane board billing
+```
+
+`show` adds the lane to Rex and prints the address to paste there. `board` opens its board in your browser and keeps a copy of its record on your Mac. `LANE_CLOUD=se ./lane sign-in billing auth-admin` sends it one of your saved browser sign-ins. A lane started this way has no key for `LANE_SSH_HOSTS`.
+
 Use the returned name, such as `billing-2`, for later commands. If the list shows two sandboxes with that name, `./lane` cannot look one up by name. In Rex, choose **Add Remote Host** and paste the printed `ssh://<id>.sandbox` address. Open the lane and give the orchestrator your task. The team starts with an empty board because the launcher skips the previous board and unpushed work. After creation, `up` needs an SSH address to continue and tries to send available browser sign-ins.
 
 After reading the sandbox name and ID, `up` prints commands to restart copying or request a save and deletion. A failed Rex host registration or sign-in list transfer prints a warning and lets setup continue. If setup fails, check `se sandbox ls` before starting another lane. The first one may still be billing.

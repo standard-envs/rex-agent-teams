@@ -92,10 +92,11 @@ COPY --chown=agent:agent sandbox.md /opt/lane/sandbox.md
 COPY --chown=agent:agent carry-in.sql /opt/lane/carry-in.sql
 COPY --chown=agent:agent master-in.sql /opt/lane/master-in.sql
 COPY etc/ /etc/
-# Only service builds stage lane.env; the other build contexts do not have it.
+# Only service builds stage lane.env and rosters/; the other build contexts do not have them.
 USER root
 RUN --mount=type=bind,source=.,target=/mnt/lane-build \
-    if [ -f /mnt/lane-build/lane.env ]; then cp /mnt/lane-build/lane.env /opt/lane/lane.env && chown agent:agent /opt/lane/lane.env; fi
+    if [ -f /mnt/lane-build/lane.env ]; then cp /mnt/lane-build/lane.env /opt/lane/lane.env && chown agent:agent /opt/lane/lane.env; fi && \
+    if [ -d /mnt/lane-build/rosters ]; then cp -R /mnt/lane-build/rosters /opt/lane/rosters && chown -R agent:agent /opt/lane/rosters; fi
 USER agent
 # Codex, Antigravity, Grok and Pi read skills here, one folder each. Claude loads the plugins when it starts, the
 # extra ones from TEAM_PLUGINS_ROOT (orchestra.py).

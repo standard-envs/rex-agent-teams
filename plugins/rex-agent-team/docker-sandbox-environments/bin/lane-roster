@@ -4,6 +4,16 @@
 #   lane-roster <roster.json>
 set -euo pipefail
 roster=${1:?usage: lane-roster <roster.json>}
+# LANE_ROSTER in front of lane-start, as in a sandbox trigger's Command: one of the image's rosters, by name.
+# The name is not checked: whoever writes that Command runs any shell command in this lane.
+if [[ -n ${LANE_ROSTER-} ]]; then
+    named=/opt/lane/rosters/$LANE_ROSTER.json
+    [[ -s $named ]] || {
+        echo "lane-roster: the image has no roster $LANE_ROSTER, or an empty one; it has: $(cd /opt/lane/rosters 2>/dev/null && ls | sed 's/\.json$//' | paste -sd ' ' -)" >&2
+        exit 2
+    }
+    LANE_ROSTER_JSON=$(<"$named")
+fi
 # LANE_ROSTER_JSON, from ./lane's LANE_ROSTER: roster B, over roster A, field by field (a list it names is whole).
 if [[ -n ${LANE_ROSTER_JSON-} ]]; then
     jq --argjson b "$LANE_ROSTER_JSON" '. * $b' "$roster" > ~/.lane-roster-b.json

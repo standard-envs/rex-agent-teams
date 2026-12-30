@@ -816,7 +816,6 @@ service_stage() (  # <build | create> [options]: upload a fresh context even whe
     stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-service.XXXXXX") || exit
     trap 'rm -rf -- "$stage"' EXIT
     roster_settings
-    [[ -z ${LANE_ROSTER-} ]] || export LANE_ROSTER_JSON
     "$here/build" stage "$stage" || exit  # create captures stdout, where Bash can turn off errexit
     se sandbox "$1" "$stage" "${@:2}"
 )

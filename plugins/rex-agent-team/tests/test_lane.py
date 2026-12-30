@@ -1293,7 +1293,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
     (tmp / "rows").write_text(json.dumps([row] if state else []))
     (tmp / "build").write_text(
         '#!/bin/bash\necho "stage $*" >> "$HOME/log"\n[[ $1 == stage && -d $2 ]] || exit 1\n'
-        'touch "$2/se.toml"\nprintf %s "$LANE_ROSTER_JSON" > "$HOME/roster"\nexit "${STAGE_STATUS:-0}"\n'
+        'touch "$2/se.toml"\nprintf %s "$LANE_ROSTER" > "$HOME/roster"\nexit "${STAGE_STATUS:-0}"\n'
     )
     (tmp / "build").chmod(0o755)
     (tmp / "secrets").write_text('#!/bin/bash\necho secrets >> "$HOME/log"\n')
@@ -1488,7 +1488,7 @@ def test_stage_distinguishes_empty_from_unset_on_system_bash(tmp_path):
     result = subprocess.run(["/bin/bash", build, "stage", stage], text=True, capture_output=True, check=False,
                             env={"HOME": str(tmp_path), "PATH": os.environ["PATH"], "LANE_SETUP": ""} | NO_SLACK)
     assert result.returncode == 0, result.stderr
-    assert (stage / "lane.env").read_text() == "export LANE_SETUP=''\n"
+    assert (stage / "lane.env").read_text() == "[[ -n ${LANE_SETUP+x} ]] || export LANE_SETUP=''\n"
 
 
 def test_service_up_converts_hours_and_uses_default_repo(tmp_path):
@@ -1577,7 +1577,7 @@ def test_service_up_stages_the_roster_and_a_compound_duration(tmp_path):
     run, calls = service_lane(tmp_path, "up", "x", "owner/repo", LANE_ROSTER="b", LANE_TTL="1h08m")
     assert run.returncode == 0, run.stderr
     assert calls[1].endswith("--ttl 68m --json")
-    assert json.loads((tmp_path / "roster").read_text()) == json.loads((HERE / "rosters/b.json").read_text())
+    assert (tmp_path / "roster").read_text() == "b"
 
 
 def test_service_follow_rechecks_before_reconnecting(tmp_path):
@@ -2870,6 +2870,23 @@ def test_roster_b_goes_over_roster_a_for_the_orchestrator_and_keeps_its_seats(tm
     assert used["orchestrator"]["command"] == f"agy --dangerously-skip-permissions --model {model}"
     assert [s["model_window"] for s in used["seats"]] == [s["model_window"] for s in a["seats"]]
     assert run.stdout.strip().endswith(".lane-roster.json" if proxy else ".lane-roster-b.json")
+
+
+def test_lane_roster_takes_a_roster_of_the_image_by_name(tmp_path):
+    """LANE_ROSTER=b lane-start x, as a trigger's Command box has it, wins over the roster ./lane sent."""
+    (tmp_path / "rosters").mkdir()
+    shutil.copy(HERE / "rosters/b.json", tmp_path / "rosters/b.json")
+    script = tmp_path / "lane-roster"
+    script.write_text((HERE / "bin/lane-roster").read_text().replace("/opt/lane/rosters", str(tmp_path / "rosters")))
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "LANE_ROSTER_JSON": (HERE / "rosters/c.json").read_text()}
+    roster = HERE.parent / "lineups" / "mac-roster.json"
+    run = subprocess.run(["bash", script, roster], env=env | {"LANE_ROSTER": "b"}, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(Path(run.stdout.strip()).read_text())["orchestrator"]["cli"] == "agy"
+    run = subprocess.run(["bash", script, roster], env=env | {"LANE_ROSTER": "nope"}, capture_output=True, text=True)
+    assert run.returncode == 2 and "nope" in run.stderr and "it has: b" in run.stderr
+    (tmp_path / "rosters/none.json").touch()  # an empty one would start roster A
+    assert subprocess.run(["bash", script, roster], env=env | {"LANE_ROSTER": "none"}, capture_output=True).returncode == 2
 
 
 def test_roster_c_puts_a_codex_orchestrator_over_roster_a_and_keeps_its_seats(tmp_path):
