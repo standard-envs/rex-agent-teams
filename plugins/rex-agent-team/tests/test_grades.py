@@ -336,6 +336,28 @@ def test_a_ticket_carried_to_the_next_lane_counts_once_with_its_newest_grade(mac
     assert sql(mac, "select tickets, average from master_grades") == "1|1.00"
 
 
+def test_another_teams_grades_in_a_lane_do_not_count(mac, lane):
+    one, one_db = lane("practice")  # a team that a lane's agents started to try the plugin
+    graded(one, "agent2", "T1", "made up", *WORDS)
+    assert b(one, "models", "sonnet", "--good-at", "made up", *ORCH) == 0
+    copied(one_db, mac, "vm1", "billing")
+    assert sql(mac, "select count(*) from record where tbl = 'grades'") == "1"  # kept, as every row is
+    assert sql(mac, "select count(*) from master_grades") == "0"
+
+    two, two_db = lane("search")
+    graded(two, "agent2", "T1", "fine", *WORDS)
+    copied(two_db, mac, "vm2", "search")
+    assert sql(mac, "select tickets, good_at from master_grades") == "1|"
+
+
+def test_a_grade_that_cannot_be_added_up_does_not_stop_the_copy(mac, lane):
+    one, one_db = lane("billing")
+    graded(one, "agent2", "T1", "fine", *WORDS)
+    sql(one_db, "update grades set results = jsonb_set(results, '{0,points}', '\"many\"')")
+    copied(one_db, mac, "vm1", "billing")
+    assert sql(mac, "select count(*) > 0, (select seen > 0 from lane) from record where tbl = 'events'") == "t|t"
+
+
 def test_a_lane_with_no_grades_table_is_still_copied(mac, lane):
     one, one_db = lane("billing")
     started(one)

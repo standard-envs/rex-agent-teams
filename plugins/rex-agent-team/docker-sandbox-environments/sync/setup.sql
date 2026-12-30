@@ -39,13 +39,14 @@ create or replace view events as
     select l.name as lane, r.vm, (r.key)::bigint as n, r.row->'body' as body
     from record r join lane l using (vm) where r.tbl = 'events';
 -- What each agent's work on each ticket was worth, from the newest copy of the ticket's row: carried rows are under
--- every lane that had them. An entry the agent was graded again after is left out.
+-- every lane that had them. An entry the agent was graded again after is left out, and so is another team's: one that a
+-- lane's agents started to try the plugin.
 create index if not exists record_grades on record (tbl) where tbl in ('grades', 'notes');
 create or replace view grades as
     select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model, e.entry
     from (select distinct on (row->>'team', row->>'ticket') row->>'team' as lane, row->>'ticket' as ticket,
               (row->>'updated_at')::timestamptz as updated_at, row->'results' as results
-          from record where tbl = 'grades'
+          from record join lane using (vm) where tbl = 'grades' and row->>'team' = name
           order by row->>'team', row->>'ticket', (row->>'updated_at')::timestamptz desc) t,
         jsonb_array_elements(t.results) as e (entry)
     where not e.entry ? 'replaced';
@@ -69,7 +70,7 @@ begin
     insert into master_grades as m
     with said as (
         select distinct on (row->>'key') row->>'key' as key, row->>'value' as text
-        from record where tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:'
+        from record join lane using (vm) where tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:' and row->>'team' = name
         order by row->>'key', (row->>'ts')::timestamptz desc
     )
     select g.model, count(distinct (g.lane, g.ticket)), round(avg((g.entry->>'points')::numeric), 2),
