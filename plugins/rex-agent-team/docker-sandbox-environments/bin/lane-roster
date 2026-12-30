@@ -5,6 +5,7 @@
 set -euo pipefail
 roster=${1:?usage: lane-roster <roster.json>}
 # LANE_ROSTER in front of lane-start, as in a sandbox trigger's Command: one of the image's rosters, by name.
+# The name is not checked: whoever writes that Command runs any shell command in this lane.
 if [[ -n ${LANE_ROSTER-} ]]; then
     named=/opt/lane/rosters/$LANE_ROSTER.json
     [[ -f $named ]] || {
