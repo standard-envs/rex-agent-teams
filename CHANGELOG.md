@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- A slash command in the prompt of a sandbox-service launch or trigger now runs. `lane-start` sent it as a message, `[from launcher] /rex-agent-team:start-team …`, which the orchestrator only read; it is now typed into the orchestrator's pane as written, once its input box shows. Other prompts still arrive as a message. Cloud lanes get it with the next `LANE_CLOUD=se ./lane up` or `./lane build`.
+
 ## rex-agent-team 0.12.0 and rex-issue-lanes 0.6.0 (2026-12-30)
 
 Everything since the first public release. The big changes, with every one of them below:

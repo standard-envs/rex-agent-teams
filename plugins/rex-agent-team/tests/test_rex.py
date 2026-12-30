@@ -281,6 +281,69 @@ def test_a_cursor_seats_input_is_emptied_before_the_line(env, capsys, monkeypatc
     ]
 
 
+START = "/rex-agent-team:start-team here's an issue: https://example.com/1"
+
+
+def test_a_launch_prompt_that_is_a_slash_command_is_typed_as_written(env):
+    """A Claude lead's messages go to its inbox, where a slash command is text and never runs."""
+    listed(env, "starts", B["orch"])
+    assert team(env, "send", "orchestrator", START, "--from", "launcher") == 0
+    assert [c[-1] for c in typed(env)] == [START, "enter"]
+    assert inbox.listing(env.run, "orchestrator") == []
+
+
+@pytest.mark.parametrize("sender,text", [("launcher", "look at the /docs folder"), ("opus1", START)])
+def test_only_a_launch_prompt_runs_a_command(env, sender, text):
+    team(env, "send", "orchestrator", text, "--from", sender)
+    assert typed(env)[0][-1].startswith(f"[from {sender}] {text}")
+
+
+@pytest.mark.parametrize("rest", ["line one\nline two", "x" * ht.MAX_LINE])
+def test_a_launch_commands_long_text_goes_to_a_file_it_names(env, rest):
+    listed(env, "starts", B["orch"])
+    assert team(env, "send", "orchestrator", f"/start-team {rest}", "--from", "launcher") == 0
+    (msg,) = (env.run / "msgs").iterdir()
+    assert msg.read_text() == f"/start-team {rest}\n"
+    assert typed(env)[0][-1] == f"/start-team Message in {msg.resolve()}; read it in full."
+
+
+def test_a_launch_prompt_waits_for_the_leads_input_box(env):
+    """It is sent seconds after the launch line is typed, while the CLI still starts."""
+    screen = env.state / "screens" / (B["orch"] + ".txt")
+    screen.write_text("$ claude --model opus\n")
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 2:
+            assert typed(env) == []
+            screen.write_text(IDLE)
+
+    listed(env, "starts", B["orch"])
+    assert ht.main(["--run", str(env.run), "send", "orchestrator", START, "--from", "launcher"], sleep=sleep) == 0
+    assert [c[-1] for c in typed(env)] == [START, "enter"]
+
+
+def test_a_launch_prompt_is_held_when_the_lead_shows_no_input_box(env, capsys, monkeypatch):
+    monkeypatch.setattr(ht, "READY_WAIT", 1)
+    (env.state / "screens" / (B["orch"] + ".txt")).write_text("$ claude --model opus\n")
+    assert team(env, "send", "orchestrator", START, "--from", "launcher") == 0
+    assert "held for orchestrator" in capsys.readouterr().out
+    (held,) = (env.run / ht.WHEN_IDLE / "orchestrator").glob("*.json")
+    assert json.loads(held.read_text())["text"] == START
+    assert team(env, "send", "orchestrator", START, "--from", "launcher", "--held") == 1  # the minder keeps it
+    assert typed(env) == []
+
+
+@pytest.mark.parametrize("box,enters", [("/rex-agent-team:start-team here's an", 1), ("/rex-agent-team:stop", 0)])
+def test_enter_is_pressed_again_only_when_our_command_is_still_in_the_box(env, box, enters):
+    """A command list opened by the slash can take the first Enter."""
+    (env.state / "screens" / (B["orch"] + ".txt")).write_text(f"out\n\n> {box}\n  issue: https://example.com/1\n")
+    lead = ht.Agent({"tab_title": "orchestrator", "block": B["orch"], "command": "agy"}, transport="rex")
+    ht.after_typing(ht.Rex(), lead, lambda _s: None, 0, START)
+    assert [c[-1] for c in typed(env)] == ["enter"] * enters
+
+
 # ----------------------------------------------------------------------------------------- clear
 
 
