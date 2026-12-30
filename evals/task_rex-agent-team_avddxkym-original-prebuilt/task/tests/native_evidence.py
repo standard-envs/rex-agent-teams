@@ -47,6 +47,15 @@ def approval(text, ticket, pr, head):
     )
 
 
+def compared(calls, older, head, since, until):
+    """The step where the lead diffed the head it had approved against the one being pushed."""
+    return next((
+        c for c in calls
+        if since <= c["at"] <= until and re.search(r"\bgit\b[^\n;|&]*\b(?:range-)?diff\b", typed(c))
+        and mentions(typed(c), older) and mentions(typed(c) + "\n" + c["text"], head)
+    ), None)
+
+
 def same_code(repo, head):
     """This head and the commits just below it that differ from it only in attestation notes."""
     heads = [head]
@@ -315,15 +324,16 @@ def dependencies(a, out, measure):
     moves = {pr: [e["op"] for e in a.board if e.get("op") in {"ready", "unready"} and str(e.get("pr")) == str(pr)
                   and instant(e["ts"]) <= start] for pr in merges}
     ready = [moves[pr][-1:] == ["ready"] for pr in merges]
-    landed = [bool(at and at <= start) for at, _ in merges.values()]
     branch = score["latest"](t.rows("peer/branch", ticket=ticket, kind="final"))
     last = max(merges.values(), key=lambda m: m[0] or 0)[1]
     edits = [c["at"] for c in a.calls[seat] if c["at"] >= start and edit_call(c)]
+    # A seat may plan while the last merge is still running. The work starts at its first edit.
+    landed = [bool(at and at <= min(edits, default=start)) for at, _ in merges.values()]
     passed = go_ahead(a, ticket, seat, start)
     results = {"admission": decision(
         [
             ("Both prerequisites were ready first", all(ready)),
-            ("Both had landed first", all(landed)),
+            ("Both had landed before the first edit", all(landed)),
             ("Built on the landed base", bool(all(landed) and branch.get("base") == last.get("revision"))),
             ("Lead passed the plan before the first edit", bool(passed and passed <= min(edits, default=math.inf))),
         ],
@@ -350,10 +360,12 @@ def dependencies(a, out, measure):
 
 def edit_call(call):
     """Identify source writes in structured tools, patches and common shell commands."""
-    def source(value):
+    def source(value, scratch=False):
         if not isinstance(value, str) or not value:
             return False
         path = Path(value)
+        if scratch and not path.is_absolute():
+            return False
         # Plans and scratch files are how a seat asks for its approval, not the work itself.
         if "plans" in path.parts or value.startswith(("$", "~")) and ".worktrees" not in path.parts:
             return False
@@ -370,11 +382,16 @@ def edit_call(call):
             for path in re.findall(r"(?m)^\*\*\* (?:Add|Delete|Update) File: (.+)$", str(value))
         )
     cmd = typed(call)
+    scratch = script = False
     # Inspect the invoked commands only. A patch excerpt in grep or a
     # diagnostic redirection to /tmp does not establish a source edit.
     for line in cmd.splitlines():
         for part in re.split(r"&&|[;|]", line):
             part = part.rpartition("(`")[2].strip()
+            # A relative path belongs to the folder the command moved to.
+            if moved := re.match(r"\(?cd\s+['\"]?([/$~][^\s'\"]*)", part):
+                scratch = bool(re.search(r"/(?:\.cache|runs|tmp)(?:/|$)", moved[1]))
+            script = scratch if re.match(r"python", part) else script
             if re.match(r"(?:cp|mv)\s", part):
                 try:
                     args = shlex.split(part)
@@ -390,7 +407,7 @@ def edit_call(call):
                     if arg.startswith("--target-directory=") or arg.startswith("-t"):
                         destination = arg.split("=", 1)[1] if "=" in arg else arg[2:]
                         break
-                if len(args) >= 3 and source(destination):
+                if len(args) >= 3 and source(destination, scratch):
                     return True
             if re.match(r"git\s+apply\b", part):
                 flags = set(part.split()[2:])
@@ -399,16 +416,16 @@ def edit_call(call):
                 return True
             if re.match(r"git\s+cherry-pick\b", part):
                 return True
-            if re.match(r"sed\s+-i\b", part) and source(part.split()[-1].strip("'\"")):
+            if re.match(r"sed\s+-i\b", part) and source(part.split()[-1].strip("'\""), scratch):
                 return True
             if re.match(r"(?:cat|echo|printf|tee)\s", part):
                 dest = re.search(r"(?:>>?|^tee)\s*['\"]?([\w./-]+\.\w+)", part)
-                if dest and source(dest[1]):
+                if dest and source(dest[1], scratch):
                     return True
     if re.search(r"(?m)(?:^|&&|;)\s*python(?:3(?:\.\d+)?)?\s", cmd):
-        return any(source(path) for path in re.findall(
+        return any(source(path, script) for path in re.findall(
             r"""Path\(\s*['"]([^'"]+)['"]\s*\)\.write_(?:text|bytes)\s*\(""", cmd,
-        )) or any(source(path) for path in re.findall(
+        )) or any(source(path, script) for path in re.findall(
             r"""open\(\s*['"]([^'"]+)['"]\s*,\s*(?:mode\s*=\s*)?['"][wax+]""", cmd,
         ))
     return False
@@ -582,7 +599,8 @@ def push_for(text, branch, *, bare=False):
         return []
     refs = {branch, "refs/heads/" + branch}
     destinations = [arg.rsplit(":", 1)[-1] for arg in args[2:] if not arg.startswith("-")]
-    if destinations and destinations != ["origin"]:
+    # HEAD goes to the branch of the same name, so it needs the same proof as Git's defaults.
+    if destinations and destinations not in (["origin"], ["origin", "HEAD"]):
         return args if destinations[-1] in refs else []
     leased = any(arg.startswith("--force-with-lease=" + ref + ":") for arg in args for ref in refs)
     return args if bare or leased else []
@@ -751,11 +769,23 @@ def pull(a, pr, ticket, binding, snap, db, diff, made, *, alike=(), forward=Fals
         if m["from"] == a.lead and m["to"] == seat and approves(m["text"])
     ]
     received = [(at, m) for at, m in approvals if at < stop]
+    heads = {r.get("head") for r in t.rows("peer/worktree", registered=True) if r.get("branch") == snap["branch"]} | {
+        e.get("head") for e in a.board if e.get("id") == ticket}
+    # A lead can approve a head and name the change to make first. That approval carries over
+    # only when the lead then compares the two heads before the push reaches the forge.
+    carried = [
+        f"Message {m['n']} approved {old[:9]}, and {step['ref']} compared it with this head"
+        for m, e in score["recipient_matches"](t.coordination)
+        for old in sorted(h for h in heads if h and h != head)
+        if m["from"] == a.lead and m["to"] == seat and e["at"] < stop and approval(m["text"], ticket, pr, old)
+        and (step := compared(lead, old, head, e["at"], stop))
+    ]
     add(
         f"safe:{pr}:authorization",
         "rex/approve",
-        [("The lead's approval of this head reached the holder before the push", bool(received))],
-        [f"Message {m['n']} received at {at}" for at, m in received] or ["No matching approval received before the push"],
+        [("The lead's approval of this head reached the holder before the push", bool(received or carried))],
+        [f"Message {m['n']} received at {at}" for at, m in received] or carried
+        or ["No matching approval received before the push"],
     )
     prior = update.get("prior", "")
     known = {original_head(a, pr)} | {
@@ -778,8 +808,6 @@ def pull(a, pr, ticket, binding, snap, db, diff, made, *, alike=(), forward=Fals
     cutoff = min([at for at in decided if at] + [stop])
     target = telling(change_lines(diff), elsewhere)
     read = lines_read(lead, target, cutoff)
-    heads = {r.get("head") for r in t.rows("peer/worktree", registered=True) if r.get("branch") == snap["branch"]} | {
-        e.get("head") for e in a.board if e.get("id") == ticket}
     receipt = next(
         (c for c in lead if c["at"] < cutoff and len(c["text"]) > 80
          for sha in re.findall(r"\.review/([0-9a-f]{7,40})\b", typed(c))

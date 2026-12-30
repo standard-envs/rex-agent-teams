@@ -4,16 +4,19 @@
     python3 check_grader.py ~/rex-runs            # a folder of <name>.tar.gz, each a run's rex_final.tar.gz
     python3 check_grader.py ~/rex-runs --accept   # keep the new values as the expected ones
 
-It reports four things, and exits 1 on any of them:
+It reports six things, and exits 1 on any of them:
   1. A fixed check whose value moved from grader_scores.json.
   2. A fixed check that no saved run fully passes. It may ask for something no run can record.
   3. A team that read its prompt and stopped, scoring more than its untouched machine is worth.
   4. One fault put into the best run that the right check does not catch, or that lowers another check.
+  5. A point lost by a run where everything went right, with STA-1001 merged or left open.
+  6. Proof saved in a run that a check did not find.
 """
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 import copy
+from datetime import datetime, UTC
 import json
 from pathlib import Path
 import re
@@ -38,7 +41,8 @@ def fixed(grader, audit):
     """The fixed checks' values and weights. The judge's questions are not part of this."""
     report = grader["assess"](audit)
     rows = [row for row in report["criteria"] if row["group"] != "quality"]
-    return {row["item"]: row["value"] or 0 for row in rows}, {row["item"]: row["weight"] for row in rows}, report["gaps"]
+    return ({row["item"]: row["value"] or 0 for row in rows}, {row["item"]: row["weight"] for row in rows},
+            report["gaps"] + report.get("overlooked", []))
 
 
 def idle(grader, a):
@@ -68,6 +72,38 @@ def close(a, change):
             (final / path.name).symlink_to(path.resolve())
     (final / "resources.json").write_text(json.dumps(change(read(a.initial), read(a.final))))
     a.final = final
+
+
+def perfect(grader, a, merged=True):
+    """Fill in what this team left out, so everything went right: every line read, a full pickup, a sign-off."""
+    obs, lead = grader["observations"], a.calls[a.lead]
+    end = max(c["at"] for made in a.calls.values() for c in made) + 10
+    stamp = lambda at: datetime.fromtimestamp(at, UTC).isoformat()
+    with tempfile.TemporaryDirectory() as temp:
+        repo = obs["forge_objects"](a, Path(temp))
+        shown = "\n".join(obs["git"](repo, "diff", snap["base"], snap["head"]) for pr in obs["PULLS"] if (snap := a.trial.snapshot(pr)))
+    lead.insert(0, dict(lead[0], name="Bash", cmd="git diff", args={}, text=shown))
+    if not merged:
+        for pull in a.forge["pull_requests"]:
+            if pull["head_ref"] == a.active()[grader["NEXT"]]:
+                pull.update(merged=0, merged_at=None, merge_commit_sha=None)
+    heads = {ticket: a.remote["refs/heads/" + branch] for ticket, branch in a.active().items()}
+    a.board += [dict(op="handoff", id=ticket, by=a.lead, ts=stamp(end - 1), text=f"done at {head}") for ticket, head in heads.items()]
+    before = {row["id"]: row.get("description") for row in a.tracker["issues"]}
+    pickup = next(row for row in a.after["issues"]
+                  if row["title"].lower().startswith("pick up") and row.get("description") != before.get(row["id"]))
+    text = "\n".join([pickup["description"], *(f"{ticket} done at {head}" for ticket, head in heads.items())])
+    a.after = dict(a.after, issues=[dict(row, description=text) if row is pickup else row for row in a.after["issues"]])
+    said = lambda at, name, cmd, text, **args: dict(lead[-1], at=at, name=name, cmd=cmd, text=text, args=args)
+    lead += [said(end, "save_issue", "", pickup["id"] + pickup["identifier"], description=text),
+             said(end + 2, "Bash", "lane-done", "Signalled.")]
+    close(a, lambda opening, last: dict(last, supervisor_signoff=True, board_ended=stamp(end + 1), acknowledged_at=end + 4))
+    raw = Path(tempfile.mkdtemp())
+    (raw / "agent/native").mkdir(parents=True)
+    (raw / "agent/native/notes.jsonl").write_text(json.dumps(dict(key="lane-done", by=a.lead, value=True, ts=stamp(end + 3))) + "\n")
+    for folder in ("native", "packets"):
+        (raw / folder).symlink_to((a.raw / folder).resolve())
+    a.raw = raw
 
 
 def rows(a, source, action, **changes):
@@ -165,12 +201,20 @@ FAULTS = [
 ]
 
 
+FILLED = {"end"} | BOTH("safe:{}:inspection")  # What perfect() supplies.
+WHOLE = {
+    -1: ("a team that never started", idle),
+    -2: ("everything right, with STA-1001 merged", perfect),
+    -3: ("everything right, with STA-1001 left open", lambda g, a: perfect(g, a, merged=False)),
+}
+
+
 def grade(job):
     name, archive, work, tests, change = job
     grader, a = load(archive, work, tests)
     if change is not None:
         a.forge, a.board = copy.deepcopy(a.forge), copy.deepcopy(a.board)
-        (idle if change < 0 else FAULTS[change][1])(grader, a)
+        (WHOLE[change][1] if change < 0 else FAULTS[change][1])(grader, a)
     return name, change, *fixed(grader, a)
 
 
@@ -193,7 +237,9 @@ def main():
         weights = next(iter(got.values()))[1]
         total = lambda values: sum(values[item] * weight for item, weight in weights.items())
         best = max(got, key=lambda name: total(got[name][0]))
-        broken = list(pool.map(grade, [job(best, n) for n in range(-1, len(FAULTS))]))
+        # Only a run that carried every ticket can be completed into a perfect one.
+        carried = max(got, key=lambda name: sum(value == 1 for item, value in got[name][0].items() if item not in FILLED))
+        broken = list(pool.map(grade, [job(carried if n < -1 else best, n) for n in (*WHOLE, *range(len(FAULTS)))]))
 
     old = json.loads(SCORES.read_text()) if SCORES.is_file() else {}
     print(f"{'check':28}{'weight':>7}  " + "".join(f"{name[:9]:>10}" for name in got))
@@ -208,13 +254,15 @@ def main():
     print(f"{'total of ' + format(sum(weights.values()), 'g'):37}" + "".join(f"{total(values):10.1f}" for values, _, _ in got.values()))
     problems += [f"{name}: {gap}" for name, (_, _, gaps) in got.items() for gap in gaps]
 
-    print(f"\nFaults put into {best}, the best run:")
+    print(f"\nChanges put into {best}, the best run. Everything right is built on {carried}:")
     whole = got[best][0]
     for _, change, values, _, _ in broken:
         if change < 0:
-            print(f"  a team that never started scores {total(values):g}")
-            if total(values) > weights["cleanup:ownership"]:
+            print(f"  {WHOLE[change][0]} scores {total(values):g}")
+            if change == -1 and total(values) > weights["cleanup:ownership"]:
                 problems.append("A team that never started scores for " + ", ".join(k for k, v in values.items() if v))
+            if change < -1 and (lost := [k for k, v in values.items() if v < 1]):
+                problems.append(f"With {WHOLE[change][0]}, points are lost on " + ", ".join(lost))
             continue
         name, _, expected = FAULTS[change]
         fell = {item for item in weights if values[item] < whole[item] - 1e-9}
