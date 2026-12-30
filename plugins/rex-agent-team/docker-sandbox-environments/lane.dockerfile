@@ -90,6 +90,7 @@ COPY --chown=agent:agent plugins/ /opt/lane/plugins/
 COPY --chown=agent:agent lane.json /opt/lane/lane.json
 COPY --chown=agent:agent sandbox.md /opt/lane/sandbox.md
 COPY --chown=agent:agent carry-in.sql /opt/lane/carry-in.sql
+COPY --chown=agent:agent master-in.sql /opt/lane/master-in.sql
 COPY etc/ /etc/
 # Only service builds stage lane.env; the other build contexts do not have it.
 USER root

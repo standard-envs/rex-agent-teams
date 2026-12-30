@@ -17,4 +17,11 @@ update lane set agents = coalesce((
         from record where vm = :'vm' and tbl = 'sessions' group by 1
     ) s), '{}')
     where vm = :'vm';
+-- Asked first, as a lane may be copied into a database whose setup.sql has not run since update_master came. Grades that
+-- cannot be added up are a warning: the lane's own rows are saved all the same.
+select to_regproc('update_master') is not null and exists (
+    select from incoming where tbl = 'grades' or (tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:')) as graded \gset
+\if :graded
+do $$ begin perform update_master(); exception when others then raise warning 'the grades were not added up: %', sqlerrm; end $$;
+\endif
 commit;

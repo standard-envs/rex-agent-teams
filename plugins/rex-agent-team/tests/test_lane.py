@@ -2330,6 +2330,55 @@ def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, 
     assert (tmp_path / "connections").read_text() == "\n"
 
 
+@pytest.mark.parametrize("image", ["now", "older"])
+def test_follow_gives_the_lane_every_lanes_grades(tmp_path, pg_dsn, pg_cluster, image):
+    """A grade reaches this Mac and comes back by model. A lane whose image cannot take them is still copied."""
+    lane_in(tmp_path)
+
+    def sql(dsn, text):
+        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
+
+    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
+    sql(pg_cluster, f"create database {name}")
+    mac = pg_cluster.replace("/postgres?", f"/{name}?")
+    in_lane = tmp_path / ("sync" if image == "now" else "nothing")
+    env = fake(
+        tmp_path,
+        sbx="""echo '[{"name": "x", "id": "sbx_1", "status": "running"}]'""",
+        ssh=f'c=${{@: -1}}; [[ $* != *"bash -s stream" ]] || c="bash -s"; exec bash -c "${{c//\\/opt\\/lane/{in_lane}}}"',
+        psql='a=(); for x in "$@"; do [[ $x != "postgresql:///rex_agent_team?port=5433"* ]] || '
+             f'x="{pg_dsn}"; a+=("$x"); done; exec {shutil.which("psql")} "${{a[@]}}"',
+        sleep="exec /bin/sleep 0.05", createdb="", pgrep="", osascript="", pkill="",
+    )  # fmt: skip
+    env["LANE_DB"] = mac
+    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
+    follow = subprocess.Popen([tmp_path / "lane", "follow", "x", "sbx_1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+
+    def says(dsn, query, wanted):
+        for _ in range(100):
+            if sql(dsn, query) == wanted:
+                return True
+            time.sleep(0.05)
+        return False
+
+    try:
+        sql(pg_dsn, "insert into runs (id, team, scratch) values ('r1', 'x', '')")
+        sql(pg_dsn, """insert into grades (team, ticket, run_id, results)
+            values ('x', 'T1', 'r1', '[{"agent": "agent1", "model": "opus", "points": 3}]')""")
+        assert says(mac, "select model, average from master_grades", "opus|3.00")
+        if image == "now":
+            assert says(pg_dsn, "select model, average, results->0->>'ticket' from master_grades", "opus|3.00|T1")
+        sql(pg_dsn, "insert into messages (team, body) select 'x', '{}'")
+        assert says(mac, "select count(*) from record where tbl = 'messages'", "1")
+        assert image == "now" or sql(pg_dsn, "select count(*) from master_grades") == "0"
+        if image == "now":  # a model that no grade is left of goes from the lane too
+            sql(mac, "delete from master_grades")
+            assert says(pg_dsn, "select count(*) from master_grades", "0")
+    finally:
+        os.killpg(follow.pid, signal.SIGTERM)
+        follow.wait()
+
+
 ROW = "{0},ssh://{1}@sbx_cloud,ssh {1}@sbx_cloud,http://127.0.0.1:1/,t\n"
 
 

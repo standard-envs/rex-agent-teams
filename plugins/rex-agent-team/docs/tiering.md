@@ -61,6 +61,13 @@ lists `model_window` names from the lineup's roster. Every seat is listed once, 
 on both XHIGH and HIGH, whose seat's `reasoning` picks between them (`board.py`'s `seat_rung`). A cloud lane's
 rungs are in `docker-sandbox-environments/lane.json`, or in the lane's own roster when that has `rungs` (`rosters/e.json`).
 
+## A team with no rungs
+
+A lineup whose `rungs` is `{}` puts no seat on a rung, and `board.py take` refuses nobody. The orchestrator picks
+by what each model has done: `board.py models` has every lane's grades by model, with the reasons
+(the `report-cards` skill, "Assigning with no rungs"). In a lane that is a roster with `"rungs": {}`
+([rosters](../docker-sandbox-environments/docs/starting.md#rosters)).
+
 ## Trying and moving a seat
 
 `explore_per_round` tries a seat on a step class it has no grade on, at or below its own rung, never

@@ -14,7 +14,7 @@ LANE_HOST=mac ./lane up billing         # on this Mac
 LANE_ROSTER=e LANE_RTK=true ./lane up billing   # settings for one lane go in front, as many as you like
 ```
 
-Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, report cards, notes, comments, messages and logbook, before any seat starts. It also gets the work that lane never pushed, in `$HOME/.lane-unpushed`. Seats, their sessions and `lane-done` start fresh. A name is letters, digits and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
+Name a lane after its board. The name is the team's, so a lane starts with the board of the last lane of that name as your Mac saved it: its tickets, grades, notes, comments, messages and logbook, before any seat starts. It also gets the work that lane never pushed, in `$HOME/.lane-unpushed`. Seats, their sessions and `lane-done` start fresh. A name is letters, digits and `-`. A lane from an image built before this was the team `lane` whatever its name, so the first lane of a name on a new image starts with an empty board.
 
 Then, in the Rex app:
 
@@ -70,6 +70,17 @@ psql lanes -c "select utc, sender, seat, text from messages join newest using (l
 ```
 
 `logbook`, `comments` and `events` read the same way. A lane's name comes back, so `vm` tells two lanes of one name apart. Each holds the rows it carried in as well as its own, so `newest`, the latest lane of each name, gives the board's whole history once.
+
+### Grades from every lane
+
+The orchestrator says what each finished ticket was worth, with the reasons ([grades](../../README.md#grades-the-defect-class-stop-and-the-toolkit)). Your Mac adds the grades of all lanes up by model, in the table `master_grades`, and sends it back to every lane that is running, cloud lanes too, each time it changes. In a lane, `board models` shows it. An orchestrator whose roster has no rungs reads that before it hands out a ticket. To read it on the Mac:
+
+```
+psql lanes -c "select model, tickets, average, good_at, bad_at from master_grades order by average desc"
+psql lanes -c "select lane, ticket, model, entry->>'grade' grade, entry->>'what_happened' what_happened from grades order by updated_at desc"
+```
+
+`master_grades` is built from the lanes' own grades by the function `update_master()`, each time a lane sends new ones. It starts empty: PRs graded before this have points and no words, and are not in it. A lane from an image built before this sends no grades and gets none.
 
 **The board** is a live page. `./lane board <lane>` opens it through a tunnel only your Mac can use. A comment there reaches the seat on that ticket.
 

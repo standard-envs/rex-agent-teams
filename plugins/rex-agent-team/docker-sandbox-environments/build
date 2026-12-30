@@ -29,7 +29,7 @@ else
     stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-build.XXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
 fi
-cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$stage/"
+cp -R "$here/home" "$here/bin" "$here/etc" "$here/lane.json" "$here/sandbox.md" "$here/check" "$here/sync/carry-in.sql" "$here/sync/master-in.sql" "$stage/"
 mkdir "$stage/plugins"
 if [[ ${1-} == stage ]]; then
     portable_dockerfile "$here" > "$stage/lane.dockerfile"
