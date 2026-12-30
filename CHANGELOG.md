@@ -5,6 +5,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 ## Unreleased
 
 - A slash command in the prompt of a sandbox-service launch or trigger now runs. `lane-start` sent it as a message, `[from launcher] /rex-agent-team:start-team …`, which the orchestrator only read; it is now typed into the orchestrator's pane as written, once its input box shows. Other prompts still arrive as a message. Cloud lanes get it with the next `LANE_CLOUD=se ./lane up` or `./lane build`.
+- A lane on the sandbox service installs a repo's private GitHub dependencies at its start. `lane-ready` drops the lane's tokens before it runs the repo's own setup, and the service's git login needs one, so `uv sync` ended with `could not read Username for 'https://github.com'` and the lane started without its Python packages. Git now falls back to the login `gh` saved.
 
 ## rex-agent-team 0.12.0 and rex-issue-lanes 0.6.0 (2026-12-30)
 
