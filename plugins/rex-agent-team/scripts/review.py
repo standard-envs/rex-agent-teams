@@ -14,9 +14,9 @@ that, CI and the review bots on GitHub review each push.
 When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), or
 `review_commands` for the seat's CLI (`claude`, `codex`, ...), that command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
 the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own) and
-gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/main`) and `TEAM_CLI` set to the seat's CLI
-basename (`claude`, `codex`, `agy`, `cursor-agent`, `pi`) in its environment so it can diff the
-requested base and route by CLI instead of seat name. When the primary reviewer fails with a provider rate limit (HTTP 429, `rate_limit`,
+gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/main`) and `TEAM_CLI` set to the program
+the seat's command in the roster runs, such as `claude` or `codex`, in its environment, so it can diff
+the requested base and route by CLI instead of seat name. When the primary reviewer fails with a provider rate limit (HTTP 429, `rate_limit`,
 `RESOURCE_EXHAUSTED`, `hit your limit`) and `review_fallback` is set in `team.toml` to a different
 command, `review.py` prints the primary output and runs `review_fallback` automatically with the same
 environment. Its output goes to the seat, and the note and exit codes
