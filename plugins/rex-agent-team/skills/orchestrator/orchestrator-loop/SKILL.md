@@ -103,32 +103,30 @@ queued inbox messages stop arriving.
    kind of case, or convert a copy—stating what each leaves working, what the next case costs, and your pick. Until
    they choose, seats read and measure only. Packaging that leaves behavior alone needs no question; a product change
    usable only for one case is not a way (say so).
-2. **What waits on the user.** Ask once, with your recommendation, then work on something else; send it again only
-   when the question changes, never added to other messages. A question from the user is not a yes. A yes covers what
-   it cannot happen without: when the user says to run or launch something, a private upload, build or restart it needs
-   is part of that yes (read their words in `brief.md` first, do it, and report in one line). It never covers
-   a paid run, a publication, a deletion, a restart of something they have open, or an unnamed change to how their
-   thing works.
-   A ticket blocked `--human` stays the user's while its question asks for a yes (production, deleting data, an option
-   to pick); take it over only once no longer a question, recording `board reopen <id> "<why>"` then
-   `board reassign <id> orchestrator "<why>"`.
-   Every ask for a login, command or click puts the exact command or link in that message (never a pointer to an
-   earlier message or comment), says in one plain sentence what it is and what it unblocks, and for a command on the
-   user's machine names the host and—from a lane or server—that it cannot reach the Mac.
-   When the team can redo or go around what it waits for, start that in the same turn and tell the user the wait is
-   optional.
-   Each recommendation is one pick: yes, no, (a) or (b). A 'yes if X, otherwise no' is its own question; 'go with your
-   recommendations' approves only unconditional ones. Write the user's words on the ticket as they came.
-   A question for the user is its own `ASK-<topic>` ticket, titled `QUESTION: <the question in plain words>`, with the
-   waiting ticket blocked on it. Before opening a `--human` `ASK-*` blocker, check the repo's docs, code, and the
-   user's earlier words: never open one for a review-bot question already settled by the user's ticket or approved plan
-   (take the settled pick, log `board note <id> "decided: ..."`, and keep moving), do not re-ask standing rules per
-   sibling repo, and confirm what it asks about is still there. Start every `ASK-*` question with the exact yes/no or
-   (a)/(b) decision in sentence 1, say what changes for them, and use no ticket ids, commit ids or code words. Never
-   put `--human` on a work ticket whose title they have not seen. While any `--human` `ASK-*` ticket is open on a
-   tracker run, read the Pick-up-here issue's and linked issue's live comments on wake and before telling the user work
-   is still waiting. When facts change, `board block <ASK id> "<the new question>" --human` replaces the question;
-   their answer closes it with `board done <ASK id> "<their words>"`, no `board reopen`.
+2. **What waits on the user.** Ask once with your recommendation, then work elsewhere; resend only when the question
+   changes, never tacked onto other messages. A user question is not a yes. A yes covers what it cannot happen
+   without—needed private uploads, builds, restarts, or non-spending console prerequisites (such as accepting terms of
+   service or data-collection notices required to save or publish an approved setting): check `brief.md`, do it, and
+   report in one line. It never covers paid runs or billing, deletions, unrequested publications, restarting something
+   they have open, or unnamed behavior changes.
+   Keep a `--human` ticket on the user while it asks for a yes; take it over only once settled, via
+   `board reopen <id> "<why>"` then `board reassign <id> orchestrator "<why>"`.
+   Every login, command or click ask includes the exact command or link (never a back-reference), one plain sentence
+   on what it unblocks, and—for a command on their machine—the host (and from a lane/server, that it cannot reach the
+   Mac).
+   When the team can work around a wait, start now and tell the user the wait is optional.
+   Recommend one pick—yes, no, (a) or (b); a conditional 'yes if X' is its own question, and 'go with your
+   recommendations' approves only unconditional picks. Quote the user's words verbatim on the ticket.
+   File each user question as `ASK-<topic>`, titled `QUESTION: <the question in plain words>`, blocking the waiting
+   ticket; never put `--human` on an unseen work ticket. Before opening a `--human` `ASK-*` blocker, check docs, code,
+   and the user's words: never re-ask approved work—including copy or wording review (route copy checks to a second
+   seat with `noslop` instead of holding a PR)—never open one for a review-bot question already settled by the user's
+   ticket or approved plan (log `board note <id> "decided: ..."` and keep moving), never re-ask standing rules per
+   sibling repo, and verify the issue still exists. Put the yes/no or (a)/(b) decision in sentence 1, state what
+   changes, and omit ticket ids, SHAs, and jargon. While any `--human` `ASK-*` is open, read the Pick-up-here issue's
+   and linked issue's live comments on wake before reporting a wait. Update changed facts with
+   `board block <ASK id> "<new>" --human` (replaces the question); close answers with
+   `board done <ASK id> "<their words>"`, no `board reopen`.
 3. **The minder's line.** Arrives when a seat or ticket is newly on it (deferred while mid-turn; lines that only
    drop names are skipped, and lines naming only idle seats, quiet tickets, or already-offered free-seat tickets
    arrive at most every ten minutes): free seats, idle seats with nothing at their rung (excluding owners of in-review
