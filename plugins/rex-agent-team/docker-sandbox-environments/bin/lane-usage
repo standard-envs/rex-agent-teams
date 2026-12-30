@@ -104,22 +104,31 @@ RUNAWAY=256
 LINE='^([0-9]+) \((.*)\) ([A-Za-z]) ([0-9]+) '  # /proc/<pid>/stat: id (name) state parent, and the name may hold ") "
 # Every process, with the command it belongs to in top[]: the highest one above it that may be stopped. In bash alone,
 # because a VM this short of room may start no other program. Never stopped: Rex, its panes' shells, what each of those
-# runs (a seat's CLI, whichever it is), the lane's services, this script, and all that is above any of them.
+# runs (a seat's CLI, whichever it is), the lane's services, and this script with all that is above it. A name counts
+# only where no Rex is above it: what a seat runs may have a Postgres of its own, or take any name.
 scan() {
-    local f line p up at
-    local -a safe=() path=()
+    local f line p up at between
+    local -a safe=([1]=1) path=() rex=() seen=()
     name=() state=() ppid=() top=() size=()
     for f in "$proc"/[0-9]*/stat; do
         IFS= read -r line 2>/dev/null <"$f" && [[ $line =~ $LINE ]] || continue
         p=${BASH_REMATCH[1]} name[p]=${BASH_REMATCH[2]} state[p]=${BASH_REMATCH[3]} ppid[p]=${BASH_REMATCH[4]}
     done
+    for ((at = $$; at > 1; at = ${ppid[at]-0})); do safe[at]=1; done
+    for p in ${ppid[@]+"${!ppid[@]}"}; do
+        case ${name[p]} in rex | postgres | sshd | tailscaled) ;; *) continue ;; esac
+        between= at=${ppid[p]}
+        while [[ -n ${ppid[at]-} && ${seen[at]-} != "$p" ]]; do
+            seen[at]=$p
+            if [[ ${name[at]} != rex ]]; then between=1; elif [[ -n $between ]]; then continue 2; fi
+            at=${ppid[at]}
+        done
+        safe[p]=1
+        [[ ${name[p]} != rex ]] || rex[p]=1
+    done
     for p in ${ppid[@]+"${!ppid[@]}"}; do
         up=${ppid[p]}
-        case /${name[p]}/${name[up]-}/${name[${ppid[up]-0}]-}/ in
-            */rex/* | /postgres/* | /sshd/* | /tailscaled/*) ;;
-            *) ((p == 1 || p == $$)) || continue ;;
-        esac
-        for ((at = p; at > 0; at = ${ppid[at]-0})); do [[ -z ${safe[at]-} ]] || break; safe[at]=1; done
+        [[ -z ${rex[up]-}${rex[${ppid[up]-0}]-} ]] || safe[p]=1
     done
     for p in ${ppid[@]+"${!ppid[@]}"}; do
         [[ -z ${safe[p]-} ]] || continue
@@ -144,7 +153,7 @@ guard_runaway() {
         seat= what= held=()
         while IFS= read -r -d '' var; do [[ $var != TEAM_SEAT=* ]] || seat=${var#*=}; done 2>/dev/null <"$proc/$top_pid/environ"
         [[ $seat =~ ^[A-Za-z0-9._-]+$ ]] || seat=
-        for _ in {1..20}; do  # until a scan finds none that is new
+        while :; do  # until a scan finds none that is new
             new=()
             for p in ${top[@]+"${!top[@]}"}; do
                 [[ ${top[p]} == "$top_pid" && -z ${held[p]-} ]] || continue
@@ -152,7 +161,7 @@ guard_runaway() {
                 [[ ", $what," == *", ${name[p]},"* ]] || what+="${what:+, }${name[p]}"
             done
             ((${#new[@]})) || break
-            kill -STOP "${new[@]}" 2>/dev/null
+            kill -STOP "${new[@]}" 2>/dev/null || break  # all of them ended, or are not this user's to stop
             scan
         done
         # As the last scan has them. One whose parent ended has another top now, but only what was stopped here is in T.

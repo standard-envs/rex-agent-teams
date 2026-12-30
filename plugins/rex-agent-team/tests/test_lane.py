@@ -3017,7 +3017,7 @@ def processes(root, rows):
 
 
 # A lane as it runs: Rex, two panes, the agent of each, and a command of each agent.
-SEATS = {1: (0, "tini"), 10: (1, "rex"), 20: (10, "bash"), 21: (10, "bash"), 30: (20, "claude"), 31: (21, "newcli"),
+RUNNING_LANE = {1: (0, "tini"), 10: (1, "rex"), 20: (10, "bash"), 21: (10, "bash"), 30: (20, "claude"), 31: (21, "newcli"),
          40: (30, "bash"), 41: (31, "sh"), 42: (41, "node")}  # fmt: skip
 
 
@@ -3044,7 +3044,7 @@ def test_a_runaway_command_is_stopped_whole_and_its_agent_is_not(tmp_path, above
     """Every process of it started others, so no part of it alone has 256. A seat's command and a detached one."""
     root = usage_root(tmp_path)
     tree = {100: (above, "py (x) 1")} | {n: (100 + (n - 101) // 4, "pytest") for n in range(101, 441)}
-    processes(root, SEATS | tree)
+    processes(root, RUNNING_LANE | tree)
     (root / "proc/40/environ").write_bytes(b"A=1\0TEAM_SEAT=agent1\0")
     # While they are being stopped, 440 starts one more, and 439 ends and its number goes to another seat's command.
     on_stop = (f"[[ -e {root}/proc/500 ]] || {{ mkdir {root}/proc/500; echo '500 (pytest) S 440 1 1 0' > {root}/proc/500/stat; "
@@ -3058,31 +3058,52 @@ def test_a_runaway_command_is_stopped_whole_and_its_agent_is_not(tmp_path, above
     assert (" of agent1:" in sent) == (above == 40)
 
 
+@pytest.mark.parametrize("name", ["rex", "postgres", "sshd", "tailscaled"])
+def test_a_protected_name_does_not_save_a_runaway_command(tmp_path, name):
+    """It took the name, or each of its last processes runs a Postgres of its own or the tests' stand-in for Rex."""
+    root = usage_root(tmp_path)
+    tree = {100: (40, name)} | {n: (100 + (n - 101) // 4, name if n > 184 else "pytest") for n in range(101, 441)}
+    processes(root, RUNNING_LANE | tree)
+    signals, _ = one_guard_check(tmp_path, root)
+    assert signals == [("-STOP", {40, *tree}), ("-KILL", {40, *tree})]
+
+
+def test_a_runaway_command_is_stopped_until_nothing_new_shows(tmp_path):
+    """One more starts during each of the first 30 stops."""
+    root = usage_root(tmp_path)
+    processes(root, RUNNING_LANE | {n: (40, "pytest") for n in range(100, 400)})
+    more = f"n=$((500 + $(wc -l < {tmp_path}/signals))); ((n > 530)) || {{ mkdir {root}/proc/$n; echo \"$n (pytest) S 40 1 1 0\" > {root}/proc/$n/stat; }}"
+    signals, _ = one_guard_check(tmp_path, root, more)
+    assert signals[-1] == ("-KILL", {40, *range(100, 400), *range(501, 531)})
+
+
 def test_a_stopped_process_whose_parent_ended_is_killed_too(tmp_path):
     root = usage_root(tmp_path)
-    processes(root, SEATS | {100: (40, "python3")} | {n: (100, "pytest") for n in range(101, 401)})
+    processes(root, RUNNING_LANE | {100: (40, "python3")} | {n: (100, "pytest") for n in range(101, 401)})
     gone = f"rm -r {root}/proc/100; for n in {root}/proc/[1-4][0-9][0-9]; do echo \"${{n##*/}} (pytest) T 1 1 1 0\" > $n/stat; done"
     signals, _ = one_guard_check(tmp_path, root, gone)
     assert signals[-1] == ("-KILL", {40, *range(101, 401)})
 
 
-def test_a_command_of_255_processes_runs_on(tmp_path):
+@pytest.mark.parametrize("size", [255, 256])
+def test_a_command_is_stopped_from_256_processes_on(tmp_path, size):
     root = usage_root(tmp_path)
-    processes(root, SEATS | {n: (40, "pytest") for n in range(100, 354)})  # and 40 itself
-    assert one_guard_check(tmp_path, root) == ([], "")
+    processes(root, RUNNING_LANE | {n: (40, "pytest") for n in range(100, 99 + size)})  # and 40 itself
+    signals, _ = one_guard_check(tmp_path, root)
+    assert [name for name, _ in signals] == ([] if size < 256 else ["-STOP", "-KILL"])
 
 
-@pytest.mark.parametrize("parent, name", [(1, "postgres"), (1, "sshd"), (1, "tailscaled"), (10, "bash"), (20, "claude"), (21, "newcli")])
+@pytest.mark.parametrize("parent, name", [(1, "postgres"), (1, "sshd"), (1, "tailscaled"), (10, "rex"), (10, "bash"), (20, "claude"), (21, "newcli")])
 def test_what_the_lane_runs_on_is_never_stopped(tmp_path, parent, name):
-    """The lane's services, a pane's shell and any CLI in it, each with 300 processes right under it."""
+    """The lane's services, Rex's own helper, a pane's shell and any CLI in it, each with 300 processes right under it."""
     root = usage_root(tmp_path)
-    processes(root, SEATS | {60: (parent, name)} | {n: (60, "worker") for n in range(100, 400)})
+    processes(root, RUNNING_LANE | {60: (parent, name)} | {n: (60, "worker") for n in range(100, 400)})
     assert one_guard_check(tmp_path, root) == ([], "")
 
 
 def test_the_guard_never_stops_what_started_it(tmp_path):
     root = usage_root(tmp_path)
-    processes(root, SEATS | {60: (1, "lane-start")} | {n: (60, "worker") for n in range(100, 400)})
+    processes(root, RUNNING_LANE | {60: (1, "lane-start")} | {n: (60, "worker") for n in range(100, 400)})
     own = f'mkdir {root}/proc/$$; echo "$$ (lane-usage) S 60 1 1 0" > {root}/proc/$$/stat; exec {shlex.quote(str(HERE / "bin/lane-usage"))}'
     assert one_guard_check(tmp_path, root, start=["bash", "-c", own]) == ([], "")
 
