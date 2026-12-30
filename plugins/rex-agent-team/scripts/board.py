@@ -3,7 +3,7 @@
 
   board.py [--run RUN_DIR] add TITLE [--id ID] [--needs IDS] [--prio N] [--spec PATH]
                                      [--branch B] [--worktree PATH] [--pr N] [--repo OWNER/NAME]
-                                     [--followup-of ID]
+                                     [--followup-of ID] [--difficulty TEXT]
   board.py [--run RUN_DIR] import-epic FOLDER
   board.py [--run RUN_DIR] take [ID]
   board.py [--run RUN_DIR] note ID [TEXT] [--spec PATH] [--branch B] [--worktree PATH] [--pr N]
@@ -25,7 +25,9 @@
   board.py [--run RUN_DIR] outcome ID [--pr N] [--followup-of ID] [--repo OWNER/NAME]
   board.py [--run RUN_DIR] regression ID EVIDENCE
   board.py [--run RUN_DIR] backfill [--repo OWNER/NAME]
-  board.py [--run RUN_DIR] grade ID NOTE [--deduct CODE [--for SEAT]]
+  board.py [--run RUN_DIR] grade ID WHAT_HAPPENED [--work TEXT] [--difficulty TEXT] [--strengths TEXT]
+                                      [--weaknesses TEXT] [--for SEAT]
+  board.py [--run RUN_DIR] grade ID WHY --deduct CODE|POINTS | --give-back POINTS [--for SEAT]
   board.py [--run RUN_DIR] finding ID [NUMBER | DEFECT_CLASS [--new WHY]]
   board.py [--run RUN_DIR] ruling ID redesign TEXT
   board.py [--run RUN_DIR] reassign ID SEAT WHY
@@ -35,6 +37,7 @@
   board.py [--run RUN_DIR] comments ID [--json]
   board.py [--run RUN_DIR] show [ID] [--json]
   board.py [--run RUN_DIR] cards [--json]
+  board.py [--run RUN_DIR] models [MODEL [--good-at TEXT] [--bad-at TEXT]] [--json]
   board.py [--run RUN_DIR] render
   board.py [--run RUN_DIR] watch [--every SECONDS] [--once]
   board.py [--run RUN_DIR] recover --repo REPO [--since DATE] [--base REF] [--projects DIR]
@@ -94,15 +97,18 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           until the audit is done.
   backfill records the outcome of every ticket in review or done whose PR merged, and lists the
           rest.
-  grade   a note on a ticket in review or done (orchestrator or the person). Letters are not typed:
-          a merged PR scores 4 (A), less one per `fix` round and per review round after the first
-          that nobody recorded, one per follow-up and two per regression, never below 0 (F). A
-          seat's attempt scores F when it was dropped and taken over by another seat, dropped and
-          never taken again, or reopened for a defect after it was put back. A ticket put back with no merged PR earns no grade. With --deduct CODE,
-          NOTE is the event behind a judged deduction from the run's report-cards.md: its points
-          come off that ticket's grade for the seat that last held it (or --for SEAT, such as
-          orchestrator; a seat with no graded item there starts from 4), and an automatic-F code
-          makes it 0.
+  grade   what a ticket in review or done was worth (orchestrator or the person), for the seat that last
+          held it or --for SEAT: what the work was, how hard, the seat's strengths and weaknesses there
+          and what happened, in the grader's own words. Letters are not typed: everyone starts at 4 (A).
+          A merged PR loses one per `fix` round and per review round after the first that nobody
+          recorded, one per follow-up and two per regression, never below 0 (F). A seat's attempt
+          scores F when it was dropped and taken over by another seat, dropped and never taken again,
+          or reopened for a defect after it was put back. A ticket with no merged PR has a grade once
+          it is given one here. With --deduct CODE, the text is the event behind a judged deduction from
+          the run's report-cards.md, and an automatic-F code makes the grade 0; --deduct POINTS takes
+          points off for a reason no code names, and --give-back POINTS returns some, never past 4.
+          Without any of these it is a note, and grades nothing. Each entry, with why every point went
+          or came back, is a row of the `grades` table (grades.json in a run kept in files).
   add and note take --class, a step class in the run's team.toml (a note's only from a chief).
   take    also refuses a ticket whose class's rung (team.toml) is above the seat's rung (the run
           lineup's `rungs`), and the first-ready pick skips those; a higher rung may take a lower
@@ -153,8 +159,13 @@ cards prints the report cards, per seat and per model: tickets taken, put back t
 dropped, blocked, finally done, PRs merged, their mean review rounds, follow-ups and regressions,
 the mean grade with each graded item's reason, and the median minutes from take to put; this run's
 grade apart from all time, one line per PR with its review rounds, any defect class a seat has had on
-two or more tickets, and this run's PRs whose rounds on GitHub are not all recorded. A seat
+two or more tickets, this run's PRs whose rounds on GitHub are not all recorded, and its finished
+tickets nobody has graded. A seat
 holding a ticket with no event on it for $BOARD_QUIET_MIN minutes (default 20) shows as quiet.
+
+models prints what every lane's grades say of each model, for deciding who gets a ticket: its average,
+and what it is good and bad at; with MODEL, the entries behind that. --good-at and --bad-at (the
+orchestrator or the person) say it anew for every lane. A lane has it once `./lane` on the Mac sent it.
 
 The seats on the board are the tabs that are open right now, not only the ones agents.json
 lists. Every rebuild asks Rex (on the roster's `rex_server`, else this machine's) for the run's
@@ -342,6 +353,10 @@ OP_TEXT = {
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
+# What a grade says in the grader's own words, beside what happened: free text on purpose, no list to pick from.
+GRADE_WORDS = ("work", "difficulty", "strengths", "weaknesses")
+REGRADES = ("grade", "deduct", "round", "outcome", "regression", "put", "done", "reopen", "add")  # ops that can change a saved grade
+
 UNSHOWN = ("read", "check", "told", "started", "counted")  # ops the activity list leaves out: one for every file or turn, or once a run
 
 NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
@@ -508,6 +523,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "pr": e.get("pr"),
                 "repo": e.get("repo"),
                 "class": e.get("class"),
+                "difficulty": e.get("difficulty"),
                 "followup_of": e.get("followup_of"),
                 "followup_pr": outcome_pr(tickets.get(str(e.get("followup_of")))),
                 "first_pr": None,
@@ -532,6 +548,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "points": None,
                 "grade": None,
                 "reason": None,
+                "graded": [],  # the seats `board grade` has said something of
                 "held_by": None,
                 "findings": [],  # defect classes found since the last redesign ruling
                 "redesigns": [],  # the PR each redesign ruling was made on
@@ -552,7 +569,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 t.update(correction=e.get("correction"), handed_off=False)
             if implementation(e):
                 t.update(worked=True, correction=None)
-        for key in ("spec", "spec_text", "branch", "worktree", "pr", "repo", "class"):
+        for key in ("spec", "spec_text", "branch", "worktree", "pr", "repo", "class", "difficulty"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
         if e.get("pr") and (t["ran"] or {}).get("scratch"):  # a run in the scratch is no run of the PR's code,
@@ -611,9 +628,11 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 t["followup_pr"] = outcome_pr(tickets.get(str(e["followup_of"])))
         elif op == "regression" and e.get("audit"):
             # charged to the merged PR it was recorded against, not to a later replacement
-            t["regressions"].append({"audit": str(e["audit"]), "pr": outcome_pr(t)})
+            t["regressions"].append({"audit": str(e["audit"]), "pr": outcome_pr(t), "text": e.get("text")})
         elif op == "round":
             t["rounds"].append(e)
+        elif op == "grade" and e.get("what_happened"):
+            t["graded"].append(e.get("for_seat"))
         elif op == "handoff":
             t["handoff"] = {"ts": ts, "by": by, "text": e.get("text") or ""}
         t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
@@ -716,6 +735,19 @@ def mark(t: dict[str, Any], pr: str, followups: int) -> dict[str, Any]:
         why += f" ({causes(recorded(t, pr))})"
     return {"rounds": rounds, "followups": followups, "regressions": regressions,
             "points": points, "grade": letter(points), "reason": why}  # fmt: skip
+
+
+def losses(t: dict[str, Any], pr: str) -> list[dict[str, Any]]:
+    """Why merged PR `pr` lost each of the points `mark` took off, in the words they were recorded with."""
+    seat, got = t["merged_prs"][pr].get("for_seat"), t["marks"][pr]
+    fixes = [r for r in recorded(t, pr) if r.get("cause") == "fix" and r.get("for_seat") == seat]
+    out = [{"points": -1, "why": str(r.get("text")).removeprefix("round, fix: ")} for r in fixes]
+    if n := unrecorded(t, pr, reviewed(t, pr)):
+        out.append({"points": -n, "why": f"{plural(n, 'review round')} nobody recorded"})
+    if n := got["followups"]:
+        out.append({"points": -n, "why": f"needed {plural(n, 'follow-up ticket')}"})
+    broke = [r for r in t["regressions"] if r["pr"] == pr]
+    return out + [{"points": -2, "why": str(r["text"]).removeprefix("regression: ")} for r in broke]
 
 
 def score(rounds: int, followups: int, regressions: int) -> int:
@@ -1181,6 +1213,7 @@ def change(
         new = build(fold(events))
         drawn = views(run, events + new) if st.writes_views else None
         st.append_events(new)
+        save_grades(run, st, events + new, new)
         if drawn:
             try:
                 write_views(run, *drawn)
@@ -1192,6 +1225,28 @@ def change(
                 )
     wake.nudge_events(run, new)  # after the lock: what wakes reads the events and holds it for itself
     return new
+
+
+def save_grades(run: Path, st: Any, events: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
+    """Bring the saved grades of the finished tickets `new` touched up to date with `events`. An agent graded
+    again keeps its earlier entry, marked replaced. The events are the record: a grade that cannot be saved
+    now is saved at the ticket's next change, so it never fails the command."""
+    touched = {str(e["id"]) for e in new if e["op"] in REGRADES and e["op"] != "add"}
+    touched |= {str(e["followup_of"]) for e in new if e.get("followup_of")}  # its follow-up costs a ticket a point
+    if not touched - {NO_TICKET}:
+        return
+    tickets = fold(events)
+    try:
+        for tid in sorted(touched & tickets.keys()):
+            t, saved = tickets[tid], st.grades(tid)
+            entries = graded(events, tickets, tid, roster(run))
+            if not saved and not (entries and (t["state"] in ("review", "done") or t["outcome"])):
+                continue
+            current = {None, *(g["graded_at"] for g in entries)}
+            past = [g | {"replaced": True} for g in saved if g.get("graded_at") not in current]
+            st.save_grades(tid, past + entries)
+    except (pg.PgError, OSError, ValueError) as e:
+        print(f"warning: recorded, but the grades table was not updated ({e}); do not repeat the command", file=sys.stderr)
 
 
 def event(seat: str, op: str, tid: str, **fields: Any) -> dict[str, Any]:
@@ -1232,6 +1287,7 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
     needs = split_ids(args.needs)
     spec = spec_fields(args.spec)
     cls = step_class(run, args.cls)
+    difficulty = one_line(args.difficulty, "difficulty", sys.maxsize) if args.difficulty else None
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         tid = args.id or next_id(tickets)
@@ -1261,6 +1317,7 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
                 needs=needs,
                 prio=args.prio,
                 followup_of=parent,
+                difficulty=difficulty,
                 **spec,
                 **{"class": cls},
                 **w,
@@ -2297,6 +2354,17 @@ def remind_cleanup(t: dict[str, Any]) -> None:
               f"from the root checkout. Report only a tree you kept, and why: {t['worktree']}.")
 
 
+def ungraded(t: dict[str, Any]) -> bool:
+    """Whether nobody has said what `t`'s work was worth; a chief's own ticket is not graded."""
+    return bool(t["owner"]) and t["owner"] not in (*chiefs(), *t["graded"])
+
+
+def remind_grade(seat: str, t: dict[str, Any]) -> None:
+    if seat in chiefs() and ungraded(t):
+        print(f'{t["id"]}: now say what {t["owner"]}\'s work was worth: board grade {t["id"]} "<what happened>" '
+              '--work "<kind>" --difficulty "<how hard>" --strengths "<...>" --weaknesses "<...>"')
+
+
 def on_default(root: Path, commit: str) -> bool:
     """Whether `commit` is on the remote's default branch as last fetched (origin/main in a clone that names none)."""
     base = "origin/HEAD" if git(root, "rev-parse", "--verify", "--quiet", "origin/HEAD") else "origin/main"
@@ -2773,7 +2841,10 @@ def cmd_done(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{args.id}: done")
-    remind_cleanup(tickets_now(run)[args.id])
+    t = tickets_now(run)[args.id]
+    if not t["pr"]:  # a PR's reminder comes with its outcome
+        remind_grade(seat, t)
+    remind_cleanup(t)
     return 0
 
 
@@ -3041,6 +3112,7 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
     change(run, build)
     got = fold(read_events(run)[0])[args.id]
     print(f"{args.id}: {got['grade']} ({got['reason']}), {facts['lines']} lines")
+    remind_grade(seat, got)
     remind_cleanup(got)
     return 0
 
@@ -3123,62 +3195,85 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_grade(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    text = one_line(args.note, "note")
+    text = one_line(args.note, "note", sys.maxsize)
     if text.upper() in GRADES:
         raise BoardError(
-            "grades are computed from each merged PR (board.py outcome); grade takes a note"
+            "grades are computed from points: say what happened, and take points off with --deduct or return "
+            "them with --give-back"
         )
-    if args.deduct:
+    if args.deduct or args.give_back is not None:
         return deduct(run, seat, args, text)
-    if args.for_seat:
-        raise BoardError("--for goes with --deduct")
+    words = {k: one_line(getattr(args, k), k, sys.maxsize) for k in GRADE_WORDS if getattr(args, k)}
+    if args.for_seat and not words:
+        raise BoardError("--for goes with --deduct, --give-back or a grade's own words (--work, --strengths ...)")
+    said = {"text": brief(text), "what_happened": text} if words else {"text": kept(run, text, "note", args.id)}
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         chief(seat, "grades")
         t = put_back(ticket(tickets, args.id), "note its grade")
-        return [
-            event(
-                seat, "grade", t["id"], text=text, for_seat=t["owner"], model=t["model"]
-            )
-        ]
+        who = args.for_seat or t["owner"]
+        return [event(seat, "grade", t["id"], for_seat=who, model=model_on(run, t, who), **said, **words)]
 
-    change(run, build)
-    print(f"{args.id}: noted ({text})")
+    (e,) = change(run, build)
+    print(f"{args.id}: graded; {standing(run, args.id, e['for_seat'])}" if words else f"{args.id}: noted ({said['text']})")
     return 0
+
+
+def brief(text: str) -> str:
+    """`text` for a board row; the event keeps the whole of it in a field of its own."""
+    text = secrets_hidden.hide(text)
+    return text if len(text) <= LONG else f"{text[:HEAD]} …"
+
+
+def model_on(run: Path, t: dict[str, Any], seat: str) -> str | None:
+    """The model of `seat`'s attempt at `t`: the seat may have been restarted on another since."""
+    return t["models"][seat] if seat in t["models"] else roster(run).get(seat, {}).get("model")
+
+
+def standing(run: Path, tid: str, seat: str) -> str:
+    """What `seat` has on `tid` now: "agent2 has a C (2 points)"."""
+    events = read_events(run)[0]
+    g = [g for g in graded(events, fold(events), tid, roster(run)) if g["agent"] == seat][-1]
+    return f"{seat} has a{'n' if g['grade'] in 'AF' else ''} {g['grade']} ({g['points']:g} points)"
 
 
 def deduct(run: Path, seat: str, args: argparse.Namespace, text: str) -> int:
     """`grade ID --deduct CODE EVENT`: a judged deduction from the rubric, charged to the seat that
-    holds or last held the ticket (or --for, such as the orchestrator) and the model it ran."""
-    code = args.deduct
+    holds or last held the ticket (or --for, such as the orchestrator) and the model it ran. --deduct POINTS
+    is one no code names, and --give-back POINTS a deduction of less than nothing."""
+    code, off = args.deduct, DEDUCTIONS.get(args.deduct)
     if code not in DEDUCTIONS:
-        raise BoardError(f"{code!r} is not a deduction; one of: {', '.join(DEDUCTIONS)}")
-    off = DEDUCTIONS[code]
+        try:
+            off = float(code or args.give_back)
+        except ValueError:
+            raise BoardError(f"{code!r} is not a deduction: a number of points, or one of: {', '.join(DEDUCTIONS)}")
+        if not 0 < off <= GRADES["A"]:
+            raise BoardError(f"{off:g} points: a grade runs from 0 to {GRADES['A']}")
+        code, off = ("other", off) if code else ("given-back", -off)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        chief(seat, "records deductions")
+        chief(seat, "changes a grade's points")
         t = ticket(tickets, args.id)
         who = args.for_seat or t["owner"]
         if not who:
             raise Refused(f"nobody has held {t['id']}: name the seat with --for")
-        # the model of the attempt: the seat may have been restarted on another since
-        model = t["models"][who] if who in t["models"] else roster(run).get(who, {}).get("model")
         return [
             event(
                 seat,
                 "deduct",
                 t["id"],
-                text=f"{code}: {text}",
+                text=f"{code}: {brief(text)}",
+                why=text,
                 code=code,
                 points=off,
                 auto_f=off is None,
                 for_seat=who,
-                model=model,
+                model=model_on(run, t, who),
             )
         ]
 
-    change(run, build)
-    print(f"{args.id}: {code} charged to {args.for_seat or 'its seat'} ({text})")
+    (e,) = change(run, build)
+    print(f"{args.id}: {code} ({brief(text)}); {standing(run, args.id, e['for_seat'])}")
     return 0
 
 
@@ -3372,6 +3467,7 @@ def pick_up_here(run: Path) -> str:
         for e in events
         if ours(e, mine)
         and (e["op"] in ("deduct", "regression") or (e["op"] == "reopen" and e.get("cause") == "defect"))
+        and e.get("code") != "given-back"
     ]
     wrong += [f"- {e.get('for_seat')} was held: {e.get('text')}" for e in events if e["op"] == "hold" and ours(e, mine)]
     wrong += [mistake_line(m) for m in mistakes(run, events, struck=True)]
@@ -4316,12 +4412,10 @@ def pr_lines(
     return out
 
 
-def cards(
+def tally(
     events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]], run_id: str | None = None
-) -> dict[str, Any]:
-    """Report cards per seat and per model, from the event log: points from each merged PR's
-    outcome, and an F for each attempt that was dropped and taken over or never retaken, or
-    reopened for a defect after it was put back. `run_id` is the run whose grade shows apart."""
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """What `cards` adds up, per seat and per model."""
 
     def blank() -> dict[str, Any]:
         return {
@@ -4349,8 +4443,11 @@ def cards(
         return seats.setdefault(seat, blank()), models.setdefault(model, blank())
 
     def failed(attempt: tuple[str, str], tid: str, why: str, e: dict[str, Any]) -> None:
+        said = str((drops.get(tid, e) if why.startswith("dropped") else e).get("text") or "").removeprefix(f"to {e.get('to')}: ")
+        lost = [{"points": -GRADES["A"], "why": f"{why}: {said}" if said else why}]
         for card in both(*attempt):
-            card["items"].append({"id": tid, "seat": attempt[0], "points": 0, "grade": "F", "reason": why, "now": ours(e, run_id)})
+            card["items"].append({"id": tid, "seat": attempt[0], "model": attempt[1], "pr": None, "points": 0, "grade": "F",
+                                  "reason": why, "deductions": lost, "now": ours(e, run_id)})  # fmt: skip
 
     drops: dict[str, dict[str, Any]] = {}  # ticket -> its last drop event
 
@@ -4405,7 +4502,7 @@ def cards(
             for card in both(to, model):
                 card["taken"] += 1
             seats[to]["models"].add(model)
-        elif op == "deduct":
+        elif op == "deduct" or (op == "grade" and e.get("what_happened")):
             for card in both(str(e.get("for_seat") or ""), str(e.get("model") or "?")):
                 card["judged"].setdefault((tid, str(e.get("for_seat") or "")), []).append(e)
         elif op == "finding" and e.get("for_seat"):
@@ -4448,11 +4545,23 @@ def cards(
                 card["followups"] += got["followups"]
                 card["regressions"] += got["regressions"]
                 card["items"].append(
-                    {"id": t["id"], "seat": str(o.get("for_seat") or ""), "points": got["points"], "grade": got["grade"], "reason": got["reason"], "now": ours(o, run_id)}
-                )
+                    {"id": t["id"], "seat": str(o.get("for_seat") or ""), "model": str(o.get("model") or "?"), "pr": o.get("pr"),
+                     "points": got["points"], "grade": got["grade"], "reason": got["reason"],
+                     "deductions": losses(t, pr), "now": ours(o, run_id)}
+                )  # fmt: skip
         if t["state"] == "done" and t["owner"]:
             seats.setdefault(t["owner"], blank())["done"] += 1
             models.setdefault(str(t["model"] or "?"), blank())["done"] += 1
+    return seats, models
+
+
+def cards(
+    events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]], run_id: str | None = None
+) -> dict[str, Any]:
+    """Report cards per seat and per model, from the event log: points from each merged PR's
+    outcome, and an F for each attempt that was dropped and taken over or never retaken, or
+    reopened for a defect after it was put back. `run_id` is the run whose grade shows apart."""
+    seats, models = tally(events, tickets, run_id)
 
     def finish(card: dict[str, Any]) -> dict[str, Any]:
         for es in card["judged"].values():
@@ -4462,7 +4571,8 @@ def cards(
         now_pts = [i["points"] for i in items if i.pop("now")]
         pts = [i.pop("points") for i in items]
         for i in items:
-            i.pop("seat", None)  # which attempt an item is; only `judged` needs it
+            for k in ("seat", "model", "pr", "deductions"):  # which attempt an item is, and its points: for `graded`
+                i.pop(k)
         card = card | {"items": items}
         mean = sum(pts) / len(pts) if pts else None
         now_mean = sum(now_pts) / len(now_pts) if now_pts else None
@@ -4501,30 +4611,81 @@ def judged(
 ) -> list[dict[str, Any]]:
     """A card's graded items with its judged deductions taken off. Deductions are keyed by ticket
     and the seat charged, so on a model card two seats' attempts at one ticket stay apart: the
-    charged seat's last item on that ticket loses each deduction's points (never below 0), or
-    drops to 0 on an automatic F. A ticket with deductions and no item for that seat (a failed or
-    orchestrator-only ticket) starts from 4."""
-    out = [dict(i) for i in items]
+    charged seat's last item on that ticket loses each deduction's points (never below 0), drops to 0
+    on an automatic F, or gets points back (never past 4). A ticket with deductions or a grade and no item
+    for that seat (one with no merged PR, or orchestrator-only) starts from 4."""
+    out = [i | {"deductions": [*i["deductions"]]} for i in items]
     last = {(i["id"], i.get("seat", "")): n for n, i in enumerate(out)}
     for key in deducts:
         if key not in last:
             last[key] = len(out)
             out.append(
-                {"id": key[0], "seat": key[1], "points": GRADES["A"], "grade": "A", "reason": "judged", "now": any(e.get("now") for e in deducts[key])}
-            )
+                {"id": key[0], "seat": key[1], "model": str(deducts[key][-1].get("model") or "?"), "pr": None,
+                 "points": GRADES["A"], "grade": "A", "reason": "judged" if any(e.get("code") for e in deducts[key]) else "graded",
+                 "deductions": [], "now": any(e.get("now") for e in deducts[key])}
+            )  # fmt: skip
     for key, es in deducts.items():
         item = out[last[key]]
-        for e in es:
-            code = str(e.get("code"))
+        for e in (e for e in es if e.get("code")):  # a grade's words change no points
+            code = str(e["code"])
             if e.get("auto_f"):
-                item["points"], note = 0, f"F: {code}"
+                off, note = float(item["points"]), f"F: {code}"
             else:
                 off = float(e.get("points") or 0)
-                item["points"] = max(0, item["points"] - off)
-                note = f"-{off:g} {code}"
+                note = f"{-off:+g} {code}"
+            item["points"] = min(GRADES["A"], max(0, item["points"] - off))
             item["reason"] = f"{item['reason']}, {note}"
+            item["deductions"].append({"points": int(-off) if off.is_integer() else -off, "why": e.get("why") or e.get("text")})
         item["grade"] = letter(item["points"])
     return out
+
+
+def graded(
+    events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]], tid: str, agents: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Ticket `tid`'s entries for the grades table, one per attempt an agent made at it: its points, why each went or
+    came back, and on the agent's last attempt what the grader said of it. `agents` is the run's roster."""
+    t, own, out = tickets[tid], [e for e in events if str(e["id"]) == tid], []
+    for seat, card in tally(own, {tid: t})[0].items():
+        said = next((e for e in reversed(own) if e.get("what_happened") and e.get("for_seat") == seat), {})
+        items = judged(card["items"], card["judged"])
+        for i in items:
+            last, got = i is items[-1], t["marks"].get(str(i["pr"]), {})
+            now_ = agents.get(seat, {})
+            model, effort = plain_model(i["model"], now_.get("reasoning") if now_.get("model") == i["model"] else None)
+            words = {k: said.get(k) if last else None for k in (*GRADE_WORDS, "what_happened")}
+            out.append({
+                "agent": seat, "model": model, "effort": effort, "pr": i["pr"],
+                "points": i["points"], "grade": i["grade"],
+                "deductions": [d for d in i["deductions"] if d["points"] <= 0],
+                "given_back": [d for d in i["deductions"] if d["points"] > 0],
+                **words, "difficulty": words["difficulty"] or t["difficulty"],
+                "graded_at": said.get("ts") if last else None,
+                "fix_rounds": costly(t, str(i["pr"])) if got else 0,
+                "followups": got.get("followups", 0), "regressions": got.get("regressions", 0),
+                "mistakes": mistakes_on(events, seat, tid) if last else 0,
+                "minutes": round(sum(card["minutes"])) if last and card["minutes"] else None,
+            })  # fmt: skip
+    return out
+
+
+def plain_model(model: str | None, effort: str | None = None) -> tuple[str, str | None]:
+    """`model` without the effort some CLIs put at the end of its name, and the effort: gemini-4-neon-high is
+    gemini-4-neon at high. `effort` is the seat's own, which a seat restarted on another model no longer has."""
+    name = str(model or "?")
+    effort = effort or next((x for x in ("low", "medium", "high", "xhigh") if name.endswith(f"-{x}")), None)
+    return name.removesuffix(f"-{effort}"), effort
+
+
+def mistakes_on(events: list[dict[str, Any]], seat: str, tid: str) -> int:
+    """How many mistakes the second AI called `seat` out for while `tid` was the last ticket it had."""
+    had = [
+        (str(e["ts"]), str(e["id"]))
+        for e in events
+        if (e["op"] == "take" and e.get("by") == seat) or (e["op"] == "reassign" and e.get("to") == seat)
+    ]
+    made = [str(m["ts"]) for m in every_mistake(events) if m["for_seat"] == seat]
+    return sum(next((i for at, i in reversed(had) if at <= ts), None) == tid for ts in made)
 
 
 def letter(points: float | None) -> str | None:
@@ -5315,6 +5476,8 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
             print(f"  - ran {local(r['ts'])} {r['by']}{on}: {secrets_hidden.hide(r.get('text') or '')}")
         if t["handoff"] and t["state"] == "done":  # ticket_line shows it for the rest
             print(f"  - handoff {handoff_line(t)}")
+        for g in graded(events, tickets, t["id"], roster(run)):
+            print("\n".join(entry_lines(g, f"{g['agent']}, {g['model']}")))
         return 0
     if args.json:
         print(
@@ -5341,6 +5504,55 @@ def cmd_cards(run: Path, args: argparse.Namespace) -> int:
     first = f"\n## {next(iter(headings().values()))} ("  # the ticket columns follow the cards
     print(text[text.index("## Report cards") : text.index(first)])
     print("\n".join(round_gaps([p for p in v["prs"] if p["this_run"]], tickets)))
+    mine = store.store_for(run).run_id
+    ended = {e["id"] for e in events if e["op"] in ("put", "done") and ours(e, mine)}
+    if bare := [t["id"] for t in tickets.values() if t["state"] == "done" and t["id"] in ended and ungraded(t)]:
+        print(f"Not graded yet: {', '.join(bare)} (board grade)")
+    return 0
+
+
+def entry_lines(g: dict[str, Any], whose: str) -> list[str]:
+    """One entry of the grades table as text."""
+    about = [f"PR {g['pr']}" if g["pr"] else "", f"{g['effort']} effort" if g["effort"] else "", g["work"], g["difficulty"]]
+    out = [f"  - {g['grade']} ({g['points']:g}) {whose}: {', '.join(filter(None, about)) or 'nothing said of it'}"]
+    out += [f"    {k.replace('_', ' ')}: {g[k]}" for k in ("strengths", "weaknesses", "what_happened") if g[k]]
+    return out + [f"    {d['points']:+g}: {d['why']}" for d in (*g["deductions"], *g["given_back"])]
+
+
+def cmd_models(run: Path, args: argparse.Namespace) -> int:
+    said = {k: getattr(args, k) for k in ("good_at", "bad_at") if getattr(args, k)}
+    if said:
+        return say_of_model(run, args.model, said, seat_of(args, run))
+    every = store.store_for(run).master()
+    got = [m for m in every if args.model in (None, m["model"])]
+    if args.json:
+        print(json.dumps(got, indent=2, ensure_ascii=False))
+    elif not every:
+        print("No grades from other lanes yet; `board cards` has this board's own, by model.")
+    elif not got:
+        raise BoardError(f"no lane has graded {args.model!r}; one of: {', '.join(m['model'] for m in every)}")
+    for m in [] if args.json else got:
+        n = m["metrics"]
+        print(f"{m['model']}: {letter(m['average'])} ({m['average']:.1f}) over {plural(m['tickets'], 'ticket')}; "
+              f"{plural(n['fix_rounds'], 'fix round')}, {plural(n['regressions'], 'regression')}, "
+              f"{plural(n['mistakes'], 'mistake')}, {n['median_minutes'] or '?'} minutes a ticket")
+        print(f"  good at: {m['good_at'] or 'nobody has said yet'}\n  bad at: {m['bad_at'] or 'nobody has said yet'}")
+        for g in m["results"] if args.model else []:
+            print("\n".join(entry_lines(g, f"{g['lane']} {g['ticket']}")))
+    return 0
+
+
+def say_of_model(run: Path, model: str | None, said: dict[str, str], seat: str) -> int:
+    """What `model` is good or bad at, for every lane: a note of the team's, which the Mac's copy gathers."""
+    chief(seat, "says what a model is good at")
+    st = pg_store(run)
+    known = {m["model"] for m in st.master()} | {plain_model(a.get("model"), a.get("reasoning"))[0] for a in roster(run).values()}
+    if model not in known:
+        raise BoardError(f"no model {model!r}; one of: {', '.join(sorted(known))}")
+    said = {k: secrets_hidden.hide(one_line(v, k, sys.maxsize)) for k, v in said.items()}
+    for k, v in said.items():
+        st.say_of_model(model, k, v, seat)
+    print(f"{model}: said for every lane ({', '.join(k.replace('_', ' ') for k in said)})")
     return 0
 
 
@@ -5758,6 +5970,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--followup-of", help="the ticket whose leftover review findings this fixes"
     )
     c.add_argument("--class", dest="cls", help="its step class in team.toml, which sets its rung")
+    c.add_argument("--difficulty", help="how hard it is, in your own words, for its grade")
     place(c)
     c = command("import-epic", "one ticket per spec in an epic folder")
     c.add_argument("folder")
@@ -5869,14 +6082,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c = command(
         "grade",
-        "a note on a ticket that was put back, or with --deduct a judged deduction "
+        "what a put-back ticket was worth, in your own words; or points off or back, with why "
         "(orchestrator or the person)",
     )
     c.add_argument("id")
-    c.add_argument("note", help="the note; with --deduct, the event that shows it")
-    c.add_argument("--deduct", metavar="CODE", help=f"one of: {', '.join(DEDUCTIONS)}")
+    c.add_argument("note", help="what happened; with --deduct or --give-back, why")
+    c.add_argument("--work", help="what kind of work it was; it can be several kinds")
+    c.add_argument("--difficulty", help="how hard it was, and why")
+    c.add_argument("--strengths", help='what the seat did well; "none" is an answer')
+    c.add_argument("--weaknesses", help='what it did badly; "none" is an answer')
+    points = c.add_mutually_exclusive_group()
+    points.add_argument("--deduct", metavar="CODE|POINTS", help=f"a number of points, or one of: {', '.join(DEDUCTIONS)}")
+    points.add_argument("--give-back", metavar="POINTS", type=float, help="return points the count took off")
     c.add_argument(
-        "--for", dest="for_seat", help="the seat charged (default: the ticket's last holder)"
+        "--for", dest="for_seat", help="the seat graded (default: the ticket's last holder)"
     )
     c = command("finding", "a valid review finding and the defect class the model named")
     c.add_argument("id")
@@ -5917,6 +6136,11 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "show":
             c.add_argument("id", nargs="?")
         c.add_argument("--json", action="store_true")
+    c = command("models", "every lane's grades by model, or with MODEL the entries behind one")
+    c.add_argument("model", nargs="?")
+    c.add_argument("--good-at", help="what it is good at, for every lane (orchestrator or the person)")
+    c.add_argument("--bad-at", help="what it is bad at, for every lane (orchestrator or the person)")
+    c.add_argument("--json", action="store_true")
     command("render", "rebuild board.md and board.html")
     c = command(
         "recover", "worktrees with unfinished work, and the session that was in each"
@@ -5969,6 +6193,7 @@ HANDLERS = {
     "comments": cmd_comments,
     "show": cmd_show,
     "cards": cmd_cards,
+    "models": cmd_models,
     "render": cmd_render,
     "watch": cmd_watch,
 }

@@ -172,8 +172,11 @@ select distinct on (body->>'by') body->>'by' seat, body->>'id' ticket, body->>'o
 from events where team = 'server' order by body->>'by', n desc;
 
 -- grades per model, across every run
-select body->>'model' model, body->>'grade' grade, count(*)
-from events where team = 'server' and body->>'op' = 'grade' group by 1, 2 order by 1, 2;
+select g->>'model' model, g->>'grade' grade, count(*)
+from grades, jsonb_array_elements(results) g where team = 'server' group by 1, 2 order by 1, 2;
+
+-- why one ticket got its grade
+select jsonb_pretty(results) from grades where team = 'server' and ticket = 'T12';
 
 -- every comment on one ticket
 select ts, by, body from comments where team = 'server' and ticket = 'T12' order by n;

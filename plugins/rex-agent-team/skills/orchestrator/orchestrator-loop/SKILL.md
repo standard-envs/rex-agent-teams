@@ -263,6 +263,8 @@ By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F
 free. Nothing is planned before the research it needs is back. A seat's own PR comes first, and so does one
 nobody is on: `board reassign` it, or block it. `team assign` checks what `board take` would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
 
+With no rungs (`rungs` is `{}`), assign by `board models` (the `report-cards` skill).
+
 A seat that asks to hand a ticket up is answered before any other message to it.
 
 - A LOW or weak seat's ruling is numbered steps, each naming the file it changes.
@@ -272,7 +274,7 @@ A seat that asks to hand a ticket up is answered before any other message to it.
   whoever is free. Before you pass one of its findings on, open the code behind it.
 - Viewer privacy, permission pools, shared-reader visibility, races, filesystem/symlink/archive security boundaries,
   and async cache/draft invalidation state machines are `hard` class, whatever their size.
-- `board add` has no `--why` flag (`board add "<title>" --id <ID> --class <class> --spec <path>`): its title is at
+- `board add` has no `--why` flag (`board add "<title>" --id <ID> --class <class> --spec <path> --difficulty "<how hard, and why>"`): its title is at
   most 200 characters, while `why` (at most 300 characters) belongs to `board block`, `board drop`, `board reopen`,
   and `board reassign`; put the rest in the spec.
 - Tickets that share code get `board add --needs` and merge in that order.
@@ -466,7 +468,7 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
 5. In the same step: `team log orchestrator "<event>" "<detail>"`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
    before closing it), the outcome (a merged PR on a ticket no seat took has none:
-   write 'no seat, no grade' in its handoff) and deductions (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
+   write 'no seat, no grade' in its handoff), its deductions and its grade in your own words (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).
    At each merge, once `board done <ticket>` and `board outcome <ticket> [--repo OWNER/NAME]` (no extra status word)
    both succeeded (`&&`, or calls of their own), use `team send` to ask the creator to stop services, save needed
    output and run `board worktree-rm <ticket>` from the root checkout. `board show <ticket>` has the removal; ask for no message

@@ -14,7 +14,7 @@ import pg
 
 TABLES = {
     "schema_version", "runs", "seats", "events", "ledger", "messages", "logbook", "notes",
-    "comments", "sessions",
+    "comments", "sessions", "grades", "master_grades",
 }
 
 

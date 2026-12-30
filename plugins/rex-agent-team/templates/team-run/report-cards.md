@@ -8,8 +8,13 @@ is a proposal to the user, never done by the orchestrator.
 `fix` round, and per review round after the first that nobody recorded (`board round`);
 minus 1 per follow-up PR; minus 2 per regression; never below 0.
 
+**Said by the orchestrator** for every finished ticket, with a PR or without one, in its own words:
+`board grade <id> "<what happened>" --work "<...>" --difficulty "<...>" --strengths "<...>" --weaknesses "<...>"`.
+A ticket with no PR starts at 4 too.
+
 **Judged deductions.** The orchestrator records each one in the same step as the merge, with the
-event that shows it: `board grade <id> "<event>" --deduct <code>`.
+event that shows it: `board grade <id> "<event>" --deduct <code>`. A number of points in place of the code
+is for what no code names, and `--give-back <points>` returns some, with the reason. A grade never passes 4.
 
 | Code | Points | What happened |
 | --- | --- | --- |

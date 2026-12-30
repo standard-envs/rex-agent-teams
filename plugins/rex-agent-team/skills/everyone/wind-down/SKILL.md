@@ -114,7 +114,8 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
 1. `board cards` lists no PR with rounds missing, and `board handoff` names no ticket without a line.
    The Pick-up-here "What went wrong" lists every `mistake` row of the run that `board handoff` (with no
    ticket) prints, each with its seat, its answer and whether it was struck, not only the ones you remember.
-2. Every ticket is graded, failed and reassigned ones too, with an event for each deduction.
+2. Every ticket is graded, failed and reassigned ones and those with no PR too, with an event for each deduction, and
+   in a lane each model has its good at and bad at (the `report-cards` skill, step 8).
 3. Write each agreed change verbatim under 'Plugin change' in the handoff, with the files it touches.
 4. Merged PRs that have not shipped get a release cut now (the `orchestrator-loop` skill), or are named in
    the handoff as merged but not released. Nothing is done until every released change passed QA or has

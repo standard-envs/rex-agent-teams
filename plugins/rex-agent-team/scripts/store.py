@@ -88,6 +88,21 @@ class FileStore:
     def append_events(self, events: list[dict[str, Any]]) -> None:
         append_lines(self.run / "tickets.jsonl", events, sync=True)
 
+    def _grades(self) -> dict[str, list[dict[str, Any]]]:
+        path = self.run / "grades.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def grades(self, ticket: str) -> list[dict[str, Any]]:
+        """The entries board.py's `graded` made for `ticket`, one per agent, a replaced one before its successor."""
+        return self._grades().get(ticket, [])
+
+    def save_grades(self, ticket: str, results: list[dict[str, Any]]) -> None:
+        text = json.dumps(self._grades() | {ticket: results}, indent=1, ensure_ascii=False)
+        write_atomic(self.run / "grades.json", text + "\n")
+
+    def master(self) -> list[dict[str, Any]]:
+        return []  # only a Postgres record is copied to the Mac, where the lanes' grades are added up
+
     def roster_data(self) -> Any:
         """agents.json as parsed JSON; None when missing or unreadable."""
         try:
@@ -185,6 +200,31 @@ class PgStore:
             "select :'team', :'run', e.value "
             "from jsonb_array_elements(:'evs'::jsonb) with ordinality as e(value, i) order by e.i;",
             evs=json.dumps(events, ensure_ascii=False),
+        )
+
+    def grades(self, ticket: str) -> list[dict[str, Any]]:
+        got = self._rows("select results from grades where team = :'team' and ticket = :'ticket'", ticket=ticket)
+        return got[0]["results"] if got else []
+
+    def save_grades(self, ticket: str, results: list[dict[str, Any]]) -> None:
+        self._run(
+            "insert into grades (team, ticket, run_id, results) values (:'team', :'ticket', :'run', :'results'::jsonb) "
+            "on conflict (team, ticket) do update "
+            "set run_id = excluded.run_id, results = excluded.results, updated_at = now();",
+            ticket=ticket, results=json.dumps(results, ensure_ascii=False),
+        )
+
+    def master(self) -> list[dict[str, Any]]:
+        """Every lane's grades by model, as the Mac last sent them, the best average first."""
+        return self._rows("select * from master_grades order by average desc, model")
+
+    def say_of_model(self, model: str, what: str, text: str, by: str) -> None:
+        """What a model is `good_at` or `bad_at`: a note, since the Mac copies those, and update_master there takes
+        the newest of all lanes for each model."""
+        self._run(
+            "insert into notes (team, key, value, by) values (:'team', :'what' || ':' || :'model', to_jsonb(:'text'::text), :'by') "
+            "on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();",
+            what=what, model=model, text=text, by=by,
         )
 
     def roster_data(self) -> dict[str, Any] | None:

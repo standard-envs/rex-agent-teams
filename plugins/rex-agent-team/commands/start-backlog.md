@@ -27,7 +27,7 @@ Shorthands for the rest (resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path onc
 are not Claude Code and need the real path):
 
 - `board` = `${CLAUDE_PLUGIN_ROOT}/bin/board` (the board: add, take, note, put, block, round, handoff,
-  outcome, regression, grade, show, cards, comments)
+  outcome, regression, grade, show, cards, models, comments)
 - `team` = `${CLAUDE_PLUGIN_ROOT}/bin/team` (the seats: roster, status, peek, send, assign, clear, log,
   logbook, ledger, tally)
 - `Q` = `psql "$(jq -r .store "$TEAM_RUN/store.json")"` (the database, for questions the tools do
@@ -94,7 +94,7 @@ branches and status updates go.
 5. Start round 1. With a group skill, before each round's assignments read the lineup's `rungs` and
    the grades its `references/grading.md` says to use, and assign by rung, then by grade
    (`docs/tiering.md`). Record every assignment with `team ledger`, record every merged PR with
-   `board outcome <id>` (it grades the ticket; the `report-cards` skill has the scoring),
+   `board outcome <id>`, grade every finished ticket (the `report-cards` skill has the scoring),
    and keep your own decisions in the `notes` table so the next run can read them.
 
 ## Never

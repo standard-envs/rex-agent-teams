@@ -538,6 +538,13 @@ stream() {  # <its ssh address> <have>: the lane's changes as they happen (sync/
     script=$(printf 'have=%q\nsql=%q\n' "$2" "$(<"$here/sync/lane.sql")"; cat "$here/sync/stream.sh")
     exec ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$1" bash -s stream <<<"$script"
 }
+send_grades() {  # <lane> <vm id> <since>: every lane's grades by model (update_master in sync/setup.sql) that changed after since, into this lane
+    local rows
+    rows=$(psql -Xq -v ON_ERROR_STOP=1 -v since="$3" -d "$db" -f "$here/sync/master-out.sql") || return 1
+    # A lane from an older image cannot take them, and trying again would not change that.
+    ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$1" "$2")" \
+        'if [ -e /opt/lane/master-in.sql ]; then psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f /opt/lane/master-in.sql; else cat >/dev/null; fi' <<<"$rows"
+}
 hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up are follow's own
     exec 3<&-
     kill "$pid" 2>/dev/null || true
@@ -547,9 +554,10 @@ hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up 
 follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the lane is finished, stops or is deleted
     local state vms new last= why= lost=0 bad=0 said tried= retry=0 failed=0 secs wrapat=0 wrapped= mark=$here/sync/$1.$2.wrapped
     local up=0 pid= have fifo block= line r downs at text op downat wrc prc
-    local activity started poked run= fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
+    local graded sent=-infinity resend=0 activity started poked run= fresh warned= idle=$here/sync/$1.$2.idle receipt=$here/sync/$1.$2.poked
     # lost, bad: how many times in a row Docker, or the connection to the lane, has failed. wrapat: the earliest time to
     # tell the orchestrator to wrap up again. retry: when to try saving a finished lane again (0: none due). failed: saves that failed
+    # sent: how new the grades this lane has are. resend: when to try again after a send that failed
     if [[ -e $mark ]]; then
         wrapped=team  # an older, empty marker means the orchestrator was told
         [[ $(<"$mark") != mac ]] || wrapped=mac
@@ -607,6 +615,11 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             [[ $started != t || ! -e $idle ]] || rm -f -- "$idle"
         else
             started= r=1
+        fi
+        if ((r == 0 && $(now) >= resend)) && graded=$(psql -XqAt -d "$db" <<<"select max(updated_at) from master_grades") &&
+            [[ -n $graded && $graded != "$sent" ]]; then
+            if send_grades "$1" "$2" "$sent"; then sent=$graded
+            else resend=$(($(now) + 60)); echo "$(date) could not send $1 the lanes' grades: trying again in a minute"; fi
         fi
         if ((r == 0)) && said=$(psql -XqAt -v vm="$2" -d "$db" <<<"select max(row->>'ts') from record where vm = :'vm' and tbl = 'notes' and row->>'key' = 'lane-done'"); then
             bad=0

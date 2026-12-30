@@ -63,7 +63,7 @@ The orchestrator:
 
 - fills the board: `board import-epic <spec folder>` (one ticket per spec, `needs` resolved) or `board add "<title>" --spec PATH --needs IDS --prio N`;
 - closes merged work with `board done <id>`, which makes the tickets that need it ready;
-- records every merged PR with `board outcome <id>`, which grades its ticket;
+- records every merged PR with `board outcome <id>`, and says what every finished ticket was worth with `board grade <id>`;
 - hands a free seat its ticket with `team assign <seat> <id>`, and reads the board rather than asking seats for status.
 
 ## Comments
@@ -72,7 +72,7 @@ On a live board (a Postgres run) the user comments on any ticket from its box. T
 
 ## Report cards
 
-`board cards` prints them, and the board shows them on top: per seat and per model, tickets taken, put, done, dropped, blocked, PRs merged, their mean review rounds, follow-ups and regressions, the mean grade and the median minutes from take to put, then one line per PR with its rounds and their causes. Grades are measured from each merged PR and each failed attempt, never typed; the `report-cards` skill has the scoring and the response to a regression. A grade goes to the seat that put the ticket back and to the model it ran then, so swapping a tab's model starts a fresh score for the new model. Replacing a seat is a proposal to the user.
+`board cards` prints them, and the board shows them on top: per seat and per model, tickets taken, put, done, dropped, blocked, PRs merged, their mean review rounds, follow-ups and regressions, the mean grade and the median minutes from take to put, then one line per PR with its rounds and their causes. The letters come from points, never typed: what each merged PR and failed attempt measured, and what the orchestrator took off or gave back; the `report-cards` skill has the scoring and the response to a regression. A grade goes to the seat that put the ticket back and to the model it ran then, so swapping a tab's model starts a fresh score for the new model. Replacing a seat is a proposal to the user.
 
 ## After a session dies
 

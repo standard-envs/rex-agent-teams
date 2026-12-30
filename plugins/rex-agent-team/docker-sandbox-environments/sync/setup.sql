@@ -38,6 +38,56 @@ create or replace view comments as
 create or replace view events as
     select l.name as lane, r.vm, (r.key)::bigint as n, r.row->'body' as body
     from record r join lane l using (vm) where r.tbl = 'events';
+-- What each agent's work on each ticket was worth, from the newest copy of the ticket's row: carried rows are under
+-- every lane that had them. An entry the agent was graded again after is left out.
+create index if not exists record_grades on record (tbl) where tbl in ('grades', 'notes');
+create or replace view grades as
+    select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model, e.entry
+    from (select distinct on (row->>'team', row->>'ticket') row->>'team' as lane, row->>'ticket' as ticket,
+              (row->>'updated_at')::timestamptz as updated_at, row->'results' as results
+          from record where tbl = 'grades'
+          order by row->>'team', row->>'ticket', (row->>'updated_at')::timestamptz desc) t,
+        jsonb_array_elements(t.results) as e (entry)
+    where not e.entry ? 'replaced';
+-- Every lane's grades by model, worked out again by mac.sql when a copy brings one, and sent to each lane by ./lane follow.
+-- The same table as in a lane (schema/006-grades.sql). An orchestrator's own deductions are not its model's work.
+create table if not exists master_grades (
+    model text primary key,
+    tickets int not null,
+    average numeric not null,  -- in points: 4 is an A
+    good_at text,
+    bad_at text,
+    metrics jsonb not null,
+    results jsonb not null,
+    updated_at timestamptz not null default now()
+);
+create or replace function update_master() returns void as $$
+begin
+    lock table master_grades in exclusive mode;  -- of two lanes copied at once, the second counts the first's too
+    delete from master_grades m where not exists (
+        select from grades g where g.model = m.model and g.entry->>'agent' <> 'orchestrator');
+    insert into master_grades as m
+    with said as (
+        select distinct on (row->>'key') row->>'key' as key, row->>'value' as text
+        from record where tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:'
+        order by row->>'key', (row->>'ts')::timestamptz desc
+    )
+    select g.model, count(distinct (g.lane, g.ticket)), round(avg((g.entry->>'points')::numeric), 2),
+        (select text from said where key = 'good_at:' || g.model),
+        (select text from said where key = 'bad_at:' || g.model),
+        jsonb_build_object(
+            'fix_rounds', sum((g.entry->>'fix_rounds')::int), 'followups', sum((g.entry->>'followups')::int),
+            'regressions', sum((g.entry->>'regressions')::int), 'mistakes', sum((g.entry->>'mistakes')::int),
+            'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))),
+        jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'ticket', g.ticket) order by g.updated_at desc, g.lane, g.ticket),
+        clock_timestamp()
+    from grades g where g.entry->>'agent' <> 'orchestrator' group by g.model
+    on conflict (model) do update set tickets = excluded.tickets, average = excluded.average, good_at = excluded.good_at,
+        bad_at = excluded.bad_at, metrics = excluded.metrics, results = excluded.results, updated_at = excluded.updated_at
+        where (m.good_at, m.bad_at, m.metrics, m.results) is distinct from
+            (excluded.good_at, excluded.bad_at, excluded.metrics, excluded.results);
+end;
+$$ language plpgsql;
 -- One row per saved run, written by end() once the run's folder is in place (and its logs converted), and a
 -- notification on channel run_saved that wakes trace-to-skill to refine from it. The row is the record: a reader that
 -- was not listening catches up from it. Matches trace-to-skill's sql/run_saved.sql.

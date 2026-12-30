@@ -17,4 +17,10 @@ update lane set agents = coalesce((
         from record where vm = :'vm' and tbl = 'sessions' group by 1
     ) s), '{}')
     where vm = :'vm';
+-- Asked first, as a lane may be copied into a database whose setup.sql has not run since update_master came.
+select to_regproc('update_master') is not null and exists (
+    select from incoming where tbl = 'grades' or (tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:')) as graded \gset
+\if :graded
+select update_master() \g /dev/null
+\endif
 commit;

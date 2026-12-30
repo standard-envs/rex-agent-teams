@@ -11,6 +11,7 @@ insert into messages select (jsonb_populate_record(null::messages, row)).* from 
 insert into logbook select (jsonb_populate_record(null::logbook, row)).* from incoming where tbl = 'logbook' on conflict do nothing;
 insert into comments select (jsonb_populate_record(null::comments, row)).* from incoming where tbl = 'comments' on conflict do nothing;
 insert into notes select (jsonb_populate_record(null::notes, row)).* from incoming where tbl = 'notes' on conflict do nothing;
+insert into grades select (jsonb_populate_record(null::grades, row)).* from incoming where tbl = 'grades' on conflict do nothing;
 select setval(pg_get_serial_sequence(t, 'n'), m) from (values
     ('events', (select max(n) from events)), ('ledger', (select max(n) from ledger)),
     ('messages', (select max(n) from messages)), ('logbook', (select max(n) from logbook)),

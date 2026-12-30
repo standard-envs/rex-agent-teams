@@ -4,7 +4,7 @@
 copy (
     select tbl, row from record
     where vm = (select vm from lane where name = :'name' order by first desc limit 1)
-        and tbl in ('runs', 'events', 'ledger', 'messages', 'logbook', 'comments', 'notes')
+        and tbl in ('runs', 'events', 'ledger', 'messages', 'logbook', 'comments', 'notes', 'grades')
         and row->>'team' = :'name'
         and not (tbl = 'notes' and row->>'key' = 'lane-done')
 ) to stdout;
