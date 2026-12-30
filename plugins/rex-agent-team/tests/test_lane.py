@@ -3748,6 +3748,24 @@ def test_a_repo_is_prepared_where_docker_hands_git_a_setting_in_the_environment(
     assert run.returncode == 0, run.stderr
 
 
+def test_git_uses_the_login_gh_saved_where_the_environments_own_needs_a_dropped_token(tmp_path):
+    """The sandbox service clears the saved helpers and sets one that reads GITHUB_TOKEN, which the repo's setup never sees."""
+    repo, env = repo_for_the_hook(tmp_path)
+    (repo / "tool/setup.sh").write_text(
+        f"printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill > {tmp_path}/login; mkdir -p node_modules && touch node_modules/.modules.yaml\n"
+    )
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    for name, body in {"gh": "echo username=x; echo password=saved", "service": 'test -z "$GITHUB_TOKEN" || { echo username=x; echo password=token; }'}.items():
+        (commands / name).write_text(f"#!/bin/sh\n{body}\n")
+        (commands / name).chmod(0o755)
+    helper = "credential.https://github.com.helper"
+    service = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": helper, "GIT_CONFIG_VALUE_0": "", "GIT_CONFIG_KEY_1": helper, "GIT_CONFIG_VALUE_1": f"{commands}/service"}
+    run = lane_ready(repo, env | service | {"PATH": f"{commands}:{env['PATH']}", "GITHUB_TOKEN": "s3cret", "GIT_TERMINAL_PROMPT": "0"})
+    assert run.returncode == 0, run.stderr
+    assert "password=saved" in (tmp_path / "login").read_text()
+
+
 @pytest.mark.parametrize("args", [("--help",), ("-h",), ("--check", "--help"), ("--check", "-h"), ("--help", "--check"), ("-h", "--check")])
 def test_lane_ready_help_prints_usage_and_exits_zero_without_cd(tmp_path, args):
     run = lane_ready(tmp_path, {"HOME": str(tmp_path), "PATH": os.environ["PATH"]}, *args)

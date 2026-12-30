@@ -13,6 +13,12 @@ set -uo pipefail
 for v in $(compgen -e); do
     case $v in GIT_CONFIG_KEY_*) ;; *TOKEN* | *_KEY* | *SECRET* | *PASSWORD* | *CREDENTIAL*) unset "$v" ;; esac
 done
+# The sandbox service's git login, set in these variables, reads the token just dropped, and hides the one lane-start had
+# gh save. Ask gh after it, or uv cannot fetch a private GitHub dependency.
+if [[ -n ${GIT_CONFIG_COUNT-} ]]; then
+    export "GIT_CONFIG_KEY_$GIT_CONFIG_COUNT=credential.https://github.com.helper" "GIT_CONFIG_VALUE_$GIT_CONFIG_COUNT=!gh auth git-credential"
+    export GIT_CONFIG_COUNT=$((GIT_CONFIG_COUNT + 1))
+fi
 case " ${1-} ${2-} " in *" -h "* | *" --help "*) echo "Usage: lane-ready [--check] [folder]"; exit 0 ;; esac
 check=
 [[ ${2-} != --check ]] || check=1
