@@ -1336,7 +1336,7 @@ def test_lane_usage_supports_cgroup_v1_memory_cpu_and_oom_limits(tmp_path):
         f'if ((n == 1)); then\n'
         f'  printf "oom_kill_disable 0\\nunder_oom 0\\noom_kill 4\\n" > {root}/sys/fs/cgroup/memory/memory.oom_control\n'
         f'  printf "oom_kill 149\\n" > {root}/proc/vmstat\n'
-        f'else\n'
+        f'elif ((n > 3)); then\n'  # it sleeps three times between two lines
         f'  kill "$PPID"\n'
         f'fi'
     )

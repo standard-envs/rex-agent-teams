@@ -14,8 +14,9 @@ that, CI and the review bots on GitHub review each push.
 When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), or
 `review_commands` for the seat's CLI (`claude`, `codex`, ...), that command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
 the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own) and
-gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/main`) in its environment so it can diff the
-requested base. When the primary reviewer fails with a provider rate limit (HTTP 429, `rate_limit`,
+gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/main`) and `TEAM_CLI` set to the program
+the seat's command in the roster runs, such as `claude` or `codex`, in its environment, so it can diff
+the requested base and route by CLI instead of seat name. When the primary reviewer fails with a provider rate limit (HTTP 429, `rate_limit`,
 `RESOURCE_EXHAUSTED`, `hit your limit`) and `review_fallback` is set in `team.toml` to a different
 command, `review.py` prints the primary output and runs `review_fallback` automatically with the same
 environment. Its output goes to the seat, and the note and exit codes
@@ -41,6 +42,7 @@ from typing import IO, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
+import team
 
 MODEL = "sonnet"
 # A provider's limit as a CLI prints it: the error starts the line. A finding that speaks of one is no such line.
@@ -56,13 +58,11 @@ PROMPT = (
 )
 
 
-def review_command(run: Path, seat: str) -> str | None:
-    """The run's own review command for `seat`: its CLI's, else the one for every CLI."""
+def review_command(run: Path, cli: str) -> str | None:
+    """The run's own review command: the one for `cli`, else the one for every CLI."""
     settings = board.team_settings(run)
     per_cli = settings.get("review_commands")
-    row = board.roster(run).get(seat, {})
-    first = (str(row.get("command") or "").split() or [str(row.get("cli") or "")])[0]
-    own = per_cli.get(Path(first).name) if isinstance(per_cli, dict) else None
+    own = per_cli.get(cli) if isinstance(per_cli, dict) else None
     for command in (own, settings.get("review_command")):
         if isinstance(command, str) and command.strip():
             return command
@@ -147,7 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         if not diff.strip():
             raise board.BoardError(f"{t['id']} has no changes against {args.base}")
         why = board.one_line(args.again, "why") if args.again else None
-        command = review_command(run, seat)
+        cli = team.harness_of(board.roster(run).get(seat, {}))
+        command = review_command(run, cli)
         fallback = review_fallback(run)
         if fallback and command and fallback.strip() == command.strip():
             fallback = None
@@ -162,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     # Without TEAM_TRANSPORT the reviewer's plugin hooks leave the seat's inbox alone; TEAM_RUN stays
     # for the team guard.
     env = {k: v for k, v in os.environ.items() if k != "TEAM_TRANSPORT"}
-    env_command = {**env, "TEAM_REVIEW_BASE": args.base}
+    env_command = {**env, "TEAM_REVIEW_BASE": args.base, "TEAM_CLI": cli}
     try:
         if command:
             code, limited = run_reviewer(command, None, wt, env_command, bool(fallback))

@@ -673,6 +673,49 @@ def test_review_commands_per_cli_also_receives_team_review_base(run, tmp_path, m
     assert (repo / "seen-codex-base").read_text() == "fork-base"
 
 
+@pytest.mark.parametrize("seat_pos", ["before", "after"])
+@pytest.mark.parametrize("row, expected_cli", [
+    ({"command": "/usr/local/bin/codex --yolo"}, "codex"),
+    ({"cli": "agy"}, "agy"),
+])
+def test_review_command_receives_team_cli_across_option_orders(
+    run, tmp_path, monkeypatch, seat_pos, row, expected_cli
+):
+    toml = 'review_command = "printf \\"%s|%s\\" \\"$TEAM_CLI\\" \\"$TEAM_REVIEW_BASE\\" > seen-cli"\n'
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)
+    monkeypatch.setattr(board, "roster", lambda r: {"agent1": row})
+    argv = (
+        ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+        if seat_pos == "before"
+        else ["T1", "--base", "main", "--run", str(run), "--seat", "agent1"]
+    )
+    assert review.main(argv) == 0
+    assert (repo / "seen-cli").read_text() == f"{expected_cli}|main"
+
+
+@pytest.mark.parametrize("seat_pos", ["before", "after"])
+def test_review_commands_and_fallback_receive_team_cli(run, tmp_path, monkeypatch, seat_pos):
+    # Per-CLI review_commands receives TEAM_CLI alongside TEAM_REVIEW_BASE.
+    toml = '[review_commands]\ncodex = "printf \\"%s|%s\\" \\"$TEAM_CLI\\" \\"$TEAM_REVIEW_BASE\\" > seen-per-cli"\n'
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)
+    monkeypatch.setattr(board, "roster", lambda r: {"agent1": {"command": "/opt/bin/codex --yolo"}})
+    argv = (
+        ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+        if seat_pos == "before"
+        else ["T1", "--base", "main", "--run", str(run), "--seat", "agent1"]
+    )
+    assert review.main(argv) == 0
+    assert (repo / "seen-per-cli").read_text() == "codex|main"
+
+    # review_fallback also receives TEAM_CLI alongside TEAM_REVIEW_BASE after a primary 429.
+    primary = 'echo "API Error: HTTP 429 Too Many Requests" >&2; exit 1'
+    fallback = 'printf "%s|%s" "$TEAM_CLI" "$TEAM_REVIEW_BASE" > seen-fallback'
+    (run / "team.toml").write_text(f"review_command = {json.dumps(primary)}\nreview_fallback = {json.dumps(fallback)}\n")
+    monkeypatch.setattr(board, "roster", lambda r: {"agent1": {"cli": "cursor-agent"}})
+    assert review.main([*argv, "--again", "test fallback env"]) == 0
+    assert (repo / "seen-fallback").read_text() == "cursor-agent|main"
+
+
 @pytest.mark.parametrize(
     "toml", ['review_command = ""\n', 'review_command = "   "\n', "review_command = 3\n", "merge_by = 'user'\n"]
 )

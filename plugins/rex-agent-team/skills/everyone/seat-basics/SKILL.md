@@ -37,7 +37,9 @@ Each item here cost a seat a turn or more in an earlier run.
 - Whenever a `team send` message contains backticks, `$`, or shell commands, pass it via a single-quoted heredoc
   (`team send <seat> - <<'EOF'`), never inside double quotes: bash expands backticks and `$` inside double quotes
   before `team send` runs.
-- No push before the orchestrator's Stop 2 "approved".
+- No push before the orchestrator's Stop 2 "approved". It is for the code the orchestrator read: a rebase that
+  changes none of your lines keeps it, and a commit after it that changes code, such as a fix for a push that
+  failed, needs `board ran`, `review.py --again "<why>"` and a new "approved" before the next push.
 - Stage only explicit edited file paths (`git add <file>...`), never `git add .` or whole directories (`git add web/`)
   that can sweep in untracked test or cache artifacts.
 - Before you push, run the run's `push_check` when it is set. When `board take` says it is empty, the push itself

@@ -97,6 +97,81 @@ tell() {
     "$root/opt/lane/plugin/bin/team" --run "$1" send orchestrator "$2" --from minder --when-idle >/dev/null 2>&1
     local r=$?; ((r == 0 || r == 3 || r == 4))  # as in wrap(): 3 and 4 went, and are not sent twice
 }
+# 2026-12-29: a test runner that kept starting itself went from under 95 busy processes to 265 in 15 seconds and, at
+# about 900, used up the lane's memory: Rex and all 11 seats were killed. The largest command of a seat measured
+# since had 41 processes.
+RUNAWAY=256
+LINE='^([0-9]+) \((.*)\) ([A-Za-z]) ([0-9]+) '  # /proc/<pid>/stat: id (name) state parent, and the name may hold ") "
+# Every process, with the command it belongs to in top[]: the highest one above it that may be stopped. In bash alone,
+# because a VM this short of room may start no other program. Never stopped: Rex, its panes' shells, what each of those
+# runs (a seat's CLI, whichever it is), the lane's services, and this script with all that is above it. A name counts
+# only where no Rex is above it: what a seat runs may have a Postgres of its own, or take any name.
+scan() {
+    local f line p up at between
+    local -a safe=([1]=1) path=() rex=() seen=()
+    name=() state=() ppid=() top=() size=()
+    for f in "$proc"/[0-9]*/stat; do
+        IFS= read -r line 2>/dev/null <"$f" && [[ $line =~ $LINE ]] || continue
+        p=${BASH_REMATCH[1]} name[p]=${BASH_REMATCH[2]} state[p]=${BASH_REMATCH[3]} ppid[p]=${BASH_REMATCH[4]}
+    done
+    for ((at = $$; at > 1; at = ${ppid[at]-0})); do safe[at]=1; done
+    for p in ${ppid[@]+"${!ppid[@]}"}; do
+        case ${name[p]} in rex | postgres | sshd | tailscaled) ;; *) continue ;; esac
+        between= at=${ppid[p]}
+        while [[ -n ${ppid[at]-} && ${seen[at]-} != "$p" ]]; do
+            seen[at]=$p
+            if [[ ${name[at]} != rex ]]; then between=1; elif [[ -n $between ]]; then continue 2; fi
+            at=${ppid[at]}
+        done
+        safe[p]=1
+        [[ ${name[p]} != rex ]] || rex[p]=1
+    done
+    for p in ${ppid[@]+"${!ppid[@]}"}; do
+        up=${ppid[p]}
+        [[ -z ${rex[up]-}${rex[${ppid[up]-0}]-} ]] || safe[p]=1
+    done
+    for p in ${ppid[@]+"${!ppid[@]}"}; do
+        [[ -z ${safe[p]-} ]] || continue
+        path=() at=$p
+        while [[ -z ${top[at]-} ]]; do
+            top[at]=$at path+=("$at") up=${ppid[at]}
+            [[ -n ${ppid[up]-} && -z ${safe[up]-} ]] || break
+            at=$up
+        done
+        up=${top[at]}
+        for at in ${path[@]+"${path[@]}"}; do top[at]=$up; done
+        size[up]=$((${size[up]-0} + 1))
+    done
+}
+# Stopped first and killed after: a process that is stopped starts no more of them.
+guard_runaway() {
+    local top_pid p var seat run what
+    local -a held=() new=() name=() state=() ppid=() top=() size=()
+    scan
+    for top_pid in ${size[@]+"${!size[@]}"}; do
+        ((${size[top_pid]-0} >= RUNAWAY)) || continue
+        seat= what= held=()
+        while IFS= read -r -d '' var; do [[ $var != TEAM_SEAT=* ]] || seat=${var#*=}; done 2>/dev/null <"$proc/$top_pid/environ"
+        [[ $seat =~ ^[A-Za-z0-9._-]+$ ]] || seat=
+        while :; do  # until a scan finds none that is new
+            new=()
+            for p in ${top[@]+"${!top[@]}"}; do
+                [[ ${top[p]} == "$top_pid" && -z ${held[p]-} ]] || continue
+                held[p]=1 new+=("$p")
+                [[ ", $what," == *", ${name[p]},"* ]] || what+="${what:+, }${name[p]}"
+            done
+            ((${#new[@]})) || break
+            kill -STOP "${new[@]}" 2>/dev/null || break  # all of them ended, or are not this user's to stop
+            scan
+        done
+        # As the last scan has them. One whose parent ended has another top now, but only what was stopped here is in T.
+        new=()
+        for p in "${!held[@]}"; do [[ ${top[p]-} != "$top_pid" && ${state[p]-} != T ]] || new+=("$p"); done
+        ((${#new[@]})) || continue
+        kill -KILL "${new[@]}" 2>/dev/null
+        run=$(active_run) && tell "$run" "Stopped a runaway command${seat:+ of $seat}: it had started ${#new[@]} processes (${what//[[:cntrl:]]/?}), and all are killed. Find what keeps starting them before it runs again."
+    done
+}
 # Where the space went, for the warning: an orchestrator ran 157 commands to find out (2026-12-24). One folder du may
 # not read whole fails it, and the rest still count; one that runs out of time has not seen them all, and says nothing.
 largest() {
@@ -168,5 +243,5 @@ while :; do
         rtkat=$SECONDS
         lane-rtk sample 2>/dev/null || :
     fi
-    sleep 15
+    for _ in 1 2 3; do guard_runaway; sleep 5; done
 done
