@@ -1,7 +1,7 @@
 {
   "name": "rex-issue-lanes",
   "displayName": "Rex Issue Lanes",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Run GitHub issues to ready-to-merge PRs with a team of Claude, Codex, Gemini and DeepSeek lanes on one Mac, each a window of one Rex session: a lineup, a lane brief (check the issue still happens, plan, build, PR, carry the review rounds, never merge), an orchestrator skill (model by difficulty, memory limits on a small Mac, the UI token, grading), and compact PR review rounds. Runs on agent-team's board and messages.",
   "author": {
     "name": "agent-teams contributors"

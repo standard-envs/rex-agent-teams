@@ -1,18 +1,19 @@
 # Architecture
 
-You give a team an issue. An orchestrator and ten more agents plan it, build it, check it and merge it, in a VM that is deleted when they finish. Your Mac keeps the record.
+You give a team an issue. An orchestrator and ten more agents plan it, build it, check it and merge it, in a VM or container of their own that is deleted when they finish. Your Mac keeps the record.
 
 1. [How it all fits together](#how-it-all-fits-together)
-2. [Inside one lane](#inside-one-lane)
-3. [From an issue to a merged pull request](#from-an-issue-to-a-merged-pull-request)
-4. [The life of a lane](#the-life-of-a-lane)
-5. [Where your keys are](#where-your-keys-are)
-6. [Where everything is kept](#where-everything-is-kept)
-7. [Why it is built this way](#why-it-is-built-this-way)
-8. [What can go wrong](#what-can-go-wrong)
-9. [Not tried yet](#not-tried-yet)
+2. [Where a lane can run](#where-a-lane-can-run)
+3. [Inside one lane](#inside-one-lane)
+4. [From an issue to a merged pull request](#from-an-issue-to-a-merged-pull-request)
+5. [The life of a lane](#the-life-of-a-lane)
+6. [Where your keys are](#where-your-keys-are)
+7. [Where everything is kept](#where-everything-is-kept)
+8. [Why it is built this way](#why-it-is-built-this-way)
+9. [What can go wrong](#what-can-go-wrong)
+10. [Not tried yet](#not-tried-yet)
 
-These pictures show a cloud lane. A team on a Mac or a Linux server works the same way, without the VM around it.
+The pictures show a lane in Docker's cloud, one of [four places a lane can run](#where-a-lane-can-run). A team started straight on a Mac or a Linux server works the same way, without the VM around it.
 
 ## Explore the application
 
@@ -32,9 +33,22 @@ Download either HTML file and open it in a browser. The explorer’s recheck com
 1. **Start.** `./lane up` makes a VM and opens the team in it.
 2. **Tickets.** The orchestrator reads the issue and splits it into tickets, one pull request each.
 3. **Code.** Agents push branches, open pull requests and fix what the reviewers find.
-4. **Copy.** Your Mac keeps one connection open to the VM and copies the team's board and messages as they change.
+4. **Copy.** Your Mac keeps one connection open to the VM and copies the team's board and messages as they change. With a [workflow set](../plugins/rex-agent-team/docker-sandbox-environments/docs/starting.md), every agent's session is also traced live to that workflow's page.
 5. **Save, then delete.** When the team is finished, your Mac saves every log, checks them, and deletes the VM.
 6. **Learn.** When `.env` sets `LANE_CONVERT`, the logs are converted to one format, ATIF, ready for Trace to Skill to Eval, a separate tool that turns them into better skills and into Harbor evals you can rerun to prove each skill helps.
+
+## Where a lane can run
+
+| | Docker's cloud | The sandbox service | A machine of yours, as a VM | A machine of yours, as a container |
+|---|---|---|---|---|
+| Setting | None, the default | `LANE_CLOUD=se` | `LANE_HOST=<machine>` | `LANE_RUNTIME=docker`, and `LANE_HOST` for another machine |
+| Its image | `./build`, then `./lane upload` | The service builds one at each launch | `./build`, then `./lane upload` | A published one, with your `local/` files added by `./lane upload` |
+| Your keys | With Docker's proxy | Saved on the service | With Docker's proxy on that machine | In a second container beside the lane, but for the models' |
+| The last lane's board | Goes on with it | Starts empty | Goes on with it | Goes on with it |
+| Saved and deleted by | Your Mac | The service | Your Mac | Your Mac |
+| Cost while it runs | Docker credits | What the service charges | None | None |
+
+The team, the board and the copy on your Mac are the same in all four. Setting one up: [cloud lanes](../plugins/rex-agent-team/docker-sandbox-environments/README.md), [the sandbox service](../plugins/rex-agent-team/docker-sandbox-environments/README.md#sandbox-service), [a machine of your own](../plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md), and [plain Docker containers](../plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md#plain-docker-containers).
 
 ## Inside one lane
 
@@ -46,9 +60,10 @@ Download either HTML file and open it in a browser. The explorer’s recheck com
 | Part | What it does | Where |
 |---|---|---|
 | Launcher | Reads a lineup and a roster, opens a Rex terminal per agent and starts its CLI | [`orchestra.py`](../plugins/rex-agent-team/scripts/orchestra.py) |
-| Board | Every ticket: who has it, its state, its review rounds and its grade | [`board.py`](../plugins/rex-agent-team/scripts/board.py) |
+| Board | Every ticket: who has it, its state, its review rounds, and its grades with the reasons | [`board.py`](../plugins/rex-agent-team/scripts/board.py) |
 | Live board | Draws the board as a web page, and sends your comments to the agent on that ticket | [`board_server.py`](../plugins/rex-agent-team/scripts/board_server.py) |
 | Messages | `team send` to one agent, `team assign` to hand over a ticket | [`team.py`](../plugins/rex-agent-team/scripts/team.py) |
+| Slack bot | Posts the question the orchestrator is blocked on you for, and brings back your replies ([how](../plugins/rex-agent-team/docs/slack.md)) | [`slack.py`](../plugins/rex-agent-team/scripts/slack.py) |
 | Inbox | Hands a message to a Claude agent through hooks, and wakes it if it is idle | [`inbox.py`](../plugins/rex-agent-team/scripts/inbox.py) |
 | Guard | Runs before each command in all five CLIs, and refuses the four things in the picture and a short list of other risky commands | [`team_guard.py`](../plugins/rex-agent-team/hooks/team_guard.py) |
 | PR queue | Watches PRs from the repo's own people, puts each one GitHub is done with on the board, and tells the orchestrator | [`pr_queue.py`](../plugins/rex-agent-team/hooks/pr_queue.py) |
@@ -57,7 +72,7 @@ Download either HTML file and open it in a browser. The explorer’s recheck com
 | Skills | How to do each job. An agent is told to read only the ones for its ticket | [`roles.toml`](../plugins/rex-agent-team/skills/roles.toml) |
 | Record | Postgres, or plain files for a lineup without a `store` | [`store.py`](../plugins/rex-agent-team/scripts/store.py), [`schema/`](../plugins/rex-agent-team/schema) |
 
-Which agent gets which work is in [tiering](../plugins/rex-agent-team/docs/tiering.md).
+Which agent gets which work is in [tiering](../plugins/rex-agent-team/docs/tiering.md). A team can also run [with no rungs](../plugins/rex-agent-team/docs/tiering.md#a-team-with-no-rungs): the orchestrator then picks by how each model did in every lane so far.
 
 ## From an issue to a merged pull request
 
@@ -100,9 +115,13 @@ To run one: [starting a lane](../plugins/rex-agent-team/docker-sandbox-environme
   <img alt="API keys stay with Docker's proxy and agents see a stand-in. Logins you hand over yourself can be read by agents. A proxy of your own keeps logins on your own machine." src="images/keys.webp">
 </picture>
 
-Linear's login stays with Docker too. The Claude agents reach it through Docker's MCP gateway.
+Linear's login stays with Docker too. The agents reach it through Docker's MCP gateway.
+
+The picture is for lanes that Docker's `sbx` runs. On the sandbox service your keys are saved there. A plain Docker lane has [a second container beside it](../plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md#plain-docker-containers) that holds your GitHub, workflow, MCP, Slack and app keys, and adds each one only to requests to the site it belongs to. The key for the models, or for a proxy of your own, is in the lane, where agents can read it.
 
 ## Where everything is kept
+
+"The VM" is the container in a plain Docker lane. On the sandbox service, the service makes the save.
 
 | What | Where | When it goes |
 |---|---|---|
@@ -110,6 +129,8 @@ Linear's login stays with Docker too. The Claude agents reach it through Docker'
 | Issues and handoffs | Linear or GitHub | Never |
 | Tickets, messages, comments, grades | Postgres in the VM, copied to the `lanes` database on your Mac | The VM's copy goes with it. Your Mac's stays |
 | Plans, brief, inbox | The run folder in the VM | Saved to your Mac, then goes with the VM |
+| How each model has done, over every lane | The `master_grades` table of the `lanes` database on your Mac, which sends it to each running lane | Never |
+| Live traces, if you set a workflow | That workflow's page | Not with the VM |
 | Each agent's full session log | The CLI's own folder in the VM | Saved to your Mac, then goes with the VM |
 | Your settings and keys | `.env` on your Mac, which git ignores | Never goes into the image |
 
@@ -117,7 +138,7 @@ Linear's login stays with Docker too. The Claude agents reach it through Docker'
 
 | Choice | Why | What it costs |
 |---|---|---|
-| A whole VM per team | Teams can't touch each other or your Mac, and every run starts clean | A minute to start, and it bills while idle |
+| A VM or container of its own per team | Teams can't touch each other or your Mac, and every run starts clean | A minute or more to start, and in a cloud it bills while idle |
 | Every agent in its own terminal, with no hidden helpers | You can watch and interrupt all of them, and everything they do is in a log | More terminals, and more messages between them |
 | Five CLIs | A reviewer from another company can catch what the builder's own model misses, and a cheap model can do cheap work | Each has its own hooks, logs and quirks |
 | One record, read fresh each time | The board always shows the latest, and a restart loses nothing | Every command asks the database |
@@ -130,6 +151,7 @@ Linear's login stays with Docker too. The Claude agents reach it through Docker'
 | Your Mac sleeps or restarts | The team keeps working, up to the time limit on its VM. `./lane sync` starts the copying again |
 | The save fails a check | The VM is kept, still billing, and your Mac shows a notification |
 | A lane goes quiet for 20 minutes | Your Mac notifies you once and nudges the orchestrator if the team has started. It stays connected, so a late `lane-done` still ends the lane |
+| A command keeps starting processes | At 256 of them the lane stops the whole command, and tells the orchestrator which agent ran it |
 | An agent dies | Its ticket stays on the board, and the orchestrator gives it to another |
 | Two findings have the same cause | The ticket is held until the orchestrator orders a redesign |
 | A merged change breaks something | An urgent ticket opens, and work built on that change does not merge until it is done |
@@ -138,10 +160,8 @@ Fixes for what you might see: [fixing problems](../plugins/rex-agent-team/docker
 
 ## Not tried yet
 
-- Several lanes working at once.
-- A lane on API keys alone. Real runs so far used CLI logins.
-- A team doing real work through the proxy of your own. Every seat has opened and answered through it, from a lane.
-- The learning loop from end to end. Today the logs are converted, except Antigravity's, and the rest is by hand.
+- A lane on API keys alone. Real runs so far used CLI logins or a proxy of your own.
+- The end of the learning loop: an eval that shows a changed skill made the team better. Saved runs have led to changes in the skills, each through a reviewed pull request.
 
 ## Changing the pictures
 
