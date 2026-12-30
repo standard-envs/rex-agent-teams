@@ -2876,11 +2876,16 @@ def usage_root(tmp):
     return tmp / "root"
 
 
+def each_line(tmp_path, script):
+    """A `sleep` that runs `script` once for each line lane-usage writes: it sleeps three times between two lines."""
+    return f'echo >> {tmp_path}/sleeps; (($(wc -l < {tmp_path}/sleeps) % 3 == 0)) || exit 0\n{script}'
+
+
 def test_the_usage_sampler_writes_the_vms_readings_and_the_kills_since_it_started(tmp_path):
     root = usage_root(tmp_path)
     # Three more processes are killed for memory after the first line, and the second line is the last.
     sleep = f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept; echo "oom_kill 5" > {root}/proc/vmstat'
-    env = fake(tmp_path, sleep=sleep, df="exit 1") | {"LANE_ROOT": str(root)}
+    env = fake(tmp_path, sleep=each_line(tmp_path, sleep), df="exit 1") | {"LANE_ROOT": str(root)}
     run = subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
     head, *rows = (tmp_path / ".local/state/rex-agent-team/usage.tsv").read_text().splitlines()
     assert head.split("\t")[1:] == ["load1", "cpus", "mem_available_mib", "mem_total_mib", "swap_used_mib", "oom_kills", "mem_wait_avg10"]
@@ -2906,7 +2911,7 @@ def test_the_usage_sampler_tells_the_orchestrator_once_when_processes_are_killed
         f'n=$(cat {tmp_path}/n 2>/dev/null || echo 0); echo $((n + 1)) > {tmp_path}/n; ((n < 2)) || kill $PPID; '
         f'echo "oom_kill $((n ? 7 : 5))" > {root}/proc/vmstat'
     )
-    env = fake(tmp_path, sleep=sleep, df="exit 1") | {"LANE_ROOT": str(root)}
+    env = fake(tmp_path, sleep=each_line(tmp_path, sleep), df="exit 1") | {"LANE_ROOT": str(root)}
     subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
     (sent,) = (tmp_path / "sent").read_text().splitlines()
     assert sent.startswith(f"--run|{run_dir}|send|orchestrator|VM killed 3 process(es) for memory (total 3, 2048 MiB free")
@@ -2938,7 +2943,7 @@ if (( n == 2 )); then echo "oom_kill 5" > "$LANE_ROOT/proc/vmstat"; fi
 (( n < 11 )) || kill "$PPID" """
     runs = tmp_path / "runs"
     runs.mkdir()
-    env = fake(tmp_path, df=df, sleep=sleep) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
+    env = fake(tmp_path, df=df, sleep=each_line(tmp_path, sleep)) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
     subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
     sent = (tmp_path / "sent").read_text().splitlines()
     assert len(sent) == 4 and all(f"--run {runs}/r1 send orchestrator " in m and m.endswith("--from minder --when-idle") for m in sent)
@@ -3004,142 +3009,82 @@ def test_the_save_stops_the_usage_sampler_after_the_vms_clock_is_set_again(tmp_p
         sampler.kill()
 
 
-def write_proc_stat(root, pid, comm, ppid, environ=None):
-    d = root / "proc" / str(pid)
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "stat").write_text(f"{pid} ({comm}) S {ppid} {pid} {ppid} 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0\n")
-    if environ is not None:
-        (d / "environ").write_bytes(b"\0".join(f"{k}={v}".encode() for k, v in environ.items()) + b"\0")
+def processes(root, rows):
+    """/proc/<pid>/stat for each `pid: (parent, name)`, as Linux writes it."""
+    for pid, (parent, name) in rows.items():
+        (root / "proc" / str(pid)).mkdir(exist_ok=True)
+        (root / "proc" / str(pid) / "stat").write_text(f"{pid} ({name}) S {parent} {pid} {pid} 0 -1 4194304 0 0 0 0\n")
 
 
-def test_lane_usage_stops_and_kills_deepest_non_protected_runaway_subtree_and_alerts_orchestrator(tmp_path):
-    """A runaway subtree at >= threshold is frozen with STOP, re-scanned for stragglers, killed with KILL, and reported."""
-    root = usage_root(tmp_path)
-    write_proc_stat(root, 1, "systemd", 0)
-    write_proc_stat(root, 10, "rex", 1)
-    write_proc_stat(root, 20, "bash", 10)  # pane login shell
-    write_proc_stat(root, 30, "claude", 20)
-    write_proc_stat(root, 40, "bash", 30)  # tool shell (non-protected, shallower than 50)
-    write_proc_stat(root, 45, "sleep", 40)  # healthy sibling under 40
-    write_proc_stat(root, 50, "py (test)", 40, environ={"OTHER": "1", "TEAM_SEAT": "agent1"})
-    for pid in range(51, 58):  # 50 + 7 children = 8 processes (exact threshold)
-        write_proc_stat(root, pid, "python3", 50)
-    # Healthy second seat below threshold
-    write_proc_stat(root, 60, "bash", 10)
-    write_proc_stat(root, 61, "codex", 60)
-    write_proc_stat(root, 62, "vitest", 61)
-    for pid in range(63, 66):
-        write_proc_stat(root, pid, "node", 62)
+# A lane as it runs: Rex, two panes, the agent of each, and a command of each agent.
+SEATS = {1: (0, "tini"), 10: (1, "rex"), 20: (10, "bash"), 21: (10, "bash"), 30: (20, "claude"), 31: (21, "newcli"),
+         40: (30, "bash"), 41: (31, "sh"), 42: (41, "node")}  # fmt: skip
 
-    (root / "opt/lane/plugin/bin").mkdir(parents=True)
+
+def one_guard_check(tmp_path, root, on_stop="", start=None):
+    """Run lane-usage up to its first sleep. Its signals as [name, pids], and what it told the orchestrator."""
     team = root / "opt/lane/plugin/bin/team"
-    team.write_text(f'#!/bin/bash\nprintf "%s|" "$@" >> {tmp_path}/sent; echo >> {tmp_path}/sent\n')
+    team.parent.mkdir(parents=True)
+    team.write_text(f'#!/bin/bash\nprintf "%s|" "$@" >> {tmp_path}/sent\n')
     team.chmod(0o755)
-    run_dir = tmp_path / "runs/r1"
-    run_dir.mkdir(parents=True)
-    (root / "dev/shm/lane-usage.run").write_text(f"{run_dir}\n")
-
-    fake_kill = tmp_path / "fake-kill"
-    fake_kill.write_text(
-        f"#!/bin/bash\n"
-        f'printf "%s\\n" "$*" >> {tmp_path}/kills\n'
-        f'if [[ $1 == -STOP && ! -e {root}/proc/58/stat ]]; then\n'
-        f'  mkdir -p {root}/proc/58\n'
-        f'  printf "58 (python3) S 50 58 50 0 -1 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0\\n" > {root}/proc/58/stat\n'
-        f"fi\n"
-    )
-    fake_kill.chmod(0o755)
-
-    env = fake(tmp_path, sleep='kill "$PPID"', df="exit 1") | {
+    (root / "dev/shm/lane-usage.run").write_text("/runs/r1\n")
+    env = fake(tmp_path, sleep='command kill "$PPID"', df="exit 1") | {
         "LANE_ROOT": str(root),
-        "LANE_RUNAWAY_PROCS": "8",
-        "LANE_KILL": str(fake_kill),
+        "BASH_FUNC_kill%%": f'() {{ echo "$*" >> {tmp_path}/signals; [[ $1 != -STOP ]] || {{ {on_stop or ":"}; }}; }}',
     }
-    run = subprocess.run([HERE / "bin/lane-usage"], env=env, capture_output=True, text=True, timeout=5)
-    assert run.returncode in (0, -15), run.stderr
-
-    calls = [line.split() for line in (tmp_path / "kills").read_text().splitlines()]
-    assert calls[0][0] == "-STOP"
-    assert set(calls[0][1:]) == {str(p) for p in range(50, 58)}
-    assert calls[-1][0] == "-KILL"
-    assert set(calls[-1][1:]) == {str(p) for p in range(50, 59)}
-    signaled = {p for c in calls for p in c[1:]}
-    assert signaled.isdisjoint({"1", "10", "20", "30", "40", "45", "60", "61", "62", "63", "64", "65"})
-
-    (sent,) = (tmp_path / "sent").read_text().splitlines()
-    assert f"--run|{run_dir}|send|orchestrator|" in sent
-    assert sent.endswith("|--from|minder|--when-idle|")
-    msg = sent.split("|")[4]
-    assert "9" in msg and "50" in msg and "py (test)" in msg and "agent1" in msg
+    run = subprocess.run(start or [HERE / "bin/lane-usage"], env=env, capture_output=True, text=True, timeout=10)
+    assert run.returncode == -signal.SIGTERM and run.stderr == ""
+    signals, sent = tmp_path / "signals", tmp_path / "sent"
+    calls = [line.split() for line in signals.read_text().splitlines()] if signals.exists() else []
+    return [(name, {int(p) for p in pids}) for name, *pids in calls], sent.read_text() if sent.exists() else ""
 
 
-def test_lane_usage_leaves_trees_below_runaway_threshold_untouched(tmp_path):
-    """Exact boundary: threshold - 1 processes in a non-protected subtree triggers no signal or alert."""
+@pytest.mark.parametrize("above, spared", [(40, {30}), (1, {1})])
+def test_a_runaway_command_is_stopped_whole_and_its_agent_is_not(tmp_path, above, spared):
+    """Every process of it started others, so no part of it alone has 256. A seat's command and a detached one."""
     root = usage_root(tmp_path)
-    write_proc_stat(root, 1, "systemd", 0)
-    write_proc_stat(root, 10, "rex", 1)
-    write_proc_stat(root, 20, "bash", 10)
-    write_proc_stat(root, 30, "claude", 20)
-    write_proc_stat(root, 50, "pytest", 30)
-    for pid in range(51, 57):  # 50 + 6 children = 7 processes (< 8)
-        write_proc_stat(root, pid, "python3", 50)
-
-    (root / "opt/lane/plugin/bin").mkdir(parents=True)
-    team = root / "opt/lane/plugin/bin/team"
-    team.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> {tmp_path}/sent\n')
-    team.chmod(0o755)
-    (root / "dev/shm/lane-usage.run").write_text(f"{tmp_path}/runs/r1\n")
-
-    fake_kill = tmp_path / "fake-kill"
-    fake_kill.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> {tmp_path}/kills\n')
-    fake_kill.chmod(0o755)
-
-    env = fake(tmp_path, sleep='kill "$PPID"', df="exit 1") | {
-        "LANE_ROOT": str(root),
-        "LANE_RUNAWAY_PROCS": "8",
-        "LANE_KILL": str(fake_kill),
-    }
-    run = subprocess.run([HERE / "bin/lane-usage"], env=env, capture_output=True, text=True, timeout=5)
-    assert run.returncode in (0, -15), run.stderr
-    assert not (tmp_path / "kills").exists()
-    assert not (tmp_path / "sent").exists()
+    tree = {100: (above, "py (x) 1")} | {n: (100 + (n - 101) // 4, "pytest") for n in range(101, 441)}
+    processes(root, SEATS | tree)
+    (root / "proc/40/environ").write_bytes(b"A=1\0TEAM_SEAT=agent1\0")
+    # While they are being stopped, 440 starts one more, and 439 ends and its number goes to another seat's command.
+    on_stop = (f"[[ -e {root}/proc/500 ]] || {{ mkdir {root}/proc/500; echo '500 (pytest) S 440 1 1 0' > {root}/proc/500/stat; "
+               f"echo '439 (node) S 41 1 1 0' > {root}/proc/439/stat; }}")  # fmt: skip
+    signals, sent = one_guard_check(tmp_path, root, on_stop)
+    whole = set(tree) | ({40} if above == 40 else set())
+    assert signals == [("-STOP", whole), ("-STOP", {500}), ("-KILL", whole - {439} | {500})]
+    assert not spared & signals[0][1]
+    assert sent.startswith("--run|/runs/r1|send|orchestrator|Stopped a runaway command") and sent.endswith("|--from|minder|--when-idle|")
+    assert f"started {len(whole)} processes" in sent and "pytest" in sent
+    assert (" of agent1:" in sent) == (above == 40)
 
 
-@pytest.mark.parametrize(
-    "protected",
-    ["rex", "postgres", "sshd", "tailscaled", "claude", "codex", "agy", "cursor-agent", "pi", "lane-usage", "pane-shell"],
-)
-def test_lane_usage_never_signals_protected_infrastructure_or_seat_cli_ancestors(tmp_path, protected):
-    """Protected daemons, seat CLIs, pane login shells, PID 1, and lane-usage plus its ancestors are never signaled."""
+def test_a_stopped_process_whose_parent_ended_is_killed_too(tmp_path):
     root = usage_root(tmp_path)
-    write_proc_stat(root, 1, "systemd", 0)
-    if protected == "pane-shell":
-        write_proc_stat(root, 10, "rex", 1)
-        write_proc_stat(root, 20, "bash", 10)
-        parent = 20
-    elif protected == "lane-usage":
-        # A non-protected wrapper ancestor of lane-usage must also stay protected.
-        write_proc_stat(root, 15, "nohup-wrap", 1)
-        write_proc_stat(root, 20, "lane-usage", 15)
-        parent = 15
-    else:
-        write_proc_stat(root, 20, protected, 1)
-        parent = 20
-    for pid in range(100, 106):  # 6 direct children (subtree >= 4), each leaf size 1 (< 4)
-        write_proc_stat(root, pid, "worker", parent)
+    processes(root, SEATS | {100: (40, "python3")} | {n: (100, "pytest") for n in range(101, 401)})
+    gone = f"rm -r {root}/proc/100; for n in {root}/proc/[1-4][0-9][0-9]; do echo \"${{n##*/}} (pytest) T 1 1 1 0\" > $n/stat; done"
+    signals, _ = one_guard_check(tmp_path, root, gone)
+    assert signals[-1] == ("-KILL", {40, *range(101, 401)})
 
-    fake_kill = tmp_path / "fake-kill"
-    fake_kill.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> {tmp_path}/kills\n')
-    fake_kill.chmod(0o755)
 
-    env = fake(tmp_path, sleep='kill "$PPID"', df="exit 1") | {
-        "LANE_ROOT": str(root),
-        "LANE_RUNAWAY_PROCS": "4",
-        "LANE_KILL": str(fake_kill),
-    }
-    run = subprocess.run([HERE / "bin/lane-usage"], env=env, capture_output=True, text=True, timeout=5)
-    assert run.returncode in (0, -15), run.stderr
-    assert not (tmp_path / "kills").exists(), f"{protected} or its ancestor was signaled"
+def test_a_command_of_255_processes_runs_on(tmp_path):
+    root = usage_root(tmp_path)
+    processes(root, SEATS | {n: (40, "pytest") for n in range(100, 354)})  # and 40 itself
+    assert one_guard_check(tmp_path, root) == ([], "")
+
+
+@pytest.mark.parametrize("parent, name", [(1, "postgres"), (1, "sshd"), (1, "tailscaled"), (10, "bash"), (20, "claude"), (21, "newcli")])
+def test_what_the_lane_runs_on_is_never_stopped(tmp_path, parent, name):
+    """The lane's services, a pane's shell and any CLI in it, each with 300 processes right under it."""
+    root = usage_root(tmp_path)
+    processes(root, SEATS | {60: (parent, name)} | {n: (60, "worker") for n in range(100, 400)})
+    assert one_guard_check(tmp_path, root) == ([], "")
+
+
+def test_the_guard_never_stops_what_started_it(tmp_path):
+    root = usage_root(tmp_path)
+    processes(root, SEATS | {60: (1, "lane-start")} | {n: (60, "worker") for n in range(100, 400)})
+    own = f'mkdir {root}/proc/$$; echo "$$ (lane-usage) S 60 1 1 0" > {root}/proc/$$/stat; exec {shlex.quote(str(HERE / "bin/lane-usage"))}'
+    assert one_guard_check(tmp_path, root, start=["bash", "-c", own]) == ([], "")
 
 
 def test_seats_compact_at_400k_tokens_and_antigravity_at_800k():
@@ -4661,7 +4606,7 @@ def test_disk_warning_follows_the_new_run_when_starting_on_low_disk(tmp_path):
         echo "$HOME/runs/next" > "$LANE_ROOT/dev/shm/lane-usage.run"
     elif [[ ! -f $HOME/again ]]; then touch "$HOME/again"
     else kill "$PPID"; fi"""
-    env = fake(tmp_path, df=df, sleep=sleep) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
+    env = fake(tmp_path, df=df, sleep=each_line(tmp_path, sleep)) | {"LANE_ROOT": str(root), "TEAM_RUNS_ROOT": str(runs)}
     subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
     assert (tmp_path / "sent").read_text().splitlines() == [str(runs / "first"), str(runs / "next")]
 
@@ -4687,7 +4632,7 @@ def test_disk_warning_names_the_largest_folders(tmp_path, du, says):
     for folder in (".cache/T1", "workspace/repo/.worktrees/wt", "workspace/repo/.claude/worktrees/wt"):
         (tmp_path / folder).mkdir(parents=True)
     env = fake(tmp_path, df="echo header; echo 'root 5000000 1 12 99% /'", timeout=f'echo "$*" >> {tmp_path}/asked; shift; exec "$@"',
-               du=du, sleep=f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept') | {"LANE_ROOT": str(root)}  # fmt: skip
+               du=du, sleep=each_line(tmp_path, f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept')) | {"LANE_ROOT": str(root)}  # fmt: skip
     subprocess.run([HERE / "bin/lane-usage"], env=env, timeout=5)
     (sent,) = (tmp_path / "sent").read_text().splitlines()
     assert sent.endswith(f"ask owners to clean up merged worktrees and finished scratch.{says}")
@@ -4885,7 +4830,7 @@ def test_the_save_keeps_rtk_s_records_once_no_seat_can_add_to_them():
 def test_the_usage_sampler_samples_rtk_every_ten_minutes_only_with_lane_rtk(tmp_path):
     root = usage_root(tmp_path)
     sleep = f'[[ ! -e {tmp_path}/slept ]] || kill $PPID; touch {tmp_path}/slept'
-    env = fake(tmp_path, sleep=sleep, df="exit 1", **{"lane-rtk": f'echo "$*" >> {tmp_path}/sampled'}) | {"LANE_ROOT": str(root)}
+    env = fake(tmp_path, sleep=each_line(tmp_path, sleep), df="exit 1", **{"lane-rtk": f'echo "$*" >> {tmp_path}/sampled'}) | {"LANE_ROOT": str(root)}
     subprocess.run([HERE / "bin" / "lane-usage"], env=env, capture_output=True, text=True, timeout=5)
     assert not (tmp_path / "sampled").exists()
     (tmp_path / "slept").unlink()

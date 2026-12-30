@@ -42,6 +42,7 @@ from typing import IO, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
+import team
 
 MODEL = "sonnet"
 # A provider's limit as a CLI prints it: the error starts the line. A finding that speaks of one is no such line.
@@ -57,19 +58,11 @@ PROMPT = (
 )
 
 
-def seat_cli(run: Path, seat: str) -> str:
-    """The CLI basename for `seat` from the run's roster (`command` first, else `cli`), or empty."""
-    row = board.roster(run).get(seat, {})
-    first = (str(row.get("command") or "").split() or [str(row.get("cli") or "").strip()])[0]
-    return Path(first).name if first else ""
-
-
-def review_command(run: Path, seat: str, cli: str | None = None) -> str | None:
-    """The run's own review command for `seat`: its CLI's, else the one for every CLI."""
+def review_command(run: Path, cli: str) -> str | None:
+    """The run's own review command: the one for `cli`, else the one for every CLI."""
     settings = board.team_settings(run)
     per_cli = settings.get("review_commands")
-    cli_name = seat_cli(run, seat) if cli is None else cli
-    own = per_cli.get(cli_name) if isinstance(per_cli, dict) and cli_name else None
+    own = per_cli.get(cli) if isinstance(per_cli, dict) else None
     for command in (own, settings.get("review_command")):
         if isinstance(command, str) and command.strip():
             return command
@@ -154,8 +147,8 @@ def main(argv: list[str] | None = None) -> int:
         if not diff.strip():
             raise board.BoardError(f"{t['id']} has no changes against {args.base}")
         why = board.one_line(args.again, "why") if args.again else None
-        cli = seat_cli(run, seat)
-        command = review_command(run, seat, cli)
+        cli = team.harness_of(board.roster(run).get(seat, {}))
+        command = review_command(run, cli)
         fallback = review_fallback(run)
         if fallback and command and fallback.strip() == command.strip():
             fallback = None
