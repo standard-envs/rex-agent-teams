@@ -17,6 +17,8 @@ With `SE_NAME` and `SE_REPO` set, `lane-start` links a service clone with a `.gi
 
 Of the service's `SE_*` variables, `lane-start` saves only `SE_NAME`, `SE_REPO`, `SE_BRANCH`, `SE_WORKFLOW_ID`, `SE_WORKFLOW_URL` and the stand-in `SE_WORKFLOW_KEY` in `~/.lane-env`, and adds `SE_WORKFLOW_LANE`, the lane's name. The run and seat in a trace come from each seat's launch line. It removes `SE_PROMPT` from the environment before starting the team. After a successful launch, it makes one attempt to send a nonempty prompt to the orchestrator on standard input and reports the result. The send waits up to 60 seconds for the orchestrator's input box. A prompt that starts with `/` is typed into its pane as written, so its CLI runs the command; any other prompt arrives as a message `[from launcher]`. The `se-on-warning` hook forwards the service's expiry notice to the active run. Both scripts treat an unconfirmed or unlogged send as successful.
 
+With `SE_NAME` set, `lane-start` reports the board's computed port as **Board** to the local sandbox relay. Startup continues if that request fails.
+
 On finish, `lane-pack` includes a board dump when `SE_NAME` is set and saves unpushed work from workspace clones. A failed board dump, checkout save, trace listing or archive command makes the service finish fail so it can retry.
 
 One more team, Alert Triage, is the issue-lanes engine with its own lineup (`launch/alert-triage`).

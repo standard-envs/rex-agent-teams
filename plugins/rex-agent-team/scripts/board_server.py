@@ -12,11 +12,10 @@ paths are 404.
 Who may post. A server bound to a loopback address takes posts from this machine only; one bound to
 a tailnet address takes posts from devices of the tailnet user who runs it (`tailscale whois` of the
 peer against `tailscale status`; $BOARD_TAILSCALE, default `tailscale`). Every post must also come
-from the board's own page: its Host is this board (its address or, on a tailnet, its machine name)
-and its Origin is that same http://Host, so another site open in the same browser cannot post; that
-check runs first, so a cross-site post never reaches tailscale. A body is at most MAX_BODY bytes
-(room for a full-length comment in any script, urlencoded), and a connection that stalls for
-REQUEST_TIMEOUT_S is dropped.
+from the board's own page. Its Host names this board, and may use a valid .localhost alias on a
+loopback board's port. Its Origin is that same http://Host. That check runs before tailscale.
+A body is at most MAX_BODY bytes (room for a full-length comment in any script, urlencoded), and
+a connection that stalls for REQUEST_TIMEOUT_S is dropped.
 
 A saved comment is sent as one line to the seat it concerns (the ticket's holder while taken, the
 seat that put it back while in review, else the orchestrator) with `team.py send ... --from <the person's seat>`
@@ -43,6 +42,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import shlex
 import signal
@@ -154,6 +154,20 @@ def host_parts(host: str, port: int) -> tuple[str, str]:
     return (host, "80") if port == 80 else ("", "")
 
 
+# RFC 6761 reserves .localhost and its subdomains for loopback.
+LOCALHOST_ALIAS = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost", re.ASCII | re.IGNORECASE)
+
+
+def host_allowed(bind: str, name: str, given_port: str, port: int) -> bool:
+    if name in board_hosts(bind):
+        return True
+    name = name.removesuffix(".")
+    return (
+        loopback(bind) and given_port == str(port) and len(name) <= 253
+        and LOCALHOST_ALIAS.fullmatch(name) is not None
+    )
+
+
 # ------------------------------------------------------------------------------------ messages
 
 
@@ -205,7 +219,9 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:
             # DNS rebinding: a page whose name was pointed at this address reads nothing
             host = self.headers.get("Host") or ""
-            if host_parts(host, self.server.server_address[1])[0] not in board_hosts(bind):
+            port = self.server.server_address[1]
+            name, given = host_parts(host, port)
+            if not host_allowed(bind, name, given, port):
                 return self.reply(403, "text/plain", "refused: this board answers to its own name only\n")
             parts = urllib.parse.urlsplit(self.path)
             if parts.path == "/run":
@@ -239,7 +255,7 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
             if (
                 origin != f"http://{host}"
                 or given != str(port)
-                or name not in board_hosts(bind)
+                or not host_allowed(bind, name, given, port)
             ):
                 return self.refuse(
                     403,

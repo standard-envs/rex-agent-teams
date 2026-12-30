@@ -57,7 +57,7 @@ If you ran the team on files first, give its lineup a `store` and `launch/mac` s
 
 ## The board and comments
 
-The board at `http://127.0.0.1:8897/` is bound to this Mac only, unless you change `board_bind` (and `board_port`) in `lineups/mac.json`. It answers only to its own names (`127.0.0.1`, `localhost`), so a website that points some other name at this Mac cannot read it.
+The board at `http://127.0.0.1:8897/` is bound to this Mac by default. Set `board_bind` and `board_port` in `lineups/mac.json` to change its address. A loopback board accepts its configured address, `localhost`, and valid `*.localhost` names on its listening port.
 
 Each page load is drawn fresh from the database. The page draws itself again every 10 seconds, except while a comment box is open or holds text, or a column's `and N more` is open. `/board.md` serves the same content as markdown. In a terminal: `board.py show` and `board.py cards`; from a shell outside the team's tabs, add `--run <run folder>`.
 
@@ -71,7 +71,7 @@ Seats see a ticket's last 10 comments when they take it, and `board.py comments 
 
 The orchestrator can also ask you in Slack what it is blocked on you for. Your replies in the thread become comments here, and what it writes on the ticket shows there: [Slack](slack.md).
 
-**Who may post.** On 127.0.0.1 the board takes comments only from this Mac, and only when the request's Host and Origin are the board's own address, so another website open in your browser cannot post. If you set `board_bind` to this Mac's tailnet address, it takes comments from devices signed in to the tailnet as your user instead, never from tagged devices; that check needs the `tailscale` command on the PATH, or its path in `BOARD_TAILSCALE`.
+**Who may post.** A loopback board takes comments from this Mac when the Origin is exactly `http://` followed by the accepted Host and the request targets the listening port. If you set `board_bind` to this Mac's tailnet address, it takes comments from devices signed in to the tailnet as your user instead, never from tagged devices; that check needs the `tailscale` command on the PATH, or its path in `BOARD_TAILSCALE`.
 
 ## The server, seen from the Mac
 

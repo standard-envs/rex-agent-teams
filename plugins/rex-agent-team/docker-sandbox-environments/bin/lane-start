@@ -178,6 +178,11 @@ grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
 [[ ! -s ~/.lane-carry ]] ||
     psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f /opt/lane/carry-in.sql < ~/.lane-carry
 port=$((20000 + $(printf %s "$lane" | cksum | cut -d" " -f1) % 10000))
+if [[ -n ${SE_NAME-} ]]; then
+    curl -q --noproxy '*' --max-time 1 --fail --silent \
+        -H 'Content-Type: application/json' --data "{\"name\": \"Board\", \"port\": $port}" \
+        http://127.0.0.1:7070/ports >/dev/null 2>&1 || true
+fi
 # LANE_WITHOUT: the seats to leave out, by their names in the roster (model_window). A roster with seats of its own
 # brings the `rungs` that name them, in place of lane.json's.
 jq --arg l "$lane" --argjson p "$port" --arg r "$roster" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]

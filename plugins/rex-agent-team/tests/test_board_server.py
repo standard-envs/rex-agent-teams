@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -137,6 +138,59 @@ def sends(prun: Path) -> list[list[str]]:
 def test_get_run_names_the_run_and_pid(served, prun):
     got = json.loads(urllib.request.urlopen(served + "/run", timeout=5).read())
     assert got == {"run": str(prun.resolve()), "pid": os.getpid(), "scripts": str(SCRIPTS)}
+
+
+@pytest.mark.parametrize("bind", ["127.0.0.1", "localhost", "::1", "100.9.9.9"])
+def test_sandbox_localhost_alias_obeys_port_and_origin(tmp_path, monkeypatch, bind):
+    monkeypatch.setenv("BOARD_TAILSCALE", str(script(tmp_path / "tailscale", FAKE_TAILSCALE)))
+    monkeypatch.setenv("FAKE_SELF_USER", "7")
+    with ThreadingHTTPServer(("127.0.0.1", 0), board_server.handler(tmp_path, bind)) as server:
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        port = server.server_port
+        alias = "123e4567-e89b-12d3-a456-426614174000.localhost"
+        host = f"{alias}:{port}"
+
+        def request(method, authority, origin=None):
+            connection = HTTPConnection("127.0.0.1", port, timeout=1)
+            try:
+                headers = {"Host": authority}
+                if origin is not None:
+                    headers["Origin"] = origin
+                path = "/run" if method == "GET" else "/comment"
+                body = b"id=T1&text=hi" if method == "POST" else None
+                connection.request(method, path, body=body, headers=headers)
+                response = connection.getresponse()
+                response.read()
+                return response.status, dict(response.headers)
+            finally:
+                connection.close()
+
+        try:
+            if bind == "100.9.9.9":
+                assert request("GET", host)[0] == 403
+                assert request("POST", host, f"http://{host}")[0] == 403
+                return
+            status, _ = request("GET", host)
+            assert status == 200
+            assert request("GET", f"board.{alias.upper()}.:{port}")[0] == 200
+            status, headers = request("POST", host, f"http://{host}")
+            assert status == 303 and "comments need the Postgres record" in said(headers)
+            for origin in (None, f"http://localhost:{port}"):
+                assert request("POST", host, origin)[0] == 403
+
+            wrong_port = 1 if port != 1 else 2
+            for authority in (
+                f"{alias}:{wrong_port}", alias, "", f"evil.example:{port}", f"localhost.evil.com:{port}",
+                f".localhost:{port}", f"board..localhost:{port}", f"-board.localhost:{port}",
+                f"board-.localhost:{port}", f"board_name.localhost:{port}", f"{'a' * 64}.localhost:{port}",
+                f"{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 63}.localhost:{port}",
+            ):
+                assert request("GET", authority)[0] == 403, authority
+                assert request("POST", authority, f"http://{authority}")[0] == 403, authority
+        finally:
+            server.shutdown()
+            thread.join(timeout=1)
 
 
 def test_the_page_has_the_comment_boxes_and_shows_the_notice_once(served):
