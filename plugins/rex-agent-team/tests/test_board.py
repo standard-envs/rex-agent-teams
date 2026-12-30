@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ProcessPoolExecutor
 from itertools import permutations
 from pathlib import Path
@@ -4110,3 +4111,94 @@ def test_a_forks_pr_repo_is_not_guessed_and_a_recorded_one_needs_no_option(run, 
     assert b(run, "put", "T2", "--pr", "8", "--repo", "org/typo", "--seat", "agent1") == 0
     t = tickets(run)["T2"]  # a wrong repo leaves the ticket under its own repo's checks
     assert board.ticket_of_pr({"T2": t}, 8, "org/app") is t and board.watched_ticket([t], 8, "org/app", "")["id"] == "T2"
+
+
+def test_bg_bounds_pre_run_git_status_timeout_and_launches_command(run, tmp_path, monkeypatch, capsys):
+    wt = tmp_path / "wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "one")
+    sha = subprocess.run(["git", "-C", str(wt), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    real_git = shutil.which("git")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    slow_git = fake_bin / "git"
+    slow_git.write_text(f"#!/bin/sh\nif [ \"$1\" = status ]; then sleep 30; exit 0; fi\nexec {shlex.quote(real_git)} \"$@\"\n")
+    slow_git.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(board, "GIT_STATUS_TIMEOUT", 0.2)
+
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    sent = tmp_path / "sent.jsonl"
+    stub = tmp_path / "team_stub.py"
+    stub.write_text(f"import json, sys\nopen({str(sent)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+    real = subprocess.Popen
+
+    def foreground(argv, **kw):
+        if not kw.get("start_new_session"):
+            return real(argv, **kw)
+        p = real(["bash", "-c", argv[2].replace(str(SCRIPTS / "team.py"), str(stub))], env=kw["env"])
+        p.wait(timeout=5)
+        return p
+
+    monkeypatch.setattr(board.subprocess, "Popen", foreground)
+    capsys.readouterr()
+    t0 = time.monotonic()
+    assert b(run, "--seat", "agent1", "bg", "T1", "--", "echo launched") == 0
+    assert time.monotonic() - t0 < 3.0
+    log = re.search(r"log (\S+\.log)", capsys.readouterr().out).group(1)
+    assert Path(log).read_text().splitlines() == ["launched"]
+    said = json.loads(sent.read_text().splitlines()[-1])[-1]
+    assert said == f"T1: `echo launched` ended, exit 0, on {sha} (git status timed out) — log {log}"
+
+
+@pytest.mark.parametrize("order", [
+    ["--seat", "agent1", "ran", "T1", "true"],
+    ["ran", "--seat", "agent1", "T1", "true"],
+    ["ran", "T1", "--seat", "agent1", "true"],
+])
+def test_ran_fails_closed_when_git_status_times_out(run, tmp_path, monkeypatch, capsys, order):
+    wt = tmp_path / "wt"
+    git(tmp_path, "init", "-q", str(wt))
+    git(wt, "commit", "-q", "--allow-empty", "-m", "one")
+    sha = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    b(run, "add", "one", "--worktree", str(wt), "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+
+    monkeypatch.setattr(board, "ask", lambda argv: f"{sha}\n" if "rev-parse" in argv else None)
+    capsys.readouterr()
+    assert b(run, *order) == 0
+    assert "with uncommitted edits" in capsys.readouterr().err
+    t1 = tickets(run)["T1"]
+    assert t1["ran"]["head"] == sha and t1["ran"]["dirty"] is True
+    assert "uncommitted changes" in (board.run_problem(t1, sha, remote=True) or "")
+
+    # Fast clean status still records clean.
+    monkeypatch.setattr(board, "ask", lambda argv: f"{sha}\n" if "rev-parse" in argv else "")
+    capsys.readouterr()
+    assert b(run, *order) == 0
+    assert "clean worktree at " in capsys.readouterr().err
+    t1 = tickets(run)["T1"]
+    assert t1["ran"]["head"] == sha and not t1["ran"].get("dirty")
+    assert board.run_problem(t1, sha, remote=True) is None
+
+
+HOLD_ORDERS = [
+    lambda r, s, to, why: ["--run", r, "--seat", s, "hold", to, why],
+    lambda r, s, to, why: ["--seat", s, "--run", r, "hold", to, why],
+    lambda r, s, to, why: ["hold", "--run", r, "--seat", s, to, why],
+    lambda r, s, to, why: ["hold", to, "--seat", s, "--run", r, why],
+    lambda r, s, to, why: ["hold", to, why, "--run", r, "--seat", s],
+    lambda r, s, to, why: ["hold", to, why, "--seat", s, "--run", r],
+]
+
+
+@pytest.mark.parametrize("order", HOLD_ORDERS)
+def test_hold_prints_blocked_actions_with_redaction_across_option_orders(run, capsys, order):
+    secret = "sk-ant-api03-" + "A" * 40
+    capsys.readouterr()
+    assert board.main(order(str(run), "orchestrator", "agent1", f"stop {secret}")) == 0
+    out = capsys.readouterr().out
+    assert out == "agent1: held (stop [secret hidden]) — edits, commits and pushes are blocked until `board release agent1`\n"
+    assert secret not in out + (run / "tickets.jsonl").read_text()
+

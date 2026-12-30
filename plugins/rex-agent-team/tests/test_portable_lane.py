@@ -830,6 +830,51 @@ def test_docker_up_shares_the_folders_of_lane_mounts_with_the_lane_alone(tmp_pat
     assert " -v " not in started["rex-keys-x"]
 
 
+def test_docker_up_forwards_lane_mounts_env_to_lane_only_when_set(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    mounts = "/mnt/work /mnt/data:rslave /srv/*:ro"
+    (tmp_path / ".env").write_text(f'LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\nLANE_MOUNTS="{mounts}"\n')
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, gh="echo ghp_testtoken", psql="cat >/dev/null", createdb="", rex="",
+               pgrep="exit 1", nohup="")
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    started = {name: next(c for c in (tmp_path / "docker-log").read_text().splitlines() if f"--name {name} " in c) for name in ("rex-lane-x", "rex-keys-x")}
+    assert f"-e LANE_MOUNTS={mounts} " in started["rex-lane-x"]
+    assert "LANE_MOUNTS" not in started["rex-keys-x"]
+
+
+def test_docker_up_omits_lane_mounts_env_when_unset(tmp_path):
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=mac\nLANE_REPO=o/r\n")
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, gh="echo ghp_testtoken", psql="cat >/dev/null", createdb="", rex="",
+               pgrep="exit 1", nohup="")
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    started = next(c for c in (tmp_path / "docker-log").read_text().splitlines() if "--name rex-lane-x " in c)
+    assert "LANE_MOUNTS" not in started
+
+
+def test_lane_start_persists_lane_mounts_in_lane_env(tmp_path):
+    script = (HERE / "bin/lane-start").read_text()
+    start = script.index('(umask 077; touch "$HOME/.lane-env")')
+    end = script.index("# The app keys a plain Docker lane was given")
+    block = "set -euo pipefail\n" + script[start:end]
+    mounts = "/mnt/hosthome /mnt/data:ro"
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "LANE_MOUNTS": mounts}
+    res = subprocess.run(["bash", "-c", block], env=env, capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    got = subprocess.run(
+        ["bash", "-c", '. "$HOME/.lane-env" && printf "%s" "$LANE_MOUNTS"'],
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert got.returncode == 0 and got.stdout == mounts
+
+
 @pytest.mark.parametrize(("stage", "gone"), [("rex-keys-x", "rm --force rex-keys-x"), ("rex-lane-x", "rm --force rex-keys-x")])
 def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, gone):
     lane_in(tmp_path)

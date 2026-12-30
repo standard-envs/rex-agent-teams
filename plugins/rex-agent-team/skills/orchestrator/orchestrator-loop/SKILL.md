@@ -18,16 +18,13 @@ Before the first assignment:
   when it has parts; its verdict answers the question on the ticket that asked.
 - Ask the user for every production number, access or signed-in check the backlog needs, all in one
   message.
-- In a cloud lane, read `$HOME/.lane-sign-ins` and ask the user once, in your first reply, for any
-  browser sign-in it lacks, naming `./lane sign-in <lane> <name>` on their Mac. A listed sign-in can have
-  expired, so open one page with each one the backlog needs. `./lane sign-in` only sends a file already saved on
-  the Mac. For a missing, empty or expired one, give all the steps:
+- In a cloud lane, read `$HOME/.lane-sign-ins` and ask once in your first reply for any missing
+  browser sign-in (`./lane sign-in <lane> <name>` on their Mac); open one page per needed sign-in to check
+  expiry. For missing, empty, or expired ones, give the steps:
   `PLAYWRIGHT_CLI_SESSION=<name> npx -y @playwright/cli@0.1.25 open --headed https://<site>`, sign in until the app
-  itself shows, the same command with `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
-- In a cloud lane, read `$HOME/.lane-keys` (each service key Docker's proxy holds, by variable and host),
-  and in the same first reply name any key the backlog needs that it lacks. Include a key for
-  `uploads.linear.app` if a seat needs a private Linear file (see `docs/trackers.md`). Ask for the
-  proxy configuration, never for a secret in chat.
+  shows, run `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
+- In a cloud lane, read `$HOME/.lane-keys` and in the same first reply name any needed service key it lacks
+  (including `uploads.linear.app` for private Linear files; `docs/trackers.md`). Ask for proxy config, never a secret in chat.
 - Open this run's Pick-up-here issue, in every setup. Search the project for one titled with this run; if there is
   none, create it now (the `wind-down` skill says what goes in), and update it at every merge. In a cloud lane, run
   `lane-commits` and put its `start` line (where the repo stood on GitHub and in the lane's clone before any seat
@@ -48,17 +45,16 @@ Before the first assignment:
   `brief.md` once a seat proves it, and record verified one-line companion-repo test, staging, migration, typecheck,
   and hook-workaround commands once in `brief.md` as soon as known instead of repeating them per push.
 - When the run's `team.toml` sets `setup_check`, run that command once.
-- When `gh api repos/OWNER/NAME/branches/main/protection` (or the repo's rulesets) requires an approving review,
-  ask the user once, with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own), with your recommendation, whether you may merge with `--admin` once `board ready` printed ready and the missing approval is all GitHub
-  still blocks it on: every seat is the same GitHub account, so none can approve. Write the answer word for word
-  under "This run's rulings" in `brief.md`. A yes covers every PR of the run, not only the ones named that turn, and
-  no other branch rule; a no is not asked again.
-- Standing rules go into the run's `brief.md` and are sent only to seats holding a ticket, never as a
-  broadcast: a broadcast wakes idle seats into a full onboarding. In a cloud lane the brief starts at about 28,000
-  characters, so `team assign` tells each seat to read it with a file-read tool; when you send a seat to it yourself,
-  say so too. Replace a ruling that was overtaken, and point to the plan file for its evidence.
-  A ruling that changes a `team.toml` setting (`push_check`, a test worker cap) changes that file in the same call.
-  A message reaches only the sessions open now; a cleared seat reads the file.
+- When `gh api repos/OWNER/NAME/branches/main/protection` (or rulesets) requires an approving review, ask once via a
+  non-blocking ask (never Claude's blocking `AskUserQuestion`) with your pick whether you may merge with `--admin`
+  once `board ready` passes and only approval blocks it (all seats share one GitHub account). Record the answer
+  verbatim under "This run's rulings" in `brief.md`. A yes covers every PR of the run (no other branch rule); a no
+  is not asked again.
+- Put standing rules in `brief.md` and notify only seats holding a ticket, never broadcast (broadcasts wake idle
+  seats into full onboarding). Because a cloud-lane brief starts near 28,000 chars, tell seats to read it with a
+  file-read tool. Replace overtaken rulings, point to the plan file for evidence, and update `team.toml` in the same
+  call as any ruling that changes a setting (`push_check`, worker caps). Messages reach only live sessions; cleared
+  seats read the file.
 
 ## Continuing a run on a new lane
 
@@ -76,9 +72,12 @@ Before the first assignment:
 
 ## Each time you wake, in this order
 
-The board's "Needs attention" lists most of it. A seat held by a rule fixes its own hold; you step in
-when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays stopped until you
-`board release <seat> "<why>"`. Never chain unrelated shell globs or log reads (such as `tail $(ls ...)`) onto `board` or `team` calls: an unmatched glob leaves `tail` hanging on stdin and blocks inbox delivery. Cancel any quick read that unexpectedly backgrounds right away, and check your running task list whenever queued inbox messages stop arriving.
+The board's "Needs attention" lists most of it. A seat held by a rule fixes its own hold; step in when it doesn't.
+A seat you stop (`board hold <seat> "<why>"`) cannot edit, commit, or push until `board release <seat> "<why>"`—verify
+`board answer` while held, then release before asking it to edit or commit. Never chain unrelated shell globs or log
+reads (such as `tail $(ls ...)`) onto `board` or `team` calls: an unmatched glob hangs `tail` on stdin and blocks
+inbox delivery. Cancel any quick read that unexpectedly backgrounds right away, and check running tasks whenever
+queued inbox messages stop arriving.
 
 1. **What the user asked for.** Every new ask from the user (work, research, a fix) goes on the board in this
    turn with `board add`, or into the Pick-up-here issue as an open item, quoting the user's words. A remark
@@ -130,14 +129,15 @@ when it doesn't. A seat you stop yourself (`board hold <seat> "<why>"`) stays st
    tracker run, read the Pick-up-here issue's and linked issue's live comments on wake and before telling the user work
    is still waiting. When facts change, `board block <ASK id> "<the new question>" --human` replaces the question;
    their answer closes it with `board done <ASK id> "<their words>"`, no `board reopen`.
-3. **The minder's line.** Arrives when a seat or ticket is newly on it (after your first message, deferred while you are mid-turn; a line that only loses names is not sent, and one naming only idle seats, quiet tickets, or free seats that could take only tickets the last line with a free seat already offered comes at most every ten minutes): free seats, idle seats with nothing on the board at their rung (a seat whose own ticket is in review is left out), quiet tickets (one whose own `board bg` or `board ran --bg` job still runs is not counted) and held messages. Act
-   on it before the rest. A minder line saying the VM killed a process for memory: hold new pushes and full
-   runs until it recovers, then let them go one at a time.
-   On a low disk warning, defer heavy work. Ask each owner to clear merged worktrees and finished scratch.
-   Verify free space with `df -Pk /` and check affected logs and writes before resuming one job at a time.
-   Never dismiss a Minder `quiet` alert with bare `ok`—check `ps` or `team peek` in that turn to verify whether a seat
-   or background job is stalled. After two consecutive Minder cycles with at least half of worker seats idle, send the
-   user a one-line status update naming the idle seats and what work waits on.
+3. **The minder's line.** Arrives when a seat or ticket is newly on it (deferred while mid-turn; lines that only
+   drop names are skipped, and lines naming only idle seats, quiet tickets, or already-offered free-seat tickets
+   arrive at most every ten minutes): free seats, idle seats with nothing at their rung (excluding owners of in-review
+   tickets), quiet tickets (excluding active `board bg`/`board ran --bg` jobs), and held messages. Act on it first.
+   On an OOM kill notice, hold new pushes and full runs until recovery, then release one at a time. On low disk,
+   defer heavy work, have owners clear merged trees and finished scratch, verify `df -Pk /`, and check affected logs
+   before resuming one job at a time. Never dismiss a Minder `quiet` alert with bare `ok`—check `ps` or `team peek`
+   that turn. After two consecutive Minder cycles with at least half of worker seats idle, send a one-line status
+   update naming the idle seats and blockers.
 4. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 5. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. Never leave a free seat idle while work at or below
@@ -265,7 +265,8 @@ nobody is on: `board reassign` it, or block it. `team assign` checks what `board
 
 With no rungs (`rungs` is `{}`), assign by `board models` (the `report-cards` skill).
 
-A seat that asks to hand a ticket up is answered before any other message to it.
+Answer a seat asking to hand a ticket up before any other message to it; when a seat refuses a command over a rule
+conflict, answer and resolve the objection before assigning the same command to another seat.
 
 - A LOW or weak seat's ruling is numbered steps, each naming the file it changes.
 - Give spec paths as absolute paths.
@@ -299,7 +300,8 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 ## The two stops
 
 Before the next approval, inspect any repeated checker warning and its cited output. Use `board hold`
-while a mistake persists, `board release` after verification or `board wrong` with proof of a false alarm.
+while a mistake persists (holds block edits, commits, and pushes), `board release` after verifying `board answer`
+(before asking for edits or commits), or `board wrong` with proof of a false alarm.
 Reject failure behavior that conflicts with the brief. Ask what still works if an optional service fails.
 
 - **Stop 1, the plan.** Approve on "What I read" (`context-check`), class rung vs seat, seat card, and
@@ -308,9 +310,10 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   file-count plans too). Order parallel tickets editing a shared seed or index file with `--needs`. On a new
   integration or launch flow, trace a working path end-to-end and prove one thin vertical slice against the
   actual downstream consumer (confirming the old path cannot pass) before fanning out parallel PRs or
-  speculative suites. On a latency, timeout, or throughput SLA target, require a read-only timing breakdown of
-  hot stages (I/O concurrency and CPU/compression) at realistic scale—or a synthetic benchmark at target count
-  and size when live profiling is unavailable—before approving a fix PR. Never alter user task/eval behavior or
+  speculative suites. On a latency, timeout, or throughput SLA target—or any new batch job, full-table scan, or
+  index builder—require a read-only timing breakdown of hot stages (I/O concurrency and CPU/compression) at
+  realistic scale, or a synthetic benchmark at target row count proving bounded memory and event-loop lag before
+  Stop 2. Never alter user task/eval behavior or
   a change that reshapes production code to fit one eval without explicit user yes, nor approve a UI-only
   workaround for wrong stored DB values. For logic duplicated across two layers (parsing, quoting, masking,
   projection), require one shared helper or shared fixture at Stop 1. Split independent API/client changes from
@@ -376,30 +379,21 @@ a local review whose receipt or transcript shows the reviewer could not inspect 
 sandbox error); fix or switch `review_command`/`review_commands` or set `review_fallback` in `team.toml` in the
 same turn.
 
-**The PR queue reports results and delays.** `hooks/pr_queue.py`, started with the run, reads the repo's
-open PRs (`$TEAM_REPO`, else the run's repo), and those on the run's tickets in each other repo one of them has
-an open PR in, once a minute, so start no listener of your own. It also reads at once when a seat attaches or moves a PR
-or you start the run. It sends nothing until the run has heard from you or a seat (your first message from
-the user does it), and then sends the rows it held; a row whose PR has closed or been pushed since is not sent. Each PR of the repo's own people (owner,
-member or collaborator) whose head GitHub has finished with (every check done and every review bot
-reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
-you get one message for each row on one of the run's tickets, with each open thread's id and text; a PR on no
-ticket stays on the page, marked "on no ticket: not told"; it is read at every tenth read, so its row can be about
-ten minutes old. A `stale` row means the PR is otherwise done but its
-base has since changed files it changes too: send it back to its seat to rebase, run the tests and push before
-you merge. A bot with no review summary whose checks at the head all ended, with one
-failed or none passed (out of quota, most often), holds nothing up, and nor does one whose summary says its review
-failed: `board ready` lists both under 'did not review'.
+**The PR queue reports results and delays.** `hooks/pr_queue.py` polls open PRs (`$TEAM_REPO` or the run's repo,
+plus any companion repo holding an open ticket PR) every minute—and immediately when a seat attaches/moves a PR—so
+start no listener of your own. It holds notices until the run hears from you or a seat, skipping PRs closed or pushed
+since. Each repo-insider PR whose head settled (checks/bots done, check failed, or conflict) appears in "Clear on
+GitHub" with one message per run ticket carrying open thread ids and text (untracked PRs show "on no ticket: not
+told", refreshed every 10th poll). A `stale` row means base changed files the PR edits: have its seat rebase, re-test,
+and push before merge. A bot with no review summary whose head checks all ended without passing, or one whose summary
+says its review failed, holds nothing up (`board ready` lists both under 'did not review').
 
-**Slow review bots (2026-12-26).** Keep the team moving. With no checks, allow five minutes for a review to start.
-A `reviewing` notice comes after twenty minutes and `stalled` after an hour. Act on either notice, or earlier
-once you or another reviewer has reviewed this head. Do not re-request a slow bot or wait for the next notice.
-If no bot finished, review the whole diff yourself. Address the findings, including points without threads.
-Once required checks pass and threads are resolved, run `board ready <pr> --without <bot>` for a slow,
-queued or stalled review bot. Use its login from reviews or comments, or the app slug of a check run on this PR's head.
-Keep the same exclusion if the run finishes silently.
-Repeat the flag for each bot you skip on this head. Explicit exclusions leave the other merge checks in force.
-Re-run a stuck required check. Follow the repo's merge rules.
+**Slow review bots (2026-12-26).** Keep moving. With no checks, allow 5 minutes to start; `reviewing` fires at 20
+minutes and `stalled` at 1 hour. Act on either notice (or earlier once you or another reviewer checked this head)
+without re-requesting or waiting. If no bot finished, review the whole diff yourself and address findings including
+non-thread points. Once required checks pass and threads are resolved, run `board ready <pr> --without <bot>` (login
+or check-run app slug, repeated per skipped bot, kept if the run finishes silently). Explicit exclusions leave other
+merge checks in force; re-run stuck required checks and follow repo merge rules.
 
 Only a PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
@@ -448,24 +442,18 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    `stale` (including at GitHub's 300-file compare limit), require a rebase and re-test before merging. When `board ready` prints
    `review text with no thread`, read each point at its link and have it answered on the PR before the merge; no
    open thread does not mean no open finding.
-4. `gh pr merge` goes in its own Bash call, after `board ready` printed ready: the guard judges the whole line
-   before any of it runs, so `board ready ... && gh pr merge ...` is refused.
-   `gh pr merge <pr> --squash --match-head-commit <sha>`. A merge does not ship: merge each PR as it is
-   ready and let the merged PRs gather for the next release (below). The hook refuses a commit that did
-   not pass `board ready`. Approve `--no-verify` only for a reason the repo's own rules name, quoting that rule in
-   the approval, and only after the hook has failed on that push and you have read its log: never approve it in
-   advance. Never approve `--no-verify` merely for waiting on a pre-push gate lock (waiting is not a hook failure),
-   and never use `--no-verify` on a release/publish tag push. When the hook refuses the old local review after a rebase or a squash-merged parent, the answer is one
-   `review.py --again`, not `--no-verify`. A transport failure after the hook passed is a normal retry. A PR pushed with `--no-verify` is
-   tested at its head first. When `board ready` says GitHub still blocks the merge with `approval: review_required`
-   (the approval no seat can give): with the run's yes, merge with `gh pr merge <pr> --squash --admin --match-head-commit <sha>`;
-   the guard still checks `board ready` at that head. With the run's no, `board block <ticket> "approval: needs a person's approving review" --human`
-   and ask nothing again. With no answer yet, ask now with your CLI's non-blocking ask tool (Claude's `AskUserQuestion` is a blocking menu the hook refuses: there, a message of its own),
-   never inside a status message, and `board block <ticket> "approval: <the question>" --human`. Any other block
-   (`board ready` naming a branch rule the checks do not show, or `gh pr merge` saying the base branch policy
-   prohibits it with the approval given) is never merged with `--admin` on that ruling: ask about that rule. Before you
-   recommend a branch rule (required approving reviews, required reviewers), name the seat or bot that can satisfy
-   it. If none can, tell the user that every merge would need `--admin`, and recommend against the rule.
+4. Run `gh pr merge <pr> --squash --match-head-commit <sha>` in its own Bash call after `board ready` prints ready
+   (chaining `board ready ... && gh pr merge ...` is refused by the guard; the hook refuses unverified heads). A
+   merge does not ship; merged PRs batch into releases below. Approve `--no-verify` only for a reason in the repo's
+   rules (quoted), after the hook actually failed and you read its log—never in advance, never merely for a pre-push
+   gate lock wait, and never on a release/publish tag push. When a rebase or squash-merged parent invalidates the
+   old local review, run `review.py --again`, not `--no-verify`; retry transport failures normally and test any
+   `--no-verify` PR at its head first. When `board ready` reports only `approval: review_required` blocking merge:
+   with the run's yes, merge with `--admin` (the guard still checks `board ready` at that head); with no,
+   `board block <ticket> "approval: needs a person's approving review" --human` without re-asking; with no answer
+   yet, ask non-blockingly (never inside a status message) and `board block <ticket> "approval: <question>" --human`.
+   Never use `--admin` for any other branch-rule block—ask about that rule. Before recommending required approvals or
+   reviewers, name who can satisfy it; if nobody can, warn that every merge needs `--admin` and recommend against it.
 5. In the same step: `team log orchestrator "<event>" "<detail>"`, `board done <ticket>` (on a multi-check ticket, verify every required check ran
    before closing it), the outcome (a merged PR on a ticket no seat took has none:
    write 'no seat, no grade' in its handoff), its deductions and its grade in your own words (the `report-cards` skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill).

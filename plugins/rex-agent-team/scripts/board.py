@@ -2079,8 +2079,12 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     with using_directory(where_) as fd:
         if args.bg:
             return ran_in_background(run, seat, t["id"], argv, fd)
-        head = ask(["git", "-C", where_, "rev-parse", "HEAD"]) if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
-        dirty = git_ and bool(ask(["git", "-C", where_, "status", "--porcelain"]))  # it ran edits no commit holds
+        head = (ask(["git", "-C", where_, "rev-parse", "HEAD"]) or "").strip() if git_ else ""  # the commit it ran on: a commit made meanwhile is not run
+        if git_ and head:
+            status = ask(["git", "-C", where_, "status", "--porcelain"])
+            dirty = status is None or bool(status)  # fail closed on timeout or git error
+        else:
+            dirty = False
         try:  # pipefail: `tests | tail` failed when the tests did
             code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False, pass_fds=(fd,), env=child_env(run, seat)).returncode
         except OSError as e:
@@ -2278,6 +2282,36 @@ def say_where(tid: str, where_: str) -> None:
 # The longest command a `board bg` end message repeats: 80 of a run's 475 board messages passed team.MAX_LINE
 # with the whole command in them, and went to a file the seat had to open for an exit code (2026-12-22)
 BG_SHOWN = 200
+# 2026-12-29: unbounded pre-run git status in `board bg` stalled 34 minutes on a 1.4 GB index
+GIT_STATUS_TIMEOUT = 10
+_BG_GIT_PROBE = (
+    "import os, signal, subprocess, sys\n"
+    "t = float(sys.argv[1])\n"
+    "def run(argv):\n"
+    "    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True) as p:\n"
+    "        try:\n"
+    "            out, _ = p.communicate(timeout=t)\n"
+    "            return p.returncode, out, False\n"
+    "        except subprocess.TimeoutExpired:\n"
+    "            try: os.killpg(p.pid, signal.SIGKILL)\n"
+    "            except OSError: p.kill()\n"
+    "            p.wait()\n"
+    "            return 1, '', True\n"
+    "try:\n"
+    "    rc, out, _ = run(['git', 'rev-parse', '--short', 'HEAD'])\n"
+    "    head = out.strip() if rc == 0 else ''\n"
+    "    if not head:\n"
+    "        print('unknown'); raise SystemExit\n"
+    "    rc, out, timed = run(['git', 'status', '--porcelain', '--untracked-files=normal'])\n"
+    "except OSError:\n"
+    "    print('unknown'); raise SystemExit\n"
+    "if timed:\n"
+    "    print(f'{head} (git status timed out)')\n"
+    "elif rc != 0 or out.strip():\n"
+    "    print(f'{head} with uncommitted edits')\n"
+    "else:\n"
+    "    print(head)\n"
+)
 
 
 def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, bg: str | None = None) -> int:
@@ -2299,7 +2333,8 @@ def ran_in_background(run: Path, seat: str, tid: str, argv: list[str], fd: int, 
     if bg:
         shell = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
         # the commit it ran on, which a seat quoting a pass names: checks were claimed on heads they never ran on (2026-12-13)
-        at = "at=$(git rev-parse --short HEAD 2>/dev/null) || at=unknown; [[ -z $(git status --porcelain --untracked-files=normal 2>/dev/null) ]] || at+=' with uncommitted edits'"
+        probe = shlex.join([sys.executable, "-I", "-c", _BG_GIT_PROBE, str(GIT_STATUS_TIMEOUT)])
+        at = f"at=$({probe} 2>/dev/null) || at=unknown; [[ -n $at ]] || at=unknown"
         cmd = f"at=unknown; cd {shlex.quote(bg)} && {{ {at}; }} && bash -o pipefail -c {shlex.quote(shell)}"
         shown = secrets_hidden.hide(" ".join(shell.split()))  # a key the shell put in it stays out of the message
         shown = shown if len(shown) <= BG_SHOWN else shown[:BG_SHOWN] + "…"  # cut once hidden: half a key looks like none
@@ -2612,7 +2647,11 @@ def cmd_hold(run: Path, args: argparse.Namespace) -> int:
     if agents and args.to not in agents:
         raise BoardError(f"{args.to!r} is not a seat of this run")
     change(run, lambda _: [event(seat, "hold", NO_TICKET, rule="stop", for_seat=args.to, text=why)])
-    print(f"{args.to}: held ({why})")
+    print(
+        secrets_hidden.hide(
+            f"{args.to}: held ({why}) — edits, commits and pushes are blocked until `board release {args.to}`"
+        )
+    )
     return 0
 
 

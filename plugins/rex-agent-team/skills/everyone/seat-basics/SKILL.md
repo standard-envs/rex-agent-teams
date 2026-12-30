@@ -54,27 +54,24 @@ Each item here cost a seat a turn or more in an earlier run.
 - Before a push, when the repo has a linter configured, also run it (for Python, `ruff check`) on the changed files,
   from the worktree's root. A formatter does not wrap long comments or docstrings.
 - List environment variable names only, never values (`env | cut -d= -f1`).
-- End your turn to wait on anything: a push, a test run, a bot, an approval; never sleep, poll a task's status or
-  hold a turn open. Start a push, tests or a review with `board bg <id> -- <command>`, and the real run with
-  `board ran --bg <id> <command>`: each messages you when it ends. `board ran` records the ticket's real run,
-  so a push or a unit test suite never goes through it. Both start in the worktree's root, whatever folder you
-  type them in: put the `cd` inside the command, and read that the output shows tests ran. Run a single `board` or
-  `team` command directly, however slow it is: through `board bg` it wakes you again only to say it ended.
+- End your turn to wait on anything (push, tests, bot, approval); never sleep, poll a task's status or
+  hold a turn open. This governs your own turn and waits—never an existing repo CLI tool's internal progress or
+  metrics collector run inside `board bg` or `board ran`. Start pushes, tests or reviews with `board bg <id> -- <command>`,
+  and the real run with `board ran --bg <id> <command>` (never pushes or unit suites): each messages you when it ends,
+  starting at the worktree root (put any `cd` inside; verify tests ran). Run `board` and `team` commands directly,
+  never through `board bg`.
 - Bound every concurrency or cancellation test with an explicit short timeout (such as `wait_for` or a per-test
   timeout), clean up every scratch proof server with a `trap` before `wait`, and run multi-test suites through
   `board bg` rather than an unbounded tool shell so hangs surface automatically.
 - Never end a turn on a list of steps you can still do yourself ('X and Y remain'): do them. End a turn only to
   wait on something you name.
 - Never run `board show` again to wait for another seat. End your turn; its message wakes you.
-- To wait for a page on a cloud lane, use one `lane-browser` call that waits on the element (Playwright's
-  `waitFor`), never `sleep`. A page that says it is building or to reload may never redraw in the open tab. Wait on
-  the status it reads or on a server log line, then load the page fresh.
-  To wait for an outside job (a paid run, a release or workflow run), use `board bg <id> -- <a command that exits
-  when the job ends>`; `board bg -- gh run watch -i 60` is for release/workflow runs only and never for a PR's
-  checks (`pr-queue` watches every open PR; `-i 60` avoids the default 3-to-10-second polling on the shared GitHub
-  quota). Never run `board bg -- sleep <N>` to time out a pre-push gate lock, and never run CPU-stress loops while
-  another seat's pre-push hook is running. Never poll a task's status (`manage_task status`). Say a timer is set
-  only after the call that set it.
+- On a cloud lane, wait for a page with one `lane-browser` `waitFor` call, never `sleep`; if it says it is
+  building or to reload, wait on its status source or server log, then load fresh. Wait for an outside job (paid run,
+  release, workflow) with `board bg <id> -- <exiting command>`; `board bg -- gh run watch -i 60` is for
+  release/workflow runs only, never PR checks (`pr-queue` watches open PRs; `-i 60` spares GitHub quota). Never run
+  `board bg -- sleep <N>` to time out a pre-push gate lock, CPU-stress loops during another seat's pre-push hook, or
+  `manage_task status` polling. Say a timer is set only after the call that set it.
 - A failed bounded run that costs money or touches a live system uses up its approval: keep its first failure and
   its output, and ask the orchestrator before running it again. Rerun a local test, build or doc check freely, its
   first failure kept. Report the exact interpreter, revision and path each check ran.

@@ -1197,3 +1197,109 @@ def test_a_push_for_a_ticket_with_no_worktree_yet_is_judged_where_it_is_typed_to
         typed = f"board note T1 here --worktree {folder} && {order.format(t='T1', r=run, c=PUSH)}"
         got = guard(bash(typed, str(at)), run)
         assert got and "2 findings of 'quoting'" in got["permissionDecisionReason"], typed
+
+
+REVIEW_ALERT_ORDERS = [
+    lambda r, s, t, base, again: ["--run", r, "--seat", s, t, "--base", base, *again],
+    lambda r, s, t, base, again: ["--seat", s, "--run", r, t, *again, "--base", base],
+    lambda r, s, t, base, again: [t, "--run", r, "--seat", s, "--base", base, *again],
+    lambda r, s, t, base, again: [t, "--base", base, *again, "--seat", s, "--run", r],
+]
+
+
+@pytest.mark.parametrize("order", REVIEW_ALERT_ORDERS)
+def test_review_emits_non_blocking_alert_on_repeated_local_reviews(
+    run, tmp_path, monkeypatch, capsys, order
+):
+    review_repo(run, tmp_path, monkeypatch, 'review_command = "true"\n')
+    sent = []
+    monkeypatch.setattr(review.minder, "lead", lambda r: "orchestrator")
+    monkeypatch.setattr(
+        review.minder,
+        "send",
+        lambda r, seat, text, by="minder", when_idle=False: sent.append((r, seat, text, by, when_idle)) or True,
+    )
+    run_review = lambda *again: review.main(order(str(run), "agent1", "T1", "main", list(again)))
+
+    # Rounds 1 and 2 are silent and send no lead alert.
+    capsys.readouterr()
+    assert run_review() == 0
+    assert run_review("--again", "fixed check") == 0
+    assert capsys.readouterr().err == "" and sent == []
+
+    # Failed reviewer exit records nothing and emits no alert even when it would have been round 3.
+    (run / "team.toml").write_text('review_command = "exit 1"\n')
+    assert run_review("--again", "failing pass") == 1
+    assert "board finding" not in capsys.readouterr().err and sent == []
+
+    # Round 3 emits stderr reminder and one redacted lead alert without refusing the review.
+    (run / "team.toml").write_text('review_command = "true"\n')
+    secret = "sk-ant-api03-" + "A" * 40
+    assert run_review("--again", f"retry with {secret}") == 0
+    err = capsys.readouterr().err
+    assert "board finding T1" in err and "redesign" in err and secret not in err
+    assert len(sent) == 1
+    _, to, text, by, when_idle = sent[-1]
+    assert (to, by, when_idle) == ("orchestrator", "review", True)
+    assert "T1" in text and "3 local reviews" in text and "[secret hidden]" in text and secret not in text
+
+    # Rounds 4 and 5 keep the stderr reminder without re-alerting the lead; round 6 alerts again.
+    assert run_review("--again", "round 4") == 0
+    assert "board finding T1" in capsys.readouterr().err and len(sent) == 1
+    assert run_review("--again", "round 5") == 0
+    assert "board finding T1" in capsys.readouterr().err and len(sent) == 1
+    assert run_review("--again", "round 6") == 0
+    assert "board finding T1" in capsys.readouterr().err and len(sent) == 2
+    assert "6 local reviews" in sent[-1][2]
+
+    # Reopening resets the attempt count so the next review is round 1 and silent again.
+    board.change(run, lambda _: [board.event("orchestrator", "reopen", "T1", text="fresh attempt")])
+    capsys.readouterr()
+    assert run_review() == 0
+    assert capsys.readouterr().err == "" and len(sent) == 2
+
+
+def test_team_guard_permits_writable_lane_mounts_ticket_scratch_only(run, checkout, tmp_path, monkeypatch):
+    board.main(["--run", str(run), "add", "page", "--seat", "orchestrator"])
+    wt = str(checkout / ".worktrees" / "wt")
+    host_rw = tmp_path / "hosthome"
+    host_rslave = tmp_path / "rslave"
+    host_ro = tmp_path / "readonly"
+    for d in (
+        host_rw / ".cache" / "T1" / "sub",
+        host_rw / ".cache" / "pip",
+        host_rw / "other",
+        host_rslave / ".cache" / "T1" / "sub",
+        host_ro / ".cache" / "T1" / "sub",
+    ):
+        d.mkdir(parents=True)
+    escape = host_rw / ".cache" / "T1" / "escape"
+    escape.symlink_to(host_rw / "other")
+
+    # With LANE_MOUNTS unset, deleting under host_rw/.cache/T1 is refused.
+    monkeypatch.delenv("LANE_MOUNTS", raising=False)
+    got = guard(bash(f"rm -rf {host_rw}/.cache/T1/sub", wt), run)
+    assert got and got["permissionDecision"] == "deny"
+
+    # With LANE_MOUNTS naming writable mounts and a :ro mount, only writable <mount>/.cache/<ticket> passes.
+    monkeypatch.setenv("LANE_MOUNTS", f"{host_rw} {host_rslave}:rslave {host_ro}:ro {host_ro}:rslave,ro")
+    assert guard(bash(f"rm -rf {host_rw}/.cache/T1/sub", wt), run) is None
+    assert guard(bash(f"rm -rf {host_rw}/.cache/T1", wt), run) is None
+    assert guard(bash(f"rm -rf {host_rslave}/.cache/T1/sub", wt), run) is None
+
+    for bad in (
+        f"rm -rf {host_rw}/.cache/pip",
+        f"rm -rf {host_rw}/.cache",
+        f"rm -rf {host_rw}/other",
+        f"rm -rf {host_ro}/.cache/T1/sub",
+        f"rm -rf {host_ro}/.cache/T1",
+        f"rm -rf {escape}",
+    ):
+        got = guard(bash(bad, wt), run)
+        assert got and got["permissionDecision"] == "deny", bad
+
+    # Wrong-case ticket id under mounted .cache gets the exact-case hint and is refused.
+    got = guard(bash(f"rm -rf {host_rw}/.cache/t1", wt), run)
+    assert got and "The scratch for this ticket is $HOME/.cache/T1 (exact case)" in got["permissionDecisionReason"]
+
+

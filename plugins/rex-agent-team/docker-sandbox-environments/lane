@@ -1080,6 +1080,7 @@ EOF
             fi
             read -ra entries <<<"${LANE_MOUNTS-}"  # folders of the machine, each at its own path in the lane
             for entry in ${entries[@]+"${entries[@]}"}; do beside+=(-v "${entry%%:*}:$entry"); done
+            ((${#entries[@]} == 0)) || beside+=(-e "LANE_MOUNTS=$LANE_MOUNTS")
             far -n "$on" "docker run -d$( ((${#beside[@]} == 0)) || printf ' %q' "${beside[@]}") --name $(printf %q "rex-lane-$2") --hostname $(printf %q "$2") --label rex.lane=true --label $(printf %q "rex.lane.name=$2") --cpus $(printf %q "${LANE_CPUS:-8}") --memory $(printf %q "${LANE_MEMORY:-16384}m") --shm-size=1g $(printf %q "$from") sleep infinity" >/dev/null ||
                 { no_keys_beside "$2"; exit 1; }
             cat ~/.ssh/rex-lane-docker.pub | far "$on" "docker exec -i -u root $(printf %q "rex-lane-$2") bash -lc 'set -e; mkdir -p /run/sshd /home/agent/.ssh; chmod 700 /home/agent/.ssh; [ -f /etc/ssh/lane_host_ed25519_key ] || ssh-keygen -q -t ed25519 -N \"\" -f /etc/ssh/lane_host_ed25519_key; cat > /home/agent/.ssh/authorized_keys; chmod 600 /home/agent/.ssh/authorized_keys; chown -R agent:agent /home/agent/.ssh'"

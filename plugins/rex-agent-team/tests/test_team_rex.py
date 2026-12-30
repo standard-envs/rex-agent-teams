@@ -1165,10 +1165,25 @@ CODEX_0179_STREAMING = (
     "› Ask Codex to do anything\n\n"
     "  ← for agents · esc to interrupt\n"
 )
+CODEX_0179_STREAMING_WARNINGS = (
+    "Here is the summary of the changes.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · esc to interrupt   ⚠ 2 warnings · f2 to view\n"
+)
+CODEX_0179_STREAMING_TRAILING = (
+    "Here is the summary of the changes.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · esc to interrupt · 1 warning\n"
+)
 CODEX_0179_IDLE = (
     "Done.\n\n"
     "› Ask Codex to do anything\n\n"
     "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_IDLE_WARNINGS = (
+    "Done.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts    ⚠ 2 warnings · f2 to view\n"
 )
 CODEX_0179_PROSE = (
     "You can press esc to interrupt a stuck command.\n\n"
@@ -1211,7 +1226,17 @@ CODEX_SEND_ORDERS = [
 ]
 
 
-@pytest.mark.parametrize("screen", [CODEX_0179_WORKING, CODEX_0179_WORKING_TIP, CODEX_0179_WORKING_EXTRA, CODEX_0179_STREAMING])
+@pytest.mark.parametrize(
+    "screen",
+    [
+        CODEX_0179_WORKING,
+        CODEX_0179_WORKING_TIP,
+        CODEX_0179_WORKING_EXTRA,
+        CODEX_0179_STREAMING,
+        CODEX_0179_STREAMING_WARNINGS,
+        CODEX_0179_STREAMING_TRAILING,
+    ],
+)
 def test_codex_0179_busy_shapes_show_busy_and_refuse_clear(env, capsys, screen):
     (env.state / "screens" / f"{B['codex1']}.txt").write_text(screen)
     assert team(env, "status") == 0
@@ -1221,7 +1246,16 @@ def test_codex_0179_busy_shapes_show_busy_and_refuse_clear(env, capsys, screen):
     assert typed(env) == []
 
 
-@pytest.mark.parametrize("screen", [CODEX_0179_WORKING, CODEX_0179_WORKING_TIP, CODEX_0179_STREAMING])
+@pytest.mark.parametrize(
+    "screen",
+    [
+        CODEX_0179_WORKING,
+        CODEX_0179_WORKING_TIP,
+        CODEX_0179_STREAMING,
+        CODEX_0179_STREAMING_WARNINGS,
+        CODEX_0179_STREAMING_TRAILING,
+    ],
+)
 @pytest.mark.parametrize("order", CODEX_SEND_ORDERS)
 def test_codex_0179_busy_send_queues_in_inbox_across_option_orders(env, capsys, screen, order):
     (env.state / "screens" / f"{B['codex1']}.txt").write_text(screen)
@@ -1234,6 +1268,7 @@ def test_codex_0179_busy_send_queues_in_inbox_across_option_orders(env, capsys, 
 
 @pytest.mark.parametrize("screen", [
     CODEX_0179_IDLE,
+    CODEX_0179_IDLE_WARNINGS,
     CODEX_0179_PROSE,
     CODEX_0179_PAREN_PROSE,
     CODEX_0179_BULLET_PROSE,
