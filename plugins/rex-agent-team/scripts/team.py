@@ -982,16 +982,17 @@ def nonblank(text: str) -> list[str]:
     return [ln.rstrip() for ln in text.splitlines() if ln.strip()]
 
 
-def shows_box(term: Tmux | Cmux | Rex, agent: Agent, sleep: Callable[[float], None]) -> bool:
-    """Whether the seat's CLI shows its input box within READY_WAIT seconds. A missing pane is not waited for.
+def shows_box(term: Tmux | Cmux | Rex, agent: Agent, sleep: Callable[[float], None], wait: int) -> bool:
+    """Whether the seat's CLI shows its input box within `wait` seconds. A missing pane is not waited for.
     Over Rex the CLI must also run: one that exited leaves its box on the screen, above a shell that would run
     the line."""
-    for _ in range(READY_WAIT):
+    for left in range(wait, -1, -1):
         if term.capture(agent.target, 60) is None:
             return True
         if last_said(term, agent) is not None and (not isinstance(term, Rex) or term.running(agent.target)):
             return True
-        sleep(1)
+        if left:
+            sleep(1)
     return False
 
 
@@ -1272,7 +1273,8 @@ def cmd_send(
         check_line(f"[from {sender}] {message}", "message")
     message = secrets_hidden.hide(message)
     to_file = to_file or len(message) > MAX_LINE  # a mask can be longer than the secret
-    # a slash command runs only when it is typed as the user wrote it: not in an inbox, not after a [from ...]
+    # a slash command runs only when it is typed as the user wrote it: not in an inbox, not after a [from ...].
+    # --from is no permission check: every seat is the same user and can type into any pane with `rex send`
     command = sender == LAUNCHER and message.startswith("/")
     head = message.split()[0] if command else f"[from {sender}]"
     run, file, whole = Path(args.run), None, None
@@ -1287,7 +1289,7 @@ def cmd_send(
                 f"{agent.tab}: it runs on {roster.socket if rex else roster.ssh} and cannot read files in {run}; "
                 "send from that host, with the run folder it was started with"
             )
-    if sender == LAUNCHER and not shows_box(tmux, agent, sleep):
+    if sender == LAUNCHER and not shows_box(tmux, agent, sleep, 0 if args.held else READY_WAIT):  # a retry checks once
         if args.held:
             raise Refused(f"{agent.tab}: its CLI shows no input box yet")
         path = hold(run, {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr})

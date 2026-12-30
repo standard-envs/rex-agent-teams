@@ -336,6 +336,14 @@ def test_a_launch_prompt_is_held_when_the_lead_shows_no_input_box(env, capsys, m
     assert typed(env) == []
 
 
+def test_the_minders_retry_of_a_held_launch_prompt_checks_once(env):
+    """The minder sends held messages in its own loop, so a wait there holds up the whole team's checks."""
+    (env.state / "screens" / (B["orch"] + ".txt")).write_text("$ claude --model opus\n")
+    slept = []
+    assert ht.main(["--run", str(env.run), "send", "orchestrator", START, "--from", "launcher", "--held"], sleep=slept.append) == 1
+    assert slept == []
+
+
 def test_a_launch_prompt_is_not_typed_into_the_shell_of_a_cli_that_has_exited(env, capsys, monkeypatch):
     """Its last input box is still on the screen, and the shell would run what follows a `;`."""
     monkeypatch.setattr(ht, "READY_WAIT", 1)
