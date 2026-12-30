@@ -62,9 +62,12 @@ fi
 find "$stage" -name .DS_Store -delete
 
 if [[ ${1-} == stage ]]; then
-    for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK; do
-        [[ -z ${!v+x} ]] || printf 'export %s=%q\n' "$v" "${!v}"
+    # What the setup's command, or a trigger's Command box, sets in front of lane-start wins over these.
+    for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_RTK; do
+        [[ -z ${!v+x} ]] || printf '[[ -n ${%s+x} ]] || export %s=%q\n' "$v" "$v" "${!v}"
     done > "$stage/lane.env"
+    mkdir "$stage/rosters"
+    cp -L "$here/rosters/"*.json "$stage/rosters/"  # each can be named there: LANE_ROSTER=b lane-start {name}
     { printf '#!/usr/bin/env bash\n'; cat "$here/sync/pack.sh"; } > "$stage/bin/lane-pack"
     chmod 755 "$stage/bin/lane-pack"
     if [[ -n ${LANE_REPO-} ]]; then
@@ -72,6 +75,10 @@ if [[ ${1-} == stage ]]; then
         { IFS= read -r first; printf '%s\nrepo = %s\n' "$first" "$repo"; cat; } < "$here/sandbox.se.toml" > "$stage/se.toml"
     else
         cp "$here/sandbox.se.toml" "$stage/se.toml"
+    fi
+    if [[ -n ${LANE_ROSTER-} ]]; then
+        sed "s/^command = \"lane-start /command = \"LANE_ROSTER=$LANE_ROSTER lane-start /" "$stage/se.toml" > "$stage/se.toml.new"
+        mv "$stage/se.toml.new" "$stage/se.toml"
     fi
     if [[ -n ${LANE_MCP-} ]]; then  # this launch's servers, in place of the manifest's
         servers="mcp = $(jq -cn --arg s "$LANE_MCP" '[$s | splits("[, ]+") | select(. != "")]')" \

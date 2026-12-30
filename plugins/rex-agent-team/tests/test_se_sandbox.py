@@ -56,6 +56,27 @@ def test_stage_leaves_no_copied_folder_empty(tmp_path):
     assert [c for c in copied if not any(s == c or s.startswith(c.rstrip("/") + "/") for s in sent)] == []
 
 
+@pytest.mark.parametrize("roster", [None, "b"])
+def test_stage_names_the_roster_in_the_start_command_and_sends_every_roster(tmp_path, roster):
+    """A trigger's form shows the setup's start command, so the roster is chosen there by name."""
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path)} | ({"LANE_ROSTER": roster} if roster else {})
+    subprocess.run([HERE / "build", "stage", stage], check=True, env=env, capture_output=True, text=True)
+    command = tomllib.loads((stage / "se.toml").read_text())["sandbox"]["start"]["command"]
+    assert command == ("LANE_ROSTER=b " if roster else "") + "lane-start {name} # $SE_PROMPT"
+    assert {p.name for p in (HERE / "rosters").glob("*.json")} == {p.name for p in (stage / "rosters").iterdir()}
+
+
+def test_a_setting_in_front_of_the_start_command_wins_over_the_staged_one(tmp_path):
+    stage = tmp_path / "stage"
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TMPDIR": str(tmp_path), "LANE_WITHOUT": "astra"}
+    subprocess.run([HERE / "build", "stage", stage], check=True, env=env, capture_output=True, text=True)
+    for said, used in [({}, "astra"), ({"LANE_WITHOUT": "opus"}, "opus"), ({"LANE_WITHOUT": ""}, "")]:
+        run = subprocess.run(["bash", "-c", '. "$1"; printenv LANE_WITHOUT', "bash", stage / "lane.env"],
+                             env={"PATH": os.environ["PATH"]} | said, capture_output=True, text=True, check=True)
+        assert run.stdout == used + "\n"
+
+
 def test_stage_quotes_repo_and_settings_without_executing_them(tmp_path):
     """Quotes and shell metacharacters survive staging as data."""
     stage = tmp_path / "stage"
