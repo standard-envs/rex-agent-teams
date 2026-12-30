@@ -80,6 +80,11 @@ instead, because a newline would submit early. A claude seat's inbox takes such 
 the file named after it, up to 4,000 characters (INLINE); what is typed is always the pointer. Every
 send is appended to RUN_DIR/messages.jsonl.
 
+--from launcher is lane-start sending the prompt the user launched the lane with. It waits up to 60 s
+(READY_WAIT) for the lead's input box, since the CLI is still starting, and is held if none shows. Over rex a
+prompt that starts with `/` is typed as written, with no `[from ...]`, so the lead's CLI runs the command; a
+long one becomes the command and a pointer to its file.
+
 --seat NAME, before or after the verb, names the sender for send and assign as --from does (--from
 wins); the other verbs take it and it changes nothing there.
 
@@ -288,6 +293,8 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
 HELPERS = ("minder", "checker", "pr-queue", "board")  # the run's scripts: they record events and are no seat
+LAUNCHER = "launcher"  # lane-start, sending what the user asked for at launch
+READY_WAIT = 60  # seconds a launch prompt waits for the lead's input box: its CLI is still starting
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 UNLOGGED = 4  # send's exit code for a message that went and could not be logged
 WHEN_IDLE = "when-idle"  # RUN_DIR/when-idle/<tab>/<ns>.json: messages held for a blocked seat
@@ -684,7 +691,7 @@ class Cmux:
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: cmux would not type into its prompt: {tail}")
-        return (QUEUED, False) if state == "busy" else after_typing(self, agent, sleep, wait)
+        return (QUEUED, False) if state == "busy" else after_typing(self, agent, sleep, wait, line)
 
 
 class Tui(Tmux):
@@ -861,7 +868,11 @@ class Rex:
         whose pids say nothing here."""
         if agent.harness != "claude" or self.relay or inbox.waiter_pid(run, agent.tab) is not None:
             return False
-        r = self.run("block", "call", "-s", agent.target, "-b", agent.target, "process")
+        return self.running(agent.target)
+
+    def running(self, target: str) -> bool:
+        """Whether the block's program runs: False when it is back at its shell, or cannot be read."""
+        r = self.run("block", "call", "-s", target, "-b", target, "process")
         try:
             return r.returncode == 0 and not rexcli.program_exited(json.loads(r.stdout))
         except (ValueError, AttributeError):
@@ -878,8 +889,9 @@ class Rex:
         whole: str | None = None,
     ) -> tuple[str, bool]:
         """A Claude seat, or a busy one whose hooks take the inbox, gets an inbox message; anything
-        else, an idle Claude without the hooks too, gets the line typed. `whole` is the text a Claude's inbox
-        gets in place of a pointer line. Returns the note for the output line, and whether it shows a problem."""
+        else, an idle Claude without the hooks too, gets the line typed, and so does every seat with no `run`.
+        `whole` is the text a Claude's inbox gets in place of a pointer line. Returns the note for the output line,
+        and whether it shows a problem."""
         wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
         claude, typed = agent.harness == "claude", ""
         if run is not None and (claude or (self.takes(agent, run) and (state == "busy" or inbox.in_cooldown(run, agent.tab)))):
@@ -923,7 +935,7 @@ class Rex:
                 inbox.requeue(run, agent.tab, typed)
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: rex would not type into its block: {tail}")
-        return (QUEUED, False) if state == "busy" else after_typing(self, agent, sleep, wait)
+        return (QUEUED, False) if state == "busy" else after_typing(self, agent, sleep, wait, line)
 
     @staticmethod
     def unseen(agent: Agent, run: Path, state: str, got: str, short: str, wait: float) -> tuple[str, bool]:
@@ -970,12 +982,31 @@ def nonblank(text: str) -> list[str]:
     return [ln.rstrip() for ln in text.splitlines() if ln.strip()]
 
 
-def after_typing(term: Cmux | Rex, agent: Agent, sleep: Callable[[float], None], wait: float) -> tuple[str, bool]:
+def shows_box(term: Tmux | Cmux | Rex, agent: Agent, sleep: Callable[[float], None], wait: int) -> bool:
+    """Whether the seat's CLI shows its input box within `wait` seconds. A missing pane is not waited for.
+    Over Rex the CLI must also run: one that exited leaves its box on the screen, above a shell that would run
+    the line."""
+    for left in range(wait, -1, -1):
+        if term.capture(agent.target, 60) is None:
+            return True
+        if last_said(term, agent) is not None and (not isinstance(term, Rex) or term.running(agent.target)):
+            return True
+        if left:
+            sleep(1)
+    return False
+
+
+def after_typing(
+    term: Cmux | Rex, agent: Agent, sleep: Callable[[float], None], wait: float, line: str = ""
+) -> tuple[str, bool]:
     """The note for a line just typed to an idle seat, and whether it shows a problem. When the seat is still
     idle with that line in its box, Enter is pressed once more: Pi dropped the first on 7 of 62 lines
-    (2026-12-22). Only on a line of ours, which starts `[from `, never on a menu's row or a person's text."""
+    (2026-12-22), and the list a slash command opens can take it. Only on a line of ours, which starts `[from ` or
+    is the command in `line`, never on a menu's row or a person's text."""
     sleep(wait)
-    if drafted(term, agent).startswith("[from ") and pane_state(term, agent) == "idle" and term.enter(agent.target):
+    row = drafted(term, agent)
+    ours = row.startswith("[from ") or (row.startswith("/") and line.startswith(row))
+    if ours and pane_state(term, agent) == "idle" and term.enter(agent.target):
         sleep(wait)
     if pane_state(term, agent) not in ("busy", "blocked"):
         return " (typed, but it still looks idle: peek to check it started)", True
@@ -1242,6 +1273,10 @@ def cmd_send(
         check_line(f"[from {sender}] {message}", "message")
     message = secrets_hidden.hide(message)
     to_file = to_file or len(message) > MAX_LINE  # a mask can be longer than the secret
+    # a slash command runs only when it is typed as the user wrote it: not in an inbox, not after a [from ...].
+    # --from is no permission check: every seat is the same user and can type into any pane with `rex send`
+    command = sender == LAUNCHER and message.startswith("/")
+    head = message.split()[0] if command else f"[from {sender}]"
     run, file, whole = Path(args.run), None, None
     if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
         tmux.guard(agent)
@@ -1254,6 +1289,12 @@ def cmd_send(
                 f"{agent.tab}: it runs on {roster.socket if rex else roster.ssh} and cannot read files in {run}; "
                 "send from that host, with the run folder it was started with"
             )
+    if sender == LAUNCHER and not shows_box(tmux, agent, sleep, 0 if args.held else READY_WAIT):  # a retry checks once
+        if args.held:
+            raise Refused(f"{agent.tab}: its CLI shows no input box yet")
+        path = hold(run, {"to": agent.tab, "from": sender, "text": message, "log": args.log, "pr": args.pr})
+        print(f"held for {agent.tab}: sent once its CLI shows an input box ({path})")
+        return 0
     with pane_lock(run, agent.tab):
         # agy, Grok, Cursor and Codex queue what comes in during a turn, so a busy pane is not
         # refused: Claude takes a message (a cmux message or Rex inbox file waits for its next step,
@@ -1265,7 +1306,7 @@ def cmd_send(
         # message only where nothing is typed: a Rex inbox file, or a cmux message.
         queues = agent.harness != "pi" or (isinstance(tmux, Rex) and tmux.takes(agent, run))
         untyped = agent.harness == "claude" and (
-            isinstance(tmux, Rex) or (isinstance(tmux, Cmux) and not tmux.relay)
+            (rex and not command) or (isinstance(tmux, Cmux) and not tmux.relay)
         )
         # A blocked pane (an open prompt) is not typed into: a line would answer the prompt. With
         # --when-idle, or for a seat's report to the orchestrator while a minder is there to send
@@ -1285,7 +1326,7 @@ def cmd_send(
         # Rex seat whose hooks take its inbox, gets a message; Rex.deliver checks the draft before typing)
         messaged = state == "busy" and (
             (isinstance(tmux, Cmux) and not tmux.relay and agent.harness == "codex")
-            or (isinstance(tmux, Rex) and tmux.takes(agent, run))
+            or (rex and not command and tmux.takes(agent, run))
         )
         if not (untyped or messaged) and state == "idle" and not dismiss_survey(tmux, agent, sleep):
             if args.held:
@@ -1311,17 +1352,17 @@ def cmd_send(
                 while file.exists():
                     n += 1
                     file = msgs / f"{utc_stamp()}-{name}-{n}.md"
-                line = f"[from {sender}] Message in {file.resolve()}; read it in full."
+                line = f"{head} Message in {file.resolve()}; read it in full."
                 check_line(line, "pointer line")
                 file.write_text(message + "\n")
                 if len(message) <= INLINE and not CONTROL.search(message) and not any(w in message for w in NOT_WOKEN):
                     whole = f"[from {sender}] {message}\n(also in {file.resolve()})"
             else:
-                line = f"[from {sender}] {message}"
+                line = message if command else f"{head} {message}"
         except OSError as e:
             raise TeamError(f"{agent.tab}: cannot write the message file: {e.strerror}")
         if isinstance(tmux, Rex):
-            note, problem = tmux.deliver(agent, line, state, sender, sleep, run=run, whole=whole)
+            note, problem = tmux.deliver(agent, line, state, sender, sleep, run=None if command else run, whole=whole)
         else:
             note, problem = tmux.deliver(agent, line, state, sender, sleep)
 

@@ -19,8 +19,8 @@ import inbox  # noqa: E402
 import team as ht  # noqa: E402
 
 # Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for a block in
-# `missing`); program_status serves status/<block>; process shows a running claude; send exits 1 for
-# a block in `refuses`; send-key enter on a block in `starts` makes its screen and status busy; ls and
+# `missing`); program_status serves status/<block>; process shows a running claude, or the shell for a
+# block in `exited`; send exits 1 for a block in `refuses`; send-key enter on a block in `starts` makes its screen and status busy; ls and
 # session inspect serve ls.json and inspect.json.
 FAKE_REX = r"""#!{python}
 import json, os, sys
@@ -50,8 +50,9 @@ if cmd == "capture":
 elif cmd == "block" and argv[1] == "call" and "program_status" in argv:
     p = state / "status" / block()
     print(json.dumps({"records": [{"state": p.read_text().strip()}] if p.exists() else []}))
-elif cmd == "block" and argv[1] == "call" and "process" in argv:  # its Claude runs
-    print(json.dumps({"child": {"pid": 1}, "foreground": {"pid": 50, "name": "claude"}}))
+elif cmd == "block" and argv[1] == "call" and "process" in argv:  # its Claude runs, or its shell is back
+    front = {"pid": 1, "name": "bash"} if block() in listed("exited") else {"pid": 50, "name": "claude"}
+    print(json.dumps({"child": {"pid": 1}, "foreground": front}))
 elif cmd == "send":
     if block() in listed("refuses"):
         sys.stderr.write("Error: the block is not accepting input\n")
@@ -279,6 +280,86 @@ def test_a_cursor_seats_input_is_emptied_before_the_line(env, capsys, monkeypatc
         ["send", "-s", t, "-b", t, "--", "[from orchestrator] take T2"],
         ["send-key", "-s", t, "-b", t, "enter"],
     ]
+
+
+START = "/rex-agent-team:start-team here's an issue: https://example.com/1"
+
+
+def test_a_launch_prompt_that_is_a_slash_command_is_typed_as_written(env):
+    """A Claude lead's messages go to its inbox, where a slash command is text and never runs."""
+    listed(env, "starts", B["orch"])
+    assert team(env, "send", "orchestrator", START, "--from", "launcher") == 0
+    assert [c[-1] for c in typed(env)] == [START, "enter"]
+    assert inbox.listing(env.run, "orchestrator") == []
+
+
+@pytest.mark.parametrize("sender,text", [("launcher", "look at the /docs folder"), ("opus1", START)])
+def test_only_a_launch_prompt_runs_a_command(env, sender, text):
+    team(env, "send", "orchestrator", text, "--from", sender)
+    assert typed(env)[0][-1].startswith(f"[from {sender}] {text}")
+
+
+@pytest.mark.parametrize("rest", ["line one\nline two", "x" * ht.MAX_LINE])
+def test_a_launch_commands_long_text_goes_to_a_file_it_names(env, rest):
+    listed(env, "starts", B["orch"])
+    assert team(env, "send", "orchestrator", f"/start-team {rest}", "--from", "launcher") == 0
+    (msg,) = (env.run / "msgs").iterdir()
+    assert msg.read_text() == f"/start-team {rest}\n"
+    assert typed(env)[0][-1] == f"/start-team Message in {msg.resolve()}; read it in full."
+
+
+def test_a_launch_prompt_waits_for_the_leads_input_box(env):
+    """It is sent seconds after the launch line is typed, while the CLI still starts."""
+    screen = env.state / "screens" / (B["orch"] + ".txt")
+    screen.write_text("$ claude --model opus\n")
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        if len(slept) == 2:
+            assert typed(env) == []
+            screen.write_text(IDLE)
+
+    listed(env, "starts", B["orch"])
+    assert ht.main(["--run", str(env.run), "send", "orchestrator", START, "--from", "launcher"], sleep=sleep) == 0
+    assert [c[-1] for c in typed(env)] == [START, "enter"]
+
+
+def test_a_launch_prompt_is_held_when_the_lead_shows_no_input_box(env, capsys, monkeypatch):
+    monkeypatch.setattr(ht, "READY_WAIT", 1)
+    (env.state / "screens" / (B["orch"] + ".txt")).write_text("$ claude --model opus\n")
+    assert team(env, "send", "orchestrator", START, "--from", "launcher") == 0
+    assert "held for orchestrator" in capsys.readouterr().out
+    (held,) = (env.run / ht.WHEN_IDLE / "orchestrator").glob("*.json")
+    assert json.loads(held.read_text())["text"] == START
+    assert team(env, "send", "orchestrator", START, "--from", "launcher", "--held") == 1  # the minder keeps it
+    assert typed(env) == []
+
+
+def test_the_minders_retry_of_a_held_launch_prompt_checks_once(env):
+    """The minder sends held messages in its own loop, so a wait there holds up the whole team's checks."""
+    (env.state / "screens" / (B["orch"] + ".txt")).write_text("$ claude --model opus\n")
+    slept = []
+    assert ht.main(["--run", str(env.run), "send", "orchestrator", START, "--from", "launcher", "--held"], sleep=slept.append) == 1
+    assert slept == []
+
+
+def test_a_launch_prompt_is_not_typed_into_the_shell_of_a_cli_that_has_exited(env, capsys, monkeypatch):
+    """Its last input box is still on the screen, and the shell would run what follows a `;`."""
+    monkeypatch.setattr(ht, "READY_WAIT", 1)
+    listed(env, "exited", B["orch"])
+    assert team(env, "send", "orchestrator", f"{START}; whoami", "--from", "launcher") == 0
+    assert "held for orchestrator" in capsys.readouterr().out
+    assert typed(env) == []
+
+
+@pytest.mark.parametrize("box,enters", [("/rex-agent-team:start-team here's an", 1), ("/rex-agent-team:stop", 0)])
+def test_enter_is_pressed_again_only_when_our_command_is_still_in_the_box(env, box, enters):
+    """A command list opened by the slash can take the first Enter."""
+    (env.state / "screens" / (B["orch"] + ".txt")).write_text(f"out\n\n> {box}\n  issue: https://example.com/1\n")
+    lead = ht.Agent({"tab_title": "orchestrator", "block": B["orch"], "command": "agy"}, transport="rex")
+    ht.after_typing(ht.Rex(), lead, lambda _s: None, 0, START)
+    assert [c[-1] for c in typed(env)] == ["enter"] * enters
 
 
 # ----------------------------------------------------------------------------------------- clear
