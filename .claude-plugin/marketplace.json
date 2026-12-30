@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "rex-agent-team",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "description": "Plan a large change as an epic of one-PR specs, then build it with a mixed team of coding agents as windows of one Rex session on a Mac, or on a Linux server's Rex server viewed from the Mac, with a live board, comments that reach the seat holding a ticket, and report cards.",
       "author": {
         "name": "agent-teams contributors"
@@ -17,7 +17,7 @@
     },
     {
       "name": "rex-issue-lanes",
-      "version": "0.5.1",
+      "version": "0.6.0",
       "description": "Carry GitHub issues to ready-to-merge PRs with a lane per issue, each a window of one Rex session on one Mac, on rex-agent-team's board and messages. Lanes never merge.",
       "author": {
         "name": "agent-teams contributors"

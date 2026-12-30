@@ -1,8 +1,8 @@
 # rex-agent-teams
 
-[![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/davidbzyk/rex-agent-teams?utm_source=oss&utm_medium=github&utm_campaign=davidbzyk%2Frex-agent-teams&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
+[![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/standard-envs/rex-agent-teams?utm_source=oss&utm_medium=github&utm_campaign=standard-envs%2Frex-agent-teams&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)](https://coderabbit.ai)
 
-Run a whole team of coding agents in the [Rex](https://superlogical.com/rex) terminal, on your Mac, on a Linux server, or in throwaway VMs in Docker's cloud, and watch every one of them work from the Rex app.
+Run a whole team of coding agents in the [Rex](https://superlogical.com/rex) terminal, on your Mac, on a Linux server, or in throwaway lanes in the cloud or on a machine of yours, and watch every one of them work from the Rex app.
 
 One agent is the orchestrator: it hands out the tickets, checks the work and merges the PRs. The others are seats, any mix of Claude Code, Codex, Antigravity, Grok and Pi, each in its own Rex terminal. They share a board, send each other messages, and leave a record of the run. The orchestrator grades each agent, so you can see which model does what best.
 
@@ -12,8 +12,8 @@ One agent is the orchestrator: it hands out the tickets, checks the work and mer
 
 | | Where the agents run | Use it for | Start here |
 |---|---|---|---|
-| **Cloud lanes** | A VM in Docker's cloud per team, one repo in each | Many teams at once, with no agents running on your Mac. A finished team ends its own lane, and your Mac keeps its logs | [Cloud lanes](plugins/rex-agent-team/docker-sandbox-environments/README.md) |
-| **Lanes on your own machine** | The same VM, on a Linux machine of yours or a Mac | The same as cloud lanes, with no credits and no time limit | [Lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md) |
+| **Cloud lanes** | A VM per team, one repo in each, in Docker's cloud or on the [sandbox service](plugins/rex-agent-team/docker-sandbox-environments/README.md#sandbox-service) | Many teams at once, with no agents running on your Mac. A finished team ends its own lane, and your Mac keeps its logs | [Cloud lanes](plugins/rex-agent-team/docker-sandbox-environments/README.md) |
+| **Lanes on your own machine** | The same VM, or a [plain Docker container](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md#plain-docker-containers), on a Linux machine of yours or a Mac | The same as cloud lanes, with no credits and no time limit | [Lanes on a machine of your own](plugins/rex-agent-team/docker-sandbox-environments/docs/own-machine.md) |
 | **Mac** | Panes of one Rex tab | One large change, on your own machine | [Quick start](#quick-start-a-team-on-one-large-change-one-mac) |
 | **Linux server** | A Rex session on the server | A team that keeps going while your Mac sleeps | [Server setup](plugins/rex-agent-team/docs/server.md) |
 | **Issue lanes** | A Rex session on your Mac | A queue of GitHub issues, one agent per issue | [Quick start](#quick-start-issue-lanes-one-mac) |
@@ -22,7 +22,7 @@ One agent is the orchestrator: it hands out the tickets, checks the work and mer
 
 | Plugin | What it does |
 |---|---|
-| [`rex-agent-team`](plugins/rex-agent-team) | Plans a large change as an epic of one-PR specs (question-and-answer rounds, a recommendation on every question), then builds it with a team of seats. Seats run in Rex on a Mac, on a Linux server, or in a cloud lane. Includes the board, report cards, messages and recovery tools. |
+| [`rex-agent-team`](plugins/rex-agent-team) | Plans a large change as an epic of one-PR specs (question-and-answer rounds, a recommendation on every question), then builds it with a team of seats. Seats run in Rex on a Mac, on a Linux server, or in a cloud lane. Includes the board, report cards, messages, questions in Slack and recovery tools. |
 | [`rex-issue-lanes`](plugins/rex-issue-lanes) | Carries GitHub issues to ready-to-merge PRs, one issue per lane, each lane a window of one Rex session, `lanes`, on one Mac. Lanes check that the issue still happens, plan, build, open the PR and carry it through review. They never merge. |
 
 The seats can be any mix of Claude Code, Codex, Antigravity (`agy`), Cursor's agent (`cursor-agent`), Grok and pi. Each seat's model and command come from a roster file you edit.
@@ -39,6 +39,8 @@ This is a team in Docker's cloud. **[Architecture](docs/architecture.md)** has t
 - A **lineup** names the machine, the roster and where the run's record lives. A **roster** lists each seat's CLI, model, reasoning level and start command.
 - Every seat starts with `TEAM_TRANSPORT=rex`, `TEAM_SEAT` and `TEAM_RUN` set. Seats take and put back tickets with `board.py`, and message each other with `team.py send`. A message is a file in the run's inbox, and the plugin's hooks hand it to the Claude seat.
 - The **board** is a page drawn from the run's record on every request. It shows each seat's ticket, how long since its last update, and report cards per seat and per model. On a Postgres run, every ticket has a comment box, and a comment is delivered to the seat holding that ticket.
+- When the orchestrator is blocked on you, it can ask **in Slack**, and your reply in the thread goes on the ticket. [Slack](plugins/rex-agent-team/docs/slack.md) has the setup.
+- Every finished ticket gets a **grade**, with what happened and what the model did well and badly, in the orchestrator's own words. Your Mac adds up the lanes, so the next orchestrator sees how each model has done in all of them.
 - A run folder keeps the brief, the messages, the plans and the logbook, so a dead session can be restarted into the same run and a lost worktree can be recovered.
 
 ## A second AI checks every seat
@@ -61,12 +63,13 @@ The second AI only warns. It doesn't stop anyone. The guard does that: it refuse
 - `git` and the GitHub CLI `gh`, signed in.
 - The agent CLIs your roster names. Drop the seats for any CLI you don't have.
 - [Tailscale](https://tailscale.com), only if you want to open the board from another machine.
+- A Slack workspace, only if you want the orchestrator's questions there.
 
 ## Install
 
 On each Mac that runs a team, with [Rex](https://superlogical.com/rex) installed and its `rex` command on your PATH:
 
-1. `git clone https://github.com/davidbzyk/rex-agent-teams`. The quick starts below run the launchers from the clone's root.
+1. `git clone https://github.com/standard-envs/rex-agent-teams`. The quick starts below run the launchers from the clone's root.
 2. Install the plugins in Claude Code from that clone, which is its own marketplace, `rex-agent-teams`:
    ```
    /plugin marketplace add <path to your clone>
@@ -140,7 +143,7 @@ In a terminal on the Mac, from the root of your clone:
    ```
 4. In the Rex app, pick the `Mac Orchestra` session. In its `orchestrator` pane, run `/rex-agent-team:start-team` and say what you want built. The board is `http://127.0.0.1:8897/` in your browser.
 
-## Quick start: a team in Docker's cloud
+## Quick start: a team in the cloud
 
 Each lane is a cloud VM with one repo and the whole team, watched from the Mac's Rex app: [cloud lanes](plugins/rex-agent-team/docker-sandbox-environments/README.md). [Every lane command](plugins/rex-agent-team/docker-sandbox-environments/docs/commands.md) is on one page, ready to copy, for the cloud and for a Linux machine of yours.
 
@@ -175,6 +178,7 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 | `AGENT_TEAM_PG_PORT` | The port of the Linux server's Postgres cluster. Change `store` in the lineup to match. Default: `5433`. |
 | `AGENT_TEAM_PYTHON` | The Python 3.14 or newer to try first. Default: the first one found. |
 | `AGENT_TEAM_PSQL` | The `psql` to run, if Homebrew's `postgresql@18` is not linked onto your `PATH`. Default: `psql`. |
+| `TEAM_SLACK_TOKEN`, `TEAM_SLACK_USER` | The [Slack bot](plugins/rex-agent-team/docs/slack.md)'s token and your member ID, for a team on this Mac whose record is in Postgres. Default: no bot. |
 | `AGENT_TEAM_DIR`, `ISSUE_LANES_DIR` | Where each plugin finds the other, if neither the repo layout nor the plugin cache does. |
 
 Cloud lanes have their own settings, in their own `.env`: [every lane setting](plugins/rex-agent-team/docker-sandbox-environments/docs/settings.md).

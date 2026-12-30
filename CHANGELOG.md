@@ -4,6 +4,19 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## rex-agent-team 0.12.0 and rex-issue-lanes 0.6.0 (2026-12-30)
+
+Everything since the first public release. The big changes, with every one of them below:
+
+- **Lanes run in more places:** on a Linux machine or Mac of yours, as a VM or a plain Docker container, and on the sandbox service, as well as in Docker's cloud.
+- **Questions in Slack:** an orchestrator that is blocked on you asks there, and your replies go on the ticket.
+- **Grades with reasons:** each finished ticket's grade says why, your Mac adds up all the lanes by model, and a team can run with no rungs and assign by those grades.
+- **Live traces:** each lane shows as a run of a workflow, with every agent's session under it.
+- **Keys stay outside the lane:** a plain Docker lane's GitHub, workflow, MCP, Slack and app keys are held by a container beside it.
+- **Rosters for lanes:** `LANE_ROSTER` picks the seats and the orchestrator's CLI for one lane.
+- **Newer models:** Opus 5.6, Sonnet 5.6 and GPT-6.3 Astra in every roster, and Gemini Helium in place of Hydrogen.
+
+- The architecture page compares the four places a lane can run (Docker's cloud, the sandbox service, and a machine of yours as a VM or a container), and it and the README cover Slack, the grades of all lanes and live traces. `.env.example` lists `TEAM_SLACK_TOKEN` and `TEAM_SLACK_USER`. The README's clone address is the repo's current one.
 - Grades keep their reasons. The orchestrator says what every finished ticket was worth, with a PR or without one, in its own words (`board grade <id> "<what happened>" --work --difficulty --strengths --weaknesses`), can take off any number of points (`--deduct 1`), and can give points back (`--give-back 1`), always with a written reason. Each ticket's grades are a row of the new `grades` table (`schema/006-grades.sql`). Your Mac adds the grades of all lanes up by model in `master_grades` and sends it to every running lane, where `board models` shows what each model is good and bad at. With no rungs (`"rungs": {}`), the orchestrator assigns by it. Lanes get it after `./build && ./lane upload`; on a Mac or Linux server without a lane, `launch/mac --setup-db` or `launch/server --setup-db` adds the tables.
 - Lane saves (`sync/pack.sh` and `./lane`) now capture non-Claude orchestrator session IDs from Postgres `sessions` into `lane-saved/session` when a matching trace exists on disk and verify `lane-saved/session` against all supported orchestrator CLI log paths (Claude, Antigravity, Codex, Pi, and Grok/Cursor) before deleting the lane.
 - `board.py finding <id>` prints a one-line summary of the ticket's active defect classes with their stable numbers, and reaching `FINDINGS_ALERT` (5 findings since the last redesign without a repeat class) prints an alert and surfaces the ticket in `Needs attention` without blocking pushes or merges.
@@ -554,6 +567,9 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - Each seat's CLI sessions are recorded, so its saved logs can be matched to it. The start hook adds the session's id to a new `sessions` table (`sessions.jsonl` in a file run) whenever a seat starts, clears or restarts, and the Mac's `lane` table in database `lanes` gets an `agents` column: `{"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}`, oldest first. A lane from an image built before this has no `sessions` table; the rest of its record still copies. A Pi seat that moves to a new session is told its seat again, as the other CLIs are; it used to be told only once per process.
 - The README shows a team at work in Rex, `docs/images/team-in-rex.png`. CONTRIBUTING says issues are welcome and pull requests are open to collaborators only for now.
 - Pull requests from this repository's own branches get two AI reviews on GitHub's hosted runners, the code-review action and Open Code Review, both pinned by commit, each skipped while its card is Off in Settings, Plugins. Drafts, Dependabot and pull requests from forks are not reviewed (forks get no secrets). The README shows a CodeRabbit reviews badge. The repo has a 1280×640 social preview card, `docs/images/social-card.png`, made from `social-card.html`. The project-folder search test no longer passes only where `~/work` is missing: it makes its own home with a repo in `work`.
+
+## rex-agent-team 0.11.0 and rex-issue-lanes 0.5.1 (2026-12-09, this repo's first public release)
+
 - The learning loop names Trace to Skill to Eval. The overview and life-of-a-lane pictures say it turns what went right and wrong into skills and into Harbor evals, and the architecture page says the logs are converted for it when `.env` sets `LANE_CONVERT`.
 - The README has a section on the second AI, with a real call from a cloud lane. The issue-to-merge picture has a Second AI row and shows that `board ready` gates the merge, and the inside-a-lane picture names the second AI among the hooks.
 - The board's Needs attention list is last, and shows five rows. It moved from the top of the page to below Activity; its heading counts the rows, and past five the list scrolls inside its box, keeping its place across the page's reloads. The markdown board keeps it near the top for the orchestrator.
