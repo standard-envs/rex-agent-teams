@@ -431,7 +431,7 @@ The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready 
 
 On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first and shows at once, without leaving the page, then is sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
 
-Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. Every post must also come from the board's own page (its Host and Origin are the board's address or tailnet name), so another website open in your browser cannot post.
+Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. See [the board's Host and Origin rules](../../SECURITY.md#what-these-plugins-do-on-your-machine).
 
 The board follows the open tabs: a watcher (`board.py watch`, started by each launcher) rereads the tabs every 10 seconds, adds new ones, and marks a closed seat that still holds a ticket `SEAT GONE` so the orchestrator can reassign it. It never reads a workspace that another run of the team recorded as its own, and it ends by itself when its run's workspace is closed and another run has opened one with the same title; the launcher starts a watcher again for the next run.
 
