@@ -2885,6 +2885,8 @@ def test_lane_roster_takes_a_roster_of_the_image_by_name(tmp_path):
     assert json.loads(Path(run.stdout.strip()).read_text())["orchestrator"]["cli"] == "agy"
     run = subprocess.run(["bash", script, roster], env=env | {"LANE_ROSTER": "nope"}, capture_output=True, text=True)
     assert run.returncode == 2 and "nope" in run.stderr and "it has: b" in run.stderr
+    (tmp_path / "rosters/none.json").touch()  # an empty one would start roster A
+    assert subprocess.run(["bash", script, roster], env=env | {"LANE_ROSTER": "none"}, capture_output=True).returncode == 2
 
 
 def test_roster_c_puts_a_codex_orchestrator_over_roster_a_and_keeps_its_seats(tmp_path):

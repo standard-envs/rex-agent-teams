@@ -8,8 +8,8 @@ roster=${1:?usage: lane-roster <roster.json>}
 # The name is not checked: whoever writes that Command runs any shell command in this lane.
 if [[ -n ${LANE_ROSTER-} ]]; then
     named=/opt/lane/rosters/$LANE_ROSTER.json
-    [[ -f $named ]] || {
-        echo "lane-roster: the image has no roster $LANE_ROSTER; it has: $(cd /opt/lane/rosters 2>/dev/null && ls | sed 's/\.json$//' | paste -sd ' ' -)" >&2
+    [[ -s $named ]] || {
+        echo "lane-roster: the image has no roster $LANE_ROSTER, or an empty one; it has: $(cd /opt/lane/rosters 2>/dev/null && ls | sed 's/\.json$//' | paste -sd ' ' -)" >&2
         exit 2
     }
     LANE_ROSTER_JSON=$(<"$named")
