@@ -868,7 +868,11 @@ class Rex:
         whose pids say nothing here."""
         if agent.harness != "claude" or self.relay or inbox.waiter_pid(run, agent.tab) is not None:
             return False
-        r = self.run("block", "call", "-s", agent.target, "-b", agent.target, "process")
+        return self.running(agent.target)
+
+    def running(self, target: str) -> bool:
+        """Whether the block's program runs: False when it is back at its shell, or cannot be read."""
+        r = self.run("block", "call", "-s", target, "-b", target, "process")
         try:
             return r.returncode == 0 and not rexcli.program_exited(json.loads(r.stdout))
         except (ValueError, AttributeError):
@@ -979,9 +983,13 @@ def nonblank(text: str) -> list[str]:
 
 
 def shows_box(term: Tmux | Cmux | Rex, agent: Agent, sleep: Callable[[float], None]) -> bool:
-    """Whether the seat's CLI shows its input box within READY_WAIT seconds. A missing pane is not waited for."""
+    """Whether the seat's CLI shows its input box within READY_WAIT seconds. A missing pane is not waited for.
+    Over Rex the CLI must also run: one that exited leaves its box on the screen, above a shell that would run
+    the line."""
     for _ in range(READY_WAIT):
-        if term.capture(agent.target, 60) is None or last_said(term, agent) is not None:
+        if term.capture(agent.target, 60) is None:
+            return True
+        if last_said(term, agent) is not None and (not isinstance(term, Rex) or term.running(agent.target)):
             return True
         sleep(1)
     return False

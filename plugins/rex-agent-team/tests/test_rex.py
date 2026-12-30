@@ -19,8 +19,8 @@ import inbox  # noqa: E402
 import team as ht  # noqa: E402
 
 # Records every call to calls.jsonl. capture serves screens/<block>.txt (exit 1 for a block in
-# `missing`); program_status serves status/<block>; process shows a running claude; send exits 1 for
-# a block in `refuses`; send-key enter on a block in `starts` makes its screen and status busy; ls and
+# `missing`); program_status serves status/<block>; process shows a running claude, or the shell for a
+# block in `exited`; send exits 1 for a block in `refuses`; send-key enter on a block in `starts` makes its screen and status busy; ls and
 # session inspect serve ls.json and inspect.json.
 FAKE_REX = r"""#!{python}
 import json, os, sys
@@ -50,8 +50,9 @@ if cmd == "capture":
 elif cmd == "block" and argv[1] == "call" and "program_status" in argv:
     p = state / "status" / block()
     print(json.dumps({"records": [{"state": p.read_text().strip()}] if p.exists() else []}))
-elif cmd == "block" and argv[1] == "call" and "process" in argv:  # its Claude runs
-    print(json.dumps({"child": {"pid": 1}, "foreground": {"pid": 50, "name": "claude"}}))
+elif cmd == "block" and argv[1] == "call" and "process" in argv:  # its Claude runs, or its shell is back
+    front = {"pid": 1, "name": "bash"} if block() in listed("exited") else {"pid": 50, "name": "claude"}
+    print(json.dumps({"child": {"pid": 1}, "foreground": front}))
 elif cmd == "send":
     if block() in listed("refuses"):
         sys.stderr.write("Error: the block is not accepting input\n")
@@ -332,6 +333,15 @@ def test_a_launch_prompt_is_held_when_the_lead_shows_no_input_box(env, capsys, m
     (held,) = (env.run / ht.WHEN_IDLE / "orchestrator").glob("*.json")
     assert json.loads(held.read_text())["text"] == START
     assert team(env, "send", "orchestrator", START, "--from", "launcher", "--held") == 1  # the minder keeps it
+    assert typed(env) == []
+
+
+def test_a_launch_prompt_is_not_typed_into_the_shell_of_a_cli_that_has_exited(env, capsys, monkeypatch):
+    """Its last input box is still on the screen, and the shell would run what follows a `;`."""
+    monkeypatch.setattr(ht, "READY_WAIT", 1)
+    listed(env, "exited", B["orch"])
+    assert team(env, "send", "orchestrator", f"{START}; whoami", "--from", "launcher") == 0
+    assert "held for orchestrator" in capsys.readouterr().out
     assert typed(env) == []
 
 
