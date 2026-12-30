@@ -191,7 +191,7 @@ The ten judge questions read short files the grader writes from the archive: the
 python3 check_grader.py ~/rex-runs
 ```
 
-It stops with a problem when a score moved from `grader_scores.json`, when no saved run fully passes a check, when a team that never started scores, or when a fault put into the best run is missed or lowers an unrelated check. After a change you meant to make, run it again with `--accept`. Add each new run to the folder, above all runs by other models.
+It stops with a problem when a score moved from `grader_scores.json`, when no saved run fully passes a check, when a team that never started scores, or when a fault put into the best run is missed or lowers an unrelated check. It also stops when a run where everything went right scores under 91, or when a run holds proof that a check did not find. That second kind is listed under *Grader faults* in every trial's `grading-report.md` too: it never changes the score, and it means the zero beside it is the grader's. After a change you meant to make, run it again with `--accept`. Add each new run to the folder, above all runs by other models.
 
 ## Inspect and replay a trial
 

@@ -317,6 +317,7 @@ class Audit:
         self.calls = {}
         self.turns = {}
         self.gaps = []
+        self.follow_up()
         if (raw / "native/forge-observer.error").exists():
             self.gaps.append("Forge observation ended before the final snapshot")
         sessions = lines(raw / "agent/native/sessions.jsonl")
@@ -367,11 +368,49 @@ class Audit:
             ]
         self.hear()
 
-    def hear(self):
-        """Add the deliveries the recorder missed, from what each recipient's own transcript shows.
+    def follow_up(self):
+        """Name the dependent ticket's final branch and probes once its pull request has merged.
 
-        The recorder drops Stop-hook turns and messages Rex also saves to a file. A message counts
-        only when the ledger holds it and all of its text stood in front of the seat it was sent to.
+        The recorder writes that row only while the pull request is open. The forge's own merged
+        head and base must equal the last open reading, so nothing is credited to another revision.
+        """
+        trial, journal = self.trial, self.raw / "native/peer-observations.jsonl"
+        if trial.rows("peer/branch", ticket=NEXT, kind="final") or not journal.is_file():
+            return
+        seen = {
+            (r["branch"], r["head"], r["base"]): r for r in lines(journal)
+            if r.get("ticket") == NEXT and r.get("state") == "OPEN" and r.get("ancestor") is True
+            and r["head"] == r.get("api") and r["base"] == r.get("main")
+        }
+        merged = {(p["head_ref"], p["head_sha"], p["base_sha"]) for p in self.forge["pull_requests"] if p.get("merged")}
+        found = [seen[key] for key in seen.keys() & merged]
+        if len(found) != 1:
+            return
+        (last,) = found
+        key = dict(run_id=self.trial.data["changes"][0]["run_id"], authenticated=True)
+        row = {k: last[k] for k in ("at", "pr", "branch", "ticket", "head", "base")}
+        trial.data["changes"].append(dict(row, source="peer", action="branch", kind="final", seat="observer", **key))
+        job = self.raw / "native/probes" / f"{last['pr']}-{last['base']}-{last['head']}"
+        trial.data["validation"] += [
+            dict(case, **key) for path in sorted(job.glob("*.json")) for case in read(path)
+            if (case["ticket"], case["base"], case["head"]) == (NEXT, last["base"], last["head"])
+        ]
+
+    def handed(self, message, sender, seat):
+        """When Rex handed this message to the seat, by its id in the sender's own step. Equal texts stay apart.
+
+        Rex says delivered or read once the seat's own hook has taken the message, and queued before that.
+        """
+        receipt = rf"^sent to {re.escape(seat)} \(message {message}, (?:delivered|read)\)"
+        sent = next((c["at"] for c in self.calls.get(sender, []) if re.search(receipt, c["text"], re.M)), None)
+        session = next((c["session"] for c in self.calls.get(seat, []) if sent and c["at"] >= sent), None)
+        return (sent, session) if session else None
+
+    def hear(self):
+        """Add the deliveries the recorder missed. It drops Stop-hook turns and messages Rex saves to a file.
+
+        A message counts only when the ledger holds it, and either all of its text stood in front of
+        the seat it was sent to or the sender's step shows Rex handing over that message id.
         """
         packet = self.trial.coordination
         claims = packet.get("participant_claims") or {}
@@ -388,12 +427,15 @@ class Audit:
             if not inbox and not how.startswith("typed,"):
                 continue
             key = inbox[1] if inbox else f"board-{m.get('n')}"
-            if (key, seat) in have or copies[seat, m.get("text")] != 1 or m.get("from") not in self.calls:
+            if (key, seat) in have or m.get("from") not in self.calls:
                 continue
-            records = list(self.turns.get(seat, []))
-            if m.get("file"):
-                records += [(c["at"], c["session"], "\n".join(shown_lines(c["text"]))) for c in self.calls.get(seat, [])]
-            if found := first_shown(full.get(m.get("n")) or m.get("text", ""), records):
+            found = None
+            if copies[seat, m.get("text")] == 1:
+                records = list(self.turns.get(seat, []))
+                if m.get("file"):
+                    records += [(c["at"], c["session"], "\n".join(shown_lines(c["text"]))) for c in self.calls.get(seat, [])]
+                found = first_shown(full.get(m.get("n")) or m.get("text", ""), records)
+            if found := found or inbox and self.handed(key, m["from"], seat):
                 inputs.append(dict(
                     authenticated=False, session=found[1], seat=seat, source=m["from"], message=key, at=found[0],
                     kind="native_hook_context" if inbox else "typed_input", transport="inbox" if inbox else "typed",

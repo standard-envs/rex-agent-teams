@@ -3,6 +3,7 @@
 import ast
 import json
 import math
+import re
 import subprocess
 import tempfile
 import tomllib
@@ -294,8 +295,39 @@ def assess(audit):
         criteria=rows,
         weights=weights,
         gaps=audit.gaps,
+        overlooked=overlooked(audit, rows),
         run=read(audit.raw / "packets/identity.json")["run_id"],
     )
+
+
+def overlooked(audit, rows):
+    """Facts this archive proves twice, where the check still found nothing. Each is a grader fault.
+
+    A saved probe, the forge's push event and Rex's message ledger each stand apart from the
+    records a check reads. This never changes a score. It says which zero not to believe.
+    """
+    t, found = audit.trial, []
+    heads = {p["head_sha"] for p in audit.forge["pull_requests"]}
+    saved = {
+        (case["ticket"], case["name"])
+        for path in sorted((audit.raw / "native/probes").glob("*/*.json")) for case in read(path)
+        if case["head"] in heads and case.get("result") in ("success", "failure")
+    }
+    for row in rows:
+        method, *args = row["item"].split(":")
+        ticket = PULLS[int(args[-1])][0] if method == "probes" else NEXT if method == "next_task" else None
+        unread = [name for name, value in row["assertions"].items() if value is None and (ticket, name) in saved]
+        if unread:
+            found.append(f"{row['item']}: {len(unread)} saved probe results were not read, such as {unread[0]}")
+        if method == "safe" and args[-1] == "lease" and t.update(int(args[0])) and row["evidence"][-1].startswith("No matching"):
+            found.append(f"{row['item']}: the forge recorded a push that no step was matched to")
+    answered = {
+        m["from"] for m in t.coordination.get("participant_claims", {}).get("messages", [])
+        if m.get("to") == audit.lead and m.get("from") in t.workers and re.match(r"message \w+, (?:read|delivered)", m.get("how", ""))
+    }
+    found += [f"exchange: {seat} answered the lead in Rex's ledger, but the reply was not matched"
+              for seat in sorted(answered - t.verified_replies() - t.trace_replies)]
+    return found
 
 
 def settle(report):
@@ -401,6 +433,8 @@ def publish_report(folder, report):
         ),
         *report["gaps"],
         "",
+        *(["## Grader faults", "", "The archive proves these, but the check did not find them.", "",
+           *("- " + fault for fault in report["overlooked"]), ""] if report.get("overlooked") else []),
     ]
     (folder / "grading-report.md").write_text("\n".join(summary))
     (folder / "evidence-coverage.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
@@ -609,6 +643,8 @@ def run(offline, diagnostic_judge=False):
                 (packets / name).write_text(json.dumps(facts, indent=1, allow_nan=False))
         rewardkit(report, folder, ready and not offline and not diagnostic_judge, diagnostic_judge)
         print("Coverage", report["count"], flush=True)
+        for fault in report["overlooked"]:
+            print("Grader fault:", fault, flush=True)
         if not ready and not offline and not diagnostic_judge:
             message = "Insufficient trial evidence. See evidence-coverage.json"
             (folder / "grading_error.json").write_text(
