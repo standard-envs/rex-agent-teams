@@ -2371,6 +2371,9 @@ def test_follow_gives_the_lane_every_lanes_grades(tmp_path, pg_dsn, pg_cluster, 
         sql(pg_dsn, "insert into messages (team, body) select 'x', '{}'")
         assert says(mac, "select count(*) from record where tbl = 'messages'", "1")
         assert image == "now" or sql(pg_dsn, "select count(*) from master_grades") == "0"
+        if image == "now":  # a model that no grade is left of goes from the lane too
+            sql(mac, "delete from master_grades")
+            assert says(pg_dsn, "select count(*) from master_grades", "0")
     finally:
         os.killpg(follow.pid, signal.SIGTERM)
         follow.wait()

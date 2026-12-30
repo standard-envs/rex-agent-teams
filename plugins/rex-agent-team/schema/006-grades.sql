@@ -1,5 +1,5 @@
--- What each finished ticket's work was worth, and why: one row per ticket, and in `results` one entry per agent
--- (board.py's `graded` writes them). They are worked out from the events again at each change, which stay the history.
+-- What each finished ticket's work was worth, and why: one row per ticket, and in `results` one entry per attempt
+-- (board.py's `every_grade` writes them). They are worked out from the events again at each change, which stay the history.
 create table grades (
     team text not null,
     ticket text not null,

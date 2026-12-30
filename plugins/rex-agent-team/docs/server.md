@@ -173,7 +173,7 @@ from events where team = 'server' order by body->>'by', n desc;
 
 -- grades per model, across every run
 select g->>'model' model, g->>'grade' grade, count(*)
-from grades, jsonb_array_elements(results) g where team = 'server' group by 1, 2 order by 1, 2;
+from grades, jsonb_array_elements(results) g where team = 'server' and not g ? 'replaced' group by 1, 2 order by 1, 2;
 
 -- why one ticket got its grade
 select jsonb_pretty(results) from grades where team = 'server' and ticket = 'T12';

@@ -39,9 +39,9 @@ def team(request, tmp_path, monkeypatch):
 
 @pytest.fixture
 def clock(monkeypatch):
-    """Each event a second after the one before it."""
+    """Each event a minute after the one before it."""
     n = iter(range(10, 60))
-    monkeypatch.setattr(board, "now", lambda: f"2026-12-30T10:00:{next(n)}+00:00")
+    monkeypatch.setattr(board, "now", lambda: f"2026-12-30T10:{next(n)}:00+00:00")
 
 
 def saved(run, tid="T1"):
@@ -112,7 +112,7 @@ def test_points_come_off_in_the_orchestrators_own_words(team):
     assert b(team, "grade", "T1", "x", "--deduct", "9", *ORCH) == 2
 
 
-def test_a_second_grade_keeps_the_first_marked_replaced(team, clock):
+def test_a_second_grade_keeps_the_first_marked_replaced(team):
     started(team)
     b(team, "put", "T1", "--done", "--seat", "agent2")
     b(team, "grade", "T1", "looked fine", *WORDS, *ORCH)
@@ -161,6 +161,69 @@ def test_the_difficulty_given_with_the_ticket_is_the_grades(team):
     assert saved(team)[0]["difficulty"] == "easy, one page"
 
 
+def test_the_same_agents_next_try_is_graded_apart(team, capsys):
+    started(team)
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "every page checked", *WORDS, *ORCH)
+    b(team, "reopen", "T1", "it never opened the login page", "--defect", *ORCH)
+    b(team, "take", "T1", "--seat", "agent2")
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "checked it with a new account", *WORDS, *ORCH)
+    assert "agent2 has an A (4 points)" in capsys.readouterr().out.splitlines()[-1]
+    assert [(e["attempt"], e["grade"], e["what_happened"], "replaced" in e) for e in saved(team)] == [
+        (1, "F", "every page checked", False), (2, "A", "checked it with a new account", False)]
+    assert [i["grade"] for i in card(team, "agent2")["items"]] == ["F", "A"]
+
+
+def test_a_grade_goes_to_the_agents_newest_try(team, pr):
+    started(team, pr=7)
+    merged(team, pr, rounds=1)
+    b(team, "reopen", "T1", "one more page to do", *ORCH)
+    b(team, "take", "T1", "--seat", "agent2")
+    b(team, "reassign", "T1", "agent1", "went silent", *ORCH)
+    b(team, "put", "T1", "--pr", "8", "--seat", "agent1")
+    b(team, "grade", "T1", "stopped halfway", *WORDS, "--for", "agent2", *ORCH)
+    assert [(e["attempt"], e["pr"], e["grade"], e["what_happened"]) for e in saved(team) if e["agent"] == "agent2"] == [
+        (1, 7, "A", None), (2, None, "F", "stopped halfway")]
+
+
+def test_losing_a_graded_ticket_corrects_its_saved_grade(team):
+    started(team, pr=7)
+    b(team, "grade", "T1", "good so far", *WORDS, *ORCH)
+    assert saved(team)[0]["grade"] == "A"
+    b(team, "reassign", "T1", "agent1", "never answered the review", *ORCH)
+    (e,) = saved(team)
+    assert (e["agent"], e["grade"], e["what_happened"]) == ("agent2", "F", "good so far")
+
+
+def test_a_struck_mistake_leaves_the_saved_grade(team):
+    started(team)
+    board.change(team, lambda _: [board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", text="wrong fact",
+                                              kind="wrong-fact", what="x", quote="x", fix="read it")])  # fmt: skip
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "fine", *WORDS, *ORCH)
+    assert saved(team)[0]["mistakes"] == 1
+    assert b(team, "wrong", "1", "the fact was right", *ORCH) == 0
+    assert saved(team)[0]["mistakes"] == 0
+
+
+def test_the_effort_is_the_one_the_work_was_done_at(team):
+    def at(effort):
+        roster = json.loads(json.dumps(ROSTER))
+        roster["agents"]["agent2"]["reasoning"] = effort
+        if store.store_for(team).run_id:
+            store.store_for(team).write_roster(roster)
+        else:
+            (team / "agents.json").write_text(json.dumps(roster))
+
+    at("low")
+    started(team)
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    at("high")  # restarted since
+    b(team, "grade", "T1", "fine", *WORDS, *ORCH)
+    assert saved(team)[0]["effort"] == "low"
+
+
 def test_an_effort_in_the_models_name_is_told_apart(run):
     roster = json.loads((run / "agents.json").read_text())
     roster["agents"]["agent2"] |= {"model": "gemini-4-neon-high", "reasoning": "high"}
@@ -171,7 +234,36 @@ def test_an_effort_in_the_models_name_is_told_apart(run):
     assert (saved(run)[0]["model"], saved(run)[0]["effort"]) == ("gemini-4-neon", "high")
 
 
-def test_mistakes_count_on_the_ticket_the_agent_was_on(run, clock):
+def test_each_try_has_its_own_minutes_and_mistakes(team, clock):
+    def called_out():
+        board.change(team, lambda _: [board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", text="wrong fact",
+                                                  kind="wrong-fact", what="x", quote="x", fix="read it")])  # fmt: skip
+
+    started(team)
+    called_out()
+    called_out()
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "missed a page", *WORDS, *ORCH)
+    b(team, "reopen", "T1", "one page is missing", "--defect", *ORCH)
+    b(team, "take", "T1", "--seat", "agent2")
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "all there now", *WORDS, *ORCH)
+    assert [(e["grade"], e["minutes"], e["mistakes"]) for e in saved(team)] == [("F", 3, 2), ("A", 1, 0)]
+
+
+def test_a_follow_up_moved_to_another_ticket_gives_the_first_its_point_back(team, pr):
+    for n in (1, 2):
+        started(team, n=n, pr=n)
+        merged(team, pr, rounds=1, tid=f"T{n}")
+    b(team, "add", "the rest", "--followup-of", "T1", *ORCH)
+    b(team, "take", "T3", "--seat", "agent2")
+    b(team, "put", "T3", "--pr", "3", "--seat", "agent2")
+    assert (saved(team)[0]["points"], saved(team, "T2")[0]["points"]) == (3, 4)
+    assert b(team, "outcome", "T3", "--followup-of", "T2", *ORCH) == 0
+    assert (saved(team)[0]["points"], saved(team, "T2")[0]["points"]) == (4, 3)
+
+
+def test_mistakes_count_on_the_ticket_the_agent_was_on(run):
     def called_out(n):
         text = f"mistake {n}"
         board.change(run, lambda _: [board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", text=text,
@@ -207,6 +299,12 @@ def test_cards_name_the_finished_tickets_nobody_graded(team, capsys):
     capsys.readouterr()
     b(team, "cards")
     assert "Not graded yet: T2" in capsys.readouterr().out
+    b(team, "reopen", "T1", "one more page to do", *ORCH)
+    b(team, "take", "T1", "--seat", "agent2")
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    capsys.readouterr()
+    b(team, "cards")
+    assert "Not graded yet: T1, T2" in capsys.readouterr().out
 
 
 # ----------------------------------------------------------------------- every lane's, by model
@@ -353,9 +451,15 @@ def test_another_teams_grades_in_a_lane_do_not_count(mac, lane):
 def test_a_grade_that_cannot_be_added_up_does_not_stop_the_copy(mac, lane):
     one, one_db = lane("billing")
     graded(one, "agent2", "T1", "fine", *WORDS)
-    sql(one_db, "update grades set results = jsonb_set(results, '{0,points}', '\"many\"')")
+    graded(one, "agent2", "T2", "fine", *WORDS)
+    sql(one_db, "update grades set results = jsonb_set(results, '{0,points}', '\"many\"') where ticket = 'T1'")
+    sql(one_db, "update grades set results = '{}' where ticket = 'T2'")
     copied(one_db, mac, "vm1", "billing")
     assert sql(mac, "select count(*) > 0, (select seen > 0 from lane) from record where tbl = 'events'") == "t|t"
+    two, two_db = lane("search")
+    graded(two, "agent2", "T1", "fine", *WORDS)
+    copied(two_db, mac, "vm2", "search")
+    assert sql(mac, "select tickets, average from master_grades") == "1|4.00"  # and the other lanes' still count
 
 
 def test_a_lane_with_no_grades_table_is_still_copied(mac, lane):

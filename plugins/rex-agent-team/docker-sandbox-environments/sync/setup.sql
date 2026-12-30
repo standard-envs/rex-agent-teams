@@ -40,7 +40,8 @@ create or replace view events as
     from record r join lane l using (vm) where r.tbl = 'events';
 -- What each agent's work on each ticket was worth, from the newest copy of the ticket's row: carried rows are under
 -- every lane that had them. An entry the agent was graded again after is left out, and so is another team's: one that a
--- lane's agents started to try the plugin.
+-- lane's agents started to try the plugin. A row that is not a list of points is left out too, so that one lane's cannot
+-- keep every lane's from being added up.
 create index if not exists record_grades on record (tbl) where tbl in ('grades', 'notes');
 create or replace view grades as
     select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model, e.entry
@@ -48,8 +49,8 @@ create or replace view grades as
               (row->>'updated_at')::timestamptz as updated_at, row->'results' as results
           from record join lane using (vm) where tbl = 'grades' and row->>'team' = name
           order by row->>'team', row->>'ticket', (row->>'updated_at')::timestamptz desc) t,
-        jsonb_array_elements(t.results) as e (entry)
-    where not e.entry ? 'replaced';
+        jsonb_array_elements(case jsonb_typeof(t.results) when 'array' then t.results else '[]' end) as e (entry)
+    where not e.entry ? 'replaced' and jsonb_typeof(e.entry->'points') = 'number';
 -- Every lane's grades by model, worked out again by mac.sql when a copy brings one, and sent to each lane by ./lane follow.
 -- The same table as in a lane (schema/006-grades.sql). An orchestrator's own deductions are not its model's work.
 create table if not exists master_grades (

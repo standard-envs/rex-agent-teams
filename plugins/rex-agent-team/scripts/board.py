@@ -355,7 +355,6 @@ NO_TICKET = "-"  # the id of an event about a seat
 
 # What a grade says in the grader's own words, beside what happened: free text on purpose, no list to pick from.
 GRADE_WORDS = ("work", "difficulty", "strengths", "weaknesses")
-REGRADES = ("grade", "deduct", "round", "outcome", "regression", "put", "done", "reopen", "add")  # ops that can change a saved grade
 
 UNSHOWN = ("read", "check", "told", "started", "counted")  # ops the activity list leaves out: one for every file or turn, or once a run
 
@@ -589,10 +588,12 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 state="taken", seat=by, owner=by, model=e.get("model"), taken_at=ts
             )
             t["models"][by] = e.get("model")
+            t["graded"] = [s for s in t["graded"] if s != by]  # its new attempt has no grade yet
         elif op == "reassign":
             to = str(e.get("to"))
             t.update(state="taken", seat=to, owner=to, model=e.get("model"), taken_at=ts)
             t["models"][to] = e.get("model")
+            t["graded"] = [s for s in t["graded"] if s != to]
         elif op == "finding":
             t["findings"].append(str(e.get("defect")))
             if t["stop"] is None and t["findings"].count(t["findings"][-1]) >= FINDINGS_STOP:
@@ -1228,23 +1229,23 @@ def change(
 
 
 def save_grades(run: Path, st: Any, events: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
-    """Bring the saved grades of the finished tickets `new` touched up to date with `events`. An agent graded
-    again keeps its earlier entry, marked replaced. The events are the record: a grade that cannot be saved
-    now is saved at the ticket's next change, so it never fails the command."""
-    touched = {str(e["id"]) for e in new if e["op"] in REGRADES and e["op"] != "add"}
-    touched |= {str(e["followup_of"]) for e in new if e.get("followup_of")}  # its follow-up costs a ticket a point
+    """Bring the saved grades of the finished tickets `new` touched up to date with `events`. The events are the
+    record: a grade that cannot be saved now is saved at the ticket's next change, so it never fails the command."""
+    touched = {str(e["id"]) for e in new if e["op"] not in UNSHOWN}
+    if any(e["op"] in ("mistake", "wrong") for e in new):  # about a seat: they count on the tickets it had
+        events = [{"run_id": st.run_id} | e for e in events]  # as the store gives them back
+        touched |= {tid for e in new if e.get("for_seat") for tid, _ in mistaken(events, str(e["for_seat"]), struck=True)}
     if not touched - {NO_TICKET}:
         return
+    # A follow-up costs its ticket a point, and gives it back when it is moved to another.
+    touched |= {str(e["followup_of"]) for e in events if e.get("followup_of") and str(e["id"]) in touched}
     tickets = fold(events)
     try:
         for tid in sorted(touched & tickets.keys()):
             t, saved = tickets[tid], st.grades(tid)
-            entries = graded(events, tickets, tid, roster(run))
-            if not saved and not (entries and (t["state"] in ("review", "done") or t["outcome"])):
-                continue
-            current = {None, *(g["graded_at"] for g in entries)}
-            past = [g | {"replaced": True} for g in saved if g.get("graded_at") not in current]
-            st.save_grades(tid, past + entries)
+            entries = every_grade(events, tickets, tid, roster(run))
+            if entries != saved and (saved or t["state"] in ("review", "done") or t["outcome"]):
+                st.save_grades(tid, entries)
     except (pg.PgError, OSError, ValueError) as e:
         print(f"warning: recorded, but the grades table was not updated ({e}); do not repeat the command", file=sys.stderr)
 
@@ -1683,7 +1684,7 @@ def first_free(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> dict
 
 def cmd_take(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    model = roster(run).get(seat, {}).get("model")
+    me = roster(run).get(seat, {})
     now_ = with_assigned(tickets_now(run), but=seat)
     # the ticket take would start, so a PR it carries on with passes the gate in both forms
     want = now_.get(args.id) if args.id else first_free(run, seat, now_)
@@ -1720,7 +1721,7 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
         back = {"spec": restore_spec(run, t)} if spec_gone else {}
         if tree_gone:
             tree[:] = [t["worktree"], t["branch"]]
-        return [event(seat, "take", t["id"], model=model, worktree_gone=tree_gone, **back)]
+        return [event(seat, "take", t["id"], model=me.get("model"), effort=me.get("reasoning"), worktree_gone=tree_gone, **back)]
 
     tid = change(run, build)[0]["id"]
     if tree:
@@ -3679,13 +3680,14 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
         why_not = above(run, args.to, t)
         if why_not:
             raise Refused(why_not)
-        model = agents.get(args.to, {}).get("model")
+        model, effort = (agents.get(args.to, {}).get(k) for k in ("model", "reasoning"))
         correction = t.get("correction")
         if not (correction and t["state"] == "taken" and correction["holder"] == t["seat"]
                 and correction["taken_at"] == t["taken_at"] and correction["to"] == t["class"]
                 and above(run, t["seat"], t) and seat_rung(run, args.to)):
             correction = None
-        return [event(seat, "reassign", t["id"], text=f"to {args.to}: {why}", to=args.to, model=model, correction=correction)]
+        return [event(seat, "reassign", t["id"], text=f"to {args.to}: {why}", to=args.to, model=model,
+                      effort=effort, correction=correction)]
 
     change(run, build)
     print(f"{args.id}: reassigned to {args.to}")
@@ -4424,13 +4426,13 @@ def tally(
             "dropped": 0,
             "blocked": 0,
             "done": 0,
-            "minutes": [],
+            "minutes": {},  # (ticket, attempt) -> how long it took, from take to put
             "points": [],
             "rounds": [],
             "followups": 0,
             "regressions": 0,
             "items": [],
-            "judged": {},  # (ticket, charged seat) -> its deduct events against this card
+            "judged": {},  # (ticket, charged seat, its attempt) -> the grade and deduct events against this card
             "defects": {},  # defect class -> the tickets it was found on
             "models": set(),
             "last": "",
@@ -4447,9 +4449,12 @@ def tally(
         lost = [{"points": -GRADES["A"], "why": f"{why}: {said}" if said else why}]
         for card in both(*attempt):
             card["items"].append({"id": tid, "seat": attempt[0], "model": attempt[1], "pr": None, "points": 0, "grade": "F",
-                                  "reason": why, "deductions": lost, "now": ours(e, run_id)})  # fmt: skip
+                                  "attempt": nth.get((tid, attempt[0]), 0), "reason": why, "deductions": lost, "now": ours(e, run_id)})  # fmt: skip
 
     drops: dict[str, dict[str, Any]] = {}  # ticket -> its last drop event
+    takes: Counter[str] = Counter()  # ticket -> how often it was taken: each time is an attempt, numbered from 1
+    nth: dict[tuple[str, str], int] = {}  # (ticket, seat) -> the seat's newest attempt at it
+    won: dict[tuple[str, str], int] = {}  # (ticket, PR) -> the attempt that its outcome is of
 
     held: dict[str, tuple[str, str, str]] = {}  # ticket -> (seat, model, taken at)
     # ticket -> (seat, model), not taken again yet
@@ -4479,6 +4484,8 @@ def tally(
             put.pop(tid, None)
             merged.discard(tid)
             held[tid] = (by, model, ts)
+            takes[tid] += 1
+            nth[tid, by] = takes[tid]
             for card in both(by, model):
                 card["taken"] += 1
             seats[by]["models"].add(model)
@@ -4499,12 +4506,14 @@ def tally(
             put.pop(tid, None)
             merged.discard(tid)
             held[tid] = (to, model, ts)
+            takes[tid] += 1
+            nth[tid, to] = takes[tid]
             for card in both(to, model):
                 card["taken"] += 1
             seats[to]["models"].add(model)
         elif op == "deduct" or (op == "grade" and e.get("what_happened")):
-            for card in both(str(e.get("for_seat") or ""), str(e.get("model") or "?")):
-                card["judged"].setdefault((tid, str(e.get("for_seat") or "")), []).append(e)
+            for card in both(who := str(e.get("for_seat") or ""), str(e.get("model") or "?")):
+                card["judged"].setdefault((tid, who, nth.get((tid, who), 0)), []).append(e)
         elif op == "finding" and e.get("for_seat"):
             for card in both(str(e["for_seat"]), str(e.get("model") or "?")):
                 found = card["defects"].setdefault(str(e.get("defect")), [])
@@ -4517,13 +4526,14 @@ def tally(
             for card in both(seat, model):
                 card[key] += 1
                 if op == "put" and a and b:
-                    card["minutes"].append((b - a).total_seconds() / 60)
+                    card["minutes"][tid, nth[tid, seat]] = (b - a).total_seconds() / 60
             if op in ("put", "drop"):
                 (put if op == "put" else dropped)[tid] = (seat, model)
         elif op == "outcome":
             merged.add(tid)
             voided.discard(tid)
             last_pr[tid] = str(e.get("pr"))
+            won[tid, last_pr[tid]] = nth.get((tid, str(e.get("for_seat") or "")), 0)
         elif op == "reopen" and tid in put:
             attempt = put.pop(tid)
             if e.get("cause", "defect") == "defect":
@@ -4546,7 +4556,7 @@ def tally(
                 card["regressions"] += got["regressions"]
                 card["items"].append(
                     {"id": t["id"], "seat": str(o.get("for_seat") or ""), "model": str(o.get("model") or "?"), "pr": o.get("pr"),
-                     "points": got["points"], "grade": got["grade"], "reason": got["reason"],
+                     "attempt": won.get((t["id"], pr), 0), "points": got["points"], "grade": got["grade"], "reason": got["reason"],
                      "deductions": losses(t, pr), "now": ours(o, run_id)}
                 )  # fmt: skip
         if t["state"] == "done" and t["owner"]:
@@ -4571,7 +4581,7 @@ def cards(
         now_pts = [i["points"] for i in items if i.pop("now")]
         pts = [i.pop("points") for i in items]
         for i in items:
-            for k in ("seat", "model", "pr", "deductions"):  # which attempt an item is, and its points: for `graded`
+            for k in ("seat", "model", "pr", "attempt", "deductions", "said"):  # for `graded`
                 i.pop(k)
         card = card | {"items": items}
         mean = sum(pts) / len(pts) if pts else None
@@ -4594,7 +4604,7 @@ def cards(
             "graded": len(pts),
             "grade": letter(mean),
             "grade_points": round(mean, 2) if mean is not None else None,
-            "median_minutes": round(statistics.median(card["minutes"]), 1)
+            "median_minutes": round(statistics.median(card["minutes"].values()), 1)
             if card["minutes"]
             else None,
         }
@@ -4607,25 +4617,23 @@ def cards(
 
 
 def judged(
-    items: list[dict[str, Any]], deducts: dict[tuple[str, str], list[dict[str, Any]]]
+    items: list[dict[str, Any]], said: dict[tuple[str, str, int], list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
-    """A card's graded items with its judged deductions taken off. Deductions are keyed by ticket
-    and the seat charged, so on a model card two seats' attempts at one ticket stay apart: the
-    charged seat's last item on that ticket loses each deduction's points (never below 0), drops to 0
-    on an automatic F, or gets points back (never past 4). A ticket with deductions or a grade and no item
-    for that seat (one with no merged PR, or orchestrator-only) starts from 4."""
-    out = [i | {"deductions": [*i["deductions"]]} for i in items]
-    last = {(i["id"], i.get("seat", "")): n for n, i in enumerate(out)}
-    for key in deducts:
-        if key not in last:
-            last[key] = len(out)
-            out.append(
-                {"id": key[0], "seat": key[1], "model": str(deducts[key][-1].get("model") or "?"), "pr": None,
-                 "points": GRADES["A"], "grade": "A", "reason": "judged" if any(e.get("code") for e in deducts[key]) else "graded",
-                 "deductions": [], "now": any(e.get("now") for e in deducts[key])}
-            )  # fmt: skip
-    for key, es in deducts.items():
-        item = out[last[key]]
+    """A card's graded items with what a chief said of them: `said` has the grade and deduct events by ticket, seat
+    and which attempt was the seat's newest. The item of that attempt loses each deduction's points (never below 0),
+    drops to 0 on an automatic F, or gets points back (never past 4). An attempt with no item (no merged PR, or
+    the orchestrator's own) starts one from 4; one that was only deducted from has the seat's next item instead."""
+    out = [i | {"deductions": [*i["deductions"]], "said": {}} for i in items]
+    for (tid, seat, attempt), es in said.items():
+        words = next((e for e in reversed(es) if e.get("what_happened")), {})
+        later = [i for i in out if (i["id"], i["seat"]) == (tid, seat) and i["attempt"] >= attempt]
+        item = min(later, key=lambda i: i["attempt"], default=None)
+        if item is None or (words and item["attempt"] > attempt):
+            item = {"id": tid, "seat": seat, "model": str(es[-1].get("model") or "?"), "pr": None, "attempt": attempt,
+                    "points": GRADES["A"], "grade": "A", "reason": "judged" if any(e.get("code") for e in es) else "graded",
+                    "deductions": [], "now": any(e.get("now") for e in es), "said": {}}  # fmt: skip
+            out.append(item)
+        item["said"] = words or item["said"]
         for e in (e for e in es if e.get("code")):  # a grade's words change no points
             code = str(e["code"])
             if e.get("auto_f"):
@@ -4644,28 +4652,51 @@ def graded(
     events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]], tid: str, agents: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """Ticket `tid`'s entries for the grades table, one per attempt an agent made at it: its points, why each went or
-    came back, and on the agent's last attempt what the grader said of it. `agents` is the run's roster."""
-    t, own, out = tickets[tid], [e for e in events if str(e["id"]) == tid], []
+    came back, and what the grader said of it. `agents` is the run's roster."""
+    return [g for g, _ in graded_as(events, tickets[tid], agents)]
+
+
+def every_grade(
+    events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]], tid: str, agents: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """`graded`, after each grade that a later one of the same attempt replaced, as it stood until then."""
+    now_, old = graded_as(events, tickets[tid], agents), []
+    grades = [(n, e) for n, e in enumerate(events) if str(e["id"]) == tid and e.get("what_happened")]
+    for k, (_, e) in enumerate(grades):
+        if any(said is e for _, said in now_):
+            continue
+        until = next(n for n, later in grades[k + 1 :] if later["for_seat"] == e["for_seat"])
+        then = events[:until]
+        old += [g | {"replaced": True} for g, said in graded_as(then, fold(then)[tid], agents) if said is e]
+    return old + [g for g, _ in now_]
+
+
+def graded_as(
+    events: list[dict[str, Any]], t: dict[str, Any], agents: dict[str, dict[str, Any]]
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Ticket `t`'s entries, each with the grade event whose words it has."""
+    tid, out = t["id"], []
+    own = [e for e in events if str(e["id"]) == tid]
+    takes = [e for e in own if e["op"] in ("take", "reassign")]
     for seat, card in tally(own, {tid: t})[0].items():
-        said = next((e for e in reversed(own) if e.get("what_happened") and e.get("for_seat") == seat), {})
-        items = judged(card["items"], card["judged"])
-        for i in items:
-            last, got = i is items[-1], t["marks"].get(str(i["pr"]), {})
-            now_ = agents.get(seat, {})
-            model, effort = plain_model(i["model"], now_.get("reasoning") if now_.get("model") == i["model"] else None)
-            words = {k: said.get(k) if last else None for k in (*GRADE_WORDS, "what_happened")}
-            out.append({
-                "agent": seat, "model": model, "effort": effort, "pr": i["pr"],
+        made = mistaken(events, seat)
+        for i in sorted(judged(card["items"], card["judged"]), key=lambda i: i["attempt"]):
+            got, said, took = t["marks"].get(str(i["pr"]), {}), i["said"], card["minutes"].get((tid, i["attempt"]))
+            model, effort = plain_model(
+                i["model"], takes[i["attempt"] - 1].get("effort") if i["attempt"] else agents.get(seat, {}).get("reasoning")
+            )
+            words = {k: said.get(k) for k in (*GRADE_WORDS, "what_happened")}
+            out.append(({
+                "agent": seat, "attempt": i["attempt"], "model": model, "effort": effort, "pr": i["pr"],
                 "points": i["points"], "grade": i["grade"],
                 "deductions": [d for d in i["deductions"] if d["points"] <= 0],
                 "given_back": [d for d in i["deductions"] if d["points"] > 0],
                 **words, "difficulty": words["difficulty"] or t["difficulty"],
-                "graded_at": said.get("ts") if last else None,
+                "graded_at": said.get("ts"),
                 "fix_rounds": costly(t, str(i["pr"])) if got else 0,
                 "followups": got.get("followups", 0), "regressions": got.get("regressions", 0),
-                "mistakes": mistakes_on(events, seat, tid) if last else 0,
-                "minutes": round(sum(card["minutes"])) if last and card["minutes"] else None,
-            })  # fmt: skip
+                "mistakes": made[tid, i["attempt"]], "minutes": None if took is None else round(took),
+            }, said))  # fmt: skip
     return out
 
 
@@ -4677,15 +4708,20 @@ def plain_model(model: str | None, effort: str | None = None) -> tuple[str, str 
     return name.removesuffix(f"-{effort}"), effort
 
 
-def mistakes_on(events: list[dict[str, Any]], seat: str, tid: str) -> int:
-    """How many mistakes the second AI called `seat` out for while `tid` was the last ticket it had."""
-    had = [
-        (str(e["ts"]), str(e["id"]))
-        for e in events
-        if (e["op"] == "take" and e.get("by") == seat) or (e["op"] == "reassign" and e.get("to") == seat)
-    ]
-    made = [str(m["ts"]) for m in every_mistake(events) if m["for_seat"] == seat]
-    return sum(next((i for at, i in reversed(had) if at <= ts), None) == tid for ts in made)
+def mistaken(events: list[dict[str, Any]], seat: str, struck: bool = False) -> Counter[tuple[str, int]]:
+    """How many mistakes the second AI called `seat` out for in each attempt, (ticket, which of its attempts): the last
+    one the seat had started by then. `struck` counts those struck since too."""
+    takes: Counter[str] = Counter()
+    now_, during = None, []
+    for e in events:
+        if e["op"] in ("take", "reassign"):
+            takes[str(e["id"])] += 1
+            if seat == e.get("by" if e["op"] == "take" else "to"):
+                now_ = (str(e["id"]), takes[str(e["id"])])
+        elif e["op"] == "mistake":
+            during.append(now_)
+    made = zip(during, every_mistake(events, struck=True))
+    return Counter(at for at, m in made if at and m["for_seat"] == seat and (struck or not m.get("struck")))
 
 
 def letter(points: float | None) -> str | None:
