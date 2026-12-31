@@ -49,7 +49,7 @@ def lane_in(tmp):
     """The scripts that run on the Mac, in a folder with no one's own .env."""
     scripts = tmp.parent / "scripts"
     scripts.mkdir(exist_ok=True)
-    for f in ("with-python",):
+    for f in ("with-python", "workflow_outcomes.py", "secrets_hidden.py"):
         if not (scripts / f).exists():
             shutil.copy(HERE.parent / "scripts" / f, scripts)
     for f in ("lane", "watch", "settings", "secrets-workflow"):
@@ -329,6 +329,24 @@ def test_a_saved_lane_sends_its_board_outcomes_with_the_event(tmp_path):
     assert sent(tmp_path) == [(END, EVENT | {"outcomes": REPORT})]
 
 
+def test_a_saved_event_masks_credential_labels_on_the_mac(tmp_path):
+    """A saved report from another collector goes through the local masker."""
+    credential_seat = "sk-" + "z" * 24
+    credential_model = "ghp_" + "z" * 36
+    local_secret = "local-fixture-value"
+    [card] = REPORT["seats"]
+    report = REPORT | {"seats": [card | {"seat": credential_seat,
+                                         "models": ["model-a", credential_model, local_secret]}]}
+    files = TRACED | {"lane-saved/outcomes.json": json.dumps(report).encode()}
+    env = {"FIXTURE_API_TOKEN": local_secret}
+    _, run = end(tmp_path, copy_of(files), lane_env=env, curl=app(tmp_path, "200"))
+    assert run.returncode == 0, run.stderr
+    masked = "[redacted:credential]"
+    expected = REPORT | {"seats": [card | {"seat": masked, "models": ["model-a", masked, masked]}]}
+    matched = sent(tmp_path) == [(END, EVENT | {"outcomes": expected})]
+    assert matched, "saved event did not preserve counts and safe labels while masking credentials"
+
+
 def test_an_old_workflow_rejecting_outcomes_gets_the_event_without_them(tmp_path):
     """A legacy unknown-field refusal does not lose the end event."""
     response = json.dumps({"detail": {"code": "bad_field", "message":
@@ -359,7 +377,12 @@ def test_a_refused_saved_event_can_be_retried_with_its_report(tmp_path):
     assert sent(tmp_path) == [(END, EVENT | {"outcomes": REPORT})] * 2
 
 
-@pytest.mark.parametrize("content", [b"", b"{broken", b"{}", b'{"counts":{},"seats":[]}\n{"counts":{},"seats":[]}'])
+@pytest.mark.parametrize("content", [
+    b"", b"{broken", b"{}", b'{"counts":{},"seats":[]}\n{"counts":{},"seats":[]}',
+    json.dumps(REPORT | {"counts": REPORT["counts"] | {"round": True}}).encode(),
+    json.dumps(REPORT | {"seats": [REPORT["seats"][0] | {"models": [42]}]}).encode(),
+    json.dumps(REPORT | {"extra": "unexpected"}).encode(),
+])
 def test_a_saved_event_omits_a_missing_or_invalid_report(tmp_path, content):
     """An unreadable report cannot prevent the normal end event."""
     files = TRACED | {"lane-saved/outcomes.json": content}
@@ -4470,6 +4493,19 @@ def test_pack_collects_a_traced_runs_masked_outcomes(tmp_path, events, expected)
                                     "outcome": 1, "round": 0, "finding": 0, "reopen": 0,
                                     "regression": 0, "mistake": 0, "wrong": 0}] if expected else [])
         assert hashlib.sha256(files["lane-saved/outcomes.json"]).hexdigest().encode() in files["lane-saved/files.sha256"]
+
+
+def test_pack_omits_outcomes_from_a_flag_blind_helper(tmp_path):
+    """An older image answers every command with a report instead of a capability."""
+    run = tmp_path / ".local/state/rex-agent-team/mac/runs/current"
+    run.mkdir(parents=True)
+    (run / "lineup.json").write_text("{}")
+    (tmp_path / ".lane-env").write_text(f"export SE_WORKFLOW_ID={WORKFLOW}\n")
+    old_report = shlex.quote(json.dumps(REPORT))
+    files, _ = packed(tmp_path, timeout=f"printf '%s\\n' {old_report}")
+    assert "lane-saved/outcomes.json" not in files
+    assert b"lane-saved/outcomes.json" not in files["lane-saved/files.sha256"]
+    assert files[LOG] == b"trace"
 
 
 def test_the_save_sends_the_second_of_two_names_a_mac_cannot_tell_apart_under_a_name_of_its_own(tmp_path):

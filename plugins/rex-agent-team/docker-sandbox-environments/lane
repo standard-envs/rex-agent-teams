@@ -274,11 +274,11 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
 }
 ended() {  # <lane> <workflow id> <run> [event] [outcomes file]: tell the workflow at LANE_WORKFLOW_URL that its run is over; with the event, that it
     # is saved too, which can start a round there. Either may be sent twice. The key goes to curl on a pipe, so no process list shows it.
-    local body answer report code= try bad=0
+    local body answer report= code= try bad=0
     [[ $2 =~ $uuid && -n $3 ]] || return 0  # not traced. end's id came from the lane, and goes in an address that gets the key
     body=$(jq -nc --arg lane "$1" --arg run "$3" --arg type "${4-}" \
         '(if $type == "" then {} else {type: $type, version: 1} end) + {lane: $lane, run: $run}')
-    if [[ -n ${5-} ]] && report=$(jq -sce 'select(length == 1) | .[0] | select(type == "object" and (.counts | type == "object") and (.seats | type == "array"))' "$5" 2>/dev/null); then
+    if [[ -f ${5-} ]] && report=$("$here/../scripts/with-python" "$here/../scripts/workflow_outcomes.py" --sanitize "$5" 2>/dev/null); then
         body=$(jq -c --argjson outcomes "$report" '. + {outcomes: $outcomes}' <<<"$body")
     fi
     (. "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]]) ||

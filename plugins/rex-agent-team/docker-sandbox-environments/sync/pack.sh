@@ -169,8 +169,12 @@ fi
 # A lane that was stopped may come back without its Postgres.
 pg_isready -q -p 5433 || /opt/lane/plugin/server/setup-db 9>&- || echo "the lane's Postgres did not start"
 run_dir=${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}/$run
-if [[ -n $workflow && -n $run && -d $run_dir ]]; then
-    if TEAM_RUN="$run_dir" timeout 30 /opt/lane/plugin/scripts/with-python /opt/lane/plugin/scripts/workflow_outcomes.py --omit-empty > "$keep/outcomes.json"; then
+helper=(/opt/lane/plugin/scripts/with-python /opt/lane/plugin/scripts/workflow_outcomes.py)
+# The Mac supplies this script, so the image may have a helper that ignores flags.
+if [[ -n $workflow && -n $run && -d $run_dir ]] &&
+    capability=$(env -u TEAM_RUN timeout 30 "${helper[@]}" --capabilities 2>/dev/null) &&
+    [[ $capability == masked-omit-empty-v1 ]]; then
+    if TEAM_RUN="$run_dir" timeout 30 "${helper[@]}" --omit-empty > "$keep/outcomes.json"; then
         [[ -s $keep/outcomes.json ]] || rm -f "$keep/outcomes.json"
     else
         rm -f "$keep/outcomes.json"

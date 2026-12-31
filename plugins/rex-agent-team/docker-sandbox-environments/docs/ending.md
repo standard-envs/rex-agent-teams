@@ -46,7 +46,7 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `lane-saved/unpushed/<repo>/` | work that is not on the main branch on GitHub |
 | `lane-saved/panes/` | each Rex pane that could be read, as HTML, named by its seat's window, as it looked before the team stopped |
 | `lane-saved/commits/` | `start.json` and `end.json`, the readings `lane-commits` took (run.json's `commits`) |
-| `lane-saved/outcomes.json` | the masked current-run board report, when the traced run's board was readable and not empty |
+| `lane-saved/outcomes.json` | the masked current-run board report from an image with a compatible collector and a readable, nonempty board |
 | `lane-saved/same-name/<n>/` | a file whose path differs from another's only in upper and lower case, which a Mac takes for one name, under its own path |
 | `linear/<project>/` | the Linear board as it stood when the lane started, with `LANE_LINEAR_KEY` ([below](#the-linear-board)) |
 | `linear-end/<project>/` | the same as the team left it, read once the run was saved and the lane deleted |
@@ -61,7 +61,7 @@ When the lane was connected to a live workflow, your Mac tells the workflow that
 
 After `./lane rm` the workflow may get both, in either order: the event still counts, and the plain end changes nothing.
 
-The saved event includes the current-run board report when it was collected. If the board is empty or cannot be read, the event has no report. On the older workflow's unknown-field error, the Mac sends the event again without it.
+The Mac validates the saved report and masks credential-shaped seat and model labels before including it in the event. An empty or unreadable board, an older lane image without compatible collection, or an invalid saved report leaves the event without outcomes. On the older workflow's unknown-field error, the Mac sends the event again without them.
 
 With no answer or a server error it tries up to five times. If the workflow still was not told, `./lane rm` or `sync/<lane>.log` gives the command that sends it again, and the save stands. The plain end needs the Mac copying the lane's record; without that, the run stays open until you end it in the app.
 
