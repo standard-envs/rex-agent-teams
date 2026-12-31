@@ -518,6 +518,24 @@ def test_a_workflow_lane_launch_line_also_names_its_run_seat_and_lane(tmp_path, 
     )
 
 
+@pytest.mark.parametrize(
+    ("command", "has_env"),
+    [
+        ("grok --yolo --model grok-4.7-high", True),
+        ("cursor-agent --yolo --model grok-4.7-high", True),
+        ("/usr/local/bin/cursor-agent --yolo", True),
+        ("claude --model claude-opus-5-6", False),
+        ("codex --model gpt-6.3-astra", False),
+        ("agy --model gemini-helium-high", False),
+        ("pi --model deepseek/deepseek-flash", False),
+    ],
+)
+def test_launch_line_exports_grok_prompt_suggestions_only_for_grok_seats(tmp_path, command, has_env):
+    line = orchestra.launch_line({"tab": "agent8", "command": command}, tmp_path / "run", [str(tmp_path)])
+    exports = line.split(";", 1)[0]
+    assert ("GROK_PROMPT_SUGGESTIONS=0" in exports.split()) is has_env
+
+
 def roster_lineup(env, change, **extra) -> Path:
     """The tests' mac lineup on a copy of its roster, with `change` applied to the copy."""
     mac = json.loads(env["lineup"].read_text())

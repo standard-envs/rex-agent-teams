@@ -52,11 +52,28 @@ elif cli == "cursor-agent":
     config = home / ".grok/config.toml"
     config.parent.mkdir(parents=True, exist_ok=True)
     kept, skip, names = [], False, {table(t) for t in tables}
+    in_ui, saw_ui, set_ui = False, False, False
     for line in (config.read_text().splitlines() if config.exists() else []):
-        if line.lstrip().startswith("["):  # a header is matched by the table it names, however it is written
-            skip = table(line) in names
+        if line.lstrip().startswith("[") and (hdr := table(line)) is not None:  # matched by table name, however written
+            if in_ui and not set_ui:
+                kept.append("prompt_suggestions = false")
+                set_ui = True
+            skip = hdr in names
+            in_ui = hdr == ("ui",)
+            saw_ui = saw_ui or in_ui
+        elif in_ui and re.match(r"""^\s*(?:prompt_suggestions|"prompt_suggestions"|'prompt_suggestions')\s*=""", line):
+            if not set_ui:
+                kept.append("prompt_suggestions = false")
+                set_ui = True
+            continue
         if not skip:
             kept.append(line)
+    if in_ui and not set_ui:
+        kept.append("prompt_suggestions = false")
+    elif not saw_ui:
+        if kept and kept[-1]:
+            kept.append("")
+        kept.extend(["[ui]", "prompt_suggestions = false"])
     config.write_text("\n".join([*kept, *(f"\n{t}\n{body}" for t, body in tables.items())]) + "\n")
 else:
     sys.exit(f"seat-proxy: no proxy settings for {cli}")

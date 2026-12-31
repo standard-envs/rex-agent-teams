@@ -3153,6 +3153,44 @@ def test_seat_proxy_points_each_grok_effort_at_the_teams_proxy_and_replaces_its_
     high = config["model"]["grok-4.7-high"]
     assert (high["model"], high["base_url"], high["env_key"], high["reasoning_effort"]) == (
         "grok-4.7", "http://hub/proxy/v1", "TEAM_MODEL_PROXY_KEY", "high")
+    assert config["ui"] == {"prompt_suggestions": False}
+
+
+@pytest.mark.parametrize(
+    ("before", "expected_ui"),
+    [
+        ("", {"prompt_suggestions": False}),
+        ("[other]\nkeep = 1\n", {"prompt_suggestions": False}),
+        ('[ui]\ntheme = "dark"\n\n[other]\nkeep = 1\n', {"theme": "dark", "prompt_suggestions": False}),
+        ('[ ui ] # existing\nprompt_suggestions = true\ntheme = "dark"\n', {"prompt_suggestions": False, "theme": "dark"}),
+    ],
+    ids=["empty", "no-ui-table", "existing-ui-without-key", "existing-ui-with-true"],
+)
+def test_seat_proxy_disables_grok_prompt_suggestions_idempotently(tmp_path, before, expected_ui):
+    plugin = HERE.parent
+    grok = tmp_path / ".grok/config.toml"
+    grok.parent.mkdir()
+    if before:
+        grok.write_text(before)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path),
+           "TEAM_MODEL_PROXY": "http://hub/proxy", "TEAM_MODEL_PROXY_KEY": "seat"}
+    for _ in range(2):
+        run = subprocess.run(["python3", HERE / "bin/seat-proxy", "cursor-agent", plugin / "lineups/mac-roster.json"],
+                             env=env, capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+    raw = grok.read_text()
+    config = tomllib.loads(raw)
+    assert config["ui"] == expected_ui
+    if "[other]" in before:
+        assert config["other"] == {"keep": 1}
+    assert sorted(config["model"]) == [f"grok-4.7-{e}" for e in ("high", "low", "medium", "xhigh")]
+
+
+def test_lane_grok_config_and_dockerfile_disable_prompt_suggestions():
+    config = tomllib.loads((HERE / "home/.grok/config.toml").read_text())
+    assert config["ui"]["prompt_suggestions"] is False
+    dockerfile = (HERE / "lane.dockerfile").read_text()
+    assert "GROK_PROMPT_SUGGESTIONS=0" in dockerfile
 
 
 @pytest.mark.parametrize("extra", [True, False], ids=["local plugins", "none"])
@@ -4749,6 +4787,41 @@ def test_bin_rtk_drops_rewrites_that_put_rtk_before_a_shell_assignment(tmp_path,
         f"{tmp_path}/.local/share/rtk/seats/agent1.db hook {cli}",
         f"{tmp_path}/.local/share/rtk/seats/agent1.db rewrite -- P=/x; sed -n 1p",
     ]
+
+
+@pytest.mark.parametrize(("cli", "answer"), [
+    ("claude", lambda c: {"hookSpecificOutput": {"updatedInput": {"command": c}}}),
+    ("antigravity", lambda c: {"decision": "allow", "overwrite": {"CommandLine": c}}),
+], ids=["claude", "antigravity"])
+@pytest.mark.parametrize(("rewritten", "dropped"), [
+    ("rtk vitest --version", True),
+    ("rtk vitest -v", True),
+    ("rtk vitest --help", True),
+    ("rtk vitest -h", True),
+    ("cd web && node --version && rtk vitest --version", True),
+    ("rtk vitest --config vitest.json --version", True),
+    ("rtk vitest run src/a.test.ts", False),
+    ("rtk vitest run src/a-v2.test.ts", False),
+    ("rtk vitest run src/a.test.ts && node --version", False),
+    ("rtk git status", False),
+])
+def test_bin_rtk_drops_vitest_version_and_help_probe_rewrites(tmp_path, rewritten, dropped, cli, answer):
+    root, _ = rtk_root(tmp_path)
+    hook_json = json.dumps(answer(rewritten))
+    fake_rtk = root / "opt/rtk/rtk"
+    fake_rtk.write_text(
+        f'#!/bin/bash\necho "$RTK_DB_PATH $*" >> {tmp_path}/rtk-calls\n'
+        f"if [[ $1 == hook ]]; then printf '%s\\n' {shlex.quote(hook_json)}; "
+        f"elif [[ $1 == rewrite ]]; then printf '%s\\n' {shlex.quote(rewritten)}; exit 3; fi\n"
+    )
+    fake_rtk.chmod(0o755)
+    hook = rtk_hook(tmp_path, "agent1", "true", "hook", cli)
+    assert hook.returncode == 0
+    assert hook.stdout == ("" if dropped else f"{hook_json}\n")
+    for rw_args in (("rewrite", "--", "pnpm exec vitest --version"), ("rewrite", "pnpm exec vitest --version")):
+        rw = rtk_hook(tmp_path, "agent1", "true", *rw_args)
+        assert rw.returncode == (1 if dropped else 3)
+        assert rw.stdout == ("" if dropped else f"{rewritten}\n")
 
 
 def test_a_sample_is_a_line_per_seat_with_its_roster_name_and_the_save_keeps_each_record(tmp_path):

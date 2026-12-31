@@ -876,6 +876,24 @@ def test_lane_start_persists_lane_mounts_in_lane_env(tmp_path):
     assert got.returncode == 0 and got.stdout == mounts
 
 
+def test_lane_start_persists_grok_prompt_suggestions_in_lane_env(tmp_path):
+    script = (HERE / "bin/lane-start").read_text()
+    start = script.index('(umask 077; touch "$HOME/.lane-env")')
+    end = script.index("# The app keys a plain Docker lane was given")
+    block = "set -euo pipefail\n" + script[start:end]
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GROK_PROMPT_SUGGESTIONS": "0"}
+    res = subprocess.run(["bash", "-c", block], env=env, capture_output=True, text=True, timeout=10)
+    assert res.returncode == 0, res.stderr
+    got = subprocess.run(
+        ["bash", "-c", '. "$HOME/.lane-env" && printf "%s" "${GROK_PROMPT_SUGGESTIONS-}"'],
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert got.returncode == 0 and got.stdout == "0"
+
+
 @pytest.mark.parametrize(("stage", "gone"), [("rex-keys-x", "rm --force rex-keys-x"), ("rex-lane-x", "rm --force rex-keys-x")])
 def test_a_launch_that_fails_leaves_no_container_with_the_keys(tmp_path, stage, gone):
     lane_in(tmp_path)
