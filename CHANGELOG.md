@@ -7,6 +7,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - Docker lanes: `./lane` lists a machine's lanes at once while its disk is busy. It asked Docker for every field, the size of each lane's files too, which took over a minute, so `up`, `sync`, `board` and `sign-in` hung or found no lane.
 - What a model is good and bad at is a history now: `board models <model>` shows what every run said, with its lane and day. Each run's words used to replace the last one's. The words earlier lanes sent are in it again.
 - `board models` gives a model's average on PRs apart from its work with no PR, and the shared grades count a ticket only once its orchestrator has graded it: a ticket of an earlier run that a lane had only noted something on was counted too.
+- Skills: `wind-down` has the orchestrator save a plan that tickets cite whole, or put each cited section in its ticket, and read back the saved text. A run published a shortened plan whose tickets cited parts it no longer had.
 - `board regression` takes finished work that had no PR, such as switching a feature on, and costs its seat two points. It was refused, so an outage such work caused was on nobody's grade.
 - `board reassign` says whose attempt became an F, with the command that gives the points back when the move was not its doing.
 - Docker lane saves send the current run's masked board outcomes with the workflow end event when available, and retry without them on the older workflow's unknown-field error. The lane image pins `standardenvs` 0.2.15 for service-lane outcomes.
