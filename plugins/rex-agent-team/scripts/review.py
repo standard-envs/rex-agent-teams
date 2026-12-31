@@ -42,9 +42,13 @@ from typing import IO, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
+import minder
+import secrets_hidden
 import team
 
 MODEL = "sonnet"
+# 2026-12-30: 14-round local-review spiral on a 40-line spec (+327 lines) before Stop 2
+LOCAL_REVIEW_ALERT = 3
 # A provider's limit as a CLI prints it: the error starts the line. A finding that speaks of one is no such line.
 RATE_LIMIT = re.compile(
     r"\W*(?:(?:API )?error(?: \(attempt \d+\))?: .*(?:\b429\b|rate.limit|RESOURCE_EXHAUSTED|hit your .*limit)|(?:Error|HTTP) 429\b|rate_limit_error|RESOURCE_EXHAUSTED|You.ve hit your .*limit)",
@@ -190,6 +194,29 @@ def main(argv: list[str] | None = None) -> int:
     except board.BoardError as e:
         print(f"review: reviewed, but the board did not record it: {e}", file=sys.stderr)
         return 2
+    rounds = len(done) + 1
+    if rounds >= LOCAL_REVIEW_ALERT:
+        print(
+            secrets_hidden.hide(
+                f"review: {t['id']} has {rounds} local reviews on this attempt — record valid findings with "
+                f"`board finding {t['id']}` and stop for a redesign on any repeating class"
+            ),
+            file=sys.stderr,
+        )
+        if rounds % LOCAL_REVIEW_ALERT == 0:
+            lead = minder.lead(run)
+            if seat != lead:
+                detail = f" (latest: {why})" if why else ""
+                minder.send(
+                    run,
+                    lead,
+                    secrets_hidden.hide(
+                        f"{t['id']} ({seat}) has {rounds} local reviews on this attempt{detail}: "
+                        "inspect the diff and check whether findings repeat a defect class"
+                    ),
+                    "review",
+                    when_idle=True,
+                )
     return 0
 
 

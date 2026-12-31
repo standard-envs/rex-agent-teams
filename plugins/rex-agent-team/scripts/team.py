@@ -102,8 +102,9 @@ a lock, so ten seats never write over each other and nobody opens the file in an
 
 A pane is busy when one of its last 8 non-blank lines has the harness's working shape: claude
 `esc to interrupt`; codex ` · Working · `, a bullet/spinner status line ending in
-`(... • esc to interrupt)`, or the streaming footer `← for agents · esc to interrupt`
-(idle shows ` · Ready · ` or `← for agents · ? for shortcuts`); agy a braille spinner then
+`(... • esc to interrupt)`, or the streaming footer `← for agents · esc to interrupt` (with or
+without right-aligned badges such as warnings; idle shows ` · Ready · ` or
+`← for agents · ? for shortcuts`); agy a braille spinner then
 text, or the line `esc to cancel`; grok a braille spinner line; cursor-agent a spinner then a word (`⠘⠣ Running`). Plain
 text such as "Working tree clean" is not busy. A message holding a control character (C0 except tab
 and newline, DEL, C1, U+2028/9) is refused with exit 2, sender included. clear refuses a busy pane
@@ -197,7 +198,7 @@ SPINNER = "[⠀-⣿]"  # braille spinner frames
 BUSY_LINE = {
     "claude": re.compile(r"esc to interrupt"),
     "codex": re.compile(
-        rf" · Working · |^\s*(?:[•◦●○]|{SPINNER})\s+\S[^\n]*\([^)\n]*[•·]\s*esc to interrupt(?:\s*[•·][^)\n]*)?\)\s*$|^\s*← for agents · esc to interrupt\s*$"
+        rf" · Working · |^\s*(?:[•◦●○]|{SPINNER})\s+\S[^\n]*\([^)\n]*[•·]\s*esc to interrupt(?:\s*[•·][^)\n]*)?\)\s*$|^\s*← for agents · esc to interrupt(?:\s|$)"
     ),
     "agy": re.compile(
         rf"^\s*{SPINNER}\s*\S|^\s*esc to cancel\s*$"

@@ -431,12 +431,22 @@ def scratch(path: Path, run: str | None) -> bool:
 
 
 def under_cache(path: Path) -> str | None:
-    """The first part of `path` below $HOME/.cache, or None when it is not below it."""
-    try:
-        parts = path.resolve().relative_to((Path.home() / ".cache").resolve()).parts
-    except ValueError:
-        return None
-    return parts[0] if parts else None
+    """The first part of `path` below $HOME/.cache or a writable LANE_MOUNTS `<mount>/.cache`,
+    or None when it is not below any of them."""
+    resolved = path.resolve()
+    roots = [Path.home() / ".cache"]
+    for entry in os.environ.get("LANE_MOUNTS", "").split():
+        mount, _, opts = entry.partition(":")
+        if mount and "ro" not in opts.split(",") and Path(mount).is_absolute():
+            roots.append(Path(mount) / ".cache")
+    for root in roots:
+        try:
+            parts = resolved.relative_to(root.resolve()).parts
+        except ValueError:
+            continue
+        if parts:
+            return parts[0]
+    return None
 
 
 def tickets_of(run: str | None) -> dict[str, Any]:
