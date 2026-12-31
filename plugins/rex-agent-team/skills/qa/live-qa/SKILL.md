@@ -10,18 +10,18 @@ description: "Use for a team ticket of the qa class, and by the orchestrator whe
 You are on MEDIUM or higher and did not build the change. This is a check of the running app, so
 there is no code and no PR.
 
-1. **Access first.** Open the page signed in, before anything else. Use the user's open browser: your
+1. **Access first.** Open the page signed in first. Use the user's open browser: your
    own tab, theirs left alone, yours closed at the end, one seat at a time. In a cloud lane every seat
    has its own `lane-browser`, so seats do not take turns; only a timed measurement another seat's load
    would skew takes turns, and the ticket says so. `lane-browser` writes snapshot YAML files and output under
    `$HOME/.cache/lane-browser/$TEAM_SEAT/` — read them there and never run `find /`. If it isn't signed in,
    block the ticket on the user (`board block <ticket> "<what is missing>" --human`), tell the orchestrator, which
-   asks them in Slack, and do the checks that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
-   is missing, or a page the ticket needs refuses it, block that part `--human` once and check the rest.
-   A check of production logs or the database needs its route from the brief's `Where things are`. When it is
-   not there, ask the orchestrator before you plan, and do the checks that need no route.
-2. **The list.** Start from each PR's "not verified" list and the ticket's goal. Before you write a check, search
-   `origin/main` for each page it names: one run's list asked for a page that no longer existed. Before sweeping a
+   asks them in Slack, and do the checks that don't need it. Owner-only pages need the owner sign-in
+   (`auth-owner.json` in a cloud lane). If it is missing or refused, block that part `--human` once and check the rest.
+   Production log or database checks need their route from the brief's `Where things are`; if missing,
+   ask the orchestrator before planning and check the rest.
+2. **The list.** Start from each PR's "not verified" list and the ticket's goal. Before writing a check,
+   search `origin/main` for each named page: one run asked for a removed page. Before sweeping a
    production list across sign-ins, try one sign-in and one small page first.
 3. **Check the released app.** Merged, green and mocked are not QA. Offline scratch probes under
    `$HOME/.cache` never substitute for verifying the live or real execution path: record what was actually
@@ -33,8 +33,9 @@ there is no code and no PR.
    tracker comment, `board handoff`, and orchestrator message. Before a verdict, list every screenshot you took and open each one, or name the unopened ones on
    the ticket. Record the console verdict and the visible-content verdict separately. A failed console
    criterion keeps the ticket open until it is fixed and rechecked on a released head, even when the page renders.
-6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open; a missing
-   prerequisite or a check you could not run blocks it.
+6. **Pass closes only the board QA ticket** (`board put <id> --done`), never the tracker issue. A
+   failure adds a fix ticket and keeps this one open; a missing prerequisite or a check you could
+   not run blocks it.
 7. **Keep it isolated.** A login or key a check needs goes in the ticket's scratch, through the CLI's
    own config-home variable; check where it wrote before the first call. Before the one allowed paid
    call, apply every header or flag the tool's help says the check needs. To take a key the page shows once,
@@ -47,9 +48,9 @@ there is no code and no PR.
    inside the probe before logging. Emit only the sanitized step, status and error category. Never print
    headers or exception dumps. A diagnostic change alone proves no fix. Repeat the reproduction against
    the deployed repair and name any conditions you could not verify.
-9. **A wait step is done when its state shows.** A step that waits on something (a job, a projection, a
-   rebuild) is marked done only when a result shows that state (a 'still updating' flag read back as
-   false), not when the job it follows succeeded. A wait loop inside `lane-browser run-code` has a fixed maximum: a
+9. **A wait step is done when its state shows.** Mark a wait step (job, projection, rebuild) done
+   only when a readback shows that state (e.g. 'still updating' is false), not when the prior job
+   succeeded. A wait loop inside `lane-browser run-code` has a fixed maximum: a
    failed request never gets a status, and one loop waiting for every status hung for about 12 minutes.
    `lane-browser run-code` runs in Node's ESM context (`require` is undefined — use `await import(...)` or
    plain Playwright/DOM APIs and write files from the shell — and `fetch` has no page origin or cookies, so
@@ -63,7 +64,8 @@ there is no code and no PR.
     only its byte count) on any non-zero exit.
 11. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
    stands, answer with `board answer N` and the spec line.
-12. **Write the result on the tracker issue yourself.**
+12. **Post the QA result as a comment on the tracker issue yourself;** leave its status for the
+    orchestrator to close.
 13. **Privacy on a hosted site.** Record the role, the path without ids, counts and visible state only.
    Never print or paste ids or parts of them, task labels or snapshot text into notes, logs or the
    tracker; select elements by structure and count.

@@ -1249,6 +1249,26 @@ CODEX_0179_WORKING_EXTRA = (
     "› Ask Codex to do anything\n\n"
     "  ← for agents · ? for shortcuts\n"
 )
+CODEX_0179_WORKING_BG = (
+    "• Working (13s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_WORKING_BG_BULLET = (
+    "• Working (13s • esc to interrupt) • 2 background terminals running\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_PAREN_TRAILING_WORDS = (
+    "• Press (2s • esc to interrupt) when the command hangs.\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
+CODEX_0179_COMPLETED_BULLET = (
+    "• Completed checks in 13s · 1 background terminal running\n\n"
+    "› Ask Codex to do anything\n\n"
+    "  ← for agents · ? for shortcuts\n"
+)
 
 CODEX_SEND_ORDERS = [
     lambda r, text: ["--run", r, "send", "codex1", text, "--from", "agent9"],
@@ -1266,6 +1286,8 @@ CODEX_SEND_ORDERS = [
         CODEX_0179_WORKING,
         CODEX_0179_WORKING_TIP,
         CODEX_0179_WORKING_EXTRA,
+        CODEX_0179_WORKING_BG,
+        CODEX_0179_WORKING_BG_BULLET,
         CODEX_0179_STREAMING,
         CODEX_0179_STREAMING_WARNINGS,
         CODEX_0179_STREAMING_TRAILING,
@@ -1285,6 +1307,8 @@ def test_codex_0179_busy_shapes_show_busy_and_refuse_clear(env, capsys, screen):
     [
         CODEX_0179_WORKING,
         CODEX_0179_WORKING_TIP,
+        CODEX_0179_WORKING_BG,
+        CODEX_0179_WORKING_BG_BULLET,
         CODEX_0179_STREAMING,
         CODEX_0179_STREAMING_WARNINGS,
         CODEX_0179_STREAMING_TRAILING,
@@ -1306,6 +1330,8 @@ def test_codex_0179_busy_send_queues_in_inbox_across_option_orders(env, capsys, 
     CODEX_0179_PROSE,
     CODEX_0179_PAREN_PROSE,
     CODEX_0179_BULLET_PROSE,
+    CODEX_0179_PAREN_TRAILING_WORDS,
+    CODEX_0179_COMPLETED_BULLET,
     CODEX_0179_FOOTER_PROSE,
     CODEX_0179_FOOTER_SUFFIX_PROSE,
     "Working tree clean\n  gpt-6.2-sol high · Ready · <repo>\n",
