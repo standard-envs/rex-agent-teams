@@ -476,6 +476,14 @@ def test_a_lane_asks_in_slack_and_waits_an_hour_before_it_ends():
     assert "If only newer questions to the user are left, keep waiting for the answer." in nudge
 
 
+def test_a_plan_that_tickets_cite_is_saved_whole_and_its_text_read_back():
+    skill = " ".join((roles.SKILLS / "everyone/wind-down/SKILL.md").read_text().split())
+    orchestrator = skill.split("## The orchestrator", 1)[1]
+    assert "Redact secrets before writing and read back every saved update's text" in orchestrator
+    assert "Save a plan that tickets cite whole, in parts if needed, or put each cited section in its ticket" in orchestrator
+    assert "never points at it in place of the finding" in skill
+
+
 def test_lane_cleanup_protects_open_work():
     lane = SCRIPTS.parent / "docker-sandbox-environments"
     for path in ("sandbox.md", "docs/problems.md"):
