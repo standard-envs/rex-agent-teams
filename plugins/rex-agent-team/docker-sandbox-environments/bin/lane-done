@@ -40,7 +40,7 @@ if [[ -x /opt/se/se-done ]]; then
     # The service closes the run when it deletes the lane, but only se sends the event that says the team finished.
     if [[ -n ${SE_WORKFLOW_ID-} ]]; then
         export SE_WORKFLOW_RUN; SE_WORKFLOW_RUN=$(basename "${TEAM_RUN:-${SE_WORKFLOW_RUN-}}")
-        if outcomes=$("${LANE_PLUGIN:-/opt/lane/plugin}/scripts/with-python" "${LANE_PLUGIN:-/opt/lane/plugin}/scripts/workflow_outcomes.py"); then
+        if outcomes=$(timeout 30 "${LANE_PLUGIN:-/opt/lane/plugin}/scripts/with-python" "${LANE_PLUGIN:-/opt/lane/plugin}/scripts/workflow_outcomes.py"); then
             if output=$(NO_COLOR=1 timeout 30 se workflow done --outcomes "$outcomes" 2>&1); then
                 :
             else

@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 
+import board
 import store
 
 GRADED = ("outcome", "round", "finding", "reopen", "regression", "mistake", "wrong")
@@ -28,8 +29,7 @@ def outcomes(record):
     """Count graded events in the current run and attribute them to their seats."""
     counts = dict.fromkeys(GRADED, 0)
     seats = {}
-    roster = record.roster_data() or {}
-    agents = roster.get("agents", {})
+    agents = board.roster(record.run)
     for line in record.event_lines():
         if not line.strip():
             continue

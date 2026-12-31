@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import tarfile
@@ -648,6 +649,42 @@ def test_service_done_retries_only_an_unknown_outcomes_option(tmp_path, failure,
     assert [line.strip() for line in (tmp_path / "calls").read_text().splitlines()] == [*calls, "done"]
     assert ("workflow was not told" in result.stderr) == (failure == "service unavailable")
     assert ("board outcomes could not be read" in result.stderr) == unreadable
+
+
+def test_service_done_finishes_when_outcomes_collector_stalls(tmp_path):
+    """A stalled collector cannot prevent a plain end and service finish."""
+    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    plugin = tmp_path / "plugin"
+    (plugin / "bin").mkdir(parents=True)
+    (plugin / "scripts").mkdir()
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    done = tmp_path / "se-done"
+    for path, body in {
+        plugin / "bin/board": "exit 0", plugin / "scripts/with-python": "exec sleep 5",
+        commands / "psql": "exit 0", commands / "lane-commits": "exit 0",
+        commands / "se": 'echo "$*" >> "$HOME/calls"', done: 'echo done >> "$HOME/calls"',
+    }.items():
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+    script = (HERE / "bin/lane-done").read_text().replace("/opt/se/se-done", str(done))
+    script = script.replace('timeout 30 "${LANE_PLUGIN', 'timeout 0.1 "${LANE_PLUGIN')
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}",
+           "TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(plugin), "TEAM_RUN": str(tmp_path / "run"),
+           "SE_WORKFLOW_ID": "trace"}
+    proc = subprocess.Popen(["bash", "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, env=env, text=True, start_new_session=True)
+    timed_out = False
+    try:
+        _, stderr = proc.communicate(input=script, timeout=0.8)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        os.killpg(proc.pid, signal.SIGTERM)
+        _, stderr = proc.communicate(timeout=1)
+    assert not timed_out, "the collector blocked lane completion"
+    assert proc.returncode == 0, stderr
+    assert (tmp_path / "calls").read_text().splitlines() == ["workflow done", "done"]
+    assert "board outcomes could not be read" in stderr
 
 
 @pytest.mark.parametrize(("traced", "se_exit"), [(True, 0), (True, 1), (False, 0)])

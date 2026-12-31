@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import store
 import workflow_outcomes
@@ -62,4 +64,20 @@ def test_empty_board_has_zero_counts(tmp_path):
     assert workflow_outcomes.outcomes(store.FileStore(tmp_path)) == {
         "counts": {"outcome": 0, "round": 0, "finding": 0, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
         "seats": [],
+    }
+
+
+@pytest.mark.parametrize("roster", [
+    [{"tab_title": "agent1", "model": "model-a", "tmux_target": "team:1"}],
+    {"agents": [{"tab_title": "agent1", "model": "model-a", "tmux_target": "team:1"}]},
+    {"agents": {"old-key": {"tab_title": "agent1", "model": "model-a", "tmux_target": "team:1"}}},
+])
+def test_file_board_uses_models_from_supported_rosters(tmp_path, roster):
+    """A roster's tab title determines which model appears on the outcome."""
+    (tmp_path / "agents.json").write_text(json.dumps(roster))
+    (tmp_path / "tickets.jsonl").write_text(json.dumps({"id": "T1", "op": "outcome", "for_seat": "agent1", "rounds": 1}) + "\n")
+    assert workflow_outcomes.outcomes(store.FileStore(tmp_path)) == {
+        "counts": {"outcome": 1, "round": 0, "finding": 0, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
+        "seats": [{"seat": "agent1", "models": ["model-a"], "pr_rounds": 1,
+                   "outcome": 1, "round": 0, "finding": 0, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0}],
     }

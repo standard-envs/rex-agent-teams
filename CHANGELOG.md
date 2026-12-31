@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- On the sandbox service, `lane-done` sends board outcome counts with a traced run's end, falling back to a plain end if the board cannot be read or `se` rejects the option.
+- On the sandbox service, `lane-done` sends board outcome counts with a traced run's end, falling back to a plain end if reading the board fails or times out, or `se` rejects the option.
 - The orchestrator asks you every decision as it comes up, its seats' questions included, so each one reaches Slack. A lane that waits only on you stays up for an hour after the last question before it ends; it used to end in that turn. A lane gets this with its next image.
 - The loopback board opens from sandbox Ports links at `*.localhost` on its port. On the sandbox service, `lane-start` reports the port as **Board** to the local relay and continues if the report fails.
 - `board.py size` on a ticket with no recorded worktree measures the linked git worktree you are in (never a main checkout) and reminds you to record it with `--worktree`. Once the ticket's worktree has more changed lines outside tests than `--lines` plans, it measures them instead and says so. In `orchestrator-loop`, a seat's second hold on the same ticket means another free seat on that rung gets the ticket.
