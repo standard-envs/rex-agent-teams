@@ -3736,28 +3736,67 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def _diff_lines(wt: str, base: str) -> int | None:
+    """Changed lines outside tests and lockfiles in `wt` against the merge base with `base`, or
+    None when git cannot diff it."""
+    out = git(wt, "diff", "--numstat", "--merge-base", base)
+    if out is None:
+        return None
+    lines = 0
+    for row in out.splitlines():
+        added, deleted, path = (row.split("\t", 2) + ["", ""])[:3]
+        if added.isdigit() and deleted.isdigit() and sized(path):
+            lines += int(added) + int(deleted)
+    return lines
+
+
+def _cwd_linked_worktree() -> str | None:
+    """The linked git worktree holding cwd (`.git` is a file, never a main checkout), else None."""
+    try:
+        top = git(os.getcwd(), "rev-parse", "--show-toplevel")
+    except OSError:
+        return None
+    return top if top and (Path(top) / ".git").is_file() else None
+
+
 def cmd_size(run: Path, args: argparse.Namespace) -> int:
     """A ticket's changed lines outside tests and lockfiles, from its worktree against the merge
     base with --base (or --lines, a planned count at Stop 1), checked against max_pr_lines."""
     limit = team_settings(run).get("max_pr_lines")
     tickets = tickets_now(run)
     t = ticket(tickets, args.id)
+    recorded = workdir(t)
+    wt = recorded or _cwd_linked_worktree()
     if args.lines is not None:
         lines, what = args.lines, "planned"
+        # only the ticket's own worktree: a seat planning its next ticket may still sit in the last one's
+        actual = _diff_lines(recorded, args.base) if recorded else 0
+        if actual is None:
+            print(secrets_hidden.hide(f"warning: git could not diff {recorded} against {args.base}; checked --lines only"), file=sys.stderr)
+        elif actual > args.lines:
+            print(f"warning: {t['id']} already has more changes; measured them in place of --lines {args.lines}", file=sys.stderr)
+            lines, what = actual, "changed"
     else:
-        wt = workdir(t)
         if not wt:
-            raise BoardError(f"{t['id']} has no worktree on this machine; pass --lines N")
-        out = git(wt, "diff", "--numstat", "--merge-base", args.base)
-        if out is None:
-            raise BoardError(f"git could not diff {wt} against {args.base}")
-        lines = 0
-        for row in out.splitlines():
-            added, deleted, path = (row.split("\t", 2) + ["", ""])[:3]
-            if added.isdigit() and deleted.isdigit() and sized(path):
-                lines += int(added) + int(deleted)
+            raise BoardError(
+                secrets_hidden.hide(
+                    f"{t['id']} has no worktree on this machine; register it with "
+                    f'`board note {t["id"]} "<line>" --worktree <path>`, or pass --lines N only for a Stop 1 plan'
+                )
+            )
+        lines = _diff_lines(wt, args.base)
+        if lines is None:
+            raise BoardError(secrets_hidden.hide(f"git could not diff {wt} against {args.base}"))
+        if not recorded:
+            print(
+                secrets_hidden.hide(
+                    f"warning: {t['id']} has no recorded worktree; measured {wt}. "
+                    f'Register it with `board note {t["id"]} "<line>" --worktree {shlex.quote(wt)}`'
+                ),
+                file=sys.stderr,
+            )
         what = "changed"
-    line = f"{t['id']}: {lines} {what} lines outside tests and lockfiles"
+    line = secrets_hidden.hide(f"{t['id']}: {lines} {what} lines outside tests and lockfiles")
     if not isinstance(limit, int):
         print(f"{line}; team.toml sets no max_pr_lines")
         return 0

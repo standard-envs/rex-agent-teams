@@ -392,20 +392,42 @@ def test_size_checks_a_planned_count_and_a_worktree_against_max_pr_lines(
         "-m",
         "base",
     )
-    (repo / "app.py").write_text("x = 1\n" * 60)
     (repo / "tests").mkdir()
     (repo / "tests" / "test_app.py").write_text("y = 1\n" * 500)
     git("add", "-A")
     b(run, "add", "page", "--worktree", str(repo), "--seat", "orchestrator")
+    # Stop 1: 0 non-test changed lines (even with test changes) still allows --lines.
+    assert b(run, "size", "T1", "--lines", "90", "--base", "main") == 0
+    assert "T1: 90 planned lines outside tests and lockfiles; max_pr_lines 100" in capsys.readouterr().out
+
+    (repo / "app.py").write_text("x = 1\n" * 60)
+    git("add", "-A")
     assert b(run, "size", "T1", "--base", "main") == 0
     assert (
         "T1: 60 changed lines outside tests and lockfiles; max_pr_lines 100"
         in capsys.readouterr().out
     )
-    (repo / "app.py").write_text("x = 1\n" * 160)
+    # Changes already bigger than the plan are measured in place of --lines.
+    assert b(run, "size", "T1", "--lines", "50", "--base", "main") == 0
+    out, err = capsys.readouterr()
+    assert "T1: 60 changed lines" in out and "in place of --lines 50" in err
+    # A plan bigger than what is changed so far is still checked as planned.
+    assert b(run, "size", "T1", "--lines", "160", "--base", "main") == 1
+    assert "T1: 160 planned lines" in "".join(capsys.readouterr())
+    # A base git cannot diff against leaves the planned count, and says so.
+    assert b(run, "size", "T1", "--lines", "90", "--base", "no-such-branch") == 0
+    out, err = capsys.readouterr()
+    assert "T1: 90 planned lines" in out and "could not diff" in err
+
+    # Boundary: exactly max_pr_lines passes; max_pr_lines + 1 refuses.
+    (repo / "app.py").write_text("x = 1\n" * 100)
+    assert b(run, "size", "T1", "--base", "main") == 0
+    assert "T1: 100 changed lines outside tests and lockfiles; max_pr_lines 100" in capsys.readouterr().out
+    (repo / "app.py").write_text("x = 1\n" * 101)
     assert b(run, "size", "T1", "--base", "main") == 1
     assert "over max_pr_lines 100: split the spec" in capsys.readouterr().err
-    assert b(run, "size", "T1", "--lines", "90") == 0
+    assert b(run, "size", "T1", "--lines", "90", "--base", "main") == 1
+    assert "101 changed lines" in capsys.readouterr().err
 
 
 SPEC = "---\npr: {pr}\ntier: 0\n{extra}needs: []\nunblocks: []\nbranch: eq/{pr}\nstatus: spec\n---\n# PR {pr}: spec\n"
@@ -2065,3 +2087,83 @@ def test_finding_accepts_seat_before_and_after_verb(run):
     assert [(e["by"], e["defect"]) for e in found] == [
         ("agent2", "c1"), ("agent2", "c2"), ("agent2", "c3"), ("agent2", "c4"),
     ]
+
+
+def test_size_unregistered_linked_worktree_non_worktree_and_option_orders(
+    run, tmp_path, capsys, monkeypatch
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda cwd, *a: subprocess.run(
+        ["git", "-C", str(cwd), *a], check=True, capture_output=True
+    )
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "base")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    wt = tmp_path / "wt-t1"
+    git(repo, "worktree", "add", "-q", "-b", "feat/t1", str(wt), "main")
+    subdir = wt / "nested"
+    subdir.mkdir()
+
+    b(run, "add", "unregistered", "--seat", "orchestrator")
+
+    # Outside a linked worktree (both plain dir and main root checkout), board size asks to register or use --lines for Stop 1.
+    for cwd in (tmp_path, repo):
+        monkeypatch.chdir(cwd)
+        capsys.readouterr()
+        assert b(run, "size", "T1") == 2
+        err = capsys.readouterr().err
+        assert "--worktree" in err and "Stop 1" in err
+        assert b(run, "size", "T1", "--lines", "80") == 0
+
+    # Inside an unregistered linked worktree with 0 non-test changes: --lines works in every option order.
+    monkeypatch.chdir(wt)
+    for argv in (
+        ["--run", str(run), "--seat", "agent2", "size", "T1", "--lines", "80"],
+        ["--run", str(run), "size", "--seat", "agent2", "--lines", "80", "T1"],
+        ["--run", str(run), "size", "T1", "--lines", "80", "--seat", "agent2"],
+    ):
+        assert board.main(argv) == 0
+
+    # Write non-test changes in the unregistered linked worktree.
+    (wt / "app.py").write_text("x = 1\n" * 60)
+    git(wt, "add", "-A")
+
+    # From the worktree and a nested subdir: measures diff directly and warns to record --worktree.
+    for cwd in (wt, subdir):
+        monkeypatch.chdir(cwd)
+        capsys.readouterr()
+        assert b(run, "size", "T1") == 0
+        out, err = capsys.readouterr()
+        assert "T1: 60 changed lines outside tests and lockfiles; max_pr_lines 100" in out
+        assert "board note T1" in err and "--worktree" in err and str(wt.resolve()) in err
+
+    # Option orders for --seat, --base, and --lines on the changed unregistered linked worktree.
+    monkeypatch.chdir(wt)
+    for argv in (
+        ["--run", str(run), "--seat", "agent2", "size", "T1", "--base", "main"],
+        ["--run", str(run), "size", "--seat", "agent2", "--base", "main", "T1"],
+        ["--run", str(run), "size", "T1", "--base", "main", "--seat", "agent2"],
+        ["--run", str(run), "size", "--base", "main", "T1"],
+    ):
+        capsys.readouterr()
+        assert board.main(argv) == 0
+        assert "T1: 60 changed lines outside tests and lockfiles; max_pr_lines 100" in capsys.readouterr().out
+
+    # A planned count is not swapped for the changes of a worktree the ticket does not own: a seat
+    # planning its next ticket may still sit in the last one's.
+    capsys.readouterr()
+    assert b(run, "size", "T1", "--lines", "50") == 0
+    assert "T1: 50 planned lines" in capsys.readouterr().out
+
+    # Secret in a worktree path is redacted in stderr warnings.
+    secret = f"ghp_{'a1' * 18}"
+    leaky_wt = tmp_path / secret
+    git(repo, "worktree", "add", "-q", "-b", "feat/secret", str(leaky_wt), "main")
+    (leaky_wt / "app.py").write_text("x = 1\n" * 10)
+    git(leaky_wt, "add", "-A")
+    monkeypatch.chdir(leaky_wt)
+    capsys.readouterr()
+    assert b(run, "size", "T1", "--base", "main") == 0
+    err = capsys.readouterr().err
+    assert "[secret hidden]" in err and secret not in err
