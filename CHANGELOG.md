@@ -9,6 +9,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - `board models` gives a model's average on PRs apart from its work with no PR, and the shared grades count a ticket only once its orchestrator has graded it: a ticket of an earlier run that a lane had only noted something on was counted too.
 - `board regression` takes finished work that had no PR, such as switching a feature on, and costs its seat two points. It was refused, so an outage such work caused was on nobody's grade.
 - `board reassign` says whose attempt became an F, with the command that gives the points back when the move was not its doing.
+- A long message typed into an idle Codex seat over Rex or cmux is submitted when its first Enter is lost, even when its start has scrolled out of the input box. It used to stay there and hold every later message to that seat.
 - Docker lane saves send the current run's masked board outcomes with the workflow end event when available, and retry without them on the older workflow's unknown-field error. The lane image pins `standardenvs` 0.2.15 for service-lane outcomes.
 - On the sandbox service, the message a team gets an hour before its lane stops now tells it to wrap up and run `lane-done`. It only gave the time, and a lead went on merging until the stop. A lane gets this with its next image.
 - On the sandbox service, `lane-done` sends board outcome counts with a traced run's end, falling back to a plain end if reading the board fails or times out, or `se` rejects the option.
