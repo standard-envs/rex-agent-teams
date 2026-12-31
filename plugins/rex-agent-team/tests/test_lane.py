@@ -4459,7 +4459,7 @@ def test_pack_collects_a_traced_runs_masked_outcomes(tmp_path, events, expected)
     (run / "lineup.json").write_text("{}")
     (run / "tickets.jsonl").write_text(events)
     (tmp_path / ".lane-env").write_text(f"export SE_WORKFLOW_ID={WORKFLOW}\n")
-    files, _ = packed(tmp_path)
+    files, _ = packed(tmp_path, timeout='shift; exec "$@"')
     if expected is None:
         assert "lane-saved/outcomes.json" not in files
     else:
