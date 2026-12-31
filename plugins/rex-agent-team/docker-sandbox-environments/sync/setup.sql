@@ -45,7 +45,9 @@ create or replace view events as
 -- writes a row for a ticket of an earlier run that it only noted something on, with points and no words.
 create index if not exists record_grades on record (tbl) where tbl in ('grades', 'notes');
 create or replace view grades as
-    select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model, e.entry
+    select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model, e.entry,
+        -- By ticket: an attempt that was dropped names no PR, and the seat that took over opened one.
+        jsonb_path_exists(t.results, '$[*].pr ? (@ != null)') as with_pr
     from (select distinct on (row->>'team', row->>'ticket') row->>'team' as lane, row->>'ticket' as ticket,
               (row->>'updated_at')::timestamptz as updated_at, row->'results' as results
           from record join lane using (vm) where tbl = 'grades' and row->>'team' = name
@@ -87,8 +89,8 @@ begin
             'fix_rounds', sum((g.entry->>'fix_rounds')::int), 'followups', sum((g.entry->>'followups')::int),
             'regressions', sum((g.entry->>'regressions')::int), 'mistakes', sum((g.entry->>'mistakes')::int),
             -- Apart, as work with no PR has no review rounds to lose points on.
-            'prs', count(g.entry->>'pr'), 'pr_average', round(avg((g.entry->>'points')::numeric) filter (where g.entry->>'pr' is not null), 2),
-            'others', count(*) - count(g.entry->>'pr'), 'other_average', round(avg((g.entry->>'points')::numeric) filter (where g.entry->>'pr' is null), 2),
+            'prs', count(*) filter (where g.with_pr), 'pr_average', round(avg((g.entry->>'points')::numeric) filter (where g.with_pr), 2),
+            'others', count(*) filter (where not g.with_pr), 'other_average', round(avg((g.entry->>'points')::numeric) filter (where not g.with_pr), 2),
             'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))),
         jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'ticket', g.ticket) order by g.updated_at desc, g.lane, g.ticket),
         clock_timestamp()

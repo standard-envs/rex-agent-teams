@@ -80,7 +80,7 @@ psql lanes -c "select model, tickets, average, good_at, bad_at from master_grade
 psql lanes -c "select lane, ticket, model, entry->>'grade' grade, entry->>'what_happened' what_happened from grades order by updated_at desc"
 ```
 
-`master_grades` is built from the lanes' own grades by the function `update_master()`, each time a lane sends new ones. It starts empty: PRs graded before this have points and no words, and are not in it. A ticket counts once its orchestrator has graded it. `metrics` holds the average of the work with a PR (`pr_average`) apart from the rest (`other_average`): only a PR has review rounds to lose points on. `good_at` and `bad_at` keep what every run said, one per line with its lane and day, the newest first. A lane from an image built before this sends no grades and gets none.
+`master_grades` is built from the lanes' own grades by the function `update_master()`, each time a lane sends new ones. It starts empty: PRs graded before this have points and no words, and are not in it. A ticket counts once its orchestrator has graded it. `metrics` holds the average of the attempts at tickets that ended in a PR (`pr_average`) apart from the rest (`other_average`): only a PR has review rounds to lose points on. `good_at` and `bad_at` keep what every run said, one per line with its lane and day, the newest first. A lane from an image built before this sends no grades and gets none.
 
 **The board** is a live page. `./lane board <lane>` opens it through a tunnel only your Mac can use. A comment there reaches the seat on that ticket.
 

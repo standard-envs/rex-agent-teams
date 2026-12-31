@@ -315,7 +315,7 @@ def test_a_regression_of_work_with_no_pr_costs_its_seat_two_points(team, capsys)
     (e,) = saved(team)
     assert (e["agent"], e["grade"], e["regressions"], e["what_happened"]) == ("agent2", "C", 1, "switched search on")
     assert e["deductions"] == [{"points": -2, "why": "search took the site down"}]
-    assert card(team, "agent2")["grade"] == "C"
+    assert (card(team, "agent2")["grade"], card(team, "agent2")["regressions"]) == ("C", 1)
     assert tickets(team)["T2"]["title"].startswith("Audit T1")
     assert board.pick_up_here(team).count("search took the site down") == 2  # the audit's title, and once as what went wrong
 
@@ -341,7 +341,7 @@ def test_models_shows_pr_work_apart_and_what_every_run_said(run, monkeypatch, ca
     monkeypatch.setattr(store.FileStore, "master", lambda self: [master()])
     assert b(run, "models") == 0
     said = capsys.readouterr().out
-    assert "its 2 PRs: C (2.0)" in said
+    assert "its work on PRs: C (2.0) over 2" in said
     assert "with no PR: A (4.0) over 3" in said
     assert "good at: x, 2026-12-31: fast" in said and "careful" not in said and "and 1 earlier: board models m1" in said
     assert b(run, "models", "m1") == 0

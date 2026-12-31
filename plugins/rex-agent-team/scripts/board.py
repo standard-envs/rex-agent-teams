@@ -4600,6 +4600,7 @@ def tally(
         elif op == "deduct" or (op == "grade" and e.get("what_happened")) or (op == "regression" and e.get("for_seat")):
             for card in both(who := str(e.get("for_seat") or ""), str(e.get("model") or "?")):
                 card["judged"].setdefault((tid, who, nth.get((tid, who), 0)), []).append(e)
+                card["regressions"] += op == "regression"
         elif op == "finding" and e.get("for_seat"):
             for card in both(str(e["for_seat"]), str(e.get("model") or "?")):
                 found = card["defects"].setdefault(str(e.get("defect")), [])
@@ -5660,7 +5661,7 @@ def cmd_models(run: Path, args: argparse.Namespace) -> int:
               f"{plural(n['fix_rounds'], 'fix round')}, {plural(n['regressions'], 'regression')}, "
               f"{plural(n['mistakes'], 'mistake')}, {n['median_minutes'] or '?'} minutes a ticket")
         if n.get("prs"):
-            print(f"  its {plural(n['prs'], 'PR')}: {letter(n['pr_average'])} ({n['pr_average']:.1f})")
+            print(f"  its work on PRs: {letter(n['pr_average'])} ({n['pr_average']:.1f}) over {n['prs']}")
         if n.get("others"):
             print(f"  its work with no PR: {letter(n['other_average'])} ({n['other_average']:.1f}) over {n['others']}")
         for k in ("good_at", "bad_at"):  # what each run said, one per line, the newest first
