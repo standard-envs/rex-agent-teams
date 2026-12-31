@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `team send` no longer holds a message for a Cursor seat whose empty prompt shows the suggestion `Approved. Implement the plan.`; it took that for a draft, and even `--force` was held.
 - On the sandbox service, the message a team gets an hour before its lane stops now tells it to wrap up and run `lane-done`. It only gave the time, and a lead went on merging until the stop. A lane gets this with its next image.
 - On the sandbox service, `lane-done` sends board outcome counts with a traced run's end, falling back to a plain end if reading the board fails or times out, or `se` rejects the option.
 - The orchestrator asks you every decision as it comes up, its seats' questions included, so each one reaches Slack. A lane that waits only on you stays up for an hour after the last question before it ends; it used to end in that turn. A lane gets this with its next image.
