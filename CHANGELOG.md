@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Docker lanes: `./lane` lists a machine's lanes at once while its disk is busy. It asked Docker for every field, the size of each lane's files too, which took over a minute, so `up`, `sync`, `board` and `sign-in` hung or found no lane.
 - Docker lane saves send the current run's masked board outcomes with the workflow end event when available, and retry without them on the older workflow's unknown-field error. The lane image pins `standardenvs` 0.2.15 for service-lane outcomes.
 - On the sandbox service, the message a team gets an hour before its lane stops now tells it to wrap up and run `lane-done`. It only gave the time, and a lead went on merging until the stop. A lane gets this with its next image.
 - On the sandbox service, `lane-done` sends board outcome counts with a traced run's end, falling back to a plain end if reading the board fails or times out, or `se` rejects the option.

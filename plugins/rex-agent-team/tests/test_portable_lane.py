@@ -84,6 +84,7 @@ def fake_docker(status: str = "running", has_overlay: bool = False) -> str:
     """Stand-in for docker on a host: logs calls, serves ps/inspect/run/exec/rm/pull/tag/build."""
     return f"""printf '> %s\\n' "$*" >> $HOME/docker-log
 case "$*" in
+    "ps -a --filter label=rex.lane=true --format "*"{{{{json .}}}}"* | "ps -a --filter label=rex.lane=true --format "*Size*) exit 1 ;;  # a busy disk: the sizes never come
     "ps -a --filter label=rex.lane=true --format "*)
         if [[ -e $HOME/container-gone ]]; then exit 0; fi
         st="{status}"

@@ -54,7 +54,8 @@ dock() {  # Docker's sbx, or plain docker when LANE_RUNTIME=docker. Over ssh it 
             "exec "*) far -n "$host" "docker exec$(printf ' %q' "rex-lane-$2" "${@:3}")" ;;
             "rm "*)  # with the container that holds its keys (lane-keys.py) and their network, which an older lane has not
                 far -n "$host" "docker rm --force $(printf %q "rex-lane-$2") || exit; { docker rm --force $(printf %q "rex-keys-$2"); docker network rm $(printf %q "rex-lane-$2"); } >/dev/null 2>&1 || true" ;;
-            "ls --json") far -n "$host" "docker ps -a --filter label=rex.lane=true --format '{{json .}}'" |
+            # Only these fields: asking for all of them has Docker add up each lane's files, over a minute on a busy disk (2026-12-31).
+            "ls --json") far -n "$host" "docker ps -a --filter label=rex.lane=true --format '{\"Names\":{{json .Names}},\"ID\":{{json .ID}},\"State\":{{json .State}}}'" |
                 jq -sc --arg on "$host" 'map({name: (.Names | sub("^rex-lane-"; "")), id: (.ID + "@docker." + $on), status: (if .State == "running" then "running" else .State end)})' ;;
             *) echo "lane: unsupported docker call: $*" >&2; return 1 ;;
         esac
