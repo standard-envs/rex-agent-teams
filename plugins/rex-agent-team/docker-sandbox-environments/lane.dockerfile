@@ -18,8 +18,8 @@ RUN curl -fsSL https://tailscale.com/install.sh -o /tmp/i && sh /tmp/i && rm /tm
 # Postgres is the team's record; lane-start makes its database, so the package must not make one.
 RUN mkdir -p /etc/postgresql-common && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
 # What a repo's own checks and hooks call that Docker's image lacks, and ripgrep for the seats' search for
-# callers (seat-basics). Pi downloads fd if it is missing.
-RUN apt-get update && apt-get install -y --no-install-recommends fd-find file ripgrep build-essential perl postgresql socat tmux \
+# callers (seat-basics). The plugin uses lsof to see the servers a seat left up. Pi downloads fd if it is missing.
+RUN apt-get update && apt-get install -y --no-install-recommends fd-find file lsof ripgrep build-essential perl postgresql socat tmux \
  && rm -rf /var/lib/apt/lists/*
 # rtk, for LANE_RTK only (bin/lane-rtk): its Apache-2.0 build, which is the command filters and not the BUSL engine.
 # Nothing calls it until lane-start sets its hooks up.

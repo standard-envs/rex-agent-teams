@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The lane image includes `lsof`. Without it `board put`, `drop`, `block`, `done` and `worktree-rm` and the stop hook never saw a server a seat left up in a lane, and a repo's tests that need `lsof` were skipped. A lane gets this with its next image.
 - Docker lanes: `./lane` lists a machine's lanes at once while its disk is busy. It asked Docker for every field, the size of each lane's files too, which took over a minute, so `up`, `sync`, `board` and `sign-in` hung or found no lane.
 - `team send` no longer holds a message for a Cursor seat whose empty prompt shows the suggestion `Approved. Implement the plan.`; it took that for a draft, and even `--force` was held.
 - What a model is good and bad at is a history now: `board models <model>` shows what every run said, with its lane and day. Each run's words used to replace the last one's. The words earlier lanes sent are in it again.
