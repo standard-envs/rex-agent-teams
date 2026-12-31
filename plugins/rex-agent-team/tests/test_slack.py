@@ -137,6 +137,9 @@ def test_only_what_the_orchestrator_is_blocked_on_you_for_is_asked_and_once(run,
     slack.say(run, "C1")
     slack.say(run, "C1")
     assert [(m["username"], m["text"]) for m in app.asked()] == [("billing", "<@U1> *T3* Which &lt;plan&gt;?\nyearly &amp; monthly?")]
+    b(run, "orchestrator", "block", "T4", "may it?", "--human")  # it takes over the seat's question
+    slack.say(run, "C1")
+    assert [m["text"] for m in app.asked()][1:] == ["<@U1> *T4* A seat's own\nmay it?"]
 
 
 def test_what_the_orchestrator_writes_on_the_ticket_goes_in_its_thread_once_and_in_order(run, app, monkeypatch):

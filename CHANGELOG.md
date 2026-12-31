@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The orchestrator asks you every decision as it comes up, its seats' questions included, so each one reaches Slack. A lane that waits only on you stays up for an hour after the last question before it ends; it used to end in that turn. A lane gets this with its next image.
 - The loopback board opens from sandbox Ports links at `*.localhost` on its port. On the sandbox service, `lane-start` reports the port as **Board** to the local relay and continues if the report fails.
 - `board.py size` on a ticket with no recorded worktree measures the linked git worktree you are in (never a main checkout) and reminds you to record it with `--worktree`. Once the ticket's worktree has more changed lines outside tests than `--lines` plans, it measures them instead and says so. In `orchestrator-loop`, a seat's second hold on the same ticket means another free seat on that rung gets the ticket.
 - Skills: `orchestrator-loop` routes copy/wording review to a second seat with `noslop` instead of holding PRs on `--human` approval, and treats non-spending console prerequisites (such as accepting terms or data-collection notices required to save or publish an approved change) as covered by the user's go-ahead while keeping spend, billing, deletions, unrequested publications, and unnamed behavior changes gated.
