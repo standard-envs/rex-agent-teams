@@ -101,8 +101,9 @@ log appends one row to RUN_DIR/logbook.md, `| mm-dd HH:MM | SEAT · PR N | EVENT
 a lock, so ten seats never write over each other and nobody opens the file in an editor.
 
 A pane is busy when one of its last 8 non-blank lines has the harness's working shape: claude
-`esc to interrupt`; codex ` · Working · `, a bullet/spinner status line ending in
-`(... • esc to interrupt)`, or the streaming footer `← for agents · esc to interrupt` (with or
+`esc to interrupt`; codex ` · Working · `, a bullet/spinner status line with
+`(... • esc to interrupt)`, alone or before a ` · ...` status such as a running background terminal,
+or the streaming footer `← for agents · esc to interrupt` (with or
 without right-aligned badges such as warnings; idle shows ` · Ready · ` or
 `← for agents · ? for shortcuts`); agy a braille spinner then
 text, or the line `esc to cancel`; grok a braille spinner line; cursor-agent a spinner then a word (`⠘⠣ Running`). Plain
@@ -198,7 +199,7 @@ SPINNER = "[⠀-⣿]"  # braille spinner frames
 BUSY_LINE = {
     "claude": re.compile(r"esc to interrupt"),
     "codex": re.compile(
-        rf" · Working · |^\s*(?:[•◦●○]|{SPINNER})\s+\S[^\n]*\([^)\n]*[•·]\s*esc to interrupt(?:\s*[•·][^)\n]*)?\)\s*$|^\s*← for agents · esc to interrupt(?:\s|$)"
+        rf" · Working · |^\s*(?:[•◦●○]|{SPINNER})\s+\S[^\n]*\([^)\n]*[•·]\s*esc to interrupt(?:\s*[•·][^)\n]*)?\)(?:\s*[•·][^\n]*)?\s*$|^\s*← for agents · esc to interrupt(?:\s|$)"
     ),
     "agy": re.compile(
         rf"^\s*{SPINNER}\s*\S|^\s*esc to cancel\s*$"

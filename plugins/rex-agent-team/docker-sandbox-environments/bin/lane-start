@@ -75,6 +75,9 @@ for v in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
     SE_NAME SE_REPO SE_BRANCH SE_WORKFLOW_ID SE_WORKFLOW_URL SE_WORKFLOW_KEY; do
     [[ ! -v $v ]] || printf 'export %s=%q\n' "$v" "${!v}"
 done > ~/.lane-env
+# Ten seats share a lane's 8 cores, and Vitest takes nearly all of them: 28 of one lane's 49 pushes failed that way, and
+# 3 of 36 at 2 workers (2026-12-30). Only where no value is set, so a command can still be given its own.
+echo 'export VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS-2}' >> ~/.lane-env
 # The app keys a plain Docker lane was given, by the names ./lane listed (LANE_APP_KEYS): made-up ones, for every shell.
 if [[ -s ~/.lane-keys ]]; then
     while read -r v _; do

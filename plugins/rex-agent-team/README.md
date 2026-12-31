@@ -189,6 +189,8 @@ A team that needs files already on its machine gets those folders on a plain Doc
 
 Plain Docker `./lane` forwards `-e LANE_MOUNTS` into the lane container (never the keys container) and `bin/lane-start` exports it into `$HOME/.lane-env`, so `hooks/team_guard.py` permits ticket scratch cleanup under writable `<mount>/.cache/<ticket id>`.
 
+In a lane Vitest runs with 2 workers (`VITEST_MAX_WORKERS=2`), because its ten seats share 8 cores. Put another value in front of a command to give that command more. A team on a Mac or a server of your own keeps Vitest's own count.
+
 Your Mac [warns you about quiet lanes](docker-sandbox-environments/docs/starting.md#how-long-it-lasts) after `LANE_IDLE` seconds (default 1200). A started team gets one nudge per quiet spell and a wrap-up warning with an hour left; when the orchestrator's prompt holds a draft or open prompt and `team send` holds the nudge or wrap-up notice, `lane follow` reports it as held instead of claiming the orchestrator was poked. Before the team starts, the warnings go to you alone. The Mac keeps a receipt in `sync/` for each lane’s latest nudge.
 
 To stop a cloud lane yourself, run `./lane rm billing`. Choose `y` to ask every seat directly to hand off and drop or block unfinished tickets, and wait for acknowledgements; quitting cancels the shutdown and tells the orchestrator to resume. If a seat cannot reply, `now` stops the team and starts the same checked save. The save archives independent nested Git checkouts separately and respects each checkout’s ignore rules. [Manual shutdown](docker-sandbox-environments/docs/ending.md#ending-one-yourself) explains how to leave it running.
