@@ -466,7 +466,7 @@ def test_a_lane_asks_in_slack_and_waits_an_hour_before_it_ends():
 
     loop = text("skills/orchestrator/orchestrator-loop/SKILL.md")
     assert "only a question you block yourself, without `--keep`, reaches them in Slack" in loop
-    assert "told one at a time, once the last is answered or an hour old" in loop
+    assert "Told to ask one at a time, ask the next once the last is answered or an hour old." in loop
     assert "an hour after your last question to the user" in loop and "never hold a lane open" in loop
     ending = text("skills/everyone/wind-down/SKILL.md")
     assert "run `board bg <ASK id> -- sleep 3600` and end your turn" in ending
