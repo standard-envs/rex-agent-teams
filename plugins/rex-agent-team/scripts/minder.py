@@ -16,7 +16,7 @@ is not busy, it sends the roster's lead tab one line of counts when it names a s
 last `counted` row did not (`news`: free seats with a ticket they may take, idle seats with nothing at
 their rung and no ticket of their own in review, taken tickets gone quiet except the orchestrator's own
 and any whose `board bg` or `board ran --bg` job still runs plus non-lead review tickets whose background
-job stopped updating its log, and messages held over ten minutes;
+job stopped updating its log, messages held over ten minutes, and tickets where the person's reply has no answer;
 2026-12-09: 2h27m with no assignment),
 and every NAG seconds reminds it about servers still left running. A seat counts as busy from `team assign`
 on, and a line waits until NAG after the last one sent when it names no late message and no free seat that
@@ -49,6 +49,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 import holds
+import human
 import inbox
 import pg
 import secrets_hidden
@@ -510,7 +511,8 @@ def held_lead(run: Path) -> None:
 
 
 def named(run: Path) -> dict[str, list[str]]:
-    """Who the orchestrator's line of counts names: free seats, idle seats, quiet tickets, seats with a late message."""
+    """Who the orchestrator's line of counts names: free seats, idle seats, quiet tickets, seats with a late
+    message, tickets where the person's reply has no answer."""
     events, seats = board.read_events(run)[0], board.roster(run)
     at = datetime.now(UTC)
     tickets = board.with_assigned(board.fold(events), at)  # a seat just assigned one is busy with it
@@ -538,13 +540,16 @@ def named(run: Path) -> dict[str, list[str]]:
         if s not in leads and team.safe_name(s) not in lead_dirs and _queued_late(run, s, now_ts):
             late_seats.add(s)
     late = sorted(late_seats)
-    return {"free": free, "idle": empty, "quiet": quiet, "late": late, "stalled": stalled}
+    owed = board.unanswered(run, tickets, events)
+    return {"free": free, "idle": empty, "quiet": quiet, "late": late, "stalled": stalled, "owed": owed}
 
 
 def written(who: dict[str, list[str]]) -> str:
     """The line of counts for `named`'s lists, or "" when each is empty."""
     free, empty, quiet, late, stalled = who["free"], who["idle"], who["quiet"], who["late"], who.get("stalled") or []
+    owed = who.get("owed") or []
     parts = [
+        f"{human.name()} replied and nobody answered: {', '.join(owed)}; answer with board comment or close it" if owed else "",
         f"{len(free)} free seat(s) with a ticket they may take: {', '.join(free)}; assign them" if free else "",
         f"{len(empty)} idle seat(s) with nothing on the board at their rung: {', '.join(empty)}; add their work "
         "from the tracker or split a ticket, or tell the user what it waits on" if empty else "",
