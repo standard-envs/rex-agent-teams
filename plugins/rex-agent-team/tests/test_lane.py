@@ -334,15 +334,19 @@ def test_a_saved_event_masks_credential_labels_on_the_mac(tmp_path):
     credential_seat = "sk-" + "z" * 24
     credential_model = "ghp_" + "z" * 36
     local_secret = "local-fixture-value"
+    configured_secret = "mac-configured-fixture-value"
     [card] = REPORT["seats"]
-    report = REPORT | {"seats": [card | {"seat": credential_seat,
-                                         "models": ["model-a", credential_model, local_secret]}]}
+    models = ["model-a", credential_model, local_secret, configured_secret]
+    report = REPORT | {"seats": [card | {"seat": credential_seat, "models": models}]}
     files = TRACED | {"lane-saved/outcomes.json": json.dumps(report).encode()}
     env = {"FIXTURE_API_TOKEN": local_secret}
-    _, run = end(tmp_path, copy_of(files), lane_env=env, curl=app(tmp_path, "200"))
+    curl = app(tmp_path, "200")
+    (tmp_path / ".env").write_text(TRACING + f"LANE_PROXY_KEY={configured_secret}\n")
+    curl = '[[ ! ${LANE_PROXY_KEY+x} ]] || exit 1\n' + curl
+    _, run = end(tmp_path, copy_of(files), lane_env=env, curl=curl)
     assert run.returncode == 0, run.stderr
     masked = "[redacted:credential]"
-    expected = REPORT | {"seats": [card | {"seat": masked, "models": ["model-a", masked, masked]}]}
+    expected = REPORT | {"seats": [card | {"seat": masked, "models": ["model-a", masked, masked, masked]}]}
     matched = sent(tmp_path) == [(END, EVENT | {"outcomes": expected})]
     assert matched, "saved event did not preserve counts and safe labels while masking credentials"
 

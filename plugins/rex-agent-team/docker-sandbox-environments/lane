@@ -278,7 +278,11 @@ ended() {  # <lane> <workflow id> <run> [event] [outcomes file]: tell the workfl
     [[ $2 =~ $uuid && -n $3 ]] || return 0  # not traced. end's id came from the lane, and goes in an address that gets the key
     body=$(jq -nc --arg lane "$1" --arg run "$3" --arg type "${4-}" \
         '(if $type == "" then {} else {type: $type, version: 1} end) + {lane: $lane, run: $run}')
-    if [[ -f ${5-} ]] && report=$("$here/../scripts/with-python" "$here/../scripts/workflow_outcomes.py" --sanitize "$5" 2>/dev/null); then
+    if [[ -f ${5-} ]] && report=$(
+        set -a  # the sanitizer reads configured secrets from its environment
+        . "$here/.env" >/dev/null &&
+            "$here/../scripts/with-python" "$here/../scripts/workflow_outcomes.py" --sanitize "$5"
+    ) 2>/dev/null; then
         body=$(jq -c --argjson outcomes "$report" '. + {outcomes: $outcomes}' <<<"$body")
     fi
     (. "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]]) ||
