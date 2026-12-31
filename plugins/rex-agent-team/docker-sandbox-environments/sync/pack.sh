@@ -3,6 +3,7 @@
 #   files.sha256   the checksum of every other file, for the Mac to check its copy against
 #   session        the orchestrator's session id
 #   workflow_id    the live workflow id, when this lane was connected to one, and run: its run's name there
+#   outcomes.json  the current run's masked board report, when the board could be read and was not empty
 #   counts         how many rows each table of the record has
 #   unpushed/      work that is not on the main branch on GitHub: commits as a git bundle, changes as a patch, new files
 #   panes/         every Rex pane's screen and scrollback as HTML, before the team is stopped
@@ -167,6 +168,19 @@ fi
 
 # A lane that was stopped may come back without its Postgres.
 pg_isready -q -p 5433 || /opt/lane/plugin/server/setup-db 9>&- || echo "the lane's Postgres did not start"
+run_dir=${TEAM_RUNS_ROOT:-$HOME/.local/state/rex-agent-team/mac/runs}/$run
+helper=(/opt/lane/plugin/scripts/with-python /opt/lane/plugin/scripts/workflow_outcomes.py)
+# The Mac supplies this script, so the image may have a helper that ignores flags.
+if [[ -n $workflow && -n $run && -d $run_dir ]] &&
+    capability=$(env -u TEAM_RUN timeout 30 "${helper[@]}" --capabilities 2>/dev/null) &&
+    [[ $capability == masked-omit-empty-v1 ]]; then
+    if TEAM_RUN="$run_dir" timeout 30 "${helper[@]}" --omit-empty > "$keep/outcomes.json"; then
+        [[ -s $keep/outcomes.json ]] || rm -f "$keep/outcomes.json"
+    else
+        rm -f "$keep/outcomes.json"
+        echo "the board outcomes could not be read"
+    fi
+fi
 psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" > "$keep/counts" <<'SQL' || rm -f "$keep/counts"
 select 'events', count(*) from events union all select 'ledger', count(*) from ledger
 union all select 'messages', count(*) from messages union all select 'logbook', count(*) from logbook

@@ -49,7 +49,7 @@ def lane_in(tmp):
     """The scripts that run on the Mac, in a folder with no one's own .env."""
     scripts = tmp.parent / "scripts"
     scripts.mkdir(exist_ok=True)
-    for f in ("with-python",):
+    for f in ("with-python", "workflow_outcomes.py", "secrets_hidden.py"):
         if not (scripts / f).exists():
             shutil.copy(HERE.parent / "scripts" / f, scripts)
     for f in ("lane", "watch", "settings", "secrets-workflow"):
@@ -280,16 +280,21 @@ WORKFLOW = "12345678-1234-4234-8234-123456789abc"
 TRACING = f"LANE_WORKFLOW_ID={WORKFLOW}\nLANE_WORKFLOW_URL=https://example.test/api/ge/\nLANE_WORKFLOW_KEY=workflow-secret\n"
 TRACED = GOOD | {"lane-saved/workflow_id": f"{WORKFLOW}\n".encode(), "lane-saved/run": b"this run\n"}
 EVENT = {"type": "workflow.run.ended", "version": 1, "lane": "x", "run": "this run"}
+REPORT = {
+    "counts": {"outcome": 1, "round": 0, "finding": 0, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
+    "seats": [{"seat": "agent1", "models": ["model-a"], "pr_rounds": 2, "outcome": 1,
+               "round": 0, "finding": 0, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0}],
+}
 
 
-def app(tmp, *codes):
+def app(tmp, *codes, response='{"detail": "from the app"}'):
     """The workflow's settings in .env, and a curl that stands in for its app: it keeps each request in tmp/sent, adds a
     line to tmp/events, and answers with each of `codes` in turn, then with the last. 000 is no answer."""
     (tmp / ".env").write_text(TRACING)
     (tmp / "sent").mkdir()
     return (f"n=$(ls {tmp}/sent/*.args 2>/dev/null | wc -l | tr -d ' '); printf '%s\\n' \"$@\" > {tmp}/sent/$n.args; "
             f"cat > {tmp}/sent/$n.stdin; echo sent >> {tmp}/events; codes=({' '.join(codes)}); c=${{codes[n]:-{codes[-1]}}}; "
-            "[[ $c != 000 ]] || { printf ' 000'; exit 7; }; printf '{\"detail\": \"from the app\"} %s' $c")  # fmt: skip
+            f"[[ $c != 000 ]] || {{ printf ' 000'; exit 7; }}; printf '%s %s' {shlex.quote(response)} $c")  # fmt: skip
 
 
 def sent(tmp):
@@ -314,6 +319,80 @@ def test_a_saved_lane_tells_its_workflow_that_the_run_ended_after_its_saved_row(
     assert "workflow-secret" not in run.stdout + run.stderr
     [kept] = (tmp_path / "saved/x").iterdir()
     assert json.loads((kept / "run.json").read_text())["run"] == "this run"
+
+
+def test_a_saved_lane_sends_its_board_outcomes_with_the_event(tmp_path):
+    """The saved report reaches the workflow with the event."""
+    files = TRACED | {"lane-saved/outcomes.json": json.dumps(REPORT).encode()}
+    deleted, run = end(tmp_path, copy_of(files), curl=app(tmp_path, "200"))
+    assert deleted == ["--cloud rm x --force"] and run.returncode == 0, run.stderr
+    assert sent(tmp_path) == [(END, EVENT | {"outcomes": REPORT})]
+
+
+def test_a_saved_event_masks_credential_labels_on_the_mac(tmp_path):
+    """A saved report from another collector goes through the local masker."""
+    credential_seat = "sk-" + "z" * 24
+    credential_model = "ghp_" + "z" * 36
+    local_secret = "local-fixture-value"
+    configured_secret = "mac-configured-fixture-value"
+    [card] = REPORT["seats"]
+    models = ["model-a", credential_model, local_secret, configured_secret]
+    report = REPORT | {"seats": [card | {"seat": credential_seat, "models": models}]}
+    files = TRACED | {"lane-saved/outcomes.json": json.dumps(report).encode()}
+    env = {"FIXTURE_API_TOKEN": local_secret}
+    curl = app(tmp_path, "200")
+    (tmp_path / ".env").write_text(TRACING + f"LANE_PROXY_KEY={configured_secret}\n")
+    curl = '[[ ! ${LANE_PROXY_KEY+x} ]] || exit 1\n' + curl
+    _, run = end(tmp_path, copy_of(files), lane_env=env, curl=curl)
+    assert run.returncode == 0, run.stderr
+    masked = "[redacted:credential]"
+    expected = REPORT | {"seats": [card | {"seat": masked, "models": ["model-a", masked, masked, masked]}]}
+    matched = sent(tmp_path) == [(END, EVENT | {"outcomes": expected})]
+    assert matched, "saved event did not preserve counts and safe labels while masking credentials"
+
+
+def test_an_old_workflow_rejecting_outcomes_gets_the_event_without_them(tmp_path):
+    """A legacy unknown-field refusal does not lose the end event."""
+    response = json.dumps({"detail": {"code": "bad_field", "message":
+        "send only type, version, lane and run; the workflow is in the address, and the event is for the whole run"}})
+    files = TRACED | {"lane-saved/outcomes.json": json.dumps(REPORT).encode()}
+    deleted, run = end(tmp_path, copy_of(files), curl=app(tmp_path, "422", "200", response=response))
+    assert deleted == ["--cloud rm x --force"] and run.returncode == 0, run.stderr
+    assert sent(tmp_path) == [(END, EVENT | {"outcomes": REPORT}), (END, EVENT)]
+
+
+def test_an_unrelated_bad_field_refusal_is_not_retried_without_outcomes(tmp_path):
+    """Other invalid payloads keep their error visible."""
+    response = json.dumps({"detail": {"code": "bad_field", "message": "run: invalid"}})
+    files = TRACED | {"lane-saved/outcomes.json": json.dumps(REPORT).encode()}
+    _, run = end(tmp_path, copy_of(files), curl=app(tmp_path, "422", response=response))
+    assert sent(tmp_path) == [(END, EVENT | {"outcomes": REPORT})]
+    assert "run: invalid" in run.stderr
+
+
+def test_a_refused_saved_event_can_be_retried_with_its_report(tmp_path):
+    """The printed retry retains the saved report path."""
+    files = TRACED | {"lane-saved/outcomes.json": json.dumps(REPORT).encode()}
+    _, run = end(tmp_path, copy_of(files), curl=app(tmp_path, "403", "200"))
+    [command] = re.findall(r"To send it again: (.*)", run.stderr)
+    env = {"PATH": f"{tmp_path}/bin:{os.environ['PATH']}", "HOME": str(tmp_path)}
+    again = subprocess.run(["bash", "-c", command], cwd="/", env=env, capture_output=True, text=True)
+    assert again.returncode == 0, again.stderr
+    assert sent(tmp_path) == [(END, EVENT | {"outcomes": REPORT})] * 2
+
+
+@pytest.mark.parametrize("content", [
+    b"", b"{broken", b"{}", b'{"counts":{},"seats":[]}\n{"counts":{},"seats":[]}',
+    json.dumps(REPORT | {"counts": REPORT["counts"] | {"round": True}}).encode(),
+    json.dumps(REPORT | {"seats": [REPORT["seats"][0] | {"models": [42]}]}).encode(),
+    json.dumps(REPORT | {"extra": "unexpected"}).encode(),
+])
+def test_a_saved_event_omits_a_missing_or_invalid_report(tmp_path, content):
+    """An unreadable report cannot prevent the normal end event."""
+    files = TRACED | {"lane-saved/outcomes.json": content}
+    _, run = end(tmp_path, copy_of(files), curl=app(tmp_path, "200"))
+    assert run.returncode == 0, run.stderr
+    assert sent(tmp_path) == [(END, EVENT)]
 
 
 @pytest.mark.parametrize(("codes", "times"), [
@@ -366,6 +445,17 @@ def test_a_lane_saved_by_an_earlier_try_still_tells_its_workflow_once_it_is_dele
     deleted, run = end(tmp_path, b"", curl=app(tmp_path, "200"))
     assert deleted == ["--cloud rm x --force"] and "x is saved already" in run.stdout, run.stderr
     assert sent(tmp_path) == [(END, EVENT)]
+
+
+def test_a_kept_save_reuses_its_outcomes_when_deletion_is_retried(tmp_path):
+    """The saved report survives an earlier attempt to remove the lane."""
+    kept = tmp_path / "saved/x/2026-01-04-090653-sbx_1"
+    (kept / "lane-saved").mkdir(parents=True)
+    (kept / "run.json").write_text(json.dumps({"lane": "x", "vm": "sbx_1", "workflow_id": WORKFLOW, "run": "this run"}))
+    (kept / "lane-saved/outcomes.json").write_text(json.dumps(REPORT))
+    deleted, run = end(tmp_path, b"", curl=app(tmp_path, "200"))
+    assert deleted == ["--cloud rm x --force"] and run.returncode == 0, run.stderr
+    assert sent(tmp_path) == [(END, EVENT | {"outcomes": REPORT})]
 
 
 def test_a_reading_that_is_not_json_is_null_and_the_run_still_saved(tmp_path):
@@ -4375,11 +4465,51 @@ def packed(tmp, **commands):
     shm = tmp / "shm"
     shm.mkdir()
     script = (HERE / "sync/pack.sh").read_text().replace("/dev/shm", str(shm))
+    script = script.replace("/opt/lane/plugin/scripts/", str(HERE.parent / "scripts") + "/")
     script = script[:script.index("seat_of()")] + script[script.index("export GIT_OPTIONAL_LOCKS"):]
     run = subprocess.run(["bash", "-s"], check=False, input=single_list_pack(script).encode(), capture_output=True, env=env)
     assert run.returncode == 0, run.stderr
     with tarfile.open(fileobj=io.BytesIO(run.stdout)) as tar:
         return {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}, run.stderr.decode()
+
+
+@pytest.mark.parametrize(("events", "expected"), [
+    ('{"id":"T1","op":"outcome","for_seat":"/home/private","rounds":2}\n', 1),
+    ('{"id":"T1","op":"note"}\n', 0),
+    ("", None),
+    ("{broken\n", None),
+])
+def test_pack_collects_a_traced_runs_masked_outcomes(tmp_path, events, expected):
+    """Archive a nonempty readable board and omit empty or unreadable ones."""
+    run = tmp_path / ".local/state/rex-agent-team/mac/runs/current"
+    run.mkdir(parents=True)
+    (run / "lineup.json").write_text("{}")
+    (run / "tickets.jsonl").write_text(events)
+    (tmp_path / ".lane-env").write_text(f"export SE_WORKFLOW_ID={WORKFLOW}\n")
+    files, _ = packed(tmp_path, timeout='shift; exec "$@"')
+    if expected is None:
+        assert "lane-saved/outcomes.json" not in files
+    else:
+        assert "lane-saved/outcomes.json" in files
+        report = json.loads(files["lane-saved/outcomes.json"])
+        assert report["counts"]["outcome"] == expected
+        assert report["seats"] == ([{"seat": "other", "models": [], "pr_rounds": 2,
+                                    "outcome": 1, "round": 0, "finding": 0, "reopen": 0,
+                                    "regression": 0, "mistake": 0, "wrong": 0}] if expected else [])
+        assert hashlib.sha256(files["lane-saved/outcomes.json"]).hexdigest().encode() in files["lane-saved/files.sha256"]
+
+
+def test_pack_omits_outcomes_from_a_flag_blind_helper(tmp_path):
+    """An older image answers every command with a report instead of a capability."""
+    run = tmp_path / ".local/state/rex-agent-team/mac/runs/current"
+    run.mkdir(parents=True)
+    (run / "lineup.json").write_text("{}")
+    (tmp_path / ".lane-env").write_text(f"export SE_WORKFLOW_ID={WORKFLOW}\n")
+    old_report = shlex.quote(json.dumps(REPORT))
+    files, _ = packed(tmp_path, timeout=f"printf '%s\\n' {old_report}")
+    assert "lane-saved/outcomes.json" not in files
+    assert b"lane-saved/outcomes.json" not in files["lane-saved/files.sha256"]
+    assert files[LOG] == b"trace"
 
 
 def test_the_save_sends_the_second_of_two_names_a_mac_cannot_tell_apart_under_a_name_of_its_own(tmp_path):
@@ -4990,7 +5120,7 @@ def test_lane_image_checks_the_seats_tools():
 def test_the_lane_image_installs_the_pinned_workflow_cli():
     image = (HERE / "lane.dockerfile").read_text()
     _, seat = image.split("USER agent", 1)
-    assert "RUN uv tool install standardenvs==0.2.9\n" in seat
+    assert "RUN uv tool install standardenvs==0.2.15\n" in seat
 
 
 def stage_workflow(tmp_path, env=None, dotenv="", curl=None):

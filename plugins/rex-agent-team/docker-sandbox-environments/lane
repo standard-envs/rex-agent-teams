@@ -272,12 +272,19 @@ copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
         sleep 3
     done
 }
-ended() {  # <lane> <workflow id> <run> [event]: tell the workflow at LANE_WORKFLOW_URL that its run is over; with the event, that it
+ended() {  # <lane> <workflow id> <run> [event] [outcomes file]: tell the workflow at LANE_WORKFLOW_URL that its run is over; with the event, that it
     # is saved too, which can start a round there. Either may be sent twice. The key goes to curl on a pipe, so no process list shows it.
-    local body answer code= try bad=0
+    local body answer report= code= try bad=0
     [[ $2 =~ $uuid && -n $3 ]] || return 0  # not traced. end's id came from the lane, and goes in an address that gets the key
     body=$(jq -nc --arg lane "$1" --arg run "$3" --arg type "${4-}" \
         '(if $type == "" then {} else {type: $type, version: 1} end) + {lane: $lane, run: $run}')
+    if [[ -f ${5-} ]] && report=$(
+        set -a  # the sanitizer reads configured secrets from its environment
+        . "$here/.env" >/dev/null &&
+            "$here/../scripts/with-python" "$here/../scripts/workflow_outcomes.py" --sanitize "$5"
+    ) 2>/dev/null; then
+        body=$(jq -c --argjson outcomes "$report" '. + {outcomes: $outcomes}' <<<"$body")
+    fi
     (. "$here/.env" && [[ ${LANE_WORKFLOW_URL-} =~ $workflow_address ]]) ||
         bad=1 code="LANE_WORKFLOW_URL in .env must be https://, or http:// on localhost only"
     for ((try = 0; !bad; try++)); do
@@ -287,6 +294,11 @@ ended() {  # <lane> <workflow id> <run> [event]: tell the workflow at LANE_WORKF
                 "${LANE_WORKFLOW_URL%/}/workflows/$2/end") || true
         code=${answer##* }
         [[ $code != 200 ]] || { echo "Told its workflow that $1's run $3 ended"; return 0; }
+        if [[ $code == 422 && -n ${report-} ]] && jq -e '.detail.code == "bad_field" and .detail.message == "send only type, version, lane and run; the workflow is in the address, and the event is for the whole run"' <<<"${answer% *}" >/dev/null 2>&1; then
+            body=$(jq -c 'del(.outcomes)' <<<"$body")
+            report=
+            continue
+        fi
         [[ $code == 000 || $code == 5* ]] && ((try < tries)) || break
         sleep 3
     done
@@ -463,7 +475,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
     # Last, as a round may start from it. The lane is saved and gone by now, whatever the workflow answers.
     # Also when that row failed: the event names the run in the app, not the row, and after lane-done nothing else ends that run.
-    ended "$lane" "$(jq -r '.workflow_id // ""' "$dir/run.json")" "$(jq -r '.run // ""' "$dir/run.json")" workflow.run.ended || true
+    ended "$lane" "$(jq -r '.workflow_id // ""' "$dir/run.json")" "$(jq -r '.run // ""' "$dir/run.json")" workflow.run.ended "$dir/lane-saved/outcomes.json" || true
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
 poke() { say_to_lead "$(ref "$1" "$2")" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
@@ -1190,7 +1202,7 @@ EOF
         [[ -n ${LANE_LINEAR_KEY-} ]] || { echo "lane: set LANE_LINEAR_KEY in .env, a Linear key that can read (docs/setup.md, step 7)" >&2; exit 2; }
         linear "${2:-$saved/linear-boards}/$(date +%F-%H%M%S)" ;;
     follow) [[ $# == 3 || $# == 4 ]] || usage; follow "${@:2}" ;;  # what sync leaves running
-    ended) [[ $# == 4 || $# == 5 ]] || usage; ended "${@:2}" ;;  # what a send that failed prints
+    ended) [[ $# == 4 || $# == 5 || $# == 6 ]] || usage; ended "${@:2}" ;;  # what a send that failed prints
     ls)
         if [[ $runtime == se ]]; then
             lanes | jq -r '.[] | [.name, .status, .id] | @tsv'
