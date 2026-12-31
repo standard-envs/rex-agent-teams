@@ -82,8 +82,9 @@ reassignment. Check `git worktree list` against the board at wind-down. Record a
 and who owns it in the handoff.
 At every merge, hold and stop, reconcile `board handoff` and `board left` with the project description
 and issue comments. Use the tracker tools to update superseded decisions, owners and unverified work.
-Redact secrets before writing and read back every saved update, including your own. Keep outstanding
-checks open after merge until verified.
+Redact secrets before writing and read back every saved update's text, including your own. Save a plan that
+tickets cite whole, in parts if needed, or put each cited section in its ticket. Keep outstanding checks open
+after merge until verified.
 
 **"Pick up here": one issue per run, in the project being worked on** (on GitHub, the master-list
 issue; on Linear, an issue titled 'Pick up here: <run>' in the run's project, made at the start with the
@@ -95,9 +96,7 @@ patch written from memory is refused whole. `board handoff` with no ticket
 prints the text and names the open tickets with no line. When a ticket's work stops, its state also goes
 on its tracker issue as a comment. Before posting or correcting a cause, compare the final control,
 actual inputs, affected rows and measured outcome. Mark any unsupported explanation unverified.
-The next team may be on another machine, so write in what a plan, log
-or script found, never only its path. Carry only this project's items. Other projects' waiting items are
-one line naming their own issue.
+Carry only this project's items. Other projects' waiting items are one line naming their own issue.
 Its first line names the previous run's Pick-up-here issue on this board, and that issue gets a comment
 linking forward to the new one when you open it. Never post this run's handoff on an earlier run's issue.
 
