@@ -1533,6 +1533,36 @@ def test_a_cursor_or_pi_prompt_holding_a_draft_is_not_typed_into(env, capsys, se
     assert [k[-1] for k in keys(env)][-2:] == ["[from orchestrator] hello", "Enter"]
 
 
+SUGGESTION = "Approved. Implement the plan."  # Cursor's agent, after a plan (captured live 2026-12-30)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["agent11", "approved"],
+        ["--force", "agent11", "approved"],
+        ["agent11", "approved", "--force"],
+        ["agent11", "approved", "--when-idle"],
+        ["agent11", "approved", "--held"],
+    ],
+)
+def test_a_cursor_prompt_showing_only_its_plan_suggestion_is_typed_into(env, capsys, argv):
+    with_cursor_seat(env)
+    pane(env, "%34", GROK_BOX.format(SUGGESTION))
+    assert team(env, "send", *argv) == 0
+    assert "held" not in capsys.readouterr().out
+    assert [k[-1] for k in keys(env)] == ["C-u", "[from orchestrator] approved", "Enter"]
+
+
+@pytest.mark.parametrize("text", ["Approved. Implement", SUGGESTION + " But skip step 2"])
+def test_a_cursor_draft_that_only_resembles_the_suggestion_is_held(env, capsys, text):
+    with_cursor_seat(env)
+    pane(env, "%34", GROK_BOX.format(text))
+    assert team(env, "send", "agent11", "approved", "--force") == 0
+    assert "held: agent11 has a draft" in capsys.readouterr().out
+    assert keys(env) == [] and held_texts(env, "agent11") == ["approved"]
+
+
 @pytest.mark.parametrize(
     "argv",
     [

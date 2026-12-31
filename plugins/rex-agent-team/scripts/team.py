@@ -251,8 +251,11 @@ BORDER = re.compile(r"^[╭┌]?─{3,}[╮┐]?$")
 NO_DRAFT = {
     "claude": re.compile(r'^Try "'),
     "codex": re.compile(r"^Ask Codex to do anything$"),
-    # Cursor's agent keeps the last prompt in its box: a line the team typed there is no draft
-    "cursor-agent": re.compile(r"^(?:Add a follow-up|Plan, search, build anything|\[from )"),
+    # Cursor's agent keeps the last prompt in its box: a line the team typed there is no draft. After a
+    # plan it suggests `Approved. Implement the plan.` (captured live 2026-12-30)
+    "cursor-agent": re.compile(
+        r"^(?:Add a follow-up|Plan, search, build anything|\[from |Approved\. Implement the plan\.$)"
+    ),
 }
 # A character that must never reach a pane: C0 controls except tab and newline, DEL, C1, LS and PS.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
