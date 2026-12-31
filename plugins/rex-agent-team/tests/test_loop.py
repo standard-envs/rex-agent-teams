@@ -471,7 +471,9 @@ def test_a_lane_asks_in_slack_and_waits_an_hour_before_it_ends():
     assert "only its own questions reach them in Slack" in text("skills/everyone/seat-basics/SKILL.md")
     # the lane's brief and the Mac's nudge give the same order
     assert "give them an hour to answer first" in text("docker-sandbox-environments/sandbox.md")
-    assert "on a question the user has had for an hour" in text("docker-sandbox-environments/lane")
+    nudge = text("docker-sandbox-environments/lane")
+    assert "on a question the user has had for an hour" in nudge
+    assert "If only newer questions to the user are left, keep waiting for the answer." in nudge
 
 
 def test_lane_cleanup_protects_open_work():
