@@ -568,6 +568,87 @@ def test_service_done_requests_finish_after_board_and_record(tmp_path):
     assert "service" in result.stdout.lower()
 
 
+def test_service_done_sends_board_outcomes(tmp_path):
+    """A traced lane sends its board's graded events before the service ends it."""
+    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    run = tmp_path / "run"
+    run.mkdir()
+    events = [
+        {"id": "T1", "op": "outcome", "for_seat": "agent1", "rounds": 2},
+        {"id": "T1", "op": "finding", "for_seat": "agent1"},
+        {"id": "T2", "op": "round", "seat": "agent2"},
+    ]
+    (run / "tickets.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    (run / "agents.json").write_text(json.dumps({"agents": {
+        "agent1": {"model": "model-a"}, "agent2": {"model": "model-b"},
+    }}))
+    plugin = tmp_path / "plugin"
+    (plugin / "bin").mkdir(parents=True)
+    (plugin / "scripts").symlink_to(HERE.parent / "scripts", target_is_directory=True)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    done = tmp_path / "se-done"
+    for path, body in {
+        plugin / "bin/board": "exit 0", commands / "psql": "exit 0",
+        commands / "lane-commits": "exit 0", commands / "timeout": 'shift; exec "$@"',
+        commands / "se": 'printf "%s\\n" "$@" > "$HOME/se-args"', done: "exit 0",
+    }.items():
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+    script = (HERE / "bin/lane-done").read_text().replace("/opt/se/se-done", str(done))
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}",
+           "TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(plugin), "TEAM_RUN": str(run),
+           "SE_WORKFLOW_ID": "trace"}
+    result = subprocess.run(["bash", "-s"], check=False, input=script, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    args = (tmp_path / "se-args").read_text().splitlines()
+    assert args[:3] == ["workflow", "done", "--outcomes"]
+    assert json.loads(args[3]) == {
+        "counts": {"outcome": 1, "round": 1, "finding": 1, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
+        "seats": [
+            {"seat": "agent1", "models": ["model-a"], "pr_rounds": 2, "outcome": 1, "round": 0, "finding": 1, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
+            {"seat": "agent2", "models": ["model-b"], "pr_rounds": 0, "outcome": 0, "round": 1, "finding": 0, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
+        ],
+    }
+
+
+@pytest.mark.parametrize(("failure", "calls", "unreadable"), [
+    ("No such option: --outcomes", ["workflow done --outcomes", "workflow done"], False),
+    ("service unavailable", ["workflow done --outcomes"], False),
+    ("unused", ["workflow done"], True),
+])
+def test_service_done_retries_only_an_unknown_outcomes_option(tmp_path, failure, calls, unreadable):
+    """An older CLI gets a plain end; another failure does not duplicate an end."""
+    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    run = tmp_path / "run"
+    run.mkdir()
+    if unreadable:
+        (run / "tickets.jsonl").write_text("not json\n")
+    plugin = tmp_path / "plugin"
+    (plugin / "bin").mkdir(parents=True)
+    (plugin / "scripts").symlink_to(HERE.parent / "scripts", target_is_directory=True)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    done = tmp_path / "se-done"
+    for path, body in {
+        plugin / "bin/board": "exit 0", commands / "psql": "exit 0",
+        commands / "lane-commits": "exit 0", commands / "timeout": 'shift; exec "$@"',
+        commands / "se": f'echo "$1 $2 $3" >> "$HOME/calls"; if [[ $# == 4 ]]; then echo "{failure}" >&2; exit 2; fi',
+        done: 'echo done >> "$HOME/calls"',
+    }.items():
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+    script = (HERE / "bin/lane-done").read_text().replace("/opt/se/se-done", str(done))
+    env = {"HOME": str(tmp_path), "PATH": f"{commands}:{os.environ['PATH']}",
+           "TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(plugin), "TEAM_RUN": str(run),
+           "SE_WORKFLOW_ID": "trace"}
+    result = subprocess.run(["bash", "-s"], check=False, input=script, env=env, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert [line.strip() for line in (tmp_path / "calls").read_text().splitlines()] == [*calls, "done"]
+    assert ("workflow was not told" in result.stderr) == (failure == "service unavailable")
+    assert ("board outcomes could not be read" in result.stderr) == unreadable
+
+
 @pytest.mark.parametrize(("traced", "se_exit"), [(True, 0), (True, 1), (False, 0)])
 def test_service_done_tells_the_workflow_before_the_service_ends_the_lane(tmp_path, traced, se_exit):
     """The run's end reaches the workflow under the run's own name, and a refusal does not keep the lane up."""

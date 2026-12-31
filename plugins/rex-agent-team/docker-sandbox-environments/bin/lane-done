@@ -38,8 +38,21 @@ SQL
 fi
 if [[ -x /opt/se/se-done ]]; then
     # The service closes the run when it deletes the lane, but only se sends the event that says the team finished.
-    [[ -z ${SE_WORKFLOW_ID-} ]] || SE_WORKFLOW_RUN=$(basename "${TEAM_RUN:-${SE_WORKFLOW_RUN-}}") timeout 30 se workflow done >/dev/null 2>&1 ||
-        echo "lane-done: its workflow was not told that the run ended" >&2
+    if [[ -n ${SE_WORKFLOW_ID-} ]]; then
+        export SE_WORKFLOW_RUN; SE_WORKFLOW_RUN=$(basename "${TEAM_RUN:-${SE_WORKFLOW_RUN-}}")
+        if outcomes=$("${LANE_PLUGIN:-/opt/lane/plugin}/scripts/with-python" "${LANE_PLUGIN:-/opt/lane/plugin}/scripts/workflow_outcomes.py"); then
+            if output=$(NO_COLOR=1 timeout 30 se workflow done --outcomes "$outcomes" 2>&1); then
+                :
+            elif [[ $output == *"No such option: --outcomes"* || $output == *"unrecognized arguments: --outcomes"* ]]; then
+                timeout 30 se workflow done >/dev/null 2>&1 || echo "lane-done: its workflow was not told that the run ended" >&2
+            else
+                echo "lane-done: its workflow was not told that the run ended" >&2
+            fi
+        else
+            echo "lane-done: board outcomes could not be read" >&2
+            timeout 30 se workflow done >/dev/null 2>&1 || echo "lane-done: its workflow was not told that the run ended" >&2
+        fi
+    fi
     /opt/se/se-done
     echo "Signalled. The service will save everything and delete this lane. Stop here."
 else
