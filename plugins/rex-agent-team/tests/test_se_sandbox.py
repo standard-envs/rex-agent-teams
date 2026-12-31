@@ -463,7 +463,7 @@ def test_service_resolves_project_before_setup(tmp_path, mounted, branch, other)
 
 @pytest.mark.parametrize("status,expected", [(0, 0), (3, 0), (4, 0), (1, 1), (2, 2), (17, 17)])
 def test_warning_hook_forwards_actual_service_message(tmp_path, status, expected):
-    """Forward the service warning once and distinguish sent notices from failures."""
+    """Forward the service warning once with the wrap-up steps, and distinguish sent notices from failures."""
     hook = HERE / "bin/se-on-warning"
     assert hook.is_file()
     root = tmp_path / "plugin/bin"
@@ -479,11 +479,11 @@ def test_warning_hook_forwards_actual_service_message(tmp_path, status, expected
     env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "SE_WARNING_MESSAGE": "Expires soon. It is stopped then and its files are kept.", "SE_ON_TIMEOUT": "stop"}
     result = subprocess.run(["bash", "-s"], check=False, input=script, env=env, text=True, capture_output=True)
     assert result.returncode == expected, result.stderr
-    sent = (tmp_path / "team-args").read_text()
-    assert sent.splitlines() == [
-        "--run", str(run), "send", "orchestrator", env["SE_WARNING_MESSAGE"], "--from", "minder", "--when-idle",
-    ]
-    assert "lane-done" not in sent
+    sent = (tmp_path / "team-args").read_text().splitlines()
+    message = sent.pop(4)
+    assert sent == ["--run", str(run), "send", "orchestrator", "--from", "minder", "--when-idle"]
+    assert message.startswith(env["SE_WARNING_MESSAGE"] + " Wrap up now: ")
+    assert message.endswith("write the handoff, then run lane-done.")
 
 
 def test_diverged_branch_leaves_main_status_clean(tmp_path):
