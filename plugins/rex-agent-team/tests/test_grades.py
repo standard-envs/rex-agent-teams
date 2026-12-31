@@ -304,3 +304,53 @@ def test_cards_name_the_finished_tickets_nobody_graded(team, capsys):
 def test_a_run_with_no_lanes_grades_says_so(team, capsys):
     assert b(team, "models") == 0
     assert "No grades from other lanes yet" in capsys.readouterr().out
+
+
+def test_a_regression_of_work_with_no_pr_costs_its_seat_two_points(team, capsys):
+    started(team)
+    assert b(team, "regression", "T1", "search is down", *ORCH) == 1  # still being worked on
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "switched search on", *WORDS, *ORCH)
+    assert b(team, "regression", "T1", "search took the site down", *ORCH) == 0
+    (e,) = saved(team)
+    assert (e["agent"], e["grade"], e["regressions"], e["what_happened"]) == ("agent2", "C", 1, "switched search on")
+    assert e["deductions"] == [{"points": -2, "why": "search took the site down"}]
+    assert card(team, "agent2")["grade"] == "C"
+    assert tickets(team)["T2"]["title"].startswith("Audit T1")
+    assert board.pick_up_here(team).count("search took the site down") == 2  # the audit's title, and once as what went wrong
+
+
+def test_a_move_says_whose_f_it_is_and_how_to_give_it_back(team, capsys):
+    started(team)
+    capsys.readouterr()
+    assert b(team, "reassign", "T1", "agent1", "the user moved agent2 to other work", *ORCH) == 0
+    said = capsys.readouterr().out
+    assert 'board grade T1 "<why>" --for agent2 --give-back 4' in said
+    b(team, "grade", "T1", "the user moved it", "--for", "agent2", "--give-back", "4", *ORCH)
+    assert card(team, "agent2")["grade"] == "A"
+
+
+def master(**changed):
+    """One model's row of the shared table, as sync/setup.sql builds it."""
+    return {"model": "m1", "tickets": 5, "average": 3.4, "good_at": "x, 2026-12-31: fast\ny, 2026-12-30: careful",
+            "bad_at": None, "results": [], "metrics": {"fix_rounds": 2, "regressions": 0, "mistakes": 7, "median_minutes": 9,
+            "prs": 2, "pr_average": 2.0, "others": 3, "other_average": 4.0} | changed}  # fmt: skip
+
+
+def test_models_shows_pr_work_apart_and_what_every_run_said(run, monkeypatch, capsys):
+    monkeypatch.setattr(store.FileStore, "master", lambda self: [master()])
+    assert b(run, "models") == 0
+    said = capsys.readouterr().out
+    assert "its 2 PRs: C (2.0)" in said
+    assert "with no PR: A (4.0) over 3" in said
+    assert "good at: x, 2026-12-31: fast" in said and "careful" not in said and "and 1 earlier: board models m1" in said
+    assert b(run, "models", "m1") == 0
+    assert "y, 2026-12-30: careful" in capsys.readouterr().out
+
+
+def test_models_reads_a_row_from_before_the_averages_were_apart(run, monkeypatch, capsys):
+    old = master()
+    old["metrics"] = {k: old["metrics"][k] for k in ("fix_rounds", "regressions", "mistakes", "median_minutes")}
+    monkeypatch.setattr(store.FileStore, "master", lambda self: [old])
+    assert b(run, "models") == 0
+    assert "its " not in capsys.readouterr().out

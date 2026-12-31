@@ -41,7 +41,8 @@ create or replace view events as
 -- What each agent's work on each ticket was worth, from the newest copy of the ticket's row: carried rows are under
 -- every lane that had them. An entry the agent was graded again after is left out, and so is another team's: one that a
 -- lane's agents started to try the plugin. A row that is not a list of points is left out too, so that one lane's cannot
--- keep every lane's from being added up.
+-- keep every lane's from being added up. A ticket counts once its orchestrator has graded an attempt at it: a lane also
+-- writes a row for a ticket of an earlier run that it only noted something on, with points and no words.
 create index if not exists record_grades on record (tbl) where tbl in ('grades', 'notes');
 create or replace view grades as
     select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model, e.entry
@@ -50,14 +51,15 @@ create or replace view grades as
           from record join lane using (vm) where tbl = 'grades' and row->>'team' = name
           order by row->>'team', row->>'ticket', (row->>'updated_at')::timestamptz desc) t,
         jsonb_array_elements(case jsonb_typeof(t.results) when 'array' then t.results else '[]' end) as e (entry)
-    where not e.entry ? 'replaced' and jsonb_typeof(e.entry->'points') = 'number';
+    where not e.entry ? 'replaced' and jsonb_typeof(e.entry->'points') = 'number'
+        and jsonb_path_exists(t.results, '$[*].graded_at ? (@ != null)');
 -- Every lane's grades by model, worked out again by mac.sql when a copy brings one, and sent to each lane by ./lane follow.
 -- The same table as in a lane (schema/006-grades.sql). An orchestrator's own deductions are not its model's work.
 create table if not exists master_grades (
     model text primary key,
     tickets int not null,
     average numeric not null,  -- in points: 4 is an A
-    good_at text,
+    good_at text,  -- what each run said, one per line, the newest first
     bad_at text,
     metrics jsonb not null,
     results jsonb not null,
@@ -70,16 +72,23 @@ begin
         select from grades g where g.model = m.model and g.entry->>'agent' <> 'orchestrator');
     insert into master_grades as m
     with said as (
-        select distinct on (row->>'key') row->>'key' as key, row->>'value' as text
-        from record join lane using (vm) where tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:' and row->>'team' = name
-        order by row->>'key', (row->>'ts')::timestamptz desc
+        select what, model, string_agg(format('%s, %s: %s', lane, to_char(ts, 'YYYY-MM-DD'), text), E'\n' order by ts desc, lane) as text
+        from (
+            -- A lane starts with the notes of the last one of its name, so one note is under both.
+            select distinct name as lane, split_part(row->>'key', ':', 1) as what,
+                substring(row->>'key' from ':([^ ]+)') as model, (row->>'ts')::timestamptz as ts, row->>'value' as text
+            from record join lane using (vm) where tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:' and row->>'team' = name
+        ) n group by what, model
     )
     select g.model, count(distinct (g.lane, g.ticket)), round(avg((g.entry->>'points')::numeric), 2),
-        (select text from said where key = 'good_at:' || g.model),
-        (select text from said where key = 'bad_at:' || g.model),
+        (select text from said where what = 'good_at' and said.model = g.model),
+        (select text from said where what = 'bad_at' and said.model = g.model),
         jsonb_build_object(
             'fix_rounds', sum((g.entry->>'fix_rounds')::int), 'followups', sum((g.entry->>'followups')::int),
             'regressions', sum((g.entry->>'regressions')::int), 'mistakes', sum((g.entry->>'mistakes')::int),
+            -- Apart, as work with no PR has no review rounds to lose points on.
+            'prs', count(g.entry->>'pr'), 'pr_average', round(avg((g.entry->>'points')::numeric) filter (where g.entry->>'pr' is not null), 2),
+            'others', count(*) - count(g.entry->>'pr'), 'other_average', round(avg((g.entry->>'points')::numeric) filter (where g.entry->>'pr' is null), 2),
             'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))),
         jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'ticket', g.ticket) order by g.updated_at desc, g.lane, g.ticket),
         clock_timestamp()

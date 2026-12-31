@@ -91,8 +91,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           its reviews landed on) and its changed lines outside tests and lockfiles. The PR is --pr
           or the ticket's; the repo is --repo or the ticket's worktree. --followup-of names the
           ticket whose leftover findings this one fixed. Only `orchestrator` and the person record.
-  regression records that merged work broke something; EVIDENCE is required, and any seat may
-          record one. It adds a hard-class audit ticket, prio 0, for the ticket and everything
+  regression records that merged work, or finished work that had no PR, broke something; EVIDENCE is
+          required, and any seat may record one. It adds a hard-class audit ticket, prio 0, for the ticket and everything
           built on it (tickets that need it or follow it up), and their open PRs show as held
           until the audit is done.
   backfill records the outcome of every ticket in review or done whose PR merged, and lists the
@@ -3166,16 +3166,17 @@ def cmd_regression(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
-        if not t["outcome"]:
-            raise Refused(
-                f"{t['id']} has no merged outcome; a regression is recorded against merged work"
-            )
+        charged: dict[str, Any] = {}
+        if not t["outcome"]:  # with no PR to charge, it is a deduction on the attempt of the seat that did the work
+            if t["state"] != "done" or not (who := t["owner"]):
+                raise Refused(f"{t['id']} has no merged outcome and no seat finished it; a regression is recorded against work that is in")
+            charged = {"for_seat": who, "model": model_on(run, t, who), "code": "regression", "points": 2, "why": evidence}
         audit, chain = next_id(tickets), chain_of(t["id"], tickets)
         built = f" ({', '.join(chain)})" if chain else ""
         title = f"Audit {t['id']} and everything built on it{built}: {evidence}"[:200]
         return [
             event(
-                seat, "regression", t["id"], text=f"regression: {evidence}", audit=audit
+                seat, "regression", t["id"], text=f"regression: {evidence}", audit=audit, **charged
             ),
             event(seat, "add", audit, title=title, prio=0, **{"class": "hard"}),
         ]
@@ -3731,8 +3732,12 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
         return [event(seat, "reassign", t["id"], text=f"to {args.to}: {why}", to=args.to, model=model,
                       effort=effort, correction=correction)]
 
-    change(run, build)
+    (e,) = change(run, build)
     print(f"{args.id}: reassigned to {args.to}")
+    had = now and (now["seat"] or (now["owner"] if now["state"] == "review" else None))
+    if had and not e.get("correction"):
+        print(f"{had} has an F for its attempt. If the move was not its doing: "
+              f'board grade {args.id} "<why>" --for {had} --give-back {GRADES["A"]}')
     return 0
 
 
@@ -4592,7 +4597,7 @@ def tally(
             for card in both(to, model):
                 card["taken"] += 1
             seats[to]["models"].add(model)
-        elif op == "deduct" or (op == "grade" and e.get("what_happened")):
+        elif op == "deduct" or (op == "grade" and e.get("what_happened")) or (op == "regression" and e.get("for_seat")):
             for card in both(who := str(e.get("for_seat") or ""), str(e.get("model") or "?")):
                 card["judged"].setdefault((tid, who, nth.get((tid, who), 0)), []).append(e)
         elif op == "finding" and e.get("for_seat"):
@@ -4775,7 +4780,8 @@ def graded_as(
                 **words, "difficulty": words["difficulty"] or t["difficulty"],
                 "graded_at": said.get("ts"),
                 "fix_rounds": costly(t, str(i["pr"])) if got else 0,
-                "followups": got.get("followups", 0), "regressions": got.get("regressions", 0),
+                "followups": got.get("followups", 0),
+                "regressions": got.get("regressions", 0) + sum(e["op"] == "regression" for e in card["judged"].get((tid, seat, i["attempt"]), [])),
                 "mistakes": made[tid, i["attempt"]], "minutes": None if took is None else round(took),
             }, said))  # fmt: skip
     return out
@@ -5653,7 +5659,17 @@ def cmd_models(run: Path, args: argparse.Namespace) -> int:
         print(f"{m['model']}: {letter(m['average'])} ({m['average']:.1f}) over {plural(m['tickets'], 'ticket')}; "
               f"{plural(n['fix_rounds'], 'fix round')}, {plural(n['regressions'], 'regression')}, "
               f"{plural(n['mistakes'], 'mistake')}, {n['median_minutes'] or '?'} minutes a ticket")
-        print(f"  good at: {m['good_at'] or 'nobody has said yet'}\n  bad at: {m['bad_at'] or 'nobody has said yet'}")
+        if n.get("prs"):
+            print(f"  its {plural(n['prs'], 'PR')}: {letter(n['pr_average'])} ({n['pr_average']:.1f})")
+        if n.get("others"):
+            print(f"  its work with no PR: {letter(n['other_average'])} ({n['other_average']:.1f}) over {n['others']}")
+        for k in ("good_at", "bad_at"):  # what each run said, one per line, the newest first
+            newest, *earlier = (m[k] or "nobody has said yet").splitlines()
+            print(f"  {k.replace('_', ' ')}: {newest}")
+            if args.model:
+                print("".join(f"    {s}\n" for s in earlier), end="")
+            elif earlier:
+                print(f"    and {len(earlier)} earlier: board models {m['model']}")
         for g in m["results"] if args.model else []:
             print("\n".join(entry_lines(g, f"{g['lane']} {g['ticket']}")))
     return 0
@@ -6187,7 +6203,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--repo", help="OWNER/NAME (default: the repo of the ticket's worktree)"
     )
     c = command(
-        "regression", "record that merged work broke something; opens an audit ticket"
+        "regression", "record that merged or finished work broke something; opens an audit ticket"
     )
     c.add_argument("id")
     c.add_argument("evidence", help="what broke and where it shows")
