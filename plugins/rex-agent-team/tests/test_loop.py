@@ -4,6 +4,7 @@ stack, and a PR that moves its ticket to review."""
 from __future__ import annotations
 
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -394,7 +395,10 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                        "`board finding <id>` shows 2+ classes hitting one helper",
                                        "read those findings in the PR's reviews, or before the PR in the seat's Stop 2 diff file",
                                        "If every cause differs, record nothing",
-                                       "At a seat's second hold on the same ticket, give the ticket to another free seat on that rung"]),
+                                       "At a seat's second hold on the same ticket, give the ticket to another free seat on that rung",
+                                       "Split a PR instead of approving or line-golfing it when `board size` refuses over `max_pr_lines`",
+                                       "gh pr list --limit 100 --json number,files"]),
+    ("orchestrator/plan-epic", ["800 changed lines outside tests and lockfiles"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line",
                                  "multi-part review finding separately", "unhandled exception", "surviving mutation",
@@ -429,6 +433,13 @@ def test_seats_get_the_review_and_handoff_checks(skill, phrases):
         assert "goes in the same command" not in text  # a claim written before its result is there
     if skill == "builder/review-findings":
         assert "twenty minutes" not in text and "20 minutes" not in text
+    if skill == "orchestrator/plan-epic":
+        assert "1,500" not in text
+
+
+def test_team_template_caps_pr_size_at_800_lines():
+    settings = tomllib.loads((SCRIPTS.parent / "templates/team-run/team.toml").read_text())
+    assert settings["max_pr_lines"] == 800
 
 
 def test_no_seat_is_sent_to_change_the_plugin_itself():
@@ -493,8 +504,10 @@ def test_lane_cleanup_protects_open_work():
         text = (lane / path).read_text()
         assert "board scratch-rm" in text and "dirty" in text and "merged" in text
     sandbox = " ".join((lane / "sandbox.md").read_text().split())
-    for phrase in ("docker-ce", "dockerd", "/var/lib/docker", "iptables", "overlayfs", "$HOME/.cache/lane-browser/$TEAM_SEAT/"):
+    for phrase in ("docker-ce", "dockerd", "/var/lib/docker", "iptables", "overlayfs", "$HOME/.cache/lane-browser/$TEAM_SEAT/", "usage.tsv", "/sys/fs/cgroup/memory.max"):
         assert phrase in sandbox
+    start_team = " ".join((SCRIPTS.parent / "commands/start-team.md").read_text().split())
+    assert "usage.tsv" in start_team and "cgroup" in start_team
     problems = (lane / "docs/problems.md").read_text()
     assert "df -Pk /" in problems and "failed write" in problems
 

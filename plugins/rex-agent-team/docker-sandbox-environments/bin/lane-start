@@ -78,6 +78,9 @@ done > ~/.lane-env
 # Ten seats share a lane's 8 cores, and Vitest takes nearly all of them: 28 of one lane's 49 pushes failed that way, and
 # 3 of 36 at 2 workers (2026-12-30). Only where no value is set, so a command can still be given its own.
 echo 'export VITEST_MAX_WORKERS=${VITEST_MAX_WORKERS-2}' >> ~/.lane-env
+# pytest-xdist -n auto reads host CPUs (24 on a 16 GiB / 8-CPU container): one run triggered a 112-process OOM storm
+# (2026-12-30). Only where no value is set, so a command can still be given its own.
+echo 'export PYTEST_XDIST_AUTO_NUM_WORKERS=${PYTEST_XDIST_AUTO_NUM_WORKERS-2}' >> "$HOME/.lane-env"
 # The app keys a plain Docker lane was given, by the names ./lane listed (LANE_APP_KEYS): made-up ones, for every shell.
 if [[ -s ~/.lane-keys ]]; then
     while read -r v _; do

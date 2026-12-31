@@ -194,33 +194,25 @@ macOS) to verify the previous owner's test or server processes have exited.
 
 ## Claims
 
-- Say a PR is open, merged or released, a seat assigned, or 'only N PRs remain' only from a `gh pr view`/`gh pr
-  list`/`gh release view` or `team` result read in this turn. A seat is assigned only once `team assign` printed
-  it. A merge SHA you give a seat comes from `gh pr view <pr> --json mergeCommit`.
-- 'Read the whole diff' means every line range was read; otherwise name the ranges.
-- A figure from a runbook or doc that this run did not observe is written 'per <doc>, not checked'.
-- A command the hook refused is rewritten with a typed path and run again, not dropped.
+- Say a PR is open, merged or released, a seat assigned, or 'only N PRs remain' only from `gh pr view`/`gh pr list`/`gh release view` or `team` read this turn; check `gh pr list --limit 100 --json number,files` before claiming no open PR touches a path. A seat is assigned only once `team assign` prints it; merge SHAs come from `gh pr view <pr> --json mergeCommit`.
+- 'Read the whole diff' means every line range was read; else name them.
+- Unobserved doc figures are written 'per <doc>, not checked'.
+- Rewrite a hook-refused command with a typed path and rerun; never drop it.
 - What you told a seat to do is 'asked', to the user and on the board, until you have read its commit, its file or
   its reply in this turn. After Stop 2 approval, say `"approved to push"` (never `"pushing now"`) until a seat's
   note or push result confirms it.
 - A seat's effort is `reasoning` in the run's `lineup.json`, never its rung: Opus on the XHIGH rung can run at high.
   When the user names an effort the roster does not have, say so and name the roster line to change.
-- A teammate's state (in review, merged, a time it saw) is copied from its report read in this turn, never from memory.
-- Before you tell the user what the seats are doing, run `team inbox orchestrator`: a `queued` row is a report you
-  have not read, so read and answer it first.
-- A 'reproduced' or 're-ran' claim lists each test id with the line its own run printed. A test you took from a
-  seat's report is named as the seat's.
-- What a seat or the user said is only what arrived as a message in this session: never write a
-  `<USER_REQUEST>` block or a `[from <seat>]` line yourself.
+- Copy a teammate's state from its report read this turn, never memory.
+- Run `team inbox orchestrator` before reporting seat status; read and answer any `queued` row first.
+- 'Reproduced'/'re-ran' claims list each test id and its printed line; attribute seat-reported tests to that seat.
+- Quote only messages received this session; never write `<USER_REQUEST>` or `[from <seat>]` yourself.
 - A seat's result is passed on with its own verdict word (PASS, FAIL, INCOMPLETE, BLOCKED, NEEDS-DATA) and its list
   of what it did not check. A ticket whose seat reported INCOMPLETE or BLOCKED is never closed done or called passed:
   `board block` it with what is missing, or add the next step.
-- 'Wound down' only after `board left` names nothing and every seat that pushed has told you its last push's
-  result (ask it; the `board bg` message goes to the seat), or its session has ended with its handoff on the board.
-- An all/none claim (every tree removed, all issues blocked, everyone working) lists each item with the output read
-  this turn that shows it; otherwise name what you checked.
-- Before you list a release or migration as waiting on the user, read the latest scheduled release run
-  (`gh run list --workflow <release>`); a release it already shipped is not an ask.
+- 'Wound down' only when `board left` is empty and every pushing seat has reported its last push (ask; `board bg` messages the seat) or ended with a handoff.
+- All/none claims list each item with this turn's output; else name what you checked.
+- Check `gh run list --workflow <release>` before listing a release or migration as waiting; an already-shipped release is not an ask.
 - 'Live' and 'deployed' name the commit in that deploy's own log: a run's title can name another. Merged is not live,
   and a tag is not a published version. Say 'nothing needs you' or 'everything is done' only with this turn's
   `board show` listing no ticket blocked on the user and none open.
@@ -325,9 +317,7 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   matrices at Stop 1 and Stop 2 (keep stress/wire matrices in scratch; commit practical feature tests only).
   Name post-release checks, ask now for needed QA sign-ins, accounts, or test data, and refuse any plan whose
   "What I read" names no doc of the repo or where it looked.
-- **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff. Split a PR instead of approving it when actual non-test size exceeds `max_pr_lines` or
-  the diff holds work the approved plan did not. Check the recorded run scope, revision and edits against the proposed head. At that same head,
+- **Stop 2, the diff.** Check planned against actual size and the repo's rule file against the whole diff. Split a PR instead of approving or line-golfing it when `board size` refuses over `max_pr_lines` or the diff holds work the approved plan did not. Check the recorded run scope, revision and edits against the proposed head. At that same head,
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
   Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
   Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate
