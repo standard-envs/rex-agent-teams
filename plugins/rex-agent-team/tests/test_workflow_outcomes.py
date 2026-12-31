@@ -19,10 +19,11 @@ def test_file_board_counts_and_sanitizes_seats(tmp_path):
     events = [
         {"op": "outcome", "for_seat": "agent1", "rounds": "3", "model": "MODEL_NAME"},
         {"op": "outcome", "for_seat": "agent1", "rounds": 2, "model": "model-b"},
-        {"op": "round", "seat": "agent2"},
+        {"op": "round", "by": "orchestrator", "for_seat": "agent2"},
         {"op": "finding", "for_seat": "/home/person/private"},
         {"op": "reopen", "by": "\ud800"},
-        {"op": "regression", "by": "agent1"},
+        {"op": "regression", "by": "orchestrator"},
+        {"op": "reopen", "by": "orchestrator"},
         {"op": "mistake", "by": "agent1", "model": "model\x00x"},
         {"op": "wrong", "by": "agent1"},
         {"op": "note", "by": "agent1"},
@@ -31,15 +32,17 @@ def test_file_board_counts_and_sanitizes_seats(tmp_path):
         event["id"] = "T1"
     (tmp_path / "tickets.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
     result = workflow_outcomes.outcomes(store.FileStore(tmp_path))
-    assert result["counts"] == {"outcome": 2, "round": 1, "finding": 1, "reopen": 1,
+    assert result["counts"] == {"outcome": 2, "round": 1, "finding": 1, "reopen": 2,
                                 "regression": 1, "mistake": 1, "wrong": 1}
     assert result["seats"] == [
         {"seat": "other", "models": [], "pr_rounds": 0, "outcome": 0, "round": 0,
          "finding": 1, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
         {"seat": "agent1", "models": ["model-a", "model-b"], "pr_rounds": 5, "outcome": 2,
-         "round": 0, "finding": 0, "reopen": 0, "regression": 1, "mistake": 1, "wrong": 1},
+         "round": 0, "finding": 0, "reopen": 0, "regression": 0, "mistake": 1, "wrong": 1},
         {"seat": "agent2", "models": [], "pr_rounds": 0, "outcome": 0, "round": 1,
          "finding": 0, "reopen": 0, "regression": 0, "mistake": 0, "wrong": 0},
+        {"seat": "orchestrator", "models": [], "pr_rounds": 0, "outcome": 0, "round": 0,
+         "finding": 0, "reopen": 1, "regression": 1, "mistake": 0, "wrong": 0},
         {"seat": "other", "models": [], "pr_rounds": 0, "outcome": 0, "round": 0,
          "finding": 0, "reopen": 1, "regression": 0, "mistake": 0, "wrong": 0},
     ]

@@ -577,7 +577,7 @@ def test_service_done_sends_board_outcomes(tmp_path):
     events = [
         {"id": "T1", "op": "outcome", "for_seat": "agent1", "rounds": 2},
         {"id": "T1", "op": "finding", "for_seat": "agent1"},
-        {"id": "T2", "op": "round", "seat": "agent2"},
+        {"id": "T2", "op": "round", "by": "orchestrator", "for_seat": "agent2"},
     ]
     (run / "tickets.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
     (run / "agents.json").write_text(json.dumps({"agents": {
