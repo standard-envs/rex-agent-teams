@@ -169,7 +169,8 @@ queued inbox messages stop arriving.
    When a seat you stopped has answered the mistake, read both its `board answer` and the cited file or command
    output lines uncut (checking for `Partial read ... byte limit` truncation) yourself before running
    `board release <seat>` — never release a hold or claim verification from a seat's relay alone — or give its
-   ticket to another, in that same turn.
+   ticket to another, in that same turn. At a seat's second hold on the same ticket, give the ticket to another
+   free seat on that rung.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
