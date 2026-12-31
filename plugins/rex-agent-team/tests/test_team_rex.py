@@ -463,6 +463,26 @@ def test_a_codex_that_asks_to_approve_a_command_gets_no_second_enter(env):
     assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5", "enter"]
 
 
+LONG = "`cp {list,form}.tsx <repo>/stage/web/src/` ended, exit 1, with uncommitted edits: read its log, fix it and run it again"
+
+
+@pytest.mark.parametrize("row, enters", [
+    ("ended, exit 1, with uncommitted edits: read its     ↑", 2),  # Codex scrolled our first row out of its box
+    ("wait, do not touch the uncommitted edits yet", 1),  # a person's text
+    ("1. Yes, and don't ask again for this command (p)", 1),  # a menu
+    ("fix it and run it     ↑", 1),  # ours, but too short to tell from a person's text
+])  # fmt: skip
+def test_a_scrolled_codex_box_gets_one_more_enter_only_on_our_line(env, row, enters):
+    screen = env.state / "screens" / f"{B['codex1']}.txt"
+
+    def scrolled(_seconds):
+        if typed(env):
+            screen.write_text(f"out\n› {row}\n  log\n")
+
+    team(env, "send", "codex1", LONG, sleep=scrolled)
+    assert [c[-1] for c in typed(env)] == [f"[from orchestrator] {LONG}", *["enter"] * enters]
+
+
 @pytest.mark.parametrize("argv, sender", [
     (["--run", "R", "--seat", "agent9", "send", "codex1", "hi"], "agent9"),
     (["--run", "R", "send", "--seat", "agent9", "codex1", "hi"], "agent9"),
