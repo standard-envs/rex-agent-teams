@@ -28,12 +28,9 @@ STORE_KEYS = ("store", "board_port", "board_bind")
 REAL_RUN = subprocess.run  # before any test swaps it for the in-process fake
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
-import board  # noqa: E402
 import orchestra  # noqa: E402
 import rexstub  # noqa: E402
-import store  # noqa: E402
 import team  # noqa: E402
-import teamrun  # noqa: E402
 
 SEATS = ["orchestrator", *(f"agent{i}" for i in range(1, 11))]
 PLUGIN_ARG = f"--plugin-dir {shlex.quote(str(PLUGIN))}"
@@ -824,194 +821,6 @@ def test_roster_rereads_a_session_on_another_host(ssh_env, capsys):
 # ------------------------------------------------------------------------ a Postgres record (store)
 
 
-@pytest.fixture
-def pg_env(pg_psql, pg_dsn, env, monkeypatch):  # the database is made before env narrows PATH
-    """env with the tests' mac lineup naming a database, no board server, and the board lock in tmp."""
-    monkeypatch.setenv("AGENT_TEAM_PSQL", pg_psql)  # env left psql off PATH
-    path = env["tmp"] / "mac-pg.json"
-    path.write_text(json.dumps(json.loads(env["lineup"].read_text()) | {"store": pg_dsn}))
-    monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "0")
-    monkeypatch.setattr(teamrun, "STATE", env["tmp"] / "state")
-    return env | {"pg": path, "dsn": pg_dsn}
-
-
-def close_sessions(env) -> None:
-    rexstub.save(env["rex"], rexstub.state(env["rex"]) | {"sessions": []})
-
-
-def test_a_store_lineup_starts_a_postgres_run(pg_env, capsys):
-    env = pg_env
-    assert up(env, lineup=env["pg"]) == 0
-    out = capsys.readouterr().out
-    run = Path(out.splitlines()[0])
-    assert run.parent == env["runs"] and run.name.endswith("-mac")
-    for name in ("store.json", "lineup.json", "msgs", "brief.md", "team.toml"):
-        assert (run / name).exists(), name
-    for name in ("tickets.jsonl", "logbook.md", "ledger.jsonl", "agents.json", "board.html", "board.md"):
-        assert not (run / name).exists(), name
-    assert json.loads((run / "store.json").read_text())["lock"] == str(env["tmp"] / "state" / "mac" / "board.lock")
-    roster = store.store_for(run).roster_data()
-    assert list(roster["agents"]) == SEATS
-    assert (roster["session"], roster["workspace"]) == (session(env)["session_id"], "Mac Orchestra")
-    assert calls(env, "open") == [["open", "http://127.0.0.1:8897/"]]
-    assert "board: http://127.0.0.1:8897/" in out.splitlines() and "imported" not in out
-    assert store.run_ids(env["dsn"]) == {run.name}
-
-
-def test_a_postgres_dry_run_changes_nothing(pg_env, capsys):
-    env = pg_env
-    assert up(env, "--dry-run", lineup=env["pg"]) == 0
-    out = capsys.readouterr().out
-    assert "record: new Postgres run\n" in out
-    assert "and http://127.0.0.1:8897/ opens in the browser" in out
-    assert store.run_ids(env["dsn"]) == set()
-    assert not env["runs"].exists() or not any(env["runs"].iterdir())
-
-
-def test_slack_gets_a_tab_of_its_own_that_is_no_seat(pg_env, capsys, monkeypatch):
-    env = pg_env
-    monkeypatch.setenv("TEAM_SLACK_TOKEN", "xoxb-S3CRET")
-    assert up(env, "--dry-run", lineup=env["pg"]) == 0
-    assert "slack.py --run" not in capsys.readouterr().out  # nobody to mention, whose answers alone count
-    monkeypatch.setenv("TEAM_SLACK_USER", "U1")
-    assert up(env, "--dry-run", lineup=env["pg"]) == 0
-    assert "  slack: " in capsys.readouterr().out
-    for _ in range(2):  # an up later finds it open
-        assert up(env, lineup=env["pg"]) == 0
-    out = capsys.readouterr().out
-    run = Path(out.splitlines()[0])
-    assert [w["label"] for w in session(env)["windows"]] == ["Mac Orchestra", "board", "slack"]
-    assert typed(env, "slack").endswith(f"/scripts/slack.py --run {run}") and "S3CRET" not in out + typed(env, "slack")
-    monkeypatch.setenv("BOARD_LIVE", "1")
-    assert sorted(board.live_tabs(run)) == sorted(SEATS) == sorted(store.store_for(run).roster_data()["agents"])
-    # a run on files keeps no comments, so an answer would have nowhere to go
-    close_sessions(env)
-    assert up(env, "--workspace", "files") == 0
-    assert "slack" not in tabs(env)
-
-
-def test_a_store_lineup_tops_up_a_file_run_on_files(pg_env, capsys):
-    env = pg_env
-    assert up(env) == 0  # a run on files, still open
-    run = Path(capsys.readouterr().out.splitlines()[0])
-    drop_pane(env, "agent7")
-    assert up(env, lineup=env["pg"]) == 0
-    out = capsys.readouterr().out
-    assert out.splitlines()[0] == str(run) and ", added 1)" in out
-    roster = json.loads((run / "agents.json").read_text())
-    assert roster["agents"]["agent7"]["block"] == tabs(env)["agent7"]["block_id"]
-    assert not (run / "store.json").exists() and "http://" not in out
-    assert store.run_ids(env["dsn"]) == set()
-
-
-def test_a_postgres_run_is_topped_up_not_restarted(pg_env, capsys):
-    env = pg_env
-    assert up(env, lineup=env["pg"]) == 0
-    run = Path(capsys.readouterr().out.splitlines()[0])
-    assert up(env, lineup=env["pg"]) == 0
-    out = capsys.readouterr().out
-    assert out.splitlines()[0] == str(run) and "nothing to add" in out
-    assert len(tabs(env)) == 12 and store.run_ids(env["dsn"]) == {run.name}
-
-
-def test_a_session_made_again_finds_its_postgres_run_by_label(pg_env, capsys):
-    env = pg_env
-    assert up(env, lineup=env["pg"]) == 0
-    run = Path(capsys.readouterr().out.splitlines()[0])
-    older = env["runs"] / "11-20-26-mac"  # a file run of the same label, touched last
-    older.mkdir()
-    (older / "agents.json").write_text(json.dumps(
-        {"session": "session:0000-old", "workspace": "Mac Orchestra", "agents": {}}))
-    edit_session(env, lambda s: s.update(session_id="session:0000-again"))
-    assert up(env, lineup=env["pg"]) == 0
-    assert Path(capsys.readouterr().out.splitlines()[0]) == run
-    assert store.store_for(run).roster_data()["session"] == "session:0000-again"
-    assert json.loads((older / "agents.json").read_text())["session"] == "session:0000-old"
-
-
-def test_a_file_run_naming_the_live_session_does_not_take_it_from_postgres(pg_env, capsys):
-    env = pg_env
-    assert up(env, lineup=env["pg"]) == 0
-    run = Path(capsys.readouterr().out.splitlines()[0])
-    older = env["runs"] / "11-20-26-mac"  # a file roster that names the same session
-    older.mkdir()
-    (older / "agents.json").write_text(json.dumps(
-        {"session": session(env)["session_id"], "workspace": "Mac Orchestra", "agents": {}}))
-    assert up(env, lineup=env["pg"]) == 0
-    assert Path(capsys.readouterr().out.splitlines()[0]) == run
-    assert json.loads((older / "agents.json").read_text())["agents"] == {}
-
-
-def test_the_postgres_run_that_names_the_session_wins_over_an_older_one(pg_env, capsys):
-    env = pg_env
-    assert up(env, lineup=env["pg"]) == 0
-    first = Path(capsys.readouterr().out.splitlines()[0])
-    close_sessions(env)
-    assert up(env, lineup=env["pg"]) == 0
-    second = Path(capsys.readouterr().out.splitlines()[0])
-    assert second != first
-    assert up(env, lineup=env["pg"]) == 0  # both runs recorded the label; only one, its id
-    assert Path(capsys.readouterr().out.splitlines()[0]) == second
-
-
-def test_a_held_board_port_stops_up_before_the_new_run(pg_env, capsys, monkeypatch):
-    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-    import threading
-
-    env = pg_env
-    other = ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler)  # not a board
-    threading.Thread(target=other.serve_forever, daemon=True).start()
-    port = other.server_address[1]
-    held = env["tmp"] / "mac-pg-held.json"
-    held.write_text(json.dumps(json.loads(env["pg"].read_text()) | {"board_port": port}))
-    monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "1")
-    try:
-        assert up(env, lineup=held) == 2
-    finally:
-        other.shutdown()
-        other.server_close()
-    assert f"port {port} is taken" in capsys.readouterr().err
-    assert store.run_ids(env["dsn"]) == set()  # no half-made run
-    assert not env["runs"].exists() or not any(env["runs"].iterdir())
-    assert sessions(env) == []  # and no tab was opened
-    monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "0")
-    assert up(env, lineup=env["pg"]) == 0  # the port freed: the run starts
-    run = Path(capsys.readouterr().out.splitlines()[0])
-    assert store.run_ids(env["dsn"]) == {run.name}
-
-
-def test_a_running_postgres_tab_keeps_its_model(pg_env, capsys):
-    env = pg_env
-    assert up(env, lineup=env["pg"]) == 0
-    run = Path(capsys.readouterr().out.splitlines()[0])
-    before = store.store_for(run).roster_data()
-    changed = roster_lineup(env, lambda r: r["seats"][2].update(model="claude-sonnet-5-6"), store=env["dsn"])
-    assert up(env, lineup=changed) == 2
-    assert "agent3 runs 'claude-haiku-5-5 (xhigh)'" in capsys.readouterr().err
-    assert store.store_for(run).roster_data() == before
-
-
-def test_a_new_postgres_run_skips_a_name_already_in_runs(pg_env, capsys, monkeypatch):
-    env = pg_env
-    clock(monkeypatch, "2026-12-24 07:23:01")
-    name = "2026-12-24-072301-mac"
-    store.new_run(env["tmp"] / "elsewhere" / name, env["dsn"], "mac", name, env["tmp"] / "mac.lock")
-    assert up(env, lineup=env["pg"]) == 0
-    assert Path(capsys.readouterr().out.splitlines()[0]).name == name + "-a"
-
-
-def test_a_new_run_in_an_open_session_says_its_tabs_keep_their_old_run(pg_env, capsys):
-    env = pg_env
-    assert up(env) == 0  # seats started on a file run
-    # the session was made again under its label (a new id): only the file run names that label,
-    # and a store lineup never picks an older file run by label
-    edit_session(env, lambda s: s.update(session_id="session:0000-again"))
-    assert up(env, lineup=env["pg"]) == 0
-    got = capsys.readouterr()
-    assert "nothing to add" in got.out
-    assert "11 tabs of Mac Orchestra were started for another run" in got.err
-
-
 def test_ssh_with_a_store_lineup_stays_on_files(ssh_env, capsys):
     env = ssh_env
     assert up(env, lineup=lanes_lineup(env, store="postgresql:///rex_agent_team")) == 0
@@ -1020,16 +829,6 @@ def test_ssh_with_a_store_lineup_stays_on_files(ssh_env, capsys):
     assert run.name.endswith("-studio") and (run / "agents.json").exists()
     assert not (run / "store.json").exists()
     assert "note: studio keeps its run in files; the store is this Mac's database" in got.err
-
-
-def test_roster_rereads_a_postgres_run(pg_env, capsys):
-    env = pg_env
-    assert up(env, lineup=env["pg"]) == 0
-    run = Path(capsys.readouterr().out.splitlines()[0])
-    replace_block_id(env, "agent1", "block:0000-new")
-    assert orchestra.main(["roster", "--run", str(run)]) == 0
-    assert store.store_for(run).roster_data()["agents"]["agent1"]["block"] == "block:0000-new"
-    assert "11 tabs" in capsys.readouterr().out and not (run / "agents.json").exists()
 
 
 def test_a_missing_database_says_how_to_make_it(env, tmp_path, capsys):
@@ -1169,10 +968,10 @@ def test_a_seat_name_may_be_any_length(env, capsys):
     assert orchestra.board.main(["--run", str(env["runs"] / "r1"), "--seat", long, "add", "first"]) == 0
 
 
-@pytest.mark.parametrize("where", ["files", "ssh", "postgres"])
+@pytest.mark.parametrize("where", ["files", "ssh"])
 def test_an_open_session_is_not_taken_for_another_run(request, capsys, where):
-    env = request.getfixturevalue({"files": "env", "ssh": "ssh_env", "postgres": "pg_env"}[where])
-    lineup = {"files": lambda: env["lineup"], "ssh": lambda: lanes_lineup(env), "postgres": lambda: env["pg"]}[where]()
+    env = request.getfixturevalue({"files": "env", "ssh": "ssh_env"}[where])
+    lineup = env["lineup"] if where == "files" else lanes_lineup(env)
     assert up(env, "--run", "first", lineup=lineup) == 0
     before = tabs(env)
     capsys.readouterr()

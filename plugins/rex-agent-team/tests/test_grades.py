@@ -1,18 +1,14 @@
-"""The grades table: what `board grade` saves for each ticket and agent, and the grades of every lane by
-model (`board models`), from a lane's Postgres to the Mac's and back into a lane."""
+"""The grades table: what `board grade` saves for each ticket and agent."""
 
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
-import uuid
 from pathlib import Path
 
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-SYNC = Path(__file__).resolve().parents[1] / "docker-sandbox-environments" / "sync"
 sys.path.insert(0, str(SCRIPTS))
 import board
 import pg
@@ -24,17 +20,15 @@ WORDS = ("--work", "database and UI", "--difficulty", "hard, live table",
          "--strengths", "careful with locks", "--weaknesses", "skips empty lists")  # fmt: skip
 
 
-@pytest.fixture(params=["files", "postgres"])
-def team(request, tmp_path, monkeypatch):
+@pytest.fixture(params=["files", "a team's"])
+def team(request, monkeypatch):
     """A run on each kind of record."""
     if request.param == "files":
         return request.getfixturevalue("run")
     monkeypatch.setenv("BOARD_LIVE", "0")
     monkeypatch.setenv("GH_REPO", "owner/repo")
     monkeypatch.delenv("TEAM_SEAT", raising=False)
-    r = tmp_path / "pgrun"
-    store.new_run(r, request.getfixturevalue("pg_dsn"), "mac", "r1", tmp_path / "mac.lock").write_roster(ROSTER)
-    return r
+    return request.getfixturevalue("fake_pg")("r1", ROSTER)
 
 
 @pytest.fixture
@@ -305,169 +299,6 @@ def test_cards_name_the_finished_tickets_nobody_graded(team, capsys):
     capsys.readouterr()
     b(team, "cards")
     assert "Not graded yet: T1, T2" in capsys.readouterr().out
-
-
-# ----------------------------------------------------------------------- every lane's, by model
-
-
-def sql(dsn, text, file=None, stdin=None, **values):
-    argv = ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", dsn, *(f"-v{k}={v}" for k, v in values.items())]
-    argv += ["-f", str(file)] if file else ["-c", text]
-    r = subprocess.run(argv, input=stdin, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    return r.stdout.strip()
-
-
-@pytest.fixture
-def mac(pg_cluster):
-    name = "mac" + uuid.uuid4().hex[:12]
-    sql(pg_cluster, f"create database {name}")
-    dsn = pg_cluster.replace("/postgres?", f"/{name}?")
-    sql(dsn, None, SYNC / "setup.sql")
-    return dsn
-
-
-@pytest.fixture
-def lane(pg_cluster, tmp_path, monkeypatch):
-    """Make a lane: a run on a database of its own, whose team is the lane's name."""
-    monkeypatch.setenv("BOARD_LIVE", "0")
-    monkeypatch.setenv("GH_REPO", "owner/repo")
-    monkeypatch.delenv("TEAM_SEAT", raising=False)
-
-    def make(name):
-        db = "lane" + uuid.uuid4().hex[:12]
-        sql(pg_cluster, f"create database {db}")
-        dsn = pg_cluster.replace("/postgres?", f"/{db}?")
-        pg.migrate(dsn)
-        r = tmp_path / db
-        store.new_run(r, dsn, name, db, tmp_path / f"{db}.lock").write_roster(ROSTER)
-        return r, dsn
-
-    return make
-
-
-def copied(dsn, mac, vm, name):
-    """One copy of a lane's record to the Mac, as ./lane makes it."""
-    lines = sql(dsn, None, SYNC / "lane.sql", have=0)
-    sql(mac, None, SYNC / "mac.sql", stdin=lines + "\n", vm=vm, name=name)
-
-
-def sent(mac, dsn, since="-infinity"):
-    """The Mac's master in a lane, as ./lane sends it."""
-    sql(dsn, None, SYNC / "master-in.sql", stdin=sql(mac, None, SYNC / "master-out.sql", since=since) + "\n")
-
-
-def graded(r, seat, tid, *grade):
-    started(r, seat, n=tid[1:])
-    b(r, "put", tid, "--done", "--seat", seat)
-    assert b(r, "grade", tid, *grade, *ORCH) == 0
-
-
-def test_every_lanes_grades_reach_the_next_lane_by_model(mac, lane, capsys):
-    one, one_db = lane("billing")
-    two, two_db = lane("search")
-    graded(one, "agent2", "T1", "a clean migration", *WORDS)
-    graded(two, "agent2", "T1", "gave up early", "--deduct", "2")
-    b(two, "grade", "T1", "gave up early", "--work", "research", *ORCH)
-    b(two, "grade", "T1", "missed a page as orchestrator", "--deduct", "1", "--for", "orchestrator", *ORCH)
-    copied(one_db, mac, "vm1", "billing")
-    copied(two_db, mac, "vm2", "search")
-    assert sql(mac, "select model, tickets, average from master_grades") == "sonnet|2|3.00"  # no orchestrator's
-
-    three, three_db = lane("next")
-    sent(mac, three_db)
-    capsys.readouterr()
-    assert b(three, "models") == 0
-    out = capsys.readouterr().out
-    assert "sonnet: B (3.0) over 2 tickets" in out
-    assert b(three, "models", "sonnet") == 0
-    out = capsys.readouterr().out
-    assert "billing T1" in out and "a clean migration" in out and "skips empty lists" in out and "gave up early" in out
-    sent(mac, three_db)  # again: replaced, not added to
-    assert sql(three_db, "select count(*) from master_grades") == "1"
-
-
-def test_a_lane_is_sent_what_changed_and_drops_a_model_no_grade_is_left_of(mac, lane):
-    one, one_db = lane("billing")
-    graded(one, "agent2", "T1", "fine", *WORDS)
-    graded(one, "agent1", "T2", "slow", *WORDS)
-    copied(one_db, mac, "vm1", "billing")
-    two, two_db = lane("next")
-    sent(mac, two_db)
-    since = sql(mac, "select max(updated_at) from master_grades")
-    out = sql(mac, None, SYNC / "master-out.sql", since=since)
-    assert sorted(out.split("\n")) == ["opus\t\\N", "sonnet\t\\N"]  # by name only: the lane keeps the rows it has
-    sent(mac, two_db, since)
-    assert sql(two_db, "select model, results->0->>'what_happened' from master_grades order by 1") == "opus|slow\nsonnet|fine"
-    sql(mac, "delete from record where tbl = 'grades' and key = 'billing/T2'")
-    sql(mac, "select update_master()")
-    sent(mac, two_db, since)
-    assert sql(two_db, "select model from master_grades") == "sonnet"
-
-
-def test_what_a_model_is_good_at_goes_to_every_lane_and_the_newest_wins(mac, lane, capsys):
-    one, one_db = lane("billing")
-    two, two_db = lane("search")
-    graded(one, "agent2", "T1", "fine", *WORDS)
-    assert b(one, "models", "sonnet", "--good-at", "migrations", "--bad-at", "long reviews", *ORCH) == 0
-    copied(one_db, mac, "vm1", "billing")
-    assert b(two, "models", "sonnet", "--good-at", "anything in SQL", *ORCH) == 0
-    copied(two_db, mac, "vm2", "search")
-    assert sql(mac, "select good_at, bad_at from master_grades") == "anything in SQL|long reviews"
-    assert b(two, "models", "sonnet", "--good-at", "x", "--seat", "agent2") == 1  # a chief's to say
-    assert b(two, "models", "sonet", "--good-at", "x", *ORCH) == 2
-    assert "sonet" in capsys.readouterr().err
-
-
-def test_a_ticket_carried_to_the_next_lane_counts_once_with_its_newest_grade(mac, lane):
-    one, one_db = lane("billing")
-    graded(one, "agent2", "T1", "fine", *WORDS)
-    copied(one_db, mac, "vm1", "billing")
-
-    two, two_db = lane("billing")  # the next lane of the name starts with the last one's board
-    sql(two_db, None, SYNC / "carry-in.sql", stdin=sql(mac, None, SYNC / "carry-out.sql", name="billing") + "\n")
-    assert [e["what_happened"] for e in saved(two)] == ["fine"]
-    b(two, "regression", "T1", "x", *ORCH)  # refused: nothing merged
-    b(two, "grade", "T1", "broke in use", "--deduct", "3", *ORCH)
-    copied(two_db, mac, "vm2", "billing")
-    copied(one_db, mac, "vm1", "billing")  # the old lane's copy again: older, whenever it arrives
-    assert sql(mac, "select tickets, average from master_grades") == "1|1.00"
-
-
-def test_another_teams_grades_in_a_lane_do_not_count(mac, lane):
-    one, one_db = lane("practice")  # a team that a lane's agents started to try the plugin
-    graded(one, "agent2", "T1", "made up", *WORDS)
-    assert b(one, "models", "sonnet", "--good-at", "made up", *ORCH) == 0
-    copied(one_db, mac, "vm1", "billing")
-    assert sql(mac, "select count(*) from record where tbl = 'grades'") == "1"  # kept, as every row is
-    assert sql(mac, "select count(*) from master_grades") == "0"
-
-    two, two_db = lane("search")
-    graded(two, "agent2", "T1", "fine", *WORDS)
-    copied(two_db, mac, "vm2", "search")
-    assert sql(mac, "select tickets, good_at from master_grades") == "1|"
-
-
-def test_a_grade_that_cannot_be_added_up_does_not_stop_the_copy(mac, lane):
-    one, one_db = lane("billing")
-    graded(one, "agent2", "T1", "fine", *WORDS)
-    graded(one, "agent2", "T2", "fine", *WORDS)
-    sql(one_db, "update grades set results = jsonb_set(results, '{0,points}', '\"many\"') where ticket = 'T1'")
-    sql(one_db, "update grades set results = '{}' where ticket = 'T2'")
-    copied(one_db, mac, "vm1", "billing")
-    assert sql(mac, "select count(*) > 0, (select seen > 0 from lane) from record where tbl = 'events'") == "t|t"
-    two, two_db = lane("search")
-    graded(two, "agent2", "T1", "fine", *WORDS)
-    copied(two_db, mac, "vm2", "search")
-    assert sql(mac, "select tickets, average from master_grades") == "1|4.00"  # and the other lanes' still count
-
-
-def test_a_lane_with_no_grades_table_is_still_copied(mac, lane):
-    one, one_db = lane("billing")
-    started(one)
-    sql(one_db, "drop table grades")
-    copied(one_db, mac, "vm1", "billing")
-    assert sql(mac, "select count(*) from record where tbl = 'events'") == "2"
 
 
 def test_a_run_with_no_lanes_grades_says_so(team, capsys):

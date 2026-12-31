@@ -231,11 +231,10 @@ def test_team_stop_nudges_minder(run, watchers, monkeypatch, capsys):
     assert both(watchers) == ({"t"}, set())
 
 
-def test_a_comment_nudges_minder_and_pr_queue(tmp_path, pg_dsn, monkeypatch):
+def test_a_comment_nudges_minder_and_pr_queue(fake_pg, monkeypatch):
     """A comment can be the run's first word (board.orchestrator_started): both of them hear of it."""
     monkeypatch.setenv("BOARD_LIVE", "0")
-    prun = tmp_path / "prun"
-    store.new_run(prun, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(ROSTER)
+    prun = fake_pg("prun", ROSTER)
     assert b(prun, "add", "work", "--seat", "user") == 0
     opened = {name: wake.open_fifo(prun, name) for name in ("minder", "pr_queue")}
     try:

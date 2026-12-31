@@ -98,15 +98,14 @@ def b(run, seat, *args):
 
 
 @pytest.fixture
-def run(tmp_path, monkeypatch, pg_dsn):
-    """A Postgres run of the team `billing`, whose board came with a question of an earlier run."""
+def run(tmp_path, monkeypatch, fake_pg):
+    """A run of the team `billing`, whose board came with a question of an earlier run."""
     monkeypatch.delenv("TEAM_SEAT", raising=False)
     monkeypatch.setenv("BOARD_LIVE", "0")
     monkeypatch.setenv("FAKE_SEND_LOG", str(tmp_path / "sent.jsonl"))
     monkeypatch.setenv("BOARD_TEAM_PY", str(script(tmp_path / "team.py", FAKE_SEND)))
     for name in ("before", "now"):
-        r = tmp_path / name
-        store.new_run(r, pg_dsn, "billing", name, tmp_path / "board.lock").write_roster(ROSTER | {"run": name})
+        r = fake_pg(name, ROSTER | {"run": name}, team="billing")
         if name == "before":
             b(r, "orchestrator", "add", "Old question")
             b(r, "orchestrator", "block", "T1", "asked last time", "--human")

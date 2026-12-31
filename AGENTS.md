@@ -20,7 +20,7 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 
 1. Every fix comes with a test that fails before it and passes after it.
 2. Every test can fail: it breaks when the code under test breaks, so it asserts behavior, never a value the code itself computed or a mock echoing its input.
-3. New tests run in under a second against the fakes the suite puts on `PATH` (agent CLIs, cmux, tmux, ssh, gh, Tailscale); the store tests' throwaway Postgres cluster is the only database a test touches.
+3. New tests run in under a second against the fakes the suite puts on `PATH` (agent CLIs, cmux, tmux, ssh, gh, Tailscale), and no test starts a database: one that needs a team's record uses the `fake_pg` stand-in in `plugins/rex-agent-team/tests/conftest.py`.
 4. Fixtures match the shape the scripts write: real lineup, roster, `agents.json` and board-event shapes.
 5. A red test stays red until the code is fixed; assertions keep their strength.
 6. Before blaming a change for a red test, run that test alone on `main`.

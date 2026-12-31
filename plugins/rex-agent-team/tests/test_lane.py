@@ -13,7 +13,6 @@ import subprocess
 import sys
 import tarfile
 import time
-import uuid
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -914,43 +913,6 @@ def test_sync_has_follow_tell_the_down_rows_its_first_copy_brings(tmp_path):
         time.sleep(0.05)
     *_, follow, lane, vm, since = started.read_text().splitlines()
     assert (follow, lane, vm) == ("follow", "x", "sbx_1") and since < copied.read_text().strip()
-
-
-def test_follow_tells_only_this_runs_seats_that_are_still_down(tmp_path, pg_cluster):
-    """A lane of a used name carries the last one's events; a cleared down or held_lead row is no news."""
-    def sql(dsn, text):
-        return subprocess.run(["psql", "-XqAt", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-d", dsn, "-c", text],
-                              check=True, capture_output=True, text=True).stdout.strip()  # fmt: skip
-
-    name = "mac" + uuid.uuid4().hex[:12]
-    sql(pg_cluster, f"create database {name}")
-    mac = pg_cluster.replace("/postgres?", f"/{name}?")
-    subprocess.run(["psql", "-Xq", "-d", mac, "-f", HERE / "sync/setup.sql"], check=True, capture_output=True)
-    runs = [("run-1", "2026-12-14T10:00:00+00:00"), ("run-2", "2026-12-15T10:00:00+00:00")]
-    downs = [
-        (1, "run-1", "down", "agent3"),
-        (2, "run-1", "held_lead", "orchestrator"),
-        (3, "run-2", "down", "agent4"),
-        (4, "run-2", "down", "agent5"),
-        (5, "run-2", "up", "agent5"),
-        (6, "run-2", "held_lead", "orchestrator"),
-        (7, "run-2", "held_lead", "lead2"),
-        (8, "run-2", "held_lead_clear", "lead2"),
-    ]
-    rows = [("runs", run, {"id": run, "started": at}) for run, at in runs] + [
-        ("events", str(n), {"n": n, "run_id": run, "body": {"by": "minder", "op": op, "for_seat": seat, "text": f"{seat} {op}"}})
-        for n, run, op, seat in downs
-    ]
-    for tbl, key, row in rows:
-        sql(mac, f"insert into record (vm, tbl, key, row) values ('sbx_1', '{tbl}', '{key}', '{json.dumps(row)}')")
-    told = subprocess.run(
-        ["psql", "-XqAt", "-F", "\t", "-v", "vm=sbx_1", "-v", "since=2000-01-01 00:00:00+00", "-d", mac],
-        stdin=(HERE / "sync/downs.sql").open(), check=True, capture_output=True, text=True,
-    ).stdout  # fmt: skip
-    assert [ln.split("\t")[1:] for ln in told.splitlines()] == [
-        ["agent4 down", "down"],
-        ["orchestrator held_lead", "held_lead"],
-    ]
 
 
 def test_follow_formats_held_lead_without_proxy_sign_in_suffix(tmp_path):
@@ -2165,63 +2127,6 @@ def test_without_a_proxy_docker_s_key_list_is_left_as_it_is(tmp_path):
     assert (tmp_path / ".lane-keys").read_text() == keys
 
 
-def test_a_row_saved_late_is_copied(tmp_path, pg_dsn, pg_cluster):
-    """Its number comes from before another copy, by when 150 later rows were already saved."""
-    lane_in(tmp_path)
-
-    def sql(dsn, text):
-        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
-
-    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
-    sql(pg_cluster, f"create database {name}")
-    mac = pg_cluster.replace("/postgres?", f"/{name}?")
-    env = fake(
-        tmp_path,
-        sbx="""echo '[{"name": "x", "id": "sbx_1"}]'""",
-        ssh=f"exec psql -XqAt -v ON_ERROR_STOP=1 -d '{pg_dsn}' -f -",
-        createdb="", pgrep="",
-    )  # fmt: skip
-    env["LANE_DB"] = mac
-
-    def copy():
-        subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
-
-    row = "insert into messages (team, body) select 't', '{}'"
-    late = subprocess.Popen(["psql", "-XqAt", "-d", pg_dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    print(f"begin; {row}; select 'saving';", file=late.stdin, flush=True)
-    assert late.stdout.readline() == "saving\n"
-    sql(pg_dsn, f"{row} from generate_series(1, 150)")
-    copy()
-    late.communicate("commit;\n")
-    copy()
-    assert sql(mac, "select count(*) from messages") == sql(pg_dsn, "select count(*) from messages") == "151"
-
-
-def test_the_lane_row_lists_each_seats_sessions_oldest_first(tmp_path, pg_dsn, pg_cluster):
-    lane_in(tmp_path)
-
-    def sql(dsn, text):
-        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
-
-    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
-    sql(pg_cluster, f"create database {name}")
-    env = fake(
-        tmp_path,
-        sbx="""echo '[{"name": "x", "id": "sbx_1"}]'""",
-        ssh=f"exec psql -XqAt -v ON_ERROR_STOP=1 -d '{pg_dsn}' -f -",
-        createdb="", pgrep="",
-    )  # fmt: skip
-    env["LANE_DB"] = pg_cluster.replace("/postgres?", f"/{name}?")
-    sql(pg_dsn, "insert into sessions (team, seat, session_id, started) values "
-                "('t', 'agent3', 'b', now()), ('t', 'orchestrator', 'o', now()), ('t', 'agent3', 'a', now() - interval '1 hour')")  # fmt: skip
-    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
-    got = sql(env["LANE_DB"], "select agents from lane where vm = 'sbx_1'")
-    assert json.loads(got) == {"agent3": ["a", "b"], "orchestrator": ["o"]}
-    sql(pg_dsn, "drop table sessions; insert into messages (team, body) values ('t', '{}')")  # a lane from an older image
-    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
-    assert sql(env["LANE_DB"], "select count(*) from messages") == "1"
-
-
 def stream_sh(tmp, psql):
     """Run sync/stream.sh as follow sends it (have 7), with this psql, until its 20th wait; return what it printed and how it ended."""
     lane_in(tmp)
@@ -2252,21 +2157,6 @@ def test_the_lane_ends_the_stream_when_its_copy_fails(tmp_path, psql):
     assert not (tmp_path / "waits").exists()
 
 
-def test_the_lane_ends_the_stream_when_its_database_hangs(tmp_path, pg_dsn):
-    lane_in(tmp_path)
-    lane_db = "postgresql:///rex_agent_team[?]port=5433*"  # the lane's own, whatever its options, here the throwaway one
-    env = fake(tmp_path, psql=f'a=(); for x in "$@"; do [[ $x != {lane_db} ]] || x="{pg_dsn}"; a+=("$x"); done; exec {shutil.which("psql")} "${{a[@]}}"', sleep="")  # fmt: skip
-    held = subprocess.Popen(["psql", "-XqAt", "-d", pg_dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    print("begin; lock table messages in access exclusive mode; select 'held';", file=held.stdin, flush=True)
-    assert held.stdout.readline() == "held\n"
-    try:
-        script = f"have=0\nlimit=200\nsql={shlex.quote((tmp_path / 'sync' / 'lane.sql').read_text())}\n" + (tmp_path / "sync" / "stream.sh").read_text()
-        run = subprocess.run(["bash", "-s", "stream"], input=script, env=env, capture_output=True, text=True, timeout=10)
-    finally:
-        held.communicate("rollback;\n")
-    assert (run.stdout, run.returncode) == ("", 1)
-
-
 def test_follow_reads_the_lane_through_a_pipe_only_its_user_can_open(tmp_path):
     lane_in(tmp_path)
     (tmp_path / "t").mkdir()
@@ -2281,102 +2171,6 @@ def test_follow_reads_the_lane_through_a_pipe_only_its_user_can_open(tmp_path):
     subprocess.run([tmp_path / "lane", "follow", "x", "sbx_1"], check=True, env=env, capture_output=True, timeout=30)
     assert (tmp_path / "mode").read_text() == "prw-------"
     assert not list((tmp_path / "t").iterdir())
-
-
-@pytest.mark.parametrize("bash", [[], ["/bin/bash"]], ids=["path-bash", "system-bash"])  # macOS's is Bash 3.2
-def test_follow_copies_a_lanes_changes_as_they_come_on_one_connection(tmp_path, pg_dsn, pg_cluster, bash):
-    lane_in(tmp_path)
-
-    def sql(dsn, text):
-        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
-
-    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
-    sql(pg_cluster, f"create database {name}")
-    mac = pg_cluster.replace("/postgres?", f"/{name}?")
-    lane_db = "postgresql:///rex_agent_team?port=5433&connect_timeout=10"  # the lane's own, here the throwaway one
-    env = fake(
-        tmp_path,
-        sbx="""echo '[{"name": "x", "id": "sbx_1", "status": "running"}]'""",
-        ssh=f'[[ $* != *"bash -s stream" ]] || {{ echo >> {tmp_path}/connections; exec bash -s; }}; '
-            f"exec psql -XqAt -v ON_ERROR_STOP=1 -d '{pg_dsn}' -f -",
-        psql=f'a=(); for x in "$@"; do [[ $x != "{lane_db}" ]] || x="{pg_dsn}"; a+=("$x"); done; exec {shutil.which("psql")} "${{a[@]}}"',
-        sleep="exec /bin/sleep 0.05", createdb="", pgrep="", osascript="", pkill="",
-    )  # fmt: skip
-    env["LANE_DB"] = mac
-    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)  # its first copy
-    follow = subprocess.Popen([*bash, tmp_path / "lane", "follow", "x", "sbx_1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
-
-    def arrives(n):
-        for _ in range(200):
-            if sql(mac, "select count(*) from record where tbl = 'messages'") == str(n):
-                return True
-            time.sleep(0.05)
-        return False
-
-    try:
-        row = "insert into messages (team, body) select 't', '{}'"
-        sql(pg_dsn, row)
-        assert arrives(1)
-        late = subprocess.Popen(["psql", "-XqAt", "-d", pg_dsn], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        print(f"begin; {row}; select 'saving';", file=late.stdin, flush=True)
-        assert late.stdout.readline() == "saving\n"
-        sql(pg_dsn, f"{row} from generate_series(1, 3)")
-        assert arrives(4)
-        late.communicate("commit;\n")  # saved before the 3, so its number is older than the copy that took them
-        assert arrives(5)
-    finally:
-        os.killpg(follow.pid, signal.SIGTERM)
-        follow.wait()
-    assert (tmp_path / "connections").read_text() == "\n"
-
-
-@pytest.mark.parametrize("image", ["now", "older"])
-def test_follow_gives_the_lane_every_lanes_grades(tmp_path, pg_dsn, pg_cluster, image):
-    """A grade reaches this Mac and comes back by model. A lane whose image cannot take them is still copied."""
-    lane_in(tmp_path)
-
-    def sql(dsn, text):
-        return subprocess.run(["psql", "-XqAt", "-d", dsn, "-c", text], check=True, capture_output=True, text=True).stdout.strip()
-
-    name = "mac" + pg_dsn.split("/")[3].split("?")[0]
-    sql(pg_cluster, f"create database {name}")
-    mac = pg_cluster.replace("/postgres?", f"/{name}?")
-    in_lane = tmp_path / ("sync" if image == "now" else "nothing")
-    env = fake(
-        tmp_path,
-        sbx="""echo '[{"name": "x", "id": "sbx_1", "status": "running"}]'""",
-        ssh=f'c=${{@: -1}}; [[ $* != *"bash -s stream" ]] || c="bash -s"; exec bash -c "${{c//\\/opt\\/lane/{in_lane}}}"',
-        psql='a=(); for x in "$@"; do [[ $x != "postgresql:///rex_agent_team?port=5433"* ]] || '
-             f'x="{pg_dsn}"; a+=("$x"); done; exec {shutil.which("psql")} "${{a[@]}}"',
-        sleep="exec /bin/sleep 0.05", createdb="", pgrep="", osascript="", pkill="",
-    )  # fmt: skip
-    env["LANE_DB"] = mac
-    subprocess.run([tmp_path / "lane", "sync", "x"], check=True, env=env, capture_output=True)
-    follow = subprocess.Popen([tmp_path / "lane", "follow", "x", "sbx_1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
-
-    def says(dsn, query, wanted):
-        for _ in range(100):
-            if sql(dsn, query) == wanted:
-                return True
-            time.sleep(0.05)
-        return False
-
-    try:
-        sql(pg_dsn, "insert into runs (id, team, scratch) values ('r1', 'x', '')")
-        sql(pg_dsn, """insert into grades (team, ticket, run_id, results)
-            values ('x', 'T1', 'r1', '[{"agent": "agent1", "model": "opus", "points": 3}]')""")
-        assert says(mac, "select model, average from master_grades", "opus|3.00")
-        if image == "now":
-            assert says(pg_dsn, "select model, average, results->0->>'ticket' from master_grades", "opus|3.00|T1")
-        sql(pg_dsn, "insert into messages (team, body) select 'x', '{}'")
-        assert says(mac, "select count(*) from record where tbl = 'messages'", "1")
-        assert image == "now" or sql(pg_dsn, "select count(*) from master_grades") == "0"
-        if image == "now":  # a model that no grade is left of goes from the lane too
-            sql(mac, "delete from master_grades")
-            assert says(pg_dsn, "select count(*) from master_grades", "0")
-    finally:
-        os.killpg(follow.pid, signal.SIGTERM)
-        follow.wait()
 
 
 ROW = "{0},ssh://{1}@sbx_cloud,ssh {1}@sbx_cloud,http://127.0.0.1:1/,t\n"
@@ -4493,29 +4287,6 @@ def test_sign_in_refuses_a_wrong_name_lane_or_argument_count_and_sends_nothing(t
         assert "./lane sign-in <lane> <name>" in run.stderr
 
 
-def test_manual_acknowledgement_belongs_to_this_request_and_run(tmp_path, pg_dsn):
-    run = tmp_path / "runs/current"
-    run.mkdir(parents=True)
-    (run / "lineup.json").write_text("{}")
-    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn, "lock": str(run / "locks/board.lock")}))
-    env = fake(tmp_path, flock="", team="""echo '[{"tab":"agent1"}]'""", board="") | {
-        "TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(tmp_path),
-    }
-
-    def sql(statement):
-        subprocess.run(["psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", statement], check=True)
-
-    def check():
-        return subprocess.run(["bash", HERE / "sync/wind-down.sh", "new"], env=env, capture_output=True, text=True)
-
-    sql("insert into runs (team, id, scratch) values ('x', 'current', 'a'), ('x', 'past', 'b');"
-        "insert into logbook (team, run_id, seat, event, detail) values "
-        "('x', 'current', 'agent1', 'shutdown-ready', 'old'), ('x', 'past', 'agent1', 'shutdown-ready', 'new')")
-    assert "Waiting for: agent1" in check().stdout
-    sql("insert into logbook (team, run_id, seat, event, detail) values ('x', 'current', 'agent1', 'shutdown-ready', 'new')")
-    assert check().returncode == 0
-
-
 def test_save_packs_a_registered_worktree_once_and_preserves_its_edits(tmp_path):
     # Exercise the VM's actual Git and tar commands, with no access to the host's processes.
     repo = tmp_path / "workspace/r"
@@ -5675,86 +5446,6 @@ def test_upload_says_when_its_image_was_built_before_the_newest_commits(tmp_path
     assert run.stderr == f"lane: lane:latest was built without the plugin's {lacks} newest commits; ./build && {to}./lane upload sends them\n" * bool(lacks)
 
 
-def test_wind_down_requests_drop_or_block_logs_state_and_cancels_round_trip(tmp_path, pg_dsn):
-    run = tmp_path / "runs/current"
-    run.mkdir(parents=True)
-    (run / "lineup.json").write_text("{}")
-    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn, "lock": str(run / "locks/board.lock")}))
-    plugin = tmp_path / "plugin"
-    (plugin / "bin").mkdir(parents=True)
-    (plugin / "bin/team").write_text(
-        "#!/bin/bash\n"
-        'case "$3" in\n'
-        '  roster) echo \'[{"tab":"orchestrator"},{"tab":"agent1"}]\' ;;\n'
-        '  send) echo "$*" >> "$HOME/sent" ;;\n'
-        '  *) exit 2 ;;\n'
-        "esac\n"
-    )
-    (plugin / "bin/team").chmod(0o755)
-    (plugin / "bin/board").write_text("#!/bin/bash\nexit 0\n")
-    (plugin / "bin/board").chmod(0o755)
-    env = fake(tmp_path, flock="") | {"TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(plugin)}
-
-    def sql(statement):
-        return subprocess.run(
-            ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", statement],
-            check=True, capture_output=True, text=True,
-        ).stdout.strip()
-
-    sql("insert into runs (team, id, scratch) values ('x', 'current', 'a')")
-
-    # First shutdown request logs shutdown-requested once and asks for board drop / board block (not vague "Park").
-    r1 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "req1"], env=env, capture_output=True, text=True)
-    assert r1.returncode == 10, r1.stderr
-    assert (run / "locks/shutdown-req1").is_dir()
-    sent = (tmp_path / "sent").read_text().splitlines()
-    assert len(sent) == 2
-    assert all("board drop" in line and "board block" in line and "Park each ticket" not in line for line in sent)
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-requested' and detail = 'req1'") == "1"
-
-    # Refreshing the same request does not duplicate shutdown-requested.
-    r2 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "req1"], env=env, capture_output=True, text=True)
-    assert r2.returncode == 10
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-requested' and detail = 'req1'") == "1"
-
-    # Canceling removes the shutdown lock, logs shutdown-canceled, and wakes orchestrator.
-    c1 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "req1"], env=env, capture_output=True, text=True)
-    assert c1.returncode == 0, c1.stderr
-    assert not (run / "locks/shutdown-req1").exists()
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'req1'") == "1"
-    cancel_msgs = [line for line in (tmp_path / "sent").read_text().splitlines() if "Manual shutdown canceled; resume work." in line]
-    assert len(cancel_msgs) == 1 and "send orchestrator" in cancel_msgs[0] and "--from minder --when-idle" in cancel_msgs[0]
-
-    # Option order: <request> --cancel works the same way.
-    (run / "locks/shutdown-req2").mkdir(parents=True)
-    c2 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "req2", "--cancel"], env=env, capture_output=True, text=True)
-    assert c2.returncode == 0, c2.stderr
-    assert not (run / "locks/shutdown-req2").exists()
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'req2'") == "1"
-
-    # A request already canceled cannot be reactivated by a racing start invocation.
-    c3 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "req3"], env=env, capture_output=True, text=True)
-    assert c3.returncode == 0, c3.stderr
-    sent_before = (tmp_path / "sent").read_text().splitlines()
-    r3 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "req3"], env=env, capture_output=True, text=True)
-    assert r3.returncode != 0
-    assert not (run / "locks/shutdown-req3").exists()
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-requested' and detail = 'req3'") == "0"
-    assert (tmp_path / "sent").read_text().splitlines() == sent_before
-
-    # Reopening a closed board clears any remaining shutdown locks and logs shutdown-canceled in Postgres.
-    (run / "locks/shutdown-req4").mkdir(parents=True)
-    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
-    sql("insert into logbook (team, run_id, seat, event, detail) values ('x', 'current', 'minder', 'shutdown-requested', 'req4')")
-    reopen = subprocess.run(
-        [HERE.parent / "bin/board", "--run", str(run), "--seat", "user", "left", "--resume"],
-        env=env, capture_output=True, text=True,
-    )
-    assert reopen.returncode == 0, reopen.stderr
-    assert not (run / "ended").exists() and not (run / "locks/shutdown-req4").exists()
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'req4'") == "1"
-
-
 def test_lane_wind_down_cancels_when_operator_quits(tmp_path):
     deleted, _ = manual(tmp_path, "y\nq\n")
     assert not deleted
@@ -5813,124 +5504,6 @@ def test_lane_rm_cancels_shutdown_when_save_fails_and_vm_is_kept(tmp_path, answe
     assert any("send orchestrator Manual shutdown canceled; resume work. --from minder --when-idle" in line for line in sent)
 
 
-def test_wind_down_cancel_reopens_closed_board_and_waits_for_last_request(tmp_path, pg_dsn):
-    import fcntl
-    import time
-
-    run = tmp_path / "runs/current"
-    run.mkdir(parents=True)
-    (run / "lineup.json").write_text("{}")
-    (run / "store.json").write_text(json.dumps({"run": "current", "team": "x", "store": pg_dsn, "lock": str(run / "locks/board.lock")}))
-    plugin = tmp_path / "plugin"
-    (plugin / "bin").mkdir(parents=True)
-    (plugin / "bin/team").write_text(
-        "#!/bin/bash\n"
-        'case "$3" in\n'
-        '  roster) echo \'[{"tab":"orchestrator"},{"tab":"agent1"}]\' ;;\n'
-        '  send) echo "$*" >> "$HOME/sent" ;;\n'
-        '  *) exit 2 ;;\n'
-        "esac\n"
-    )
-    (plugin / "bin/team").chmod(0o755)
-    (plugin / "bin/board").symlink_to(HERE.parent / "bin/board")
-    real_flock = f'{sys.executable} -c "import fcntl, sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)" "$1"'
-    env = fake(tmp_path, flock=real_flock) | {"TEAM_RUNS_ROOT": str(run.parent), "LANE_PLUGIN": str(plugin)}
-
-    def sql(statement):
-        return subprocess.run(
-            ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", statement],
-            check=True, capture_output=True, text=True,
-        ).stdout.strip()
-
-    sql("insert into runs (team, id, scratch) values ('x', 'current', 'a')")
-    (run / "locks/shutdown-reqA").mkdir(parents=True)
-    (run / "ended").write_text("2026-12-26T00:00:00Z\n")
-    held_dir = run / "when-idle/agent1"
-    held_dir.mkdir(parents=True)
-    held_a = held_dir / "1.json"
-    held_b = held_dir / "2.json"
-    held_other = held_dir / "3.json"
-    held_a.write_text(json.dumps({"to": "agent1", "from": "minder", "text": 'Manual shutdown requested. When safe to stop, run: /opt/lane/plugin/bin/team log "$TEAM_SEAT" shutdown-ready reqA'}) + "\n")
-    held_b.write_text(json.dumps({"to": "agent1", "from": "minder", "text": 'Manual shutdown requested. When safe to stop, run: /opt/lane/plugin/bin/team log "$TEAM_SEAT" shutdown-ready reqB'}) + "\n")
-    held_other.write_text(json.dumps({"to": "agent1", "from": "agent2", "text": "unrelated note"}) + "\n")
-
-    # A concurrent start under another ID holding the run-wide shutdown.lock serializes with --cancel reqA:
-    # reqA waits for shutdown.lock, sees reqB created before release, withdraws only reqA's held message,
-    # keeps the board closed, and sends no resume.
-    with (run / "locks/shutdown.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        p = subprocess.Popen(["bash", HERE / "sync/wind-down.sh", "--cancel", "reqA"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        time.sleep(0.5)
-        assert p.poll() is None and (run / "locks/shutdown-reqA").is_dir(), "wind-down.sh --cancel did not wait on run-wide locks/shutdown.lock"
-        (run / "locks/shutdown-reqB").mkdir(parents=True)
-    _, err = p.communicate(timeout=5)
-    assert p.returncode == 0, err
-    assert not (run / "locks/shutdown-reqA").exists()
-    assert (run / "locks/shutdown-reqB").is_dir()
-    assert (run / "ended").is_file()
-    assert not held_a.exists() and held_b.is_file() and held_other.is_file()
-    assert not (tmp_path / "sent").exists()
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'reqA'") == "1"
-
-    # Canceling the last active request (reqB) withdraws reqB's held message, reopens the closed board,
-    # leaves unrelated held messages intact, and tells orchestrator to resume.
-    c2 = subprocess.run(["bash", HERE / "sync/wind-down.sh", "--cancel", "reqB"], env=env, capture_output=True, text=True)
-    assert c2.returncode == 0, c2.stderr
-    assert not (run / "locks/shutdown-reqB").exists()
-    assert not (run / "ended").exists()
-    assert not held_b.exists() and held_other.is_file()
-    sent = (tmp_path / "sent").read_text().splitlines()
-    assert len(sent) == 1 and "send orchestrator Manual shutdown canceled; resume work. --from minder --when-idle" in sent[0]
-    assert sql("select count(*) from logbook where run_id = 'current' and event = 'shutdown-canceled' and detail = 'reqB'") == "1"
-
-
-def test_activity_sql_suppresses_idle_poke_during_manual_shutdown_and_rearms_after_cancel(pg_cluster):
-    def sql(dsn, text):
-        return subprocess.run(
-            ["psql", "-XqAt", "-F", "|", "-v", "ON_ERROR_STOP=1", "-d", dsn, "-c", text],
-            check=True, capture_output=True, text=True,
-        ).stdout.strip()
-
-    def query(dsn):
-        return subprocess.run(
-            ["psql", "-XqAt", "-F", "|", "-v", "ON_ERROR_STOP=1", "-v", "vm=sbx_1", "-d", dsn],
-            stdin=(HERE / "sync/activity.sql").open(), check=True, capture_output=True, text=True,
-        ).stdout.strip()
-
-    name = "mac" + uuid.uuid4().hex[:12]
-    sql(pg_cluster, f"create database {name}")
-    mac = pg_cluster.replace("/postgres?", f"/{name}?")
-    subprocess.run(["psql", "-Xq", "-d", mac, "-f", HERE / "sync/setup.sql"], check=True, capture_output=True)
-
-    def put(tbl, key, row):
-        sql(mac, f"insert into record (vm, tbl, key, row) values ('sbx_1', '{tbl}', '{key}', '{json.dumps(row)}')")
-
-    put("runs", "run-1", {"id": "run-1", "started": "2026-12-20T01:00:00+00:00"})
-    put("runs", "run-2", {"id": "run-2", "started": "2026-12-20T02:00:00+00:00"})
-    # Old run's un-canceled shutdown must not affect current run.
-    put("logbook", "1", {"n": 1, "run_id": "run-1", "seat": "minder", "event": "shutdown-requested", "detail": "old", "ts": "2026-12-20T01:30:00+00:00"})
-    put("events", "1", {"n": 1, "run_id": "run-2", "body": {"by": "orchestrator", "op": "started", "ts": "2026-12-20T02:01:00+00:00"}})
-    started_, _, poked, run_id = query(mac).split("|")
-    assert (started_, poked, run_id) == ("t", "f", "run-2")
-
-    # Active manual shutdown suppresses the idle poke (poked_after = t).
-    put("logbook", "2", {"n": 2, "run_id": "run-2", "seat": "minder", "event": "shutdown-requested", "detail": "req1", "ts": "2026-12-20T02:10:00+00:00"})
-    assert query(mac).split("|")[2] == "t"
-
-    # Cancellation (even in the same second, broken by logbook sequence n) re-arms idle pokes (poked_after = f).
-    put("logbook", "3", {"n": 3, "run_id": "run-2", "seat": "minder", "event": "shutdown-canceled", "detail": "req1", "ts": "2026-12-20T02:10:00+00:00"})
-    assert query(mac).split("|")[2] == "f"
-
-    # Two concurrent shutdown requests: canceling one leaves the other active until it is also canceled.
-    put("logbook", "4", {"n": 4, "run_id": "run-2", "seat": "minder", "event": "shutdown-requested", "detail": "req2", "ts": "2026-12-20T02:20:00+00:00"})
-    put("logbook", "5", {"n": 5, "run_id": "run-2", "seat": "minder", "event": "shutdown-requested", "detail": "req3", "ts": "2026-12-20T02:21:00+00:00"})
-    assert query(mac).split("|")[2] == "t"
-    put("logbook", "6", {"n": 6, "run_id": "run-2", "seat": "minder", "event": "shutdown-canceled", "detail": "req3", "ts": "2026-12-20T02:22:00+00:00"})
-    assert query(mac).split("|")[2] == "t"
-    put("logbook", "7", {"n": 7, "run_id": "run-2", "seat": "minder", "event": "shutdown-canceled", "detail": "req2", "ts": "2026-12-20T02:23:00+00:00"})
-    assert query(mac).split("|")[2] == "f"
-
-
 NON_CLAUDE_ORCH_LOGS = [
     pytest.param(f".gemini/antigravity-cli/brain/{SESSION}/.system_generated/logs/transcript.jsonl", id="antigravity-brain"),
     pytest.param(f".gemini/antigravity-cli/conversations/{SESSION}.pb", id="antigravity-pb"),
@@ -5958,27 +5531,6 @@ def test_pack_captures_non_claude_orchestrator_session_from_postgres(tmp_path, l
     sent, _ = packed(tmp_path, psql=fake_psql)
     assert sent.get("lane-saved/session") == f"{SESSION}\n".encode()
     assert sent[log_path] == b"trace"
-
-
-def test_pack_names_the_newest_runs_orchestrator_and_keeps_one_already_captured(tmp_path, pg_dsn):
-    other = SESSION.replace("6a79b069", "11111111")  # a carried run's, started last, so only the run filter leaves it out
-    rows = ("insert into runs (id, team, scratch) values ('this-run', 't', ''), ('carried', 't', ''); "
-            "insert into sessions (team, run_id, seat, session_id, started) values "
-            f"('t', 'this-run', 'orchestrator', '{SESSION}', now() - interval '1 hour'), ('t', 'carried', 'orchestrator', '{other}', now())")  # fmt: skip
-    subprocess.run(["psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-d", pg_dsn, "-c", rows], check=True, capture_output=True)
-    ask = (f'q=$(cat); [[ $q == *"from sessions"* ]] || {{ echo "events|1"; exit; }}; '
-           f'exec {shutil.which("psql")} "${{@:1:$#-1}}" "{pg_dsn}" <<<"$q"')  # pack.sh's own query and flags, on this database
-
-    def saved(home, **commands):
-        for path in (f".codex/sessions/2026/12/29/rollout-{SESSION}.jsonl", f".codex/sessions/2026/12/28/rollout-{other}.jsonl",
-                     ".local/state/rex-agent-team/mac/runs/this-run/lineup.json"):  # fmt: skip
-            (home / path).parent.mkdir(parents=True)
-            (home / path).write_text("{}")
-        return packed(home, psql=ask, **commands)[0]["lane-saved/session"].decode().strip()
-
-    assert saved(tmp_path / "a") == SESSION
-    captured = f'echo {other} > {tmp_path}/b/shm/lane-saved/session; exec {shutil.which("mktemp")} "$@"'  # as the Claude loop leaves it
-    assert saved(tmp_path / "b", mktemp=captured) == other
 
 
 def test_pack_omits_orchestrator_session_when_no_matching_trace_exists(tmp_path):

@@ -20,17 +20,12 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-# rex-agent-team's throwaway Postgres cluster, and its guard against the real one
+# rex-agent-team's guards against the real database and a lane's own settings
 _path = Path(__file__).resolve().parents[2] / "rex-agent-team" / "tests" / "conftest.py"
 _spec = importlib.util.spec_from_file_location("agent_team_conftest", _path)
 _shared = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_shared)
-no_real_postgres, no_inherited_lane_env, pg_cluster = (
-    _shared.no_real_postgres,
-    _shared.no_inherited_lane_env,
-    _shared.pg_cluster,
-)
-pg_dsn, pg_psql = _shared.pg_dsn, _shared.pg_psql
+no_real_postgres, no_inherited_lane_env = _shared.no_real_postgres, _shared.no_inherited_lane_env
 
 FAKE_GH = """#!{python}
 import json, sys

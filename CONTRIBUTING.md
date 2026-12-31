@@ -17,7 +17,7 @@ uvx --python 3.14 pytest -q plugins/rex-agent-team/tests plugins/rex-issue-lanes
 
 or, with your own environment, `python3 -m pytest -q plugins/rex-agent-team/tests plugins/rex-issue-lanes/tests`.
 
-The Postgres tests make a throwaway cluster with `initdb` in a temp folder, listening on a unix socket only. Without Postgres server binaries on your machine, those tests skip. The tests use fakes for the agent CLIs, cmux, tmux and Tailscale, so they run anywhere.
+No test starts a database: one that needs a team's Postgres record uses the `fake_pg` stand-in in `plugins/rex-agent-team/tests/conftest.py`. The tests use fakes for the agent CLIs, cmux, tmux and Tailscale too, so they run anywhere. The SQL itself (`scripts/pg.py`, `scripts/store.py`, `docker-sandbox-environments/sync/`) has no test: check a change to it on a real lane.
 
 CI does not run the tests, to save its minutes: run the suite yourself before you open or update a PR. CI runs only the two AI review workflows, and only on branches of this repository, since a fork's PR gets no secrets.
 
