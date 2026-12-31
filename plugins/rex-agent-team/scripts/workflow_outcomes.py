@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import board
@@ -25,10 +26,11 @@ def valid(value, refused):
     return isinstance(value, str) and not INVALID.search(value) and not refused.search(value)
 
 
-def outcomes(record):
+def outcomes(record, omit_empty=False):
     """Count graded events in the current run and attribute them to their seats."""
     counts = dict.fromkeys(GRADED, 0)
     seats = {}
+    seen = False
     agents = board.roster(record.run)
     for line in record.event_lines():
         if not line.strip():
@@ -36,6 +38,7 @@ def outcomes(record):
         event = json.loads(line)
         if record.run_id is not None and event.get("run_id") != record.run_id:
             continue
+        seen = True
         op = event.get("op")
         if op not in counts:
             continue
@@ -53,6 +56,8 @@ def outcomes(record):
         rounds = str(event.get("rounds", ""))
         if op == "outcome" and re.fullmatch(r"[0-9]+", rounds):
             card["pr_rounds"] += int(rounds)
+    if omit_empty and not seen:
+        return None
     for card in seats.values():
         card["seat"] = card["seat"] if valid(card["seat"], HOME) else "other"
         card["models"] = [model for model in card["models"] if valid(model, PATH_OR_ENV)]
@@ -60,4 +65,6 @@ def outcomes(record):
 
 
 if __name__ == "__main__":
-    print(json.dumps(outcomes(store.store_for(Path(os.environ["TEAM_RUN"]))), ensure_ascii=True))
+    report = outcomes(store.store_for(Path(os.environ["TEAM_RUN"])), omit_empty=sys.argv[1:] == ["--omit-empty"])
+    if report is not None:
+        print(json.dumps(report, ensure_ascii=True))
