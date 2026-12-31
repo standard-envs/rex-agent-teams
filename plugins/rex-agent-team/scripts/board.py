@@ -3168,8 +3168,8 @@ def cmd_regression(run: Path, args: argparse.Namespace) -> int:
         t = ticket(tickets, args.id)
         charged: dict[str, Any] = {}
         if not t["outcome"]:  # with no PR to charge, it is a deduction on the attempt of the seat that did the work
-            if t["state"] != "done" or not (who := t["owner"]):
-                raise Refused(f"{t['id']} has no merged outcome and no seat finished it; a regression is recorded against work that is in")
+            if t["pr"] or t["state"] != "done" or not (who := t["owner"]):
+                raise Refused(f"{t['id']} has no merged outcome; a regression is recorded against merged work, or finished work with no PR")
             charged = {"for_seat": who, "model": model_on(run, t, who), "code": "regression", "points": 2, "why": evidence}
         audit, chain = next_id(tickets), chain_of(t["id"], tickets)
         built = f" ({', '.join(chain)})" if chain else ""
@@ -3699,6 +3699,8 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     if now and now["state"] == "open":
         before_take(run, args.to, now, hold=False)
 
+    had: list[str] = []  # the seat it leaves
+
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
         what = "merged" if t["state"] == "review" and merged_pr(t) else t["state"]
@@ -3729,15 +3731,15 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
                 and correction["taken_at"] == t["taken_at"] and correction["to"] == t["class"]
                 and above(run, t["seat"], t) and seat_rung(run, args.to)):
             correction = None
+        had.extend(filter(None, [t["seat"] or (t["owner"] if t["state"] == "review" else None)]))
         return [event(seat, "reassign", t["id"], text=f"to {args.to}: {why}", to=args.to, model=model,
                       effort=effort, correction=correction)]
 
     (e,) = change(run, build)
     print(f"{args.id}: reassigned to {args.to}")
-    had = now and (now["seat"] or (now["owner"] if now["state"] == "review" else None))
     if had and not e.get("correction"):
-        print(f"{had} has an F for its attempt. If the move was not its doing: "
-              f'board grade {args.id} "<why>" --for {had} --give-back {GRADES["A"]}')
+        print(f"{had[0]} has an F for its attempt. If the move was not its doing: "
+              f'board grade {args.id} "<why>" --for {had[0]} --give-back {GRADES["A"]}')
     return 0
 
 

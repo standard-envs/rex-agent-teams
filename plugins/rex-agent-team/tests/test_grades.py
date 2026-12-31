@@ -320,6 +320,14 @@ def test_a_regression_of_work_with_no_pr_costs_its_seat_two_points(team, capsys)
     assert board.pick_up_here(team).count("search took the site down") == 2  # the audit's title, and once as what went wrong
 
 
+def test_a_regression_of_a_done_ticket_waits_for_its_open_pr_to_merge(team, capsys):
+    started(team, pr=7)
+    b(team, "norun", "T1", "a comment", *ORCH)
+    assert b(team, "done", "T1", *ORCH) == 0
+    assert b(team, "regression", "T1", "search is down", *ORCH) == 1
+    assert "T1 has no merged outcome" in capsys.readouterr().err
+
+
 def test_a_move_says_whose_f_it_is_and_how_to_give_it_back(team, capsys):
     started(team)
     capsys.readouterr()
