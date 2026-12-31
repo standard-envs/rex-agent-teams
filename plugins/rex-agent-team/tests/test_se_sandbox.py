@@ -661,8 +661,10 @@ def test_service_done_finishes_when_outcomes_collector_stalls(tmp_path):
     commands.mkdir()
     done = tmp_path / "se-done"
     for path, body in {
-        plugin / "bin/board": "exit 0", plugin / "scripts/with-python": "exec sleep 5",
+        plugin / "bin/board": "exit 0", plugin / "scripts/with-python": "exec sleep 60",
         commands / "psql": "exit 0", commands / "lane-commits": "exit 0",
+        # macOS has no timeout: this one ends the collector's short limit as GNU's does, with 124
+        commands / "timeout": '[[ $1 != 0.1 ]] || exit 124\nshift\nexec "$@"',
         commands / "se": 'echo "$*" >> "$HOME/calls"', done: 'echo done >> "$HOME/calls"',
     }.items():
         path.write_text(f"#!/bin/bash\n{body}\n")
@@ -676,7 +678,7 @@ def test_service_done_finishes_when_outcomes_collector_stalls(tmp_path):
                             stderr=subprocess.PIPE, env=env, text=True, start_new_session=True)
     timed_out = False
     try:
-        _, stderr = proc.communicate(input=script, timeout=0.8)
+        _, stderr = proc.communicate(input=script, timeout=30)  # a busy Mac takes 5 to start it all
     except subprocess.TimeoutExpired:
         timed_out = True
         os.killpg(proc.pid, signal.SIGTERM)
