@@ -7,6 +7,9 @@ enabled = false
 [subagents]
 enabled = false
 
+[ui]
+prompt_suggestions = false
+
 # Not Claude's or Cursor's settings. The repo's own CLAUDE.md still loads.
 [compat.claude]
 skills = false

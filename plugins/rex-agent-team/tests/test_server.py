@@ -513,6 +513,25 @@ def test_the_launch_line_exports_the_transport_and_the_seat_and_run():
     assert "function" not in codex + in_run
 
 
+@pytest.mark.parametrize("team_run", [None, Path("/r/run 1")], ids=["no-run", "in-run"])
+@pytest.mark.parametrize(
+    ("command", "has_env"),
+    [
+        ("grok --yolo --model grok-4.7-high", True),
+        ("cursor-agent --yolo --model grok-4.7-high", True),
+        ("claude --x", False),
+        ("codex", False),
+        ("agy --model gemini-helium-high", False),
+        ("pi --model deepseek/deepseek-flash", False),
+    ],
+)
+def test_server_launch_line_exports_grok_prompt_suggestions_only_for_grok_seats(team_run, command, has_env):
+    m = load()
+    line = m.launch_line({"tab": "agent8", "command": command}, team_run, "/p", ["/w"])
+    exports = line.split(";", 1)[0]
+    assert ("GROK_PROMPT_SUGGESTIONS=0" in exports.split()) is has_env
+
+
 # ---------------------------------------------- a run: reconnect, new seats, and the board window
 
 

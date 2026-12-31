@@ -643,6 +643,8 @@ def launch_line(seat: dict[str, Any], run: Path, trust: list[str]) -> str:
         f"export TEAM_TRANSPORT=rex TEAM_SEAT={shlex.quote(seat['tab'])}"
         f" TEAM_RUN={shlex.quote(str(run))}"
     )
+    if program(seat) in ("grok", "cursor-agent"):
+        exports += " GROK_PROMPT_SUGGESTIONS=0"
     if lane := os.environ.get("SE_WORKFLOW_LANE"):
         exports += (
             f" SE_WORKFLOW_RUN={shlex.quote(run.name)}"

@@ -756,8 +756,9 @@ def test_alert_triage_runs_beside_another_team_on_the_same_mac(env, capsys):
     ]  # windows keep the plain names
     got = seats(env, "triage-lanes")
     for seat in TRIAGE_SEATS:
+        extra = " GROK_PROMPT_SUGGESTIONS=0" if seat == "grok" else ""
         assert got[seat]["typed"].startswith(
-            f"export TEAM_TRANSPORT=rex TEAM_SEAT={seat} TEAM_RUN={run}; "
+            f"export TEAM_TRANSPORT=rex TEAM_SEAT={seat} TEAM_RUN={run}{extra}; "
         )
     assert "http.server" not in got["board"]["typed"]  # no tailnet in tests
     assert seats(env) == lanes_before  # the lanes' own seats are untouched

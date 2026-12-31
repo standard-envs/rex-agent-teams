@@ -88,6 +88,8 @@ def launch_line(seat, team_run, plugin_dir, trust):
     if team_run:  # board.py and team.py read the seat and the run from these
         exports += [f"TEAM_SEAT={shlex.quote(seat['tab'])}", f"TEAM_RUN={shlex.quote(str(team_run))}"]
         command = orchestra.seat_command(command, team_run.name, seat["tab"])
+    if orchestra.program(seat) in ("grok", "cursor-agent"):
+        exports.append("GROK_PROMPT_SUGGESTIONS=0")
     return f"export {' '.join(exports)}; {again}{command}"
 
 
