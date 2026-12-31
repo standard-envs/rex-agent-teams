@@ -70,6 +70,16 @@ def test_empty_board_has_zero_counts(tmp_path):
     }
 
 
+def test_credential_shaped_labels_are_masked_before_export(tmp_path):
+    """Do not put credential-shaped seat or model labels in a saved report."""
+    seat = "sk-" + "z" * 24
+    model = "ghp_" + "z" * 36
+    (tmp_path / "tickets.jsonl").write_text(json.dumps({"id": "T1", "op": "outcome", "for_seat": seat, "model": model}) + "\n")
+    report = workflow_outcomes.outcomes(store.FileStore(tmp_path))
+    assert report["seats"][0]["seat"] == "[redacted:credential]"
+    assert report["seats"][0]["models"] == ["[redacted:credential]"]
+
+
 def test_omit_empty_ignores_carried_events_from_other_runs(fake_pg):
     """An older run cannot make a new empty run look populated."""
     old = fake_pg("old", {"agents": {}})

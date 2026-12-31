@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import board
+import secrets_hidden
 import store
 
 GRADED = ("outcome", "round", "finding", "reopen", "regression", "mistake", "wrong")
@@ -58,9 +59,14 @@ def outcomes(record, omit_empty=False):
             card["pr_rounds"] += int(rounds)
     if omit_empty and not seen:
         return None
+    secrets = secrets_hidden.own()
     for card in seats.values():
         card["seat"] = card["seat"] if valid(card["seat"], HOME) else "other"
         card["models"] = [model for model in card["models"] if valid(model, PATH_OR_ENV)]
+        for key in ("seat", "models"):
+            labels = [card[key]] if key == "seat" else card[key]
+            masked = [label if secrets_hidden.hide(label, secrets) == label else "[redacted:credential]" for label in labels]
+            card[key] = masked[0] if key == "seat" else masked
     return {"counts": counts, "seats": [seats[seat] for seat in sorted(seats)]}
 
 
