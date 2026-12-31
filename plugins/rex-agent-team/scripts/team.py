@@ -1006,10 +1006,14 @@ def after_typing(
     """The note for a line just typed to an idle seat, and whether it shows a problem. When the seat is still
     idle with that line in its box, Enter is pressed once more: Pi dropped the first on 7 of 62 lines
     (2026-12-22), and the list a slash command opens can take it. Only on a line of ours, which starts `[from ` or
-    is the command in `line`, never on a menu's row or a person's text."""
+    is the command in `line`, never on a menu's row or a person's text. A long line can scroll its first row out of
+    Codex's box (2026-12-30), which then marks the row it shows with ↑: 20 or more characters of `line` there count
+    too. An open menu's row has no such mark, and a shorter one could be a person's text."""
     sleep(wait)
     row = drafted(term, agent)
-    ours = row.startswith("[from ") or (row.startswith("/") and line.startswith(row))
+    text = row.removesuffix("↑").rstrip()
+    scrolled = text != row and len(text) >= 20 and text in line
+    ours = scrolled or row.startswith("[from ") or (row.startswith("/") and line.startswith(row))
     if ours and pane_state(term, agent) == "idle" and term.enter(agent.target):
         sleep(wait)
     if pane_state(term, agent) not in ("busy", "blocked"):
