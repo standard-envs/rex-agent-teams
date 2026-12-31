@@ -1413,15 +1413,12 @@ def test_a_second_teams_seat_is_not_live_by_the_first_teams_session(run, monkeyp
 
 
 @pytest.fixture
-def prun(tmp_path, monkeypatch, pg_dsn):
-    """A Postgres-backed run with the test roster and tickets T1 and T2."""
-    import store
-
+def prun(monkeypatch, fake_pg):
+    """A run on a team's record, with the test roster and tickets T1 and T2."""
     monkeypatch.delenv("TEAM_SEAT", raising=False)
     monkeypatch.delenv("TEAM_RUN", raising=False)
     monkeypatch.setenv("BOARD_LIVE", "0")
-    r = tmp_path / "prun"
-    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(ROSTER)
+    r = fake_pg("prun", ROSTER)
     assert b(r, "add", "first", "--seat", "user") == 0
     assert b(r, "add", "second", "--seat", "user") == 0
     return r
@@ -1504,23 +1501,18 @@ def scripts_only(run: Path) -> None:
 
 
 @pytest.mark.parametrize("speaks", ["started", "a seat's change", "a comment"])
-def test_orchestrator_started_false_on_carried_board_and_helper_events(tmp_path, monkeypatch, pg_dsn, speaks):
+def test_orchestrator_started_false_on_carried_board_and_helper_events(monkeypatch, fake_pg, speaks):
     """A carried board woke a lane's orchestrator before its person had said a word (2026-12-17): an
     earlier run's rows and this run's scripts' rows start nothing; the first word to it does."""
     import store
 
     monkeypatch.setenv("BOARD_LIVE", "0")
 
-    def new(run_id: str) -> Path:
-        r = tmp_path / run_id
-        store.new_run(r, pg_dsn, "mac", run_id, tmp_path / "mac.lock").write_roster(ROSTER)
-        return r
-
-    old = new("old")
+    old = fake_pg("old", ROSTER)
     assert b(old, "add", "carried", "--seat", "orchestrator") == 0
     recorded(old, first_message())
     store.store_for(old).append_comment("T1", "user", "from the earlier run")
-    run = new("now")
+    run = fake_pg("now", ROSTER)
     scripts_only(run)
     assert not board.orchestrator_started(run)
     if speaks == "started":
@@ -1594,13 +1586,11 @@ def test_show_counts_comments(prun, capsys):
     assert any("the record is Postgres" in ln for ln in lines)
 
 
-def test_watch_keeps_a_postgres_runs_seats_in_step(tmp_path, monkeypatch, pg_dsn, capsys):
+def test_watch_keeps_a_postgres_runs_seats_in_step(monkeypatch, fake_pg, capsys):
     import store
 
     monkeypatch.delenv("TEAM_SEAT", raising=False)
-    r = tmp_path / "prun"
-    data = ROSTER
-    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(data)
+    r = fake_pg("prun", ROSTER)
     live(r, monkeypatch, {"orchestrator": "block:0000-11", "agent1": "block:0000-12"})
     assert b(r, "watch", "--once") == 0
     assert "agent4: tab closed, left the roster" in capsys.readouterr().out
@@ -1610,14 +1600,12 @@ def test_watch_keeps_a_postgres_runs_seats_in_step(tmp_path, monkeypatch, pg_dsn
     assert not list(r.glob("agents*.json"))
 
 
-def test_watch_outlives_a_postgres_outage(tmp_path, monkeypatch, pg_dsn, capsys):
+def test_watch_outlives_a_postgres_outage(monkeypatch, fake_pg, capsys):
     import pg
     import store
 
     monkeypatch.delenv("TEAM_SEAT", raising=False)
-    r = tmp_path / "prun"
-    data = ROSTER
-    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(data)
+    r = fake_pg("prun", ROSTER)
     live(r, monkeypatch, {"orchestrator": "block:0000-11", "agent1": "block:0000-12"})
     calls, real = [], board.sync_roster
 
@@ -1636,14 +1624,12 @@ def test_watch_outlives_a_postgres_outage(tmp_path, monkeypatch, pg_dsn, capsys)
     assert set(store.store_for(r).roster_data()["agents"]) == {"orchestrator", "agent1"}
 
 
-def test_watch_outlives_a_postgres_outage_at_the_roster_read(tmp_path, monkeypatch, pg_dsn, capsys):
+def test_watch_outlives_a_postgres_outage_at_the_roster_read(monkeypatch, fake_pg, capsys):
     import pg
     import store
 
     monkeypatch.delenv("TEAM_SEAT", raising=False)
-    r = tmp_path / "prun"
-    data = ROSTER
-    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(data)
+    r = fake_pg("prun", ROSTER)
     live(r, monkeypatch, {"orchestrator": "block:0000-11", "agent1": "block:0000-12"})
     calls, real = [], board.roster_file
 
@@ -2198,13 +2184,14 @@ def test_a_comment_goes_to_the_seat_that_took_the_ticket_while_it_waited_for_the
 
 
 def test_a_comment_reads_its_ticket_alone(prun, monkeypatch):
-    real, asked = board.store.PgStore.event_lines, []
+    record = type(board.store.store_for(prun))
+    real, asked = record.event_lines, []
 
     def read(self, ticket=None):
         asked.append(real(self, ticket))
         return asked[-1]
 
-    monkeypatch.setattr(board.store.PgStore, "event_lines", read)
+    monkeypatch.setattr(record, "event_lines", read)
     assert board.add_comment(prun, "user", "T1", "hi")["id"] == "T1"
     assert [{json.loads(ln)["id"] for ln in lines} for lines in asked] == [{"T1"}]
 

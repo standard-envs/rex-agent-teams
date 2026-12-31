@@ -79,12 +79,11 @@ def script(path: Path, text: str) -> Path:
 
 
 @pytest.fixture
-def prun(tmp_path, monkeypatch, pg_dsn):
-    """A Postgres run: T1 taken by agent3, T2 open, T3 taken by agent9 (no longer in the roster)."""
+def prun(tmp_path, monkeypatch, fake_pg):
+    """A run on a team's record: T1 taken by agent3, T2 open, T3 taken by agent9 (no longer in the roster)."""
     monkeypatch.delenv("TEAM_SEAT", raising=False)
     monkeypatch.setenv("BOARD_LIVE", "0")
-    r = tmp_path / "prun"
-    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(ROSTER)
+    r = fake_pg("prun", ROSTER)
     for title in ("first", "second", "third"):
         assert board.main(["--run", str(r), "--seat", "user", "add", title]) == 0
     roster = {**ROSTER, "agents": {**ROSTER["agents"], "agent9": {"tab_title": "agent9"}}}
@@ -530,12 +529,6 @@ def started():
             pass
 
 
-def other_run(tmp_path: Path, pg_dsn: str) -> Path:
-    r = tmp_path / "other"
-    store.new_run(r, pg_dsn, "mac", "other", tmp_path / "mac.lock").write_roster(ROSTER)
-    return r
-
-
 def test_ensure_starts_one_server_and_leaves_it_running_for_the_same_run(prun, started):
     port = free_port()
     url = board_server.ensure(prun, "127.0.0.1", port)
@@ -548,9 +541,9 @@ def test_ensure_starts_one_server_and_leaves_it_running_for_the_same_run(prun, s
     assert (prun / "locks" / "board-server.log").exists()
 
 
-def test_ensure_replaces_another_runs_server(prun, started, tmp_path, pg_dsn):
+def test_ensure_replaces_another_runs_server(prun, started, fake_pg):
     port = free_port()
-    url = board_server.ensure(other_run(tmp_path, pg_dsn), "127.0.0.1", port)
+    url = board_server.ensure(fake_pg("other", ROSTER), "127.0.0.1", port)
     old = run_on(url)["pid"]
     started.append(old)
     assert board_server.ensure(prun, "127.0.0.1", port) == url

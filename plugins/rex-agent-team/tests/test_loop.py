@@ -121,13 +121,12 @@ def test_only_a_chief_records_a_round_and_only_on_a_ticket_with_a_pr(run, pr, ca
     assert b(run, "round", "T1", "fix", "x", "--seat", "agent2") == 1
 
 
-def test_a_postgres_run_shows_its_own_grade_apart_from_all_time(tmp_path, pg_dsn, pr, monkeypatch):
+def test_a_teams_run_shows_its_own_grade_apart_from_all_time(fake_pg, pr, monkeypatch):
     monkeypatch.setenv("BOARD_LIVE", "0")
     monkeypatch.delenv("TEAM_SEAT", raising=False)
     cards = []
     for i, name in enumerate(("one", "two"), 1):
-        r = tmp_path / name
-        store.new_run(r, pg_dsn, "mac", name, tmp_path / "mac.lock").write_roster(ROSTER)
+        r = fake_pg(name, ROSTER)
         b(r, "add", "work", *ORCH)
         tid = list(tickets(r))[-1]
         b(r, "take", tid, "--seat", "agent2")
