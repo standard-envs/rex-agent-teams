@@ -328,14 +328,28 @@ def test_a_regression_of_a_done_ticket_waits_for_its_open_pr_to_merge(team, caps
     assert "T1 has no merged outcome" in capsys.readouterr().err
 
 
-def test_a_move_says_whose_f_it_is_and_how_to_give_it_back(team, capsys):
+@pytest.mark.parametrize("left", [[], ["put", "T1", "--pr", "7"], ["drop", "T1", "stuck"]],
+                         ids=["held", "in review", "dropped"])  # fmt: skip
+def test_a_move_says_whose_f_it_is_and_how_to_give_it_back(team, capsys, left):
     started(team)
+    if left:
+        b(team, *left, "--seat", "agent2")
     capsys.readouterr()
     assert b(team, "reassign", "T1", "agent1", "the user moved agent2 to other work", *ORCH) == 0
     said = capsys.readouterr().out
     assert 'board grade T1 "<why>" --for agent2 --give-back 4' in said
     b(team, "grade", "T1", "the user moved it", "--for", "agent2", "--give-back", "4", *ORCH)
     assert card(team, "agent2")["grade"] == "A"
+
+
+def test_a_move_that_costs_nobody_says_so_of_nobody(team, capsys):
+    started(team)
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "reopen", "T1", "the user wants more", *ORCH)
+    capsys.readouterr()
+    assert b(team, "reassign", "T1", "agent1", "agent2 is on other work", *ORCH) == 0
+    assert "has an F" not in capsys.readouterr().out
+    assert card(team, "agent2")["items"] == []
 
 
 def master(**changed):

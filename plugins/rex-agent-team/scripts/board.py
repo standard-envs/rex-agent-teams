@@ -3699,8 +3699,6 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     if now and now["state"] == "open":
         before_take(run, args.to, now, hold=False)
 
-    had: list[str] = []  # the seat it leaves
-
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
         what = "merged" if t["state"] == "review" and merged_pr(t) else t["state"]
@@ -3731,15 +3729,17 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
                 and correction["taken_at"] == t["taken_at"] and correction["to"] == t["class"]
                 and above(run, t["seat"], t) and seat_rung(run, args.to)):
             correction = None
-        had.extend(filter(None, [t["seat"] or (t["owner"] if t["state"] == "review" else None)]))
         return [event(seat, "reassign", t["id"], text=f"to {args.to}: {why}", to=args.to, model=model,
                       effort=effort, correction=correction)]
 
-    (e,) = change(run, build)
+    change(run, build)
     print(f"{args.id}: reassigned to {args.to}")
-    if had and not e.get("correction"):
-        print(f"{had[0]} has an F for its attempt. If the move was not its doing: "
-              f'board grade {args.id} "<why>" --for {had[0]} --give-back {GRADES["A"]}')
+    own = [e for e in read_events(run)[0] if str(e["id"]) == args.id]
+    before = sum(e["op"] in ("take", "reassign") for e in own) - 1  # the attempt that the move ended
+    for had, card in tally(own, {args.id: fold(own)[args.id]})[0].items():
+        if any(i["attempt"] == before and i["reason"].endswith(f"reassigned to {args.to}") for i in card["items"]):
+            print(f"{had} has an F for its attempt. If the move was not its doing: "
+                  f'board grade {args.id} "<why>" --for {had} --give-back {GRADES["A"]}')
     return 0
 
 
