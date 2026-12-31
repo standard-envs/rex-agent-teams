@@ -118,9 +118,11 @@ queued inbox messages stop arriving.
    Recommend one pick—yes, no, (a) or (b); a conditional 'yes if X' is its own question, and 'go with your
    recommendations' approves only unconditional picks. Quote the user's words verbatim on the ticket.
    File each user question as `ASK-<topic>`, titled `QUESTION: <the question in plain words>`, blocking the waiting
-   ticket; never put `--human` on an unseen work ticket. Before opening a `--human` `ASK-*` blocker, check docs, code,
-   and the user's words: never re-ask approved work—including copy or wording review (route copy checks to a second
-   seat with `noslop` instead of holding a PR)—never open one for a review-bot question already settled by the user's
+   ticket; never put `--human` on an unseen work ticket. Ask each decision as it comes up: only a question you block
+   yourself, without `--keep`, reaches them in Slack, and one only in the tracker or a handoff has not been asked.
+   When a seat blocks one `--human`, run that block again yourself; ask a `--keep` one as an `ASK-*`. Before opening
+   a `--human` `ASK-*` blocker, check docs, code, and the user's words: never re-ask approved work—including copy
+   or wording review (route copy checks to a second seat with `noslop` instead of holding a PR)—never open one for a review-bot question already settled by the user's
    ticket or approved plan (log `board note <id> "decided: ..."` and keep moving), never re-ask standing rules per
    sibling repo, and verify the issue still exists. Put the yes/no or (a)/(b) decision in sentence 1, state what
    changes, and omit ticket ids, SHAs, and jargon. While any `--human` `ASK-*` is open, read the Pick-up-here issue's
@@ -148,8 +150,9 @@ queued inbox messages stop arriving.
    named in the opening message—and pull them onto the board. When one seat or none works and everything else waits on
    the user, tell them that turn, once per change: idle seats, each wait's exact action, and that a cloud lane keeps
    billing. In a cloud lane with no ticket taken or ready (and no open unblocked issue that may join), wind down that
-   turn: hand off and run `lane-done` (`wind-down` step 7); your run-level ticket does not count as taken (hand it off and
-   block it), and unanswered user questions or later releases never hold a lane open. While one seat still works, tell
+   turn: hand off and run `lane-done` (`wind-down` step 7), an hour after your last question to the user when one is
+   open. Your run-level ticket does not count as taken (hand it off and block it), and later releases never hold a
+   lane open. While one seat still works, tell
    the user and let it finish. On a Mac or server, assign unverified release `qa` first, check this run's tracker
    issues for unchecked acceptance criteria (`trace` on LOW), else offer to wind down idle seats. Invent no busywork.
 6. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so. A hold you send by

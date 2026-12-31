@@ -460,6 +460,20 @@ def test_the_worth_section_calls_style_and_rename_findings_not_valid():
     assert "Mock-database semantics" in text and "offline scratch proof" in text
 
 
+def test_a_lane_asks_in_slack_and_waits_an_hour_before_it_ends():
+    def text(path):
+        return " ".join((SCRIPTS.parent / path).read_text().split())
+
+    loop = text("skills/orchestrator/orchestrator-loop/SKILL.md")
+    assert "only a question you block yourself, without `--keep`, reaches them in Slack" in loop
+    assert "an hour after your last question to the user" in loop and "never hold a lane open" in loop
+    assert "run `board bg <ASK id> -- sleep 3600` and end your turn" in text("skills/everyone/wind-down/SKILL.md")
+    assert "only its own questions reach them in Slack" in text("skills/everyone/seat-basics/SKILL.md")
+    # the lane's brief and the Mac's nudge give the same order
+    assert "give them an hour to answer first" in text("docker-sandbox-environments/sandbox.md")
+    assert "on a question the user has had for an hour" in text("docker-sandbox-environments/lane")
+
+
 def test_lane_cleanup_protects_open_work():
     lane = SCRIPTS.parent / "docker-sandbox-environments"
     for path in ("sandbox.md", "docs/problems.md"):

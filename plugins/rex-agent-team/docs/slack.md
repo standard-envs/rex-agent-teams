@@ -34,7 +34,7 @@ The server's team and runs that keep their record in files do not have it.
 
 ## How it goes
 
-1. The orchestrator puts its question on the board, as it does without Slack: `board block <ticket> "<question>" --human`. A question it works on past (`--keep`) and another seat's question stay on the board.
+1. The orchestrator puts its question on the board, as it does without Slack: `board block <ticket> "<question>" --human`. A question it works on past (`--keep`) and another seat's question stay on the board, so its instructions have it ask those itself. Before a lane ends, it asks every decision still open and waits an hour for you.
 2. The ticket gets one thread, which starts with the question and a mention of you.
 3. You reply in the thread. The reply is your comment on that ticket, as if you had typed it on [the board](mac.md#the-board-and-comments), and the seat it concerns is told. The thread says so for your first reply, and later only when something went wrong. An attachment stays in Slack.
 4. What the orchestrator then writes on the ticket goes in the thread as it writes it: a comment, a note, why it reopened or closed the ticket. Its next question there mentions you again.

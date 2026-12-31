@@ -127,7 +127,7 @@ Each item here cost a seat a turn or more in an earlier run.
   `board note ID "decided: <question>; picked <x> because <why>"`, the same on its Linear issue as a
   comment when it has one, and keep working; the user reverses it there if they want. Only an action
   that needs their yes waits on them (`board block ID "<question>" --human`, plus `--keep` when you can
-  work around it meanwhile).
+  work around it meanwhile). Then message the orchestrator: only its own questions reach them in Slack.
 - When GitHub refuses a call for its rate limit, stop: every seat shares one account, so never call in a loop.
   `GraphQL: API rate limit already exceeded` is the hourly quota. `gh api rate_limit` can still show thousands
   left; ask `gh api graphql -f query='{rateLimit{remaining resetAt}}'`. REST can be refused too

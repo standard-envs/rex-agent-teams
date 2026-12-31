@@ -15,8 +15,8 @@ there is no code and no PR.
    has its own `lane-browser`, so seats do not take turns; only a timed measurement another seat's load
    would skew takes turns, and the ticket says so. `lane-browser` writes snapshot YAML files and output under
    `$HOME/.cache/lane-browser/$TEAM_SEAT/` — read them there and never run `find /`. If it isn't signed in,
-   block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
-   that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
+   block the ticket on the user (`board block <ticket> "<what is missing>" --human`), tell the orchestrator, which
+   asks them in Slack, and do the checks that don't need it. Owner-only pages need the owner sign-in (`auth-owner.json` in a cloud lane). When it
    is missing, or a page the ticket needs refuses it, block that part `--human` once and check the rest.
    A check of production logs or the database needs its route from the brief's `Where things are`. When it is
    not there, ask the orchestrator before you plan, and do the checks that need no route.
