@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Forward the service's expiry notice to the active team's orchestrator.
+# Forward the service's expiry notice, which only gives the time, to the active team's orchestrator with what to do.
 set -euo pipefail
 [[ -r /dev/shm/lane-usage.run ]] || exit 0
 IFS= read -r run < /dev/shm/lane-usage.run || exit 0
 [[ -n $run && -n ${SE_WARNING_MESSAGE-} ]] || exit 0
+wrap="Wrap up now: finish or park each open ticket, push, leave nothing broken, write the handoff, then run lane-done."
 status=0
-/opt/lane/plugin/bin/team --run "$run" send orchestrator "$SE_WARNING_MESSAGE" --from minder --when-idle || status=$?
+/opt/lane/plugin/bin/team --run "$run" send orchestrator "$SE_WARNING_MESSAGE $wrap" --from minder --when-idle || status=$?
 case $status in
     0|3|4) ;;  # As in lane-start, an unseen or unlogged send already went out.
     *) exit "$status" ;;

@@ -117,7 +117,7 @@ Everything about your build is in `.env`, which git ignores. Only `LANE_REPO` an
 
 After `LANE_IDLE` seconds of quiet (1200 by default), your Mac notifies you. If the current run has a board event or comment from someone other than a helper, it also nudges the orchestrator via `team send --when-idle`. Another nudge waits for new activity in that run. Carried history and helper messages do not restart the clock. Your Mac also shows a notification when the lane's minder records a seat's model as down, the orchestrator's included, since a lane whose orchestrator is down may still look busy. If everything waits on you, the orchestrator ends the lane an hour after its last question to you.
 
-**How long a lane lives.** Docker stops a lane after `LANE_TTL` (23h50m by default) and ends it after 24 hours. With an hour left before the earlier deadline, the Mac tells a started team once to wrap up and run `lane-done`. If the team has yet to start, the Mac notifies you instead. When a lane ends, each pane it can read is saved as HTML in `lane-saved/panes/` (see [Ending a lane](docs/ending.md)).
+**How long a lane lives.** Docker stops a lane after `LANE_TTL` (23h50m by default) and ends it after 24 hours. With an hour left before the earlier deadline, the Mac tells a started team once to wrap up and run `lane-done`. If the team has yet to start, the Mac notifies you instead. On the sandbox service, the service gives the notice an hour before the stop, and `se-on-warning` in the lane passes it to the orchestrator with the same request, so it needs no Mac. When a lane ends, each pane it can read is saved as HTML in `lane-saved/panes/` (see [Ending a lane](docs/ending.md)).
 
 | To choose | Set |
 |---|---|
