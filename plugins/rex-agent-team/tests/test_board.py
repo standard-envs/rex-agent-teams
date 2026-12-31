@@ -2210,6 +2210,17 @@ def test_left_names_no_comment_that_is_not_an_unanswered_reply(prun, said, left,
     assert b(prun, *left) == 0
 
 
+def test_left_names_an_unanswered_reply_to_a_question_an_earlier_run_asked(prun, said, capsys):
+    board.store.store_for(prun).run_id = "the next run"
+    said(20, "I see now", seat="user")
+    capsys.readouterr()
+    assert b(prun, "left", "--seat", "orchestrator") == 1
+    out = capsys.readouterr().out
+    assert out.startswith("- T1 (") and len(out.splitlines()) == 1  # T2, that run's too, is no work of this one
+    said(40, "thanks", seat="orchestrator")
+    assert b(prun, "left", "--seat", "orchestrator") == 0
+
+
 @pytest.mark.parametrize("end", [(*left, "--end") for left in LEFT] + [("left", "--end", "--seat", "orchestrator")])
 def test_left_end_keeps_the_board_open_while_a_reply_is_owed(prun, said, end):
     said(20, "I see now", seat="user")

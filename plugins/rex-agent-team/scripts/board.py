@@ -3590,16 +3590,17 @@ def unanswered(run: Path, tickets: dict[str, dict[str, Any]], events: list[dict[
 
 
 def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
-    """What stops the team from ending, one line each, among this run's tickets: a reply from the person
-    that nobody answered (`unanswered`), a done ticket whose
-    PR GitHub still shows open (or cannot show), a ticket still taken, and a started ticket that is
-    neither done nor merged and has no handoff for its latest attempt. A PR still open is no reason
+    """What stops the team from ending, one line each: on the whole board, a reply from the person that nobody
+    answered (`unanswered`), as a question carried from an earlier run is answered in this one; and among this
+    run's tickets, a done ticket whose PR GitHub still shows open (or cannot show), a ticket still taken, and a
+    started ticket that is neither done nor merged and has no handoff for its latest attempt. A PR still open is no reason
     by itself: the ticket's handoff carries it on. A ticket reopened after its merge is not merged work: only one in review with
     its PR merged is."""
     mine, handed = run_attempts(events, store.store_for(run).run_id)
-    tickets = {tid: t for tid, t in fold(events).items() if tid in mine}
+    board = fold(events)
+    tickets = {tid: t for tid, t in board.items() if tid in mine}
     out = []
-    for owed in unanswered(run, tickets, events):
+    for owed in unanswered(run, board, events):
         tid = owed.split(" (")[0]
         out.append(f"{owed}: {human.name()} replied and nobody answered: `board comment {tid} '<answer>'` "
                    f"or `board done {tid} \"<their words>\"`")  # fmt: skip
