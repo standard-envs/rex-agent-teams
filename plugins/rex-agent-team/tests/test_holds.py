@@ -1994,6 +1994,28 @@ def test_the_minder_counts_free_seats_quiet_tickets_and_late_held_messages(run, 
     assert "held over 10 minutes for agent3" in minder.counts(run)
 
 
+def test_minder_counts_name_a_reply_from_the_person_nobody_answered(fake_pg, monkeypatch):
+    run = fake_pg("team", {"agents": {"orchestrator": {"tab_title": "orchestrator", "role": "orchestrator"}}})
+    monkeypatch.setenv("BOARD_LIVE", "0")
+
+    def says(seat: str, minute: int) -> None:
+        board.add_comment(run, seat, "T1", "a word")
+        store.store_for(run).comments("T1")[-1]["ts"] = f"2026-12-31T05:{minute}:31.5+00:00"
+
+    monkeypatch.setattr(board, "now", lambda: "2026-12-31T05:41:05+00:00")
+    assert b(run, "add", "QUESTION: did it work?", *ORCH) == 0
+    assert b(run, "block", "T1", "did it work?", "--human", *ORCH) == 0
+    assert minder.counts(run) == ""
+    says("user", 42)
+    line, first = minder.counts(run), minder.named(run)
+    assert line.startswith("the user replied and nobody answered: T1 (") and ":42)" in line and "a word" not in line
+    assert minder.news(first, {}) and not minder.news(minder.named(run), first)
+    says("orchestrator", 43)
+    assert minder.counts(run) == ""
+    says("user", 44)
+    assert ":44)" in minder.counts(run) and minder.news(minder.named(run), first)
+
+
 def test_minder_records_held_lead_and_clears_without_self_addressing_late_counts(run, monkeypatch):
     monkeypatch.setattr(minder, "ready", lambda run_: set())  # keep counts focused on late messages
     monkeypatch.setattr(minder, "lead_busy", lambda run_: False)

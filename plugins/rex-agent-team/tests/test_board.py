@@ -2156,6 +2156,80 @@ def test_left_counts_only_tickets_this_run_picked_up():
     assert mine == {"T2", "T3"}
 
 
+@pytest.fixture
+def said(prun, monkeypatch):
+    """Runs a board command on `prun`, or saves `seat`'s comment on T1, at a second (and its fraction) of 05:40 UTC."""
+
+    def at(when: float, *argv: str, seat: str = "") -> None:
+        ts = f"2026-12-31T05:40:{int(when):02}"
+        monkeypatch.setattr(board, "now", lambda: f"{ts}+00:00")
+        if seat:
+            board.add_comment(prun, seat, "T1", *argv)
+            # the record's own dict: the stand-in stamps a comment with the real time, as Postgres does
+            board.store.store_for(prun).comments("T1")[-1]["ts"] = f"{ts}.{round(when % 1 * 1e6):06}+00:00"
+        else:
+            assert b(prun, *argv) == 0
+
+    (prun / "store.json").write_text("{}")  # a real run's folder has one: `left` refuses a folder that holds no run
+    at(10, "block", "T1", "did the click work?", "--human", "--seat", "orchestrator")
+    return at
+
+
+LEFT = [("--seat", "orchestrator", "left"), ("left", "--seat", "orchestrator")]
+
+
+@pytest.mark.parametrize("left", LEFT)
+@pytest.mark.parametrize("answer", [
+    ("comment", "T1", "thanks, that is it"),
+    ("note", "T1", "user: it worked"),
+    ("block", "T1", "and the second click?", "--human"),
+    ("done", "T1", "I see now"),
+], ids=lambda a: a[0])  # fmt: skip
+def test_left_names_a_reply_from_the_person_until_the_orchestrator_answers(prun, said, capsys, left, answer):
+    said(20.5, "I see now", seat="user")
+    said(30, "handoff", "T1", "waits on the user; the click; ask again", "--seat", "orchestrator")  # Slack never shows it
+    capsys.readouterr()
+    assert b(prun, *left) == 1
+    out = capsys.readouterr().out
+    assert re.search(r"^- T1 \(\d\d-\d\d \d\d:40\): the user replied and nobody answered: ", out)
+    assert "`board comment T1 '<answer>'`" in out and '`board done T1 "<their words>"`' in out
+    assert "I see now" not in out and len(out.splitlines()) == 1
+    if answer[0] == "comment":
+        said(40, answer[2], seat="orchestrator")
+    else:
+        said(40, *answer, "--seat", "orchestrator")
+    assert b(prun, *left) == 0
+
+
+@pytest.mark.parametrize("left", LEFT)
+@pytest.mark.parametrize("when, seat", [(5, "user"), (20, "agent1"), (10.9, "user")],
+                         ids=["before the question", "another seat's", "in the question's second"])  # fmt: skip
+def test_left_names_no_comment_that_is_not_an_unanswered_reply(prun, said, left, when, seat):
+    said(when, "a word", seat=seat)
+    said(30, "handoff", "T1", "waits on the user; the click; ask again", "--seat", "orchestrator")
+    assert b(prun, *left) == 0
+
+
+def test_left_names_an_unanswered_reply_to_a_question_an_earlier_run_asked(prun, said, capsys):
+    board.store.store_for(prun).run_id = "the next run"
+    said(20, "I see now", seat="user")
+    capsys.readouterr()
+    assert b(prun, "left", "--seat", "orchestrator") == 1
+    out = capsys.readouterr().out
+    assert out.startswith("- T1 (") and len(out.splitlines()) == 1  # T2, that run's too, is no work of this one
+    said(40, "thanks", seat="orchestrator")
+    assert b(prun, "left", "--seat", "orchestrator") == 0
+
+
+@pytest.mark.parametrize("end", [(*left, "--end") for left in LEFT] + [("left", "--end", "--seat", "orchestrator")])
+def test_left_end_keeps_the_board_open_while_a_reply_is_owed(prun, said, end):
+    said(20, "I see now", seat="user")
+    said(30, "handoff", "T1", "waits on the user; the click; ask again", "--seat", "orchestrator")
+    assert b(prun, *end) == 1 and not board.ended_marker(prun).exists()
+    said(40, "thanks", seat="orchestrator")
+    assert b(prun, *end) == 0 and board.ended_marker(prun).exists()
+
+
 def test_a_comment_is_refused_once_the_team_has_ended(run, monkeypatch):
     saved = []
     monkeypatch.setattr(board, "pg_store", lambda run: type("S", (), {"append_comment": lambda *a: saved.append(a)})())

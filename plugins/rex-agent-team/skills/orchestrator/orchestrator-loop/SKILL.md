@@ -120,7 +120,8 @@ queued inbox messages stop arriving.
    File each user question as `ASK-<topic>`, titled `QUESTION: <the question in plain words>`, blocking the waiting
    ticket; never put `--human` on an unseen work ticket. Ask each decision as it comes up: only a question you block
    yourself, without `--keep`, reaches them in Slack, and one only in the tracker or a handoff has not been asked.
-   When a seat blocks one `--human`, run that block again yourself; ask a `--keep` one as an `ASK-*`. Before opening
+   Told to ask one at a time, ask the next once the last is answered or an hour old.
+   When a seat blocks one `--human`, block it again yourself; ask a `--keep` one as an `ASK-*`. Before opening
    a `--human` `ASK-*` blocker, check docs, code, and the user's words: never re-ask approved work—including copy
    or wording review (route copy checks to a second seat with `noslop` instead of holding a PR)—never open one for a review-bot question already settled by the user's
    ticket or approved plan (log `board note <id> "decided: ..."` and keep moving), never re-ask standing rules per
