@@ -268,6 +268,20 @@ def test_send_to_an_idle_codex_types_the_line(env, capsys):
     assert inbox.listing(env.run, "codex1") == []
 
 
+def test_send_types_over_the_plan_suggestion_in_an_idle_cursor_prompt(env, monkeypatch, capsys):
+    block = "block:0000-cursor1"
+    agents = {**ROSTER["agents"], "cursor1": {"tab_title": "cursor1", "block": block, "command": "cursor-agent"}}
+    (env.run / "agents.json").write_text(json.dumps({**ROSTER, "agents": agents}))
+    rule = "─" * 40
+    box = f"out\n ╭{rule}╮\n │ ❯ Approved. Implement the plan.   │\n Ctrl+.:shortcuts      [unified]\n"
+    (env.state / "screens" / f"{block}.txt").write_text(box)  # captured live 2026-12-30
+    (env.state / "starts").write_text(block)
+    monkeypatch.setenv("FAKE_REX_BUSY", "out\n ⠘⠣ Running  88 tokens\n  → Add a follow-up\n")
+    assert team(env, "send", "cursor1", "approved") == 0
+    assert "sent to cursor1 (typed, started)" in capsys.readouterr().out
+    assert [c[-1] for c in typed(env)] == ["ctrl+u", "[from orchestrator] approved", "enter"]
+
+
 def test_nothing_is_sent_into_the_callers_own_block(env, monkeypatch):
     monkeypatch.setenv("REX_BLOCK", B["codex1"])
     assert team(env, "send", "codex1", "hi") == 1
