@@ -463,13 +463,13 @@ def test_a_codex_that_asks_to_approve_a_command_gets_no_second_enter(env):
     assert [c[-1] for c in typed(env)] == ["[from orchestrator] take T5", "enter"]
 
 
-LONG = "`cp {list,form}.tsx <repo>/stage/web/src/` ended, exit 1, with uncommitted edits: read its log, fix it and run it again"
+LONG = "`cp {list,form}.tsx <repo>/stage/web/src/` ended, exit 1, with uncommitted edits: read its log, fix it and run it again. At its menu pick 1. Yes, proceed this time (y)"
 
 
 @pytest.mark.parametrize("row, enters", [
     ("ended, exit 1, with uncommitted edits: read its     ↑", 2),  # Codex scrolled our first row out of its box
     ("wait, do not touch the uncommitted edits yet", 1),  # a person's text
-    ("1. Yes, and don't ask again for this command (p)", 1),  # a menu
+    ("1. Yes, proceed this time (y)", 1),  # an open menu, whose row our line quotes
     ("fix it and run it     ↑", 1),  # ours, but too short to tell from a person's text
 ])  # fmt: skip
 def test_a_scrolled_codex_box_gets_one_more_enter_only_on_our_line(env, row, enters):
