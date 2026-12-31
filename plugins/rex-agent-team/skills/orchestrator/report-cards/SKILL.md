@@ -34,8 +34,8 @@ words; the board turns the points into the letter.
    ticket is as you add it (`board add ... --difficulty "<how hard, and why>"`), before you see how the work goes.
 8. **Before you stop,** `board cards` lists no PR with rounds missing and no ticket under "Not graded yet". In a
    lane, then say what each model you graded was good and bad at over the whole run:
-   `board models <model> --good-at "<...>" --bad-at "<...>"`. Every lane reads it, and yours replaces the last one,
-   so keep what still holds from the text `board models <model>` shows.
+   `board models <model> --good-at "<...>" --bad-at "<...>"`. Every lane reads it next to what earlier runs said,
+   which stays, so say only what this run showed.
 
 ## Assigning with no rungs
 

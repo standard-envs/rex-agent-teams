@@ -219,10 +219,10 @@ class PgStore:
         return self._rows("select * from master_grades order by average desc, model")
 
     def say_of_model(self, model: str, what: str, text: str, by: str) -> None:
-        """What a model is `good_at` or `bad_at`: a note, since the Mac copies those, and update_master there takes
-        the newest of all lanes for each model."""
+        """What a model was `good_at` or `bad_at` in this run: a note, since the Mac copies those, and update_master
+        there puts what every run said of the model together. Said again in one run, it replaces what that run said."""
         self._run(
-            "insert into notes (team, key, value, by) values (:'team', :'what' || ':' || :'model', to_jsonb(:'text'::text), :'by') "
+            "insert into notes (team, key, value, by) values (:'team', :'what' || ':' || :'model' || ' ' || :'run', to_jsonb(:'text'::text), :'by') "
             "on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();",
             what=what, model=model, text=text, by=by,
         )
