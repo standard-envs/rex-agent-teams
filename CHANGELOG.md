@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `board left`, and so `lane-done`, names a reply from the user that nobody answered, and the lead's line of counts does too. Told to ask one decision at a time, the orchestrator asks the next once the last is answered or an hour old. A lane gets this with its next image.
 - Docker lane saves send the current run's masked board outcomes with the workflow end event when available, and retry without them on the older workflow's unknown-field error. The lane image pins `standardenvs` 0.2.15 for service-lane outcomes.
 - On the sandbox service, the message a team gets an hour before its lane stops now tells it to wrap up and run `lane-done`. It only gave the time, and a lead went on merging until the stop. A lane gets this with its next image.
 - On the sandbox service, `lane-done` sends board outcome counts with a traced run's end, falling back to a plain end if reading the board fails or times out, or `se` rejects the option.
