@@ -43,10 +43,13 @@ if [[ -x /opt/se/se-done ]]; then
         if outcomes=$("${LANE_PLUGIN:-/opt/lane/plugin}/scripts/with-python" "${LANE_PLUGIN:-/opt/lane/plugin}/scripts/workflow_outcomes.py"); then
             if output=$(NO_COLOR=1 timeout 30 se workflow done --outcomes "$outcomes" 2>&1); then
                 :
-            elif [[ $output == *"No such option: --outcomes"* || $output == *"unrecognized arguments: --outcomes"* ]]; then
-                timeout 30 se workflow done >/dev/null 2>&1 || echo "lane-done: its workflow was not told that the run ended" >&2
             else
-                echo "lane-done: its workflow was not told that the run ended" >&2
+                output=$(printf '%s' "$output" | sed -E $'s/\033\\[[0-9;]*m//g')
+                if [[ $output == *"No such option: --outcomes"* || $output == *"unrecognized arguments: --outcomes"* ]]; then
+                    timeout 30 se workflow done >/dev/null 2>&1 || echo "lane-done: its workflow was not told that the run ended" >&2
+                else
+                    echo "lane-done: its workflow was not told that the run ended" >&2
+                fi
             fi
         else
             echo "lane-done: board outcomes could not be read" >&2

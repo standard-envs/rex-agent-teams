@@ -39,6 +39,7 @@ def outcomes(record):
         op = event.get("op")
         if op not in counts:
             continue
+        # Workflow reports count events, including repeats, using their recorded seat fields.
         counts[op] += 1
         seat = next((event[k] for k in ("for_seat", "seat", "by") if event.get(k) is not None), None) or "-"
         if seat not in seats:

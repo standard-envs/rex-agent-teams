@@ -614,6 +614,7 @@ def test_service_done_sends_board_outcomes(tmp_path):
 
 @pytest.mark.parametrize(("failure", "calls", "unreadable"), [
     ("No such option: --outcomes", ["workflow done --outcomes", "workflow done"], False),
+    ("No such option: \x1b[1m-\x1b[0m\x1b[1m-outcomes\x1b[0m", ["workflow done --outcomes", "workflow done"], False),
     ("service unavailable", ["workflow done --outcomes"], False),
     ("unused", ["workflow done"], True),
 ])
