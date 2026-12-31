@@ -5,6 +5,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 ## Unreleased
 
 - Docker lanes: `./lane` lists a machine's lanes at once while its disk is busy. It asked Docker for every field, the size of each lane's files too, which took over a minute, so `up`, `sync`, `board` and `sign-in` hung or found no lane.
+- `team send` no longer holds a message for a Cursor seat whose empty prompt shows the suggestion `Approved. Implement the plan.`; it took that for a draft, and even `--force` was held.
 - What a model is good and bad at is a history now: `board models <model>` shows what every run said, with its lane and day. Each run's words used to replace the last one's. The words earlier lanes sent are in it again.
 - `board models` gives a model's average on PRs apart from its work with no PR, and the shared grades count a ticket only once its orchestrator has graded it: a ticket of an earlier run that a lane had only noted something on was counted too.
 - `board regression` takes finished work that had no PR, such as switching a feature on, and costs its seat two points. It was refused, so an outage such work caused was on nobody's grade.
