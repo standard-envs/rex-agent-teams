@@ -152,7 +152,7 @@ def keep_going_text(todo: str) -> str:
         return (
             f"{said} Answer them when the orchestrator sends the round (builder/review-findings step 1); "
             "if it has sent it and you are not waiting on Stop 2 approval, a push slot or a ruling, "
-            "do it now (reply on threads only after pushing)."
+            "do it now (push a fix before you reply on its thread; a round of replies alone needs no push)."
         )
     hint = (
         " Run slow tests or pushes via `board bg <id> -- <command>`: this reminder waits while one runs."

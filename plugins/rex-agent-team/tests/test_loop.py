@@ -397,6 +397,7 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                        "If every cause differs, record nothing",
                                        "At a seat's second hold on the same ticket, give the ticket to another free seat on that rung",
                                        "Split a PR instead of approving or line-golfing it when `board size` refuses over `max_pr_lines`",
+                                       "(on a stacked PR, `--base <the branch below>`)",
                                        "gh pr list --limit 100 --json number,files"]),
     ("orchestrator/plan-epic", ["800 changed lines outside tests and lockfiles"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",

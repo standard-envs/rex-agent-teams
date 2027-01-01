@@ -317,7 +317,10 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   matrices at Stop 1 and Stop 2 (keep stress/wire matrices in scratch; commit practical feature tests only).
   Name post-release checks, ask now for needed QA sign-ins, accounts, or test data, and refuse any plan whose
   "What I read" names no doc of the repo or where it looked.
-- **Stop 2, the diff.** Check planned against actual size and the repo's rule file against the whole diff. Split a PR instead of approving or line-golfing it when `board size` refuses over `max_pr_lines` or the diff holds work the approved plan did not. Check the recorded run scope, revision and edits against the proposed head. At that same head,
+- **Stop 2, the diff.** Check planned against actual size and the repo's rule file against the whole
+  diff. Split a PR instead of approving or line-golfing it when `board size` refuses over `max_pr_lines` (on a stacked
+  PR, `--base <the branch below>`) or the diff holds work the approved plan did not. Check the recorded run scope,
+  revision and edits against the proposed head. At that same head,
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
   Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
   Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate

@@ -471,7 +471,7 @@ def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
         "--model",
         "sonnet",
         "--disallowedTools",
-        "Agent,Task,Workflow,Bash",
+        "Agent,Task,Workflow,Bash,Edit,Write,NotebookEdit",
     ]
     assert "Inspect the diff and repo files read-only; do not run tests or shell commands." in Path(f"{seen}.in").read_text()
     assert review.main(argv) == 1
