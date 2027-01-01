@@ -665,6 +665,55 @@ def test_review_command_receives_team_review_base_across_option_orders(
     assert (repo / "seen-base").read_text() == expected
 
 
+@pytest.mark.parametrize("order", [
+    ["--run", "{run}", "--seat", "agent1", "T1"],
+    ["T1", "--run", "{run}", "--seat", "agent1"],
+    ["--run", "{run}", "T1", "--seat", "agent1"],
+])
+def test_review_resolves_origin_head_master_when_base_omitted(
+    run, tmp_path, monkeypatch, order
+):
+    repo = tmp_path / "master-repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    git("init", "-q", "-b", "master")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (repo / "a.txt").write_text("base\n")
+    git("add", "a.txt")
+    git("commit", "-qm", "base")
+    git("update-ref", "refs/remotes/origin/master", "HEAD")
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+    git("checkout", "-qb", "feat/t1")
+    (repo / "a.txt").write_text("changed\n")
+    git("add", "a.txt")
+    git("commit", "-qm", "change")
+
+    (run / "team.toml").write_text('review_command = "printf %s \\"$TEAM_REVIEW_BASE\\" > seen-base"\n')
+    monkeypatch.setattr(board, "roster", lambda r: {"agent1": {"cli": "claude"}})
+    assert board.main(["--run", str(run), "--seat", "orchestrator", "add", "master work", "--worktree", str(repo)]) == 0
+    argv = [a.format(run=run) for a in order]
+    assert review.main(argv) == 0
+    assert (repo / "seen-base").read_text() == "origin/master"
+
+    # Explicit --base overrides default_base both before and after the ticket, including with --seat after ticket.
+    git("branch", "alt-base", "master")
+    for explicit in (
+        ["--base", "alt-base", "T1", "--run", str(run), "--seat", "agent1", "--again", "before ticket"],
+        ["T1", "--base", "alt-base", "--run", str(run), "--seat", "agent1", "--again", "after ticket"],
+    ):
+        assert review.main(explicit) == 0
+        assert (repo / "seen-base").read_text() == "alt-base"
+
+
+def test_review_falls_back_to_origin_main_when_origin_head_absent(run, tmp_path, monkeypatch):
+    toml = 'review_command = "printf %s \\"$TEAM_REVIEW_BASE\\" > seen-base"\n'
+    repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", "main"], check=True)
+    assert review.main(["T1", "--run", str(run), "--seat", "agent1"]) == 0
+    assert (repo / "seen-base").read_text() == "origin/main"
+
+
 def test_review_commands_per_cli_also_receives_team_review_base(run, tmp_path, monkeypatch):
     toml = '[review_commands]\ncodex = "printf %s \\"$TEAM_REVIEW_BASE\\" > seen-codex-base"\n'
     repo, _, _ = review_repo(run, tmp_path, monkeypatch, toml)

@@ -226,7 +226,7 @@ def test_team_stop_nudges_minder(run, watchers, monkeypatch, capsys):
     assert b(run, "take", "T1", "--seat", "agent2") == 0
     assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0
     both(watchers)  # what those three said
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads")
     assert "open review threads" in stop()  # kept going: the seat is nudged for ending its turn all the same
     assert both(watchers) == ({"t"}, set())
 

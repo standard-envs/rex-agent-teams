@@ -2167,3 +2167,106 @@ def test_size_unregistered_linked_worktree_non_worktree_and_option_orders(
     assert b(run, "size", "T1", "--base", "main") == 0
     err = capsys.readouterr().err
     assert "[secret hidden]" in err and secret not in err
+
+
+def test_default_base_resolves_origin_head_for_size_and_recover(run, tmp_path, capsys, monkeypatch):
+    origin, repo = tmp_path / "origin.git", tmp_path / "repo"
+    git = lambda cwd, *a: subprocess.run(
+        ["git", "-C", str(cwd), *a], check=True, capture_output=True
+    )
+    git(tmp_path, "init", "-q", "--bare", "-b", "master", str(origin))
+    git(tmp_path, "init", "-q", "-b", "master", str(repo))
+    (repo / "base.txt").write_text("base\n")
+    git(repo, "add", "base.txt")
+    git(repo, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "base")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "master")
+
+    # Without origin/HEAD set, default_base falls back to origin/main.
+    assert board.default_base(repo) == "origin/main"
+
+    # With origin/HEAD pointing at origin/master, default_base resolves origin/master.
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+    assert board.default_base(repo) == "origin/master"
+
+    # Make a linked worktree off origin/master with a committed non-test change and an explicit alt base.
+    git(repo, "branch", "alt-base", "master")
+    wt = tmp_path / "wt-master"
+    git(repo, "worktree", "add", "-q", "-b", "feat/master", str(wt), "origin/master")
+    (wt / "app.py").write_text("x = 1\n" * 40)
+    git(wt, "add", "app.py")
+    git(wt, "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-qm", "feat")
+
+    b(run, "add", "master work", "--worktree", str(wt), "--seat", "orchestrator")
+    capsys.readouterr()
+    assert b(run, "size", "T1") == 0
+    assert "T1: 40 changed lines outside tests and lockfiles; max_pr_lines 100" in capsys.readouterr().out
+
+    # Explicit --base is honored in any option order on board size.
+    for argv in (
+        ["--run", str(run), "--seat", "agent2", "size", "T1", "--base", "alt-base"],
+        ["--run", str(run), "size", "--base", "alt-base", "T1", "--seat", "agent2"],
+        ["--run", str(run), "size", "T1", "--seat", "agent2", "--base", "alt-base"],
+    ):
+        capsys.readouterr()
+        assert board.main(argv) == 0
+        assert "T1: 40 changed lines outside tests and lockfiles; max_pr_lines 100" in capsys.readouterr().out
+
+    # board recover resolves origin/master when --base is omitted, and honors explicit --base in any option order.
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    capsys.readouterr()
+    assert b(run, "recover", "--repo", str(repo), "--projects", str(tmp_path / "none")) == 0
+    out = capsys.readouterr().out
+    assert "1 commits past origin/master" in out
+    for argv in (
+        ["recover", "--repo", str(repo), "--base", "alt-base", "--projects", str(tmp_path / "none")],
+        ["recover", "--base", "alt-base", "--projects", str(tmp_path / "none"), "--repo", str(repo)],
+    ):
+        capsys.readouterr()
+        assert board.main(argv) == 0
+        assert "1 commits past alt-base" in capsys.readouterr().out
+
+
+def test_open_threads_unanswered_filtering_preserves_default_board_ready_parity(monkeypatch):
+    def thread(tid, resolved, first=None, last=None, total=None):
+        node = {"id": tid, "isResolved": resolved}
+        if first is not None:
+            node["firstComment"] = {"nodes": [{"author": {"login": first}}]}
+        if last is not None or total is not None:
+            node["lastComment"] = {"totalCount": total, "nodes": [{"author": {"login": last}}] if last else []}
+        return node
+
+    nodes = [
+        thread("PRRT_resolved", True, "bot", "author", 2),
+        thread("PRRT_answered", False, "bot", "author", 2),
+        thread("PRRT_unanswered", False, "bot", "bot", 1),
+        thread("PRRT_bot_followup", False, "bot", "bot", 3),
+        thread("PRRT_self", False, "author", "author", 1),
+        thread("PRRT_legacy", False),
+    ]
+
+    def github(variables, cwd, repo, query):
+        assert query == board.THREADS
+        return {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "author": {"login": "author"},
+                        "reviewThreads": {
+                            "nodes": nodes,
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        },
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(board, "gh_graphql", github)
+    # Default (board ready / pr_queue / board take parity): returns every unresolved thread.
+    assert board.open_threads(7, None) == [
+        "PRRT_answered", "PRRT_unanswered", "PRRT_bot_followup", "PRRT_self", "PRRT_legacy"
+    ]
+    # unanswered=True: excludes only threads where a reviewer opened and PR author posted the latest reply.
+    assert board.open_threads(7, None, unanswered=True) == [
+        "PRRT_unanswered", "PRRT_bot_followup", "PRRT_self", "PRRT_legacy"
+    ]

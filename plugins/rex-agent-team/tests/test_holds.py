@@ -323,12 +323,12 @@ def test_only_the_person_releases_the_orchestrator(run):
 def test_a_seat_finishes_its_own_pr_first(run, monkeypatch, capsys):
     started(run, pr=7)
     b(run, "add", "work 2", "--class", "build", *ORCH)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "failing checks")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "failing checks")
     assert b(run, "take", "T2", "--seat", "agent2") == 1
     assert "PR 7 (T1) is agent2's and has failing checks" in capsys.readouterr().err
     assert held(run) == {"agent2": ["own-pr"]}
     assert b(run, "reassign", "T2", "agent2", "it is free", *ORCH) == 1
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: None)
     assert b(run, "take", "T2", "--seat", "agent2") == 0
     assert held(run) == {}
 
@@ -336,7 +336,7 @@ def test_a_seat_finishes_its_own_pr_first(run, monkeypatch, capsys):
 def test_a_blocked_pr_does_not_stop_its_seat(run, monkeypatch):
     started(run, pr=7)
     b(run, "add", "work 2", "--class", "build", *ORCH)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "failing checks")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "failing checks")
     b(run, "block", "T1", "main is red", *ORCH)
     assert b(run, "take", "T2", "--seat", "agent2") == 0
 
@@ -346,7 +346,7 @@ def test_a_pr_nobody_is_on_comes_before_new_work(run, monkeypatch, capsys):
     b(run, "note", "T1", "up", "--pr", "7", "--seat", "agent2")
     b(run, "reopen", "T1", "not done", *ORCH)
     b(run, "add", "work 2", "--class", "build", *ORCH)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads")
     assert b(run, "take", "T2", "--seat", "agent1") == 1
     assert "PR 7 (T1) has 2 open review threads" in capsys.readouterr().err
     assert b(run, "take", "T1", "--seat", "agent1") == 0
@@ -357,7 +357,7 @@ def test_a_pr_whose_ticket_was_just_assigned_has_somebody_on_it(run, monkeypatch
     b(run, "note", "T1", "up", "--pr", "7", "--seat", "agent2")
     b(run, "reopen", "T1", "not done", *ORCH)
     b(run, "add", "work 2", "--class", "build", *ORCH)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads")
 
     def refused() -> bool:
         try:
@@ -410,7 +410,7 @@ def test_a_ticket_its_seat_never_took_is_free_again(run, clock):
 
 
 def test_github_down_stops_nobody(run, monkeypatch):
-    def down(t, cwd):
+    def down(t, cwd, **_):
         raise board.BoardError("no network")
 
     started(run, pr=7)
@@ -421,7 +421,7 @@ def test_github_down_stops_nobody(run, monkeypatch):
 
 def test_a_pr_is_read_in_its_own_repo_never_the_callers(run, monkeypatch, tmp_path, capsys):
     asked = []
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: asked.append(cwd))
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: asked.append(cwd))
     t = {"id": "T1", "pr": 7, "worktree": str(tmp_path / "gone")}
     monkeypatch.delenv("GH_REPO")
     board.pr_checked(run, t)
@@ -973,11 +973,11 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
     monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
     started(run, pr=7)
     assert heard(team_stop.main, {"session_id": "s1"}) == {}  # it only waits on its reviewers
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads")
     said = heard(team_stop.main, {"session_id": "s1"})["reason"]
     assert "PR 7 has 2 open review threads. Answer them when the orchestrator sends the round" in said
     assert heard(team_stop.main, {"session_id": "s1"}) == {}  # said once for that count
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "3 open review threads")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "3 open review threads")
     assert heard(team_stop.main, {"conversationId": "s1"})["decision"] == "continue"
     assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}) == {}
     b(run, "hold", "agent2", "wait", *ORCH)
@@ -987,7 +987,7 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
 def test_the_stop_hooks_text_for_a_conflict_says_what_holds_it_back(run, heard, monkeypatch):
     monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
     started(run, pr=7)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "a conflict with its base")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "a conflict with its base")
     said = heard(team_stop.main, {"session_id": "s1"})["reason"]
     assert "PR 7 (T1) has a conflict with its base" in said and "`board bg <id> -- <command>`: this reminder waits" in said
 
@@ -996,10 +996,65 @@ def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monk
     monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
     monkeypatch.setattr(team_stop, "LIMIT", 0.1)
     started(run, pr=7)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: time.sleep(5) or "never")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: time.sleep(5) or "never")
     began = time.monotonic()
     assert heard(team_stop.main, {"session_id": "s1"}) == {}
     assert time.monotonic() - began < 2
+
+
+def test_stop_hook_skips_open_threads_the_pr_author_already_answered(run, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(board, "pr_needs", PR_NEEDS)
+    started(run, pr=7)
+
+    def thread(tid, first, last, total):
+        return {
+            "id": tid,
+            "isResolved": False,
+            "firstComment": {"nodes": [{"author": {"login": first}}]},
+            "lastComment": {"totalCount": total, "nodes": [{"author": {"login": last}}]},
+        }
+
+    def run_with(nodes, pr_author="team-bot"):
+        def github(variables, cwd, repo, query):
+            if query == board.THREADS:
+                pr = {"reviewThreads": {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+                if pr_author is not None:
+                    pr["author"] = {"login": pr_author}
+                return {"data": {"repository": {"pullRequest": pr}}}
+            pr = {"state": "OPEN", "mergeable": "MERGEABLE", "commits": {"nodes": []}}
+            return {"data": {"repository": {"pullRequest": pr}}}
+
+        monkeypatch.setattr(board, "gh_graphql", github)
+        (run / "locks" / "threads-agent2-T1-7").unlink(missing_ok=True)
+        return heard(team_stop.main, {"session_id": "s1"})
+
+    # Every unresolved thread has a reviewer first comment and a PR-author latest reply (totalCount >= 2): stops cleanly.
+    assert run_with([
+        thread("PRRT_1", "coderabbitai", "team-bot", 2),
+        thread("PRRT_2", "chatgpt-codex-connector", "team-bot", 4),
+    ]) == {}
+
+    # Unanswered thread (reviewer only, totalCount == 1): still blocks.
+    assert "PR 7 has 1 open review thread" in run_with([
+        thread("PRRT_1", "coderabbitai", "coderabbitai", 1),
+    ])["reason"]
+
+    # Bot replied again after the builder: still blocks.
+    assert "PR 7 has 1 open review thread" in run_with([
+        thread("PRRT_1", "coderabbitai", "coderabbitai", 3),
+    ])["reason"]
+
+    # PR author opened a single-comment self-thread (totalCount == 1): still blocks.
+    assert "PR 7 has 1 open review thread" in run_with([
+        thread("PRRT_1", "team-bot", "team-bot", 1),
+    ])["reason"]
+
+    # Legacy GraphQL response omitting firstComment/lastComment (or PR author): fails safe by still blocking.
+    assert "PR 7 has 1 open review thread" in run_with([{"id": "PRRT_legacy", "isResolved": False}])["reason"]
+    assert "PR 7 has 1 open review thread" in run_with(
+        [thread("PRRT_1", "coderabbitai", "team-bot", 2)], pr_author=None
+    )["reason"]
 
 
 @pytest.mark.parametrize(
@@ -2217,7 +2272,7 @@ def test_a_minder_message_that_went_but_was_not_logged_counts_as_sent(run, monke
 def test_a_seat_is_not_sent_to_threads_the_orchestrator_said_to_leave(run, monkeypatch):
     started(run, pr=7)
     started(run, n=2, seat="agent1", pr=8)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads, a conflict with its base")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads, a conflict with its base")
     assert b(run, "ruling", "T1", "redesign", "the threads wait for the redesign", *ORCH) == 0
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has a conflict with its base"
     assert team_stop.unfinished(run, "agent1") == "PR 8 (T2) has 2 open review threads, a conflict with its base"
@@ -2231,7 +2286,7 @@ def test_open_threads_are_said_once_per_count_and_anything_else_every_time(run, 
     started(run, pr=7)
 
     def says(needs):
-        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: needs)
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: needs)
         return team_stop.unfinished(run, "agent2")
 
     one, two = "1 open review thread", "2 open review threads"
@@ -2247,7 +2302,7 @@ def test_a_base_conflict_is_said_once_per_state_and_reminds_to_use_board_bg(run,
     started(run, pr=7)
 
     def says(needs):
-        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: needs)
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: needs)
         return team_stop.unfinished(run, "agent2")
 
     conflict = "a conflict with its base"
@@ -2274,7 +2329,7 @@ def test_combined_open_threads_and_base_conflict_are_said_once_per_state(run, mo
     started(run, pr=7)
 
     def says(needs):
-        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: needs)
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: needs)
         return team_stop.unfinished(run, "agent2")
 
     one_both = "1 open review thread, a conflict with its base"
@@ -2296,7 +2351,7 @@ def test_two_repos_prs_of_one_number_are_each_said(run, monkeypatch):
     started(run, n=2, pr=7)  # another repo's
 
     def says(*ids):
-        monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread" if t["id"] in ids else None)
+        monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "1 open review thread" if t["id"] in ids else None)
         return team_stop.unfinished(run, "agent2")
 
     assert [says("T1"), says("T1", "T2"), says("T1", "T2")] == [
@@ -2307,7 +2362,7 @@ def test_a_thread_reminder_the_hook_had_no_time_to_give_is_given_next_time(run, 
     started(run, pr=7)
     started(run, n=2, pr=8)
 
-    def slow(t, cwd):
+    def slow(t, cwd, **_):
         if str(t["pr"]) == "8":
             raise team_stop.Late
         return "1 open review thread"
@@ -2315,13 +2370,13 @@ def test_a_thread_reminder_the_hook_had_no_time_to_give_is_given_next_time(run, 
     monkeypatch.setattr(board, "pr_needs", slow)
     with pytest.raises(team_stop.Late):
         team_stop.unfinished(run, "agent2")
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread" if str(t["pr"]) == "7" else None)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "1 open review thread" if str(t["pr"]) == "7" else None)
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 1 open review thread"
 
 
 def test_a_seat_is_not_told_to_fix_a_pr_the_orchestrator_blocked(run, monkeypatch):
     started(run, pr=7)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "1 open review thread, a conflict with its base")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "1 open review thread, a conflict with its base")
     assert b(run, "reopen", "T1", "a finding", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0  # taken, with its PR
     # A plain block takes the ticket from its seat, so the hook already passes it by; a kept one leaves it taken.
     assert b(run, "block", "T1", "hold the rebase: may it force-push?", "--human", "--keep", *ORCH) == 0
@@ -2332,7 +2387,7 @@ def test_a_seat_is_not_told_to_fix_a_pr_the_orchestrator_blocked(run, monkeypatc
 
 def test_a_kept_hold_ends_when_its_seat_puts_the_ticket_in_review(run, monkeypatch):
     started(run, pr=7)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "a conflict with its base")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "a conflict with its base")
     assert b(run, "reopen", "T1", "a finding", *ORCH) == 0 and b(run, "take", "T1", "--seat", "agent2") == 0
     assert b(run, "block", "T1", "may it force-push?", "--human", "--keep", *ORCH) == 0
     assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0  # the seat went on, and says its PR is ready
@@ -2368,7 +2423,7 @@ def test_a_fresh_mistake_waits_while_the_seats_real_run_goes_on(run, second):
 
 def test_a_prs_needs_wait_while_the_seats_own_bg_job_on_it_runs(run, monkeypatch):
     started(run, pr=7)
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "a conflict with its base")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "a conflict with its base")
     logs = run / "ran"
     logs.mkdir()
     log = logs / f"T1+bg-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.log"
