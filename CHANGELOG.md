@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `board grade` takes a letter and a reason for each part the work touched (`--part "phone layout: C, the table runs off the page"`, once per part), and the grade is their average. A PR's review rounds are one part of it; they used to be all of it. Work with no PR has no grade until its parts have letters; it was always an A. `--plan` grades the plan apart. The averages over all lanes leave out the A's nobody gave.
+- `board work` lists the types of work every lane grades under, with each model's average, the best first, and `board work "<type>"` shows every grade of one. The orchestrators name the types themselves (`--work`, `--means`) and put two names together with `--into`. `board models` adds each model's average by type.
 - `board grade` takes a blocked ticket a seat worked on, and `board cards` lists one nobody graded. It refused until the ticket was done, and QA that could not finish leaves its ticket blocked, so none of that work reached the grades every lane assigns by.
 - `board models <model>` takes the name a roster gives a model, effort included (`gemini-4-neon-high`). It knew only the name without it.
 - The lane image includes `lsof`. Without it `board put`, `drop`, `block`, `done` and `worktree-rm` and the stop hook never saw a server a seat left up in a lane, and a repo's tests that need `lsof` were skipped. A lane gets this with its next image.

@@ -4,14 +4,15 @@ The cards themselves are on the board (`board cards`); nothing is filled in here
 graded, failed and reassigned ones too, and the orchestrator has a card of its own. Replacing a seat
 is a proposal to the user, never done by the orchestrator.
 
-**Measured** (`board outcome <id>` reads the merged PR from GitHub): start at 4 (A); minus 1 per
-`fix` round, and per review round after the first that nobody recorded (`board round`);
-minus 1 per follow-up PR; minus 2 per regression; never below 0.
+**Given by the orchestrator** for every finished ticket, with a PR or without one, and every one left blocked after a
+seat worked on it: a letter with its reason for each part the work touched, in its own words.
+`board grade <id> "<what happened>" --work "<type, from board work>" --part "<part>: <letter>, <why>" --part "<...>"
+--difficulty "<...>" --strengths "<...>" --weaknesses "<...>"`. The grade is the average of the parts: A 4, B 3, C 2,
+D 1, F 0. Work with no letters has no grade. `--plan "<letter>, <why>"` grades the plan apart.
 
-**Said by the orchestrator** for every finished ticket, with a PR or without one, and every one left blocked after a
-seat worked on it, in its own words:
-`board grade <id> "<what happened>" --work "<...>" --difficulty "<...>" --strengths "<...>" --weaknesses "<...>"`.
-A ticket with no PR starts at 4 too.
+**Measured** (`board outcome <id>` reads the merged PR from GitHub), one more part, the review: start at 4 (A); minus 1
+per `fix` round, and per review round after the first that nobody recorded (`board round`); minus 1 per follow-up PR;
+never below 0. A regression takes 2 off the whole grade.
 
 **Judged deductions.** The orchestrator records each one in the same step as the merge, with the
 event that shows it: `board grade <id> "<event>" --deduct <code>`. A number of points in place of the code

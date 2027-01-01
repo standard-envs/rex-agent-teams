@@ -22,43 +22,61 @@ words; the board turns the points into the letter.
    it (`board grade <ticket> "<event>" --deduct <code>`, or a number of points when no code names it), then step 3,
    then "Pick up here". All in the same step.
 3. **Any ticket finishes,** with a PR or without one (`qa` and `research` too), or is left blocked after a seat worked on
-   it: say what the work was worth.
+   it: grade the work, part by part.
 
-   `board grade <ticket> "<what happened>" --work "<kind of work>" --difficulty "<how hard, and why>" --strengths "<...>" --weaknesses "<...>"`
+   `board grade <ticket> "<what happened>" --work "<type of work>" --part "<part>: <letter>, <why>" --part "<...>" --difficulty "<how hard, and why>" --strengths "<...>" --weaknesses "<...>"`
 
-   Write what you saw on this ticket, never a score or a word from a list. "none" is an answer for strengths or
-   weaknesses. Grading again adds a new entry, and the newest counts. A ticket you did yourself is not graded.
+   - **Parts.** First go through what the work touched, in the ticket and in the diff or report, and break it into the
+     parts that mattered on this ticket. A page: did it follow the brief, its looks, the phone layout, light and dark.
+     Data: are the numbers right, how fast is the query, is the migration safe to run. Research: is the question
+     answered, how deep did it go, did it read code and real runs or only docs. These are examples, not a list.
+   - **Letters.** A: nothing to fix. B: small gaps. C: real gaps. D: mostly wrong. F: of no use, or it broke something.
+     Give one for what you, a reviewer or the live check saw, never for what the seat says of itself. An A needs its
+     reason as much as a C. The grade is the average. A PR's review rounds are one part, which the board adds.
+   - **The type of work.** `board work` lists the types every lane uses and what each covers. Use the one that fits, or
+     name a new one and add `--means "<what it covers>"`. It says what was worked on ("front end", "database"), never
+     how hard it was or the feature's name.
+   - **A plan** the seat wrote before it built: `--plan "<letter>, <why>"`, once you have seen how it held up. It is
+     graded apart from the build. A ticket that is only a plan gets parts like any other.
+
+   Work with no letters has no grade. "none" is an answer for strengths or weaknesses. Grading again adds a new entry,
+   and the newest counts, so name every part again. A ticket you did yourself is not graded.
 4. **A deduction was wrong, or the seat made up for it:** `board grade <ticket> "<why>" --give-back <points>`.
 5. **A PR changes hands:** each round stays with the seat that held it. `--for <seat>` grades one that no longer has it.
 6. **You get a card too.** Charge yourself with `--for orchestrator`.
-7. **Before you assign,** read the seat's card for that kind of work, and the defects it keeps repeating. Say how hard a
+7. **Before you assign,** read `board work "<type>"` and the seat's card, and the defects it keeps repeating. Say how hard a
    ticket is as you add it (`board add ... --difficulty "<how hard, and why>"`), before you see how the work goes.
 8. **Before you stop,** `board cards` lists no PR with rounds missing and no ticket under "Not graded yet". In a
    lane, then say what each model you graded was good and bad at over the whole run:
    `board models <model> --good-at "<...>" --bad-at "<...>"`. Every lane reads it next to what earlier runs said,
-   which stays, so say only what this run showed.
+   which stays, so say only what this run showed. Then read `board work` once: where two names mean one type, put them
+   together with `board work "<name>" --into "<type>"`, which moves every lane's grades with it.
 
 ## Assigning with no rungs
 
 When the lineup has no rungs (`rungs` is `{}`), any seat may take any ticket, so what each model has done decides.
 
-1. Run `board models`: every lane's grades by model, with what each is good and bad at. `board cards` has this board's.
-2. For each model that could take the ticket, `board models <model>` shows every grade with its reasons. Match them to
-   this ticket's kind of work and difficulty. A low average over hard tickets is not a weak model: read the reasons.
+1. Run `board work "<type>"` for the ticket's type of work: every model that did it in any lane, the best average first,
+   with each grade, its parts and its reasons. `board models` has each model over all types, with what it is good and
+   bad at, and `board cards` has this board's.
+2. Match the reasons to this ticket: its difficulty, and the parts that will matter on it. A low average over hard
+   tickets is not a weak model, and an average over two pieces says little.
 3. Try a model with few grades on a ticket whose failure costs little.
 4. `team log` which model you picked and why.
 
 ## How a grade comes out
 
-- Every entry starts at 4 (A). A merged PR has one less per `fix` round, one per follow-up ticket and two per
-  regression, never below 0 (F). A PR with no round recorded counts every review round after the first.
+- A grade is the average of its parts, in points: A 4, B 3, C 2, D 1, F 0. Deductions then come off it, never below 0.
+- A merged PR has one part more, its review, which starts at 4 and loses one per `fix` round and one per follow-up
+  ticket. A PR with no round recorded counts every review round after the first. A regression takes two off the whole
+  grade. Until you give the other parts letters, the review alone is the grade.
 - An attempt is an F when the seat dropped the ticket, when the ticket was taken from it, or when what it
   put back was reopened for a defect (`board reopen <ticket> "<why>" --defect`).
 - For a neutral hand-up, verify the same structured `correction` on the chief's class note and
   reassignment for this holder and attempt. Only a handoff before work to correct a rung mismatch
   qualifies. Other takeovers still earn F on both the seat and model cards.
 - `board outcome` scores the seat that put the ticket back, on the model it ran then. A ticket with no
-  merged PR has a grade once you give it one (step 3). A ticket no seat took in this run earns none: `board outcome` refuses
+  merged PR has a grade once its parts have letters (step 3). A ticket no seat took in this run earns none: `board outcome` refuses
   it; write 'no seat, no grade' in its handoff. `board backfill` records every merged ticket you missed and lists the rest.
 - A follow-up is added with `board add "<title>" --followup-of <ticket>`, so its parent counts it.
 

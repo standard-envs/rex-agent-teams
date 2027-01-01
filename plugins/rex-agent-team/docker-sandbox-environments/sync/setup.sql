@@ -55,8 +55,38 @@ create or replace view grades as
         jsonb_array_elements(case jsonb_typeof(t.results) when 'array' then t.results else '[]' end) as e (entry)
     where not e.entry ? 'replaced' and jsonb_typeof(e.entry->'points') = 'number'
         and jsonb_path_exists(t.results, '$[*].graded_at ? (@ != null)');
+-- Which type of work a name stands for, where a grade did not say the type itself. An orchestrator says it with
+-- `board work <name> --into <type>`. A row with a lane and a ticket is for that one grade, whatever it said, and a row may
+-- say what its type covers. update_master reads it each time, so the grades given before move too.
+create table if not exists work_names (
+    name text not null default '',  -- in small letters, as work_type writes it
+    lane text not null default '',
+    ticket text not null default '',
+    work text not null,
+    means text,
+    said_at timestamptz not null default now(),
+    primary key (name, lane, ticket)
+);
+create or replace function work_type(said text, of_lane text, of_ticket text) returns text as $$
+declare
+    type text := (select n.work from work_names n where n.lane = of_lane and n.ticket = of_ticket);
+    other text;
+    seen text[] := '{}';
+begin
+    type := coalesce(type, nullif(lower(btrim(regexp_replace(said, '\s+', ' ', 'g'))), ''));
+    loop  -- a type that was put into another may have had names of its own
+        seen := seen || type;
+        other := (select n.work from work_names n where n.name = type and n.lane = '' and n.ticket = ''
+            and not exists (  -- put into each other: the newest stands
+                select from work_names r where r.name = n.work and r.work = n.name and r.lane = '' and r.ticket = '' and r.said_at > n.said_at));
+        exit when other is null or other = any (seen);
+        type := other;
+    end loop;
+    return type;
+end;
+$$ language plpgsql stable;
 -- Every lane's grades by model, worked out again by mac.sql when a copy brings one, and sent to each lane by ./lane follow.
--- The same table as in a lane (schema/006-grades.sql). An orchestrator's own deductions are not its model's work.
+-- The same table as in a lane (schema/006-grades.sql, 007). An orchestrator's own deductions are not its model's work.
 create table if not exists master_grades (
     model text primary key,
     tickets int not null,
@@ -67,13 +97,37 @@ create table if not exists master_grades (
     results jsonb not null,
     updated_at timestamptz not null default now()
 );
+alter table master_grades add column if not exists work jsonb;  -- {work, means, pieces, average} for each type of work
 create or replace function update_master() returns void as $$
 begin
     lock table master_grades in exclusive mode;  -- of two lanes copied at once, the second counts the first's too
-    delete from master_grades m where not exists (
-        select from grades g where g.model = m.model and g.entry->>'agent' <> 'orchestrator');
-    insert into master_grades as m
-    with said as (
+    insert into work_names as n (name, work, said_at)
+    select distinct on (1) substring(r.row->>'key' from '^work:[^:]*:(.*)$'), r.row->>'value', (r.row->>'ts')::timestamptz
+    from record r join lane l using (vm) where r.tbl = 'notes' and r.row->>'key' like 'work:%' and r.row->>'team' = l.name
+    order by 1, (r.row->>'ts')::timestamptz desc
+    on conflict (name, lane, ticket) do update set work = excluded.work, said_at = excluded.said_at where n.said_at < excluded.said_at;
+    with graded as materialized (
+        select g.*, work_type(g.entry->>'work', g.lane, g.ticket) as work,
+            -- Before parts had letters, work with no PR was an A nobody gave: it is shown, and not counted.
+            not ((g.entry->>'points')::numeric = 4 and g.entry->>'pr' is null and g.entry->'deductions' = '[]'
+                and coalesce(g.entry->'parts', '[]') = '[]') as counted
+        from grades g where g.entry->>'agent' <> 'orchestrator'
+    ), pieces as (
+        select model, work, (entry->>'points')::numeric as points from graded where counted and work is not null
+        union all  -- a plan is a piece of work of its own (PLANNING in board.py)
+        select model, 'planning', (entry->'plan'->>'points')::numeric from graded where jsonb_typeof(entry->'plan') = 'object'
+    ), means as (  -- what the newest grade that named the type said of it
+        select distinct on (work) work, means from (
+            select work, entry->>'means' as means, updated_at as ts from graded
+            where entry->>'means' is not null and work = lower(btrim(regexp_replace(entry->>'work', '\s+', ' ', 'g')))
+            union all select n.work, n.means, '-infinity' from work_names n where n.means is not null
+            union all select 'planning', 'the plan a seat wrote, apart from what it built from it', '-infinity'
+        ) s order by work, ts desc
+    ), types as (
+        select model, jsonb_agg(jsonb_build_object('work', work, 'means', means, 'pieces', n, 'average', average) order by n desc, work) as work
+        from (select model, work, count(*) as n, round(avg(points), 2) as average from pieces group by model, work) p
+        left join means using (work) group by model
+    ), said as (
         select what, model, string_agg(format('%s, %s: %s', lane, to_char(ts, 'YYYY-MM-DD'), text), E'\n' order by ts desc, lane) as text
         from (
             -- A lane starts with the notes of the last one of its name, so one note is under both.
@@ -81,24 +135,33 @@ begin
                 substring(row->>'key' from ':([^ ]+)') as model, (row->>'ts')::timestamptz as ts, row->>'value' as text
             from record join lane using (vm) where tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:' and row->>'team' = name
         ) n group by what, model
-    )
-    select g.model, count(distinct (g.lane, g.ticket)), round(avg((g.entry->>'points')::numeric), 2),
-        (select text from said where what = 'good_at' and said.model = g.model),
-        (select text from said where what = 'bad_at' and said.model = g.model),
+    ), summed as (
+    select g.model, count(distinct (g.lane, g.ticket)) filter (where counted) as tickets,
+        round(avg((g.entry->>'points')::numeric) filter (where counted), 2) as average,
+        (select text from said where what = 'good_at' and said.model = g.model) as good_at,
+        (select text from said where what = 'bad_at' and said.model = g.model) as bad_at,
         jsonb_build_object(
             'fix_rounds', sum((g.entry->>'fix_rounds')::int), 'followups', sum((g.entry->>'followups')::int),
             'regressions', sum((g.entry->>'regressions')::int), 'mistakes', sum((g.entry->>'mistakes')::int),
             -- Apart, as work with no PR has no review rounds to lose points on.
-            'prs', count(*) filter (where g.with_pr), 'pr_average', round(avg((g.entry->>'points')::numeric) filter (where g.with_pr), 2),
-            'others', count(*) filter (where not g.with_pr), 'other_average', round(avg((g.entry->>'points')::numeric) filter (where not g.with_pr), 2),
-            'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))),
-        jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'ticket', g.ticket) order by g.updated_at desc, g.lane, g.ticket),
-        clock_timestamp()
-    from grades g where g.entry->>'agent' <> 'orchestrator' group by g.model
+            'prs', count(*) filter (where counted and g.with_pr),
+            'pr_average', round(avg((g.entry->>'points')::numeric) filter (where counted and g.with_pr), 2),
+            'others', count(*) filter (where counted and not g.with_pr),
+            'other_average', round(avg((g.entry->>'points')::numeric) filter (where counted and not g.with_pr), 2),
+            'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))) as metrics,
+        jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'ticket', g.ticket, 'work', g.work)
+            || case when counted then '{}' else '{"counted": false}' end::jsonb
+            order by g.updated_at desc, g.lane, g.ticket) as results
+    from graded g group by g.model having count(*) filter (where counted) > 0
+    ), gone as (
+        delete from master_grades m where not exists (select from summed where summed.model = m.model)
+    )
+    insert into master_grades as m (model, tickets, average, good_at, bad_at, metrics, results, updated_at, work)
+    select s.*, clock_timestamp(), types.work from summed s left join types using (model)
     on conflict (model) do update set tickets = excluded.tickets, average = excluded.average, good_at = excluded.good_at,
-        bad_at = excluded.bad_at, metrics = excluded.metrics, results = excluded.results, updated_at = excluded.updated_at
-        where (m.good_at, m.bad_at, m.metrics, m.results) is distinct from
-            (excluded.good_at, excluded.bad_at, excluded.metrics, excluded.results);
+        bad_at = excluded.bad_at, metrics = excluded.metrics, results = excluded.results, updated_at = excluded.updated_at, work = excluded.work
+        where (m.good_at, m.bad_at, m.metrics, m.results, m.work) is distinct from
+            (excluded.good_at, excluded.bad_at, excluded.metrics, excluded.results, excluded.work);
 end;
 $$ language plpgsql;
 -- One row per saved run, written by end() once the run's folder is in place (and its logs converted), and a
