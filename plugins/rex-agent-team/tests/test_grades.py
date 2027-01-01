@@ -286,6 +286,17 @@ def test_a_regression_found_later_corrects_the_saved_grade(team, pr):
     assert e["deductions"] == [{"points": -2, "why": "logins fail on Safari"}]
 
 
+def test_a_regression_is_no_reason_of_the_review_part(team, pr):
+    started(team, pr=7)
+    merged(team, pr, rounds=2)
+    b(team, "done", "T1", *ORCH)
+    b(team, "regression", "T1", "logins fail on Safari", *ORCH)
+    b(team, "grade", "T1", "built the login", *WORDS, *GOOD, *ORCH)
+    review = saved(team)[0]["parts"][0]
+    assert review["part"] == "review" and "2 rounds" in review["why"] and "regression" not in review["why"]
+    assert "1 regression" in card(team, "agent2")["items"][0]["reason"]
+
+
 def test_a_follow_up_ticket_costs_the_saved_grade_of_the_first(team, pr):
     started(team, pr=7)
     merged(team, pr, rounds=1)
@@ -595,8 +606,11 @@ def test_two_names_of_one_type_are_put_together_by_a_chief(team, monkeypatch, ca
         return
     put = []
     monkeypatch.setattr(type(store.store_for(team)), "sort_work", lambda self, *a: put.append(a), raising=False)
+    monkeypatch.setattr(type(store.store_for(team)), "master", lambda self: [typed("m1", **{"front end": (3, 2.5)})])
     assert b(team, "work", "Pages", "--into", "Front end", *ORCH) == 0
-    assert put == [("pages", "front end", "orchestrator")]
+    assert put.pop() == ("pages", "front end", "orchestrator") and "nobody has graded under" not in capsys.readouterr().out
+    assert b(team, "work", "Pages", "--into", "Front edn", *ORCH) == 0
+    assert 'nobody has graded under "front edn" before' in capsys.readouterr().out
     assert b(team, "work", "pages", "--into", "front end", "--seat", "agent2") == 1
 
 

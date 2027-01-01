@@ -47,7 +47,7 @@ create index if not exists record_grades on record (tbl) where tbl in ('grades',
 create or replace view grades as
     select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model,
         -- A plan that is all an attempt was graded for is the piece of work itself.
-        case when jsonb_typeof(e.entry->'points') = 'number' then e.entry else (e.entry - 'plan') || ((e.entry->'plan') - 'why')
+        case when jsonb_typeof(e.entry->'points') = 'number' then e.entry else (e.entry - '{plan,means}'::text[]) || ((e.entry->'plan') - 'why')
             || jsonb_build_object('parts', jsonb_build_array(e.entry->'plan' || '{"part": "plan"}')) end as entry,
         -- By ticket: an attempt that was dropped names no PR, and the seat that took over opened one.
         jsonb_path_exists(t.results, '$[*].pr ? (@ != null)') as with_pr
@@ -137,7 +137,7 @@ begin
         round(avg((g.entry->>'points')::numeric) filter (where counted), 2) as average,
         (select text from said where what = 'good_at' and said.model = g.model) as good_at,
         (select text from said where what = 'bad_at' and said.model = g.model) as bad_at,
-        jsonb_build_object(
+        jsonb_build_object(  -- rounds, mistakes and minutes are of all the work a model did, with a grade or without
             'fix_rounds', sum((g.entry->>'fix_rounds')::int), 'followups', sum((g.entry->>'followups')::int),
             'regressions', sum((g.entry->>'regressions')::int), 'mistakes', sum((g.entry->>'mistakes')::int),
             -- Apart, as work with no PR has no review rounds to lose points on.

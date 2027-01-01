@@ -748,10 +748,10 @@ def mark(t: dict[str, Any], pr: str, followups: int) -> dict[str, Any]:
     rounds, regressions = rounds_of(t, pr), sum(r["pr"] == pr for r in t["regressions"])
     points = score(1 + costly(t, pr), followups, regressions)
     why = reason(rounds, followups, regressions)
-    if recorded(t, pr):
-        why += f" ({causes(recorded(t, pr))})"
-    return {"rounds": rounds, "followups": followups, "regressions": regressions,
-            "points": points, "grade": letter(points), "reason": why, "review": score(1 + costly(t, pr), followups, 0)}  # fmt: skip
+    how = f" ({causes(recorded(t, pr))})" if recorded(t, pr) else ""
+    alone = score(1 + costly(t, pr), followups, 0)
+    return {"rounds": rounds, "followups": followups, "regressions": regressions, "points": points, "grade": letter(points), "reason": why + how,
+            "review": {"part": "review", "grade": letter(alone), "points": alone, "why": reason(rounds, followups, 0) + how}}  # fmt: skip
 
 
 def losses(t: dict[str, Any], pr: str) -> list[dict[str, Any]]:
@@ -4897,7 +4897,7 @@ def weigh(item: dict[str, Any]) -> None:
     merged_ = item["pr"] is not None
     letters = ", ".join(f"{p['part']} {p['grade']}" for p in said)
     if merged_:
-        said.insert(0, {"part": "review", "grade": letter(item["review"]), "points": item["review"], "why": item["reason"]})
+        said.insert(0, item["review"])
         item["reason"] = f"{item['reason']}, {letters}"
     elif item["points"] is None:
         item["reason"] = letters
@@ -5875,6 +5875,8 @@ def cmd_work(run: Path, args: argparse.Namespace) -> int:
             raise BoardError(f'name the type that is "{into}" too: board work "<name>" --into "{into}"')
         pg_store(run).sort_work(name, into, seat)
         print(f'"{name}" is "{into}" from now on, in every lane\'s grades and the ones before')
+        if into not in [t["work"] for t in types_of(store.store_for(run).master())]:
+            print(f'nobody has graded under "{into}" before: if that is a slip, put it into the type you meant')
         return 0
     every = store.store_for(run).master()
     types = types_of(every)
