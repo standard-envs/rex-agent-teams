@@ -8,7 +8,8 @@ is a proposal to the user, never done by the orchestrator.
 `fix` round, and per review round after the first that nobody recorded (`board round`);
 minus 1 per follow-up PR; minus 2 per regression; never below 0.
 
-**Said by the orchestrator** for every finished ticket, with a PR or without one, in its own words:
+**Said by the orchestrator** for every finished ticket, with a PR or without one, and every one left blocked after a
+seat worked on it, in its own words:
 `board grade <id> "<what happened>" --work "<...>" --difficulty "<...>" --strengths "<...>" --weaknesses "<...>"`.
 A ticket with no PR starts at 4 too.
 

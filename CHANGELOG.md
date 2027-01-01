@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `board grade` takes a blocked ticket a seat worked on, and `board cards` lists one nobody graded. It refused until the ticket was done, and QA that could not finish leaves its ticket blocked, so none of that work reached the grades every lane assigns by.
+- `board models <model>` takes the name a roster gives a model, effort included (`gemini-4-neon-high`). It knew only the name without it.
 - The lane image includes `lsof`. Without it `board put`, `drop`, `block`, `done` and `worktree-rm` and the stop hook never saw a server a seat left up in a lane, and a repo's tests that need `lsof` were skipped. A lane gets this with its next image.
 - `templates/team-run/team.toml` lowers `max_pr_lines` from 1500 to 800 changed lines outside tests and lockfiles; `plan-epic` matches the 800-line ceiling, and `orchestrator-loop` splits PRs when `board size` refuses instead of approving or line-golfing and checks `gh pr list --limit 100 --json number,files` before claiming no open PR touches a path.
 - The built-in Sonnet local review (`scripts/review.py`, for a run with no `review_command`) is read-only: no shell, so it never runs a test suite, and no editing tools, so the diff it reviewed is the diff that is pushed.
