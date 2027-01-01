@@ -236,6 +236,7 @@ BOARD_TAB = "board"  # the tab that shows the board, never a seat
 SLACK_TAB = "slack"  # the tab that asks the person in Slack (slack.py), never a seat
 
 STATES = ("open", "taken", "review", "blocked", "waiting", "done")
+BLOCKED = ("blocked", "waiting")  # waiting: blocked on the person
 GRADES = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
 
 
@@ -1231,7 +1232,7 @@ def change(
 
 
 def save_grades(run: Path, st: Any, events: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
-    """Bring the saved grades of the finished tickets `new` touched up to date with `events`. The events are the
+    """Bring the saved grades of the finished or blocked tickets `new` touched up to date with `events`. The events are the
     record: a grade that cannot be saved now is saved at the ticket's next change, so it never fails the command."""
     touched = {str(e["id"]) for e in new if e["op"] not in UNSHOWN}
     if any(e["op"] in ("mistake", "wrong") for e in new):  # about a seat: they count on the tickets it had
@@ -1246,7 +1247,7 @@ def save_grades(run: Path, st: Any, events: list[dict[str, Any]], new: list[dict
         for tid in sorted(touched & tickets.keys()):
             t, saved = tickets[tid], st.grades(tid)
             entries = every_grade(events, tickets, tid, roster(run))
-            if entries != saved and (saved or t["state"] in ("review", "done") or t["outcome"]):
+            if entries != saved and (saved or t["state"] in ("review", "done", *BLOCKED) or t["outcome"]):
                 st.save_grades(tid, entries)
     except (pg.PgError, OSError, ValueError) as e:
         print(f"warning: recorded, but the grades table was not updated ({e}); do not repeat the command", file=sys.stderr)
@@ -2810,7 +2811,7 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
         if t["state"] == "review" and (seat == t["owner"] or seat in chiefs()):
             return True
         if t["state"] != "taken":
-            if t["state"] in ("blocked", "waiting"):
+            if t["state"] in BLOCKED:
                 raise Refused(f"{t['id']} is {t['state']}; run board reopen {t['id']} '<why>' first, then take it")
             raise Refused(f"{t['id']} is {t['state']}; only a taken ticket is put back")
         holder_or_chief(seat, t, "put it back")
@@ -2958,11 +2959,11 @@ def on_board(tid: str | None, tickets: dict[str, dict[str, Any]]) -> str | None:
     return tid
 
 
-def put_back(t: dict[str, Any], what: str) -> dict[str, Any]:
-    """`t` when a seat put it back (in review or done), else Refused."""
+def put_back(t: dict[str, Any], what: str, also: tuple[str, ...] = ()) -> dict[str, Any]:
+    """`t` when a seat put it back (in review or done) or it is in a state of `also`, else Refused."""
     if not t["owner"]:
         raise Refused(f"{t['id']}: no seat put it back in this run, so there is no grade to record; say so in its handoff")
-    if t["state"] not in ("review", "done"):
+    if t["state"] not in ("review", "done", *also):
         raise Refused(f"{t['id']} is {t['state']}; {what} once it is put back")
     return t
 
@@ -3294,7 +3295,7 @@ def cmd_grade(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         chief(seat, "grades")
-        t = put_back(ticket(tickets, args.id), "note its grade")
+        t = put_back(ticket(tickets, args.id), "note its grade", BLOCKED)
         who = args.for_seat or t["owner"]
         return [event(seat, "grade", t["id"], for_seat=who, model=model_on(run, t, who), **said, **words)]
 
@@ -5702,8 +5703,8 @@ def cmd_cards(run: Path, args: argparse.Namespace) -> int:
     print(text[text.index("## Report cards") : text.index(first)])
     print("\n".join(round_gaps([p for p in v["prs"] if p["this_run"]], tickets)))
     mine = store.store_for(run).run_id
-    ended = {e["id"] for e in events if e["op"] in ("put", "done") and ours(e, mine)}
-    if bare := [t["id"] for t in tickets.values() if t["state"] == "done" and t["id"] in ended and ungraded(t)]:
+    ended = {e["id"] for e in events if e["op"] in ("put", "done", "block") and ours(e, mine)}
+    if bare := [t["id"] for t in tickets.values() if t["state"] in ("done", *BLOCKED) and t["id"] in ended and ungraded(t)]:
         print(f"Not graded yet: {', '.join(bare)} (board grade)")
     return 0
 
@@ -5717,6 +5718,8 @@ def entry_lines(g: dict[str, Any], whose: str) -> list[str]:
 
 
 def cmd_models(run: Path, args: argparse.Namespace) -> int:
+    if args.model:  # a roster's name can end in the effort, which the shared grades keep apart
+        args.model = plain_model(args.model)[0]
     said = {k: getattr(args, k) for k in ("good_at", "bad_at") if getattr(args, k)}
     if said:
         return say_of_model(run, args.model, said, seat_of(args, run))

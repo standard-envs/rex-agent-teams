@@ -21,7 +21,8 @@ words; the board turns the points into the letter.
 2. **A PR merges:** its outcome (a seat's PR) (`board outcome <ticket>`), then each deduction with the event that shows
    it (`board grade <ticket> "<event>" --deduct <code>`, or a number of points when no code names it), then step 3,
    then "Pick up here". All in the same step.
-3. **Any ticket finishes,** with a PR or without one (`qa` and `research` too): say what the work was worth.
+3. **Any ticket finishes,** with a PR or without one (`qa` and `research` too), or is left blocked after a seat worked on
+   it: say what the work was worth.
 
    `board grade <ticket> "<what happened>" --work "<kind of work>" --difficulty "<how hard, and why>" --strengths "<...>" --weaknesses "<...>"`
 

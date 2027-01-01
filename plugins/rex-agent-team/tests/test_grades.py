@@ -72,6 +72,27 @@ def test_a_ticket_with_no_pr_is_graded_and_counts_on_the_card(team):
     assert card(team, "agent2")["items"] == [{"id": "T1", "grade": "A", "reason": "graded"}]
 
 
+@pytest.mark.parametrize("waits", [(), ("--human",)], ids=["blocked", "waiting on the user"])
+def test_work_on_a_ticket_left_blocked_is_graded_and_named_until_it_is(team, capsys, waits):
+    """A QA seat that could not finish leaves its ticket blocked, never done: its work still counts."""
+    started(team)
+    b(team, "put", "T1", "--seat", "agent2")
+    b(team, "block", "T1", "checkout needs a test card", *waits, *ORCH)
+    b(team, "add", "a question no seat worked on", *ORCH)
+    b(team, "block", "T2", "which colour?", *waits, *ORCH)
+    capsys.readouterr()
+    b(team, "cards")
+    assert "Not graded yet: T1 (" in capsys.readouterr().out
+    assert b(team, "grade", "T1", "checked 9 of 10 pages and found a dead link", *WORDS, *ORCH) == 0
+    (e,) = saved(team)
+    assert (e["agent"], e["points"], e["what_happened"]) == ("agent2", 4, "checked 9 of 10 pages and found a dead link")
+    capsys.readouterr()
+    b(team, "cards")
+    assert "Not graded yet" not in capsys.readouterr().out
+    assert b(team, "grade", "T2", "nobody did it", *WORDS, *ORCH) == 1
+    assert "no seat put it back" in capsys.readouterr().err
+
+
 def test_a_plain_note_is_no_grade(team):
     started(team)
     b(team, "put", "T1", "--done", "--seat", "agent2")
@@ -366,8 +387,9 @@ def test_models_shows_pr_work_apart_and_what_every_run_said(run, monkeypatch, ca
     assert "its work on PRs: C (2.0) over 2" in said
     assert "with no PR: A (4.0) over 3" in said
     assert "good at: x, 2026-12-31: fast" in said and "careful" not in said and "and 1 earlier: board models m1" in said
-    assert b(run, "models", "m1") == 0
-    assert "y, 2026-12-30: careful" in capsys.readouterr().out
+    for name in ("m1", "m1-high"):  # a roster's name for a model can end in its effort
+        assert b(run, "models", name) == 0
+        assert "y, 2026-12-30: careful" in capsys.readouterr().out
 
 
 def test_models_reads_a_row_from_before_the_averages_were_apart(run, monkeypatch, capsys):
