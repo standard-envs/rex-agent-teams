@@ -2264,6 +2264,12 @@ def test_a_base_conflict_is_said_once_per_state_and_reminds_to_use_board_bg(run,
     assert "board bg" not in team_stop.keep_going_text("PR 7 (T1) has 2 open review threads")
 
 
+def test_open_thread_stop_prompt_exempts_stop2_push_slot_and_ruling_waits():
+    prompt = team_stop.keep_going_text("PR 7 (T1) has 2 open review threads")
+    assert "if it has sent it and you are not waiting on Stop 2 approval, a push slot or a ruling, do it now" in prompt
+    assert "push a fix before you reply on its thread; a round of replies alone needs no push" in prompt
+
+
 def test_combined_open_threads_and_base_conflict_are_said_once_per_state(run, monkeypatch):
     started(run, pr=7)
 

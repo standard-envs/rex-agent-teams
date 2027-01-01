@@ -151,7 +151,8 @@ def keep_going_text(todo: str) -> str:
         said = " ".join(f"PR {m[1]} has {m[2]}." for m in threads if m)
         return (
             f"{said} Answer them when the orchestrator sends the round (builder/review-findings step 1); "
-            "if it has sent it, do it now."
+            "if it has sent it and you are not waiting on Stop 2 approval, a push slot or a ruling, "
+            "do it now (push a fix before you reply on its thread; a round of replies alone needs no push)."
         )
     hint = (
         " Run slow tests or pushes via `board bg <id> -- <command>`: this reminder waits while one runs."

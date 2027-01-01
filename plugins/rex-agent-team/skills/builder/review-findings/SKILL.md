@@ -71,9 +71,9 @@ patch opened the edge the next round found. This is the way a round goes instead
 
 Run it last before Stop 2: first rebase onto the base, then search the diff for private names and fix them,
 then commit, then review. After it, do not rebase or amend before the push unless GitHub or the orchestrator
-says the branch conflicts. If a local review receipt or transcript shows the reviewer could not execute shell
-commands or inspect the diff (such as a `bwrap` sandbox error), never report `review.py` as passed — flag it to
-the orchestrator immediately.
+says the branch conflicts. If a local review's receipt or transcript shows it could not inspect the diff
+or a `review_command` could not run shell commands (such as a `bwrap` sandbox error), never report `review.py` as
+passed: flag it to the orchestrator.
 
 Before Stop 2, rehearse each safe copyable block in a disposable fixture. Substitute documented inputs,
 keep inherited Git settings and simulate a failed directory change. Check that later steps cannot run

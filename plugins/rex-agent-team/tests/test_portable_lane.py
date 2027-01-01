@@ -922,6 +922,22 @@ def test_a_lanes_shells_run_vitest_with_two_workers_unless_told_otherwise(tmp_pa
     assert got.stdout == seen
 
 
+@pytest.mark.parametrize("own, seen", [(None, "2"), ("6", "6"), ("", "")])
+def test_a_lanes_shells_run_pytest_xdist_with_two_workers_unless_told_otherwise(tmp_path, own, seen):
+    script = (HERE / "bin/lane-start").read_text()
+    start = script.index('(umask 077; touch "$HOME/.lane-env")')
+    block = "set -euo pipefail\n" + script[start : script.index("# The app keys a plain Docker lane was given")]
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
+    subprocess.run(["bash", "-c", block], env=env, check=True, timeout=10)
+    # as in a lane: a command's bash reads the file again, after the value in front of the command is set
+    shell = env | {"BASH_ENV": str(tmp_path / ".lane-env")} | ({} if own is None else {"PYTEST_XDIST_AUTO_NUM_WORKERS": own})
+    got = subprocess.run(
+        ["bash", "-c", 'bash -c \'printf "%s" "${PYTEST_XDIST_AUTO_NUM_WORKERS-unset}"\''],
+        env=shell, capture_output=True, text=True, timeout=10, check=True,
+    )
+    assert got.stdout == seen
+
+
 @pytest.mark.parametrize(("url", "place", "way_in", "upstream"), [
     ("https://mcp.example.test/api/mcp", "mcp.example.test/api/mcp", "/api/mcp", "https://mcp.example.test"),
     ("https://mcp.example.test/api/mcp/", "mcp.example.test/api/mcp", "/api/mcp/", "https://mcp.example.test"),

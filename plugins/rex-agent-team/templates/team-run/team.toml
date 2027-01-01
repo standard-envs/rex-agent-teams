@@ -9,9 +9,10 @@ merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews 
 explore_per_round = 1      # each round, try this many seats on a step class they have no grade on, at or below their rung
 # Changed lines outside tests and lockfiles, as `board.py outcome` counts them. `board.py size`
 # checks a branch against it at Stop 1, and a spec bigger than this is split before it is built.
-# Set 2026-11-30, after a run approved two PRs of 4,500 and 5,900 lines at Stop 1 and each took
-# many review rounds.
-max_pr_lines = 1500
+# Set 2026-11-30 to 1500 after a run approved two PRs of 4,500 and 5,900 lines at Stop 1; lowered
+# 2026-12-30 to 800 after all 4 PRs above 800 non-test lines spiraled to 5-13 review rounds and
+# 34.6 seat-hours, while 12 of 14 PRs at or under 800 lines merged in 1-2 rounds.
+max_pr_lines = 800
 # Seats may start a scratch database or a local server to check their own work, without asking, and
 # stop it before they put the ticket back. No new test may need a database.
 scratch_database = "allowed"

@@ -461,7 +461,7 @@ def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
     monkeypatch.setenv("TEAM_RUN", str(run))
     (bin_ / "claude").write_text(
         f'#!/bin/sh\necho "$@" > {seen}\necho "${{TEAM_TRANSPORT-unset}} $TEAM_RUN" > {seen}.env\n'
-        "cat > /dev/null\necho no defects\n"
+        f"cat > {seen}.in\necho no defects\n"
     )
     assert review.main(argv) == 0
     # the reviewer's hooks must not arm the seat's inbox (TEAM_TRANSPORT), but the guard stays armed
@@ -471,8 +471,9 @@ def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
         "--model",
         "sonnet",
         "--disallowedTools",
-        "Agent,Task,Workflow",
+        "Agent,Task,Workflow,Bash,Edit,Write,NotebookEdit",
     ]
+    assert "Inspect the diff and repo files read-only; do not run tests or shell commands." in Path(f"{seen}.in").read_text()
     assert review.main(argv) == 1
     assert "had its local review" in capsys.readouterr().err
     assert review.main([*argv, "--again", "rewrote the parser"]) == 0

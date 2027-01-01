@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """review: the one local review of a ticket's diff before its first push, by Sonnet with no tool
-that starts other agents.
+that starts other agents, runs shell commands or edits files.
 
   review.py [--run RUN_DIR] [--seat SEAT] TICKET [--base REF] [--again WHY]
 
 It diffs the ticket's worktree against the merge base with --base (default origin/main), records a
 `local review` note on the board, and runs `claude -p --model sonnet --disallowedTools
-Agent,Task,Workflow` on the diff; the review prints to stdout. A ticket gets one local review per attempt (reopening or clearing a lost worktree resets the gate): a
+Agent,Task,Workflow,Bash,Edit,Write,NotebookEdit` on the diff; the review prints to stdout. A ticket gets one local review per attempt (reopening or clearing a lost worktree resets the gate): a
 rebase does not call for another. When the code changed after the review, or the repo's push hook refuses
 the old review after a rebase or a squash-merged parent, --again WHY runs one more and records why. After
 that, CI and the review bots on GitHub review each push.
@@ -54,8 +54,11 @@ RATE_LIMIT = re.compile(
     r"\W*(?:(?:API )?error(?: \(attempt \d+\))?: .*(?:\b429\b|rate.limit|RESOURCE_EXHAUSTED|hit your .*limit)|(?:Error|HTTP) 429\b|rate_limit_error|RESOURCE_EXHAUSTED|You.ve hit your .*limit)",
     re.IGNORECASE,
 )
+# Without Bash the reviewer still has Read, Grep and Glob. An edit it made would be in the push but not in the diff it read.
+READ_ONLY = "Agent,Task,Workflow,Bash,Edit,Write,NotebookEdit"
 PROMPT = (
-    "Review this diff before it is pushed. Report only real defects: bugs, regressions, missing "
+    "Review this diff before it is pushed. Inspect the diff and repo files read-only; do not run "
+    "tests or shell commands. Report only real defects: bugs, regressions, missing "
     "negative cases, tests that prove nothing, unsafe actions. For each one give the file and "
     "line, what goes wrong and with which input, and name its defect class in a few words. Say "
     "plainly when you find nothing. Do not start other agents. The diff:\n\n"
@@ -172,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         if command:
             code, limited = run_reviewer(command, None, wt, env_command, bool(fallback))
         else:
-            claude = ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"]
+            claude = ["claude", "-p", "--model", MODEL, "--disallowedTools", READ_ONLY]
             code, limited = run_reviewer(claude, PROMPT + diff, wt, env, bool(fallback))
         if code != 0 and fallback and limited:
             print("review: primary reviewer hit a rate limit; running review_fallback", file=sys.stderr, flush=True)
