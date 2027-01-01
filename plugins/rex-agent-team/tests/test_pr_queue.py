@@ -595,13 +595,29 @@ def test_a_base_that_moved_under_the_same_answer_is_a_row_told_once(monkeypatch,
     assert log[0]["key"] == log[1]["key"]  # the same news: its ping is not sent again
 
 
+def asks_for_a_trial_merge(text):
+    """The trial merge pushes nothing, so the reviewed head stays; the rebase is only for a failed trial."""
+    trial, failed = text.split("fails, ")
+    assert "`git fetch origin && git merge --no-commit --no-ff origin/main`" in trial and "where origin is a fork" in trial
+    assert trial.index("--no-commit") < trial.index("`git merge --abort`") < trial.index("`board ready 7`")
+    assert "`git merge --abort` in every case" in trial  # git refuses a rebase while a failed trial is still open
+    assert "rebase" not in trial and failed == "rebase onto its base, fix it and push"
+
+
+def test_a_base_branch_name_cannot_run_a_command_in_the_trial_merge_line():
+    """Git allows `$(...)` in a branch's name, and a seat is told to run this line as it stands."""
+    line = pr_queue.trial({"number": 7, "baseRefName": "x$(touch${IFS}pwned)"})
+    assert "--no-ff 'origin/x$(touch${IFS}pwned)'`" in line and line.count("pwned") == 1
+
+
 def test_a_pr_whose_base_changed_its_files_since_it_branched_is_stale(monkeypatch):
     compares = {
         ("h1", "b1"): {"ahead_by": 2, "merge_base_commit": {"sha": "mb"}, "files": files("a.py", "README.md")},
         ("mb", "h1"): {"ahead_by": 1, "files": files("a.py", "b.py")},
     }
     state, text = done(monkeypatch, compares)
-    assert state == "stale" and "main has changed a.py since" in text and "rebase onto main" in text
+    assert state == "stale" and "main has changed a.py since" in text
+    asks_for_a_trial_merge(text)
     assert "b.py" not in text and "README.md" not in text
 
 
@@ -633,7 +649,8 @@ def test_a_comparison_github_cut_short_is_stale_as_unknown(monkeypatch):
         ("mb", "h1"): {"ahead_by": 1, "files": files("a.py")},
     }
     state, text = done(monkeypatch, compares)
-    assert state == "stale" and "unknown" in text and "rebase onto main" in text
+    assert state == "stale" and "unknown" in text
+    asks_for_a_trial_merge(text)
 
 
 def test_a_pr_whose_base_moved_elsewhere_is_clean(monkeypatch):

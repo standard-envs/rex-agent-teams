@@ -1722,6 +1722,28 @@ def test_take_names_the_pre_push_hook_when_push_check_is_empty(run, tmp_path, ca
 
 
 @pytest.mark.parametrize("seated", SEATED)
+def test_note_says_when_git_runs_no_hook_the_repo_ships(run, tmp_path, capsys, seated):
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "init", "-q", str(wt)], check=True)
+    hook = wt / ".githooks" / "pre-push"
+    hook.parent.mkdir()
+    hook.write_text("#!/bin/sh\n")
+    hook.chmod(0o755)
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, *seated("note", "T1", "started", "--worktree", str(wt))) == 0
+    out = capsys.readouterr().out
+    assert f"git runs no pre-push hook in {wt}" in out and "git config core.hooksPath .githooks`" in out
+    subprocess.run(["git", "-C", str(wt), "config", "core.hooksPath", ".githooks"], check=True)
+    assert b(run, *seated("note", "T1", "again", "--worktree", str(wt))) == 0
+    assert "pre-push" not in capsys.readouterr().out
+    hook.chmod(0o644)  # git skips a hook it cannot run, wherever hooksPath points
+    assert b(run, *seated("note", "T1", "once more", "--worktree", str(wt))) == 0
+    assert "`chmod +x .githooks/pre-push" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("seated", SEATED)
 def test_ran_and_bg_run_in_the_tickets_scratch_when_it_has_no_worktree(run, tmp_path, monkeypatch, capsys, seated):
     monkeypatch.setenv("HOME", str(tmp_path))
     b(run, "add", "research", "--seat", "user")
