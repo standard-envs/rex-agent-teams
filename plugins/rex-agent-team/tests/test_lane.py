@@ -4067,7 +4067,7 @@ def test_persistent_shell_finds_installed_shims_last_once(tmp_path):
 def test_lane_image_supplies_file():
     lines = (HERE / "lane.dockerfile").read_text().replace("\\\n", "").splitlines()
     [step] = [line for line in lines if line.startswith("RUN apt-get update && apt-get install ")]  # every build's own
-    assert "file" in step.split("apt-get install ", 1)[1].split("&&", 1)[0].split()
+    assert {"file", "lsof"} <= set(step.split("apt-get install ", 1)[1].split("&&", 1)[0].split())
 
 
 def test_a_shell_whose_home_has_no_lane_env_still_starts(tmp_path):
