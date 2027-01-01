@@ -6,7 +6,8 @@ the person's comments on its tickets.
 GET / is the board page (backlog, seats, report cards; it draws itself again every 10 s, and waits while
 a comment is being written). For a Postgres run each ticket shows its comments and a box to add one.
 GET /board.md is the same board as markdown, GET /run names the run, this server's pid and its
-scripts' folder (so a starter can tell whether the port already serves this run), and POST /comment saves a comment. Other
+scripts' folder (so a starter can tell whether the port already serves this run), and POST /comment saves a comment.
+GET /master is every lane's graded work (master_board.py), and POST /rate saves the person's own grade of some. Other
 paths are 404.
 
 Who may post. A server bound to a loopback address takes posts from this machine only; one bound to
@@ -60,6 +61,7 @@ SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 import board
 import human
+import master_board
 import pg
 import store
 import team
@@ -227,7 +229,7 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
             if parts.path == "/run":
                 body = json.dumps({"run": str(run.resolve()), "pid": os.getpid(), "scripts": str(SCRIPTS)})
                 return self.reply(200, "application/json", body + "\n")
-            if parts.path not in ("/", "/index.html", "/board.md"):
+            if parts.path not in ("/", "/index.html", "/board.md", "/master"):
                 return self.reply(404, "text/plain", "not found\n")
             query = urllib.parse.parse_qs(parts.query)
             notice = (query.get("said") or [""])[0]
@@ -236,6 +238,8 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
             if not hmac.compare_digest(sign(notice).encode(), (query.get("sig") or [""])[0].encode()):
                 notice = ""
             try:
+                if parts.path == "/master":
+                    return self.reply(200, "text/html; charset=utf-8", master_board.page(run, notice))
                 server = store.store_for(run).pg  # a file run cannot keep comments: no box
                 md, page = board.views(run, board.read_events(run)[0], server=server, notice=notice)
             except (board.BoardError, pg.PgError, OSError) as e:
@@ -245,7 +249,8 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
             return self.reply(200, "text/html; charset=utf-8", page)
 
         def do_POST(self) -> None:
-            if urllib.parse.urlsplit(self.path).path != "/comment":
+            path = urllib.parse.urlsplit(self.path).path
+            if path not in ("/comment", "/rate"):
                 return self.refuse(404, "not found")
             host = self.headers.get("Host") or ""
             origin = self.headers.get("Origin") or ""
@@ -275,6 +280,13 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
                 return self.refuse(413, f"a comment post is at most {MAX_BODY} bytes")
             body = self.rfile.read(length).decode("utf-8", "replace")
             fields = urllib.parse.parse_qs(body, keep_blank_values=True)
+            if path == "/rate":
+                given = {k: (fields.get(k) or [""])[0] for k in master_board.FIELDS}
+                try:
+                    outcome = f"saved: {master_board.rate(run, human.seat(), given)}"
+                except (board.BoardError, pg.PgError, OSError) as e:
+                    outcome = f"not saved: {e}"
+                return self.back("/master", outcome, master_board.landing(given))
             tid = (fields.get("id") or [""])[0]
             text = (fields.get("text") or [None])[0]
             stays = NDJSON in (self.headers.get("Accept") or "")  # the page's script, which reads line by line
@@ -288,12 +300,12 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
                 if stays:
                     return self.saved(t, text or "")
                 outcome = f"comment saved on {tid}, {notify(run, t, text or '')}"
-            where = (
-                "/?said=" + urllib.parse.quote(outcome) + "&sig=" + sign(outcome)
-                + "#t-" + urllib.parse.quote(tid)
-            )
+            self.back("/", outcome, "t-" + urllib.parse.quote(tid))
+
+        def back(self, page: str, outcome: str, at: str) -> None:
+            """Send the browser back to `page`, at the element `at`, with what happened as its notice."""
             self.send_response(303)
-            self.send_header("Location", where)
+            self.send_header("Location", f"{page}?said={urllib.parse.quote(outcome)}&sig={sign(outcome)}#{at}")
             self.send_header("Content-Length", "0")
             self.end_headers()
 

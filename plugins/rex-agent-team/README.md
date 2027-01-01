@@ -444,6 +444,8 @@ The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready 
 
 On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first and shows at once, without leaving the page, then is sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
 
+**Show master board**, at the top of a Postgres board, opens every lane's graded work on one page (`/master`): the models side by side for each type of work, and each piece of work with the orchestrator's grade, its parts and reasons. You can grade a piece yourself, or a whole run at once, with a letter and why. Your grade is half of the total and stays next to the orchestrator's; work nobody else graded has yours alone. Every average counts the total. A grade waits as `not counted yet` until the Mac has copied it from the lane and sent the grades back ([grades from every lane](docker-sandbox-environments/docs/starting.md#grades-from-every-lane)).
+
 Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. See [the board's Host and Origin rules](../../SECURITY.md#what-these-plugins-do-on-your-machine).
 
 The board follows the open tabs: a watcher (`board.py watch`, started by each launcher) rereads the tabs every 10 seconds, adds new ones, and marks a closed seat that still holds a ticket `SEAT GONE` so the orchestrator can reassign it. It never reads a workspace that another run of the team recorded as its own, and it ends by itself when its run's workspace is closed and another run has opened one with the same title; the launcher starts a watcher again for the next run.
@@ -487,6 +489,7 @@ To stop a team, end its Rex session: `rex kill "Mac Orchestra"`, `rex kill lanes
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
+| `scripts/master_board.py` | the master board: every lane's graded work, and your own grades |
 | `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py` | the record in files or Postgres, schema migrations, server runs |
 | `scripts/human.py` | reads `AGENT_TEAM_HUMAN` |
 | `server/` | the Linux server's starter (`rex-start-agents`), the Mac's view (`rex-server-orchestra`) and `setup-db` |

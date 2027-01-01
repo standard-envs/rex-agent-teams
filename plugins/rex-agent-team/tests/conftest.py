@@ -63,7 +63,7 @@ def fake_pg(tmp_path, monkeypatch):
     sys.path.insert(0, str(SCRIPTS))
     import store
 
-    runs, events, said, real = {}, [], [], store.store_for
+    runs, events, said, rated, real = {}, [], [], {}, store.store_for
 
     class Record(store.FileStore):
         pg, writes_views = True, False
@@ -93,6 +93,13 @@ def fake_pg(tmp_path, monkeypatch):
 
         def comments(self, ticket=None):
             return [c for c in said if ticket in (None, c["ticket"])]
+
+        def rate(self, given, by):
+            at = datetime.now(UTC).isoformat()
+            rated[tuple(given[k] for k in ("lane", "run", "ticket", "attempt"))] = {"value": given, "ts": at}
+
+        def ratings(self):
+            return list(rated.values())
 
         def has_run_comment(self):
             return any(c["run_id"] == self.run_id for c in said)

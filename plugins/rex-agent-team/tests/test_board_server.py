@@ -111,9 +111,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def post(url: str, fields: dict[str, str], origin: str | None = "same", body: bytes | None = None):
+def post(url: str, fields: dict[str, str], origin: str | None = "same", body: bytes | None = None, path: str = "/comment"):
     data = body if body is not None else urllib.parse.urlencode(fields).encode()
-    req = urllib.request.Request(url + "/comment", data=data, method="POST")
+    req = urllib.request.Request(url + path, data=data, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
     if origin:
         req.add_header("Origin", url if origin == "same" else origin)

@@ -58,7 +58,8 @@ When the lineup has no rungs (`rungs` is `{}`), any seat may take any ticket, so
 
 1. Run `board work "<type>"` for the ticket's type of work: every model that did it in any lane, the best average first,
    with each grade, its parts and its reasons. `board models` has each model over all types, with what it is good and
-   bad at, and `board cards` has this board's.
+   bad at, and `board cards` has this board's. Where the user graded a piece too, their grade is half of what it counts
+   as, and their reason says what they look for.
 2. Match the reasons to this ticket: its difficulty, and the parts that will matter on it. A low average over hard
    tickets is not a weak model, and an average over two pieces says little.
 3. Try a model with few grades on a ticket whose failure costs little.
