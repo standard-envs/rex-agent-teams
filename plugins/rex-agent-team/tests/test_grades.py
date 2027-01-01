@@ -120,6 +120,32 @@ def test_the_board_shows_the_grade_of_the_newest_try(team, pr):
     assert "grade A (1 round)" in board.render_md(board.board_view(team, board.read_events(team)[0]))
 
 
+def test_a_newest_try_with_no_letters_shows_no_grade(team):
+    started(team)
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "drew the page", *WORDS, *PARTS, *ORCH)
+    b(team, "reopen", "T1", "one more page to do", *ORCH)
+    b(team, "take", "T1", "--seat", "agent2")
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "drew the other page", *WORDS, *ORCH)
+    v = board.board_view(team, board.read_events(team)[0])
+    assert "grade" not in board.ticket_line(v["tickets"]["T1"], v)
+
+
+def test_show_has_the_whole_grade_as_the_board_does(team, pr, capsys):
+    started(team, pr=7)
+    merged(team, pr, rounds=4)  # an F for its review
+    b(team, "grade", "T1", "drew the page", *WORDS, "--part", "looks: A, clean", "--part", "phone layout: A, fits", *ORCH)
+    capsys.readouterr()
+    b(team, "show", "T1")
+    assert "grade B (" in capsys.readouterr().out.splitlines()[0]
+    b(team, "show", "T1", "--json")
+    one = json.loads(capsys.readouterr().out)
+    b(team, "show", "--json")
+    (same,) = json.loads(capsys.readouterr().out)["tickets"]
+    assert (one["grade"], one["points"]) == (same["grade"], same["points"]) == ("B", 3)
+
+
 def test_review_rounds_are_one_part_of_a_prs_grade(team, pr, capsys):
     """Seven rounds on a page that came out right: they lower the grade, and are not the whole of it."""
     started(team, pr=7)

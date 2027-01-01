@@ -4832,6 +4832,21 @@ def cards(
     }
 
 
+def whole_grades(events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]) -> None:
+    """Give each ticket that was put back the grade of its newest attempt, every part of it: `fold` has only what the
+    review of its last merged PR cost. An attempt nobody has graded yet shows none."""
+    tries = Counter(str(e["id"]) for e in events if e["op"] in ("take", "reassign"))
+    items = {
+        (i["id"], i["seat"], i["attempt"]): i
+        for card in tally(events, tickets)[0].values()
+        for i in judged(card["items"], card["judged"])
+    }
+    for t in tickets.values():
+        if t["state"] not in ("open", "taken"):
+            got = items.get((t["id"], t["owner"], tries[t["id"]]), {})
+            t |= {k: got.get(k) for k in ("points", "grade", "reason")}
+
+
 def judged(
     items: list[dict[str, Any]], said: dict[tuple[str, str, int], list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
@@ -4870,10 +4885,7 @@ def judged(
             item["deductions"].append({"points": int(-off) if off.is_integer() else -off, "why": e.get("why") or e.get("text")})
     for item in out:
         item["grade"] = letter(item["points"])
-    first: dict[str, int] = {}  # a ticket's attempts together, the newest last
-    for item in out:
-        first.setdefault(item["id"], len(first))
-    return sorted(out, key=lambda i: (first[i["id"]], i["attempt"]))
+    return out
 
 
 def weigh(item: dict[str, Any]) -> None:
@@ -5102,10 +5114,7 @@ def board_view(
     if live is UNREAD:
         live = live_tabs(run)
     rc = cards(events, tickets, st.run_id)
-    for t in tickets.values():  # work put back shows the whole grade of the seat that did it, not its PR's review alone
-        its = [i for i in rc["seats"].get(t["owner"], {"items": []})["items"] if i["id"] == t["id"] and i["grade"]]
-        if t["state"] not in ("open", "taken") and its:
-            t |= {"grade": its[-1]["grade"], "reason": its[-1]["reason"]}
+    whole_grades(events, tickets)
     at = datetime.now(UTC)
     now_held = {t["seat"]: t for t in tickets.values() if t["state"] == "taken"}
     reviewing = in_review(tickets)
@@ -5747,6 +5756,7 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
     """`show` prints the board; `show ID` one ticket: its row, its notes and its handoff."""
     events, bad = read_events(run)
     tickets = fold(events)
+    whole_grades(events, tickets)
     if bad:  # what is shown may be missing what those lines held
         print(f"{bad} unreadable lines in tickets.jsonl", file=sys.stderr)
     if getattr(args, "id", None):

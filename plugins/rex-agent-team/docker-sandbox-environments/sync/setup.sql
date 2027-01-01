@@ -45,7 +45,10 @@ create or replace view events as
 -- writes a row for a ticket of an earlier run that it only noted something on, with points and no words.
 create index if not exists record_grades on record (tbl) where tbl in ('grades', 'notes');
 create or replace view grades as
-    select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model, e.entry,
+    select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model,
+        -- A plan that is all an attempt was graded for is the piece of work itself.
+        case when jsonb_typeof(e.entry->'points') = 'number' then e.entry else (e.entry - 'plan') || ((e.entry->'plan') - 'why')
+            || jsonb_build_object('parts', jsonb_build_array(e.entry->'plan' || '{"part": "plan"}')) end as entry,
         -- By ticket: an attempt that was dropped names no PR, and the seat that took over opened one.
         jsonb_path_exists(t.results, '$[*].pr ? (@ != null)') as with_pr
     from (select distinct on (row->>'team', row->>'ticket') row->>'team' as lane, row->>'ticket' as ticket,
@@ -53,7 +56,7 @@ create or replace view grades as
           from record join lane using (vm) where tbl = 'grades' and row->>'team' = name
           order by row->>'team', row->>'ticket', (row->>'updated_at')::timestamptz desc) t,
         jsonb_array_elements(case jsonb_typeof(t.results) when 'array' then t.results else '[]' end) as e (entry)
-    where not e.entry ? 'replaced' and jsonb_typeof(e.entry->'points') = 'number'
+    where not e.entry ? 'replaced' and 'number' in (jsonb_typeof(e.entry->'points'), jsonb_typeof(e.entry->'plan'->'points'))
         and jsonb_path_exists(t.results, '$[*].graded_at ? (@ != null)');
 -- Which type of work a name stands for, where a grade did not say the type itself. An orchestrator says it with
 -- `board work <name> --into <type>`. A row with a lane and a ticket is for that one grade, whatever it said, and a row may
@@ -68,23 +71,17 @@ create table if not exists work_names (
     primary key (name, lane, ticket)
 );
 create or replace function work_type(said text, of_lane text, of_ticket text) returns text as $$
-declare
-    type text := (select n.work from work_names n where n.lane = of_lane and n.ticket = of_ticket);
-    other text;
-    seen text[] := '{}';
-begin
-    type := coalesce(type, nullif(lower(btrim(regexp_replace(said, '\s+', ' ', 'g'))), ''));
-    loop  -- a type that was put into another may have had names of its own
-        seen := seen || type;
-        other := (select n.work from work_names n where n.name = type and n.lane = '' and n.ticket = ''
-            and not exists (  -- put into each other: the newest stands
-                select from work_names r where r.name = n.work and r.work = n.name and r.lane = '' and r.ticket = '' and r.said_at > n.said_at));
-        exit when other is null or other = any (seen);
-        type := other;
-    end loop;
-    return type;
-end;
-$$ language plpgsql stable;
+    with recursive walk (type, said_at, n) as (  -- a type that was put into another may have had names of its own
+        select coalesce((select w.work from work_names w where w.lane = of_lane and w.ticket = of_ticket),
+            nullif(lower(btrim(regexp_replace(said, '\s+', ' ', 'g'))), '')), null::timestamptz, 0
+        union all
+        select w.work, w.said_at, walk.n + 1 from walk join work_names w on w.name = walk.type and w.lane = '' and w.ticket = ''
+    ) cycle type set again using path
+    select coalesce(  -- names put into each other, two or more: the newest that was said stands for them all
+        (select w.type from walk w join walk was on not was.again join walk r on r.again and r.type = was.type
+            where w.n > was.n order by w.said_at desc, w.type limit 1),
+        (select type from walk order by n desc limit 1));
+$$ language sql stable;
 -- Every lane's grades by model, worked out again by mac.sql when a copy brings one, and sent to each lane by ./lane follow.
 -- The same table as in a lane (schema/006-grades.sql, 007). An orchestrator's own deductions are not its model's work.
 create table if not exists master_grades (
@@ -101,7 +98,7 @@ alter table master_grades add column if not exists work jsonb;  -- {work, means,
 create or replace function update_master() returns void as $$
 begin
     lock table master_grades in exclusive mode;  -- of two lanes copied at once, the second counts the first's too
-    insert into work_names as n (name, work, said_at)
+    insert into work_names as n (name, work, said_at)  -- 1 is the first column, in distinct on as in order by
     select distinct on (1) substring(r.row->>'key' from '^work:[^:]*:(.*)$'), r.row->>'value', (r.row->>'ts')::timestamptz
     from record r join lane l using (vm) where r.tbl = 'notes' and r.row->>'key' like 'work:%' and r.row->>'team' = l.name
     order by 1, (r.row->>'ts')::timestamptz desc
@@ -116,13 +113,13 @@ begin
         select model, work, (entry->>'points')::numeric as points from graded where counted and work is not null
         union all  -- a plan is a piece of work of its own (PLANNING in board.py)
         select model, plan_work, (entry->'plan'->>'points')::numeric from graded where plan_work is not null
-    ), means as (  -- what the newest grade that named the type said of it
+    ), means as (  -- what the newest grade that named the type said of it, or else one that named what was put into it
         select distinct on (work) work, means from (
-            select work, entry->>'means' as means, updated_at as ts from graded
-            where entry->>'means' is not null and work = lower(btrim(regexp_replace(entry->>'work', '\s+', ' ', 'g')))
-            union all select n.work, n.means, '-infinity' from work_names n where n.means is not null
-            union all select 'planning', 'the plan a seat wrote, apart from what it built from it', '-infinity'
-        ) s order by work, ts desc
+            select work, entry->>'means' as means, updated_at as ts, lower(btrim(regexp_replace(entry->>'work', '\s+', ' ', 'g'))) as name
+            from graded where entry->>'means' is not null
+            union all select work_type(n.work, null, null), n.means, '-infinity', n.work from work_names n where n.means is not null
+            union all select work_type('planning', null, null), 'the plan a seat wrote, apart from what it built from it', '-infinity', 'planning'
+        ) s order by work, name = work desc, ts desc
     ), types as (
         select model, jsonb_agg(jsonb_build_object('work', work, 'means', means, 'pieces', n, 'average', average) order by n desc, work) as work
         from (select model, work, count(*) as n, round(avg(points), 2) as average from pieces group by model, work) p
