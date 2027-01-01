@@ -2184,6 +2184,8 @@ def test_default_base_resolves_origin_head_for_size_and_recover(run, tmp_path, c
 
     # Without origin/HEAD set, default_base falls back to origin/main.
     assert board.default_base(repo) == "origin/main"
+    git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/renamed")  # its branch is gone
+    assert board.default_base(repo) == "origin/main"
 
     # With origin/HEAD pointing at origin/master, default_base resolves origin/master.
     git(repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
@@ -2225,6 +2227,10 @@ def test_default_base_resolves_origin_head_for_size_and_recover(run, tmp_path, c
         capsys.readouterr()
         assert board.main(argv) == 0
         assert "1 commits past alt-base" in capsys.readouterr().out
+    git(repo, "worktree", "add", "-q", "-b", "feat/lost", str(tmp_path / "lost"), "feat/master")  # on no ticket yet
+    assert b(run, "recover", "--repo", str(repo), "--projects", str(tmp_path / "none"), "--add", "--seat", "orchestrator") == 0
+    notes = [e["text"] for e in board.read_events(run)[0] if e["op"] == "note"]
+    assert any("1 commits past origin/master" in text for text in notes), notes
 
 
 def test_open_threads_unanswered_filtering_preserves_default_board_ready_parity(monkeypatch):

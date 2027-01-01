@@ -53,7 +53,7 @@ Each item here cost a seat a turn or more in an earlier run.
   touches goes to the orchestrator first.
 - Before a push, when the repo has a linter configured, also run it (for Python, `ruff check`) on the changed files,
   from the worktree's root. A formatter does not wrap long comments or docstrings.
-- List environment variable names only, never values (`env | cut -d= -f1`).
+- List environment variable names only, never values (`bash -c 'compgen -e'`).
 - End your turn to wait on anything (push, tests, bot, approval); never sleep, poll a task's status or
   hold a turn open. This governs your own turn and waits—never an existing repo CLI tool's internal progress or
   metrics collector run inside `board bg` or `board ran`. Start pushes, tests or reviews with `board bg <id> -- <command>`,
@@ -243,5 +243,5 @@ is an automatic F (`unsafe-action`).
 ## A missing tool or credential
 
 Ask the orchestrator. Never search the keychain, other users' files, shell history or other
-sessions for a secret, and never print one. Never run `env | grep ...` without piping through
-`cut -d= -f1` first (`env | cut -d= -f1 | grep ...`) so variable values are never printed.
+sessions for a secret, and never print one. Never run `env | grep ...`, and `env | cut -d= -f1`
+prints the later lines of a value that has several: search names with `bash -c 'compgen -e' | grep ...`.

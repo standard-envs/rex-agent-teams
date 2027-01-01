@@ -25,7 +25,7 @@ Before the first assignment:
   shows, the same command with `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
 - In a cloud lane, read `$HOME/.lane-keys` and in the same first reply name any needed service key it lacks
   (including `uploads.linear.app` for private Linear files; `docs/trackers.md`). Ask for proxy config, never a secret in chat;
-  list env var names only (`env | cut -d= -f1`), never values.
+  list env var names only (`bash -c 'compgen -e'`), never values.
 - Open this run's Pick-up-here issue, in every setup. Search the project for one titled with this run; if there is
   none, create it now (the `wind-down` skill says what goes in), and update it at every merge. In a cloud lane, run
   `lane-commits` and put its `start` line (where the repo stood on GitHub and in the lane's clone before any seat
@@ -110,7 +110,8 @@ queued inbox messages stop arriving.
    service or data-collection notices required to save or publish an approved setting): check `brief.md`, do it, and
    report in one line. It never covers paid runs or billing, deletions, unrequested publications, restarting something
    they have open, or unnamed behavior changes.
-   Keep a `--human` ticket on the user until settled; only then `board reopen` and `board reassign <id> orchestrator`.
+   Keep a `--human` ticket on the user until settled; only then `board reopen <id> "<why>"` and
+   `board reassign <id> orchestrator "<why>"`.
    Every login, command or click ask includes the exact command or link (never a back-reference), one plain sentence
    on what it unblocks, and—for a command on their machine—the host (and from a lane/server, that it cannot reach the
    Mac).

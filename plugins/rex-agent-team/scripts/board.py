@@ -2432,11 +2432,11 @@ def remind_grade(seat: str, t: dict[str, Any]) -> None:
 
 
 def default_base(root: str | Path) -> str:
-    """The remote's default branch ref (refs/remotes/origin/HEAD, else origin/main)."""
-    ref = git(root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
-    if ref:
-        return ref
-    return "origin/HEAD" if git(root, "rev-parse", "--verify", "--quiet", "origin/HEAD") else "origin/main"
+    """The remote's default branch as last fetched: what origin/HEAD names, or origin/main when it names nothing
+    that is still there (a renamed default branch, once pruned, leaves it dangling)."""
+    if not git(root, "rev-parse", "--verify", "--quiet", "origin/HEAD"):
+        return "origin/main"
+    return git(root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or "origin/HEAD"
 
 
 def on_default(root: Path, commit: str) -> bool:
@@ -6101,7 +6101,7 @@ def cmd_recover(run: Path | None, args: argparse.Namespace) -> int:
                 tid = next_id({k: {} for k in taken_ids})
                 taken_ids.add(tid)
                 what = (
-                    f"{r['dirty']} changed files, {r['ahead']} commits past {args.base}"
+                    f"{r['dirty']} changed files, {r['ahead']} commits past {base}"
                 )
                 if r["session"]:
                     what += f"; last session {r['session']['id']} ({r['session']['resume']})"
