@@ -227,6 +227,14 @@ class PgStore:
             what=what, model=model, text=text, by=by,
         )
 
+    def sort_work(self, name: str, into: str, by: str) -> None:
+        """Make the type of work `name` another name for `into`, in every lane's grades: a note, for update_master."""
+        self._run(
+            "insert into notes (team, key, value, by) values (:'team', 'work:' || :'run' || ':' || :'name', to_jsonb(:'into'::text), :'by') "
+            "on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();",
+            name=name, into=into, by=by,
+        )
+
     def roster_data(self) -> dict[str, Any] | None:
         got = self._rows(
             "select r.roster, coalesce((select json_agg(json_build_object('tab', s.tab, "

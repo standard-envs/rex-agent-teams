@@ -63,7 +63,7 @@ The orchestrator:
 
 - fills the board: `board import-epic <spec folder>` (one ticket per spec, `needs` resolved) or `board add "<title>" --spec PATH --needs IDS --prio N`;
 - closes merged work with `board done <id>`, which makes the tickets that need it ready;
-- records every merged PR with `board outcome <id>`, and says what every finished ticket was worth with `board grade <id>`;
+- records every merged PR with `board outcome <id>`, and grades every finished ticket, part by part, with `board grade <id>`;
 - hands a free seat its ticket with `team assign <seat> <id>`, and reads the board rather than asking seats for status.
 
 ## Comments

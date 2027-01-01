@@ -25,7 +25,8 @@
   board.py [--run RUN_DIR] outcome ID [--pr N] [--followup-of ID] [--repo OWNER/NAME]
   board.py [--run RUN_DIR] regression ID EVIDENCE
   board.py [--run RUN_DIR] backfill [--repo OWNER/NAME]
-  board.py [--run RUN_DIR] grade ID WHAT_HAPPENED [--work TEXT] [--difficulty TEXT] [--strengths TEXT]
+  board.py [--run RUN_DIR] grade ID WHAT_HAPPENED [--part "PART: LETTER, WHY"]... [--plan "LETTER, WHY"]
+                                      [--work TYPE [--means TEXT]] [--difficulty TEXT] [--strengths TEXT]
                                       [--weaknesses TEXT] [--for SEAT]
   board.py [--run RUN_DIR] grade ID WHY --deduct CODE|POINTS | --give-back POINTS [--for SEAT]
   board.py [--run RUN_DIR] finding ID [NUMBER | DEFECT_CLASS [--new WHY]]
@@ -38,6 +39,7 @@
   board.py [--run RUN_DIR] show [ID] [--json]
   board.py [--run RUN_DIR] cards [--json]
   board.py [--run RUN_DIR] models [MODEL [--good-at TEXT] [--bad-at TEXT]] [--json]
+  board.py [--run RUN_DIR] work [TYPE [--into TYPE]]
   board.py [--run RUN_DIR] render
   board.py [--run RUN_DIR] watch [--every SECONDS] [--once]
   board.py [--run RUN_DIR] recover --repo REPO [--since DATE] [--base REF] [--projects DIR]
@@ -99,15 +101,18 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   backfill records the outcome of every ticket in review or done whose PR merged, and lists the
           rest.
   grade   what a ticket in review or done was worth (orchestrator or the person), for the seat that last
-          held it or --for SEAT: what the work was, how hard, the seat's strengths and weaknesses there
-          and what happened, in the grader's own words. Letters are not typed: everyone starts at 4 (A).
-          A merged PR loses one per `fix` round and per review round after the first that nobody
-          recorded, one per follow-up and two per regression, never below 0 (F). A seat's attempt
-          scores F when it was dropped and taken over by another seat, dropped and never taken again,
-          or reopened for a defect after it was put back. A ticket with no merged PR has a grade once
-          it is given one here. With --deduct CODE, the text is the event behind a judged deduction from
-          the run's report-cards.md, and an automatic-F code makes the grade 0; --deduct POINTS takes
-          points off for a reason no code names, and --give-back POINTS returns some, never past 4.
+          held it or --for SEAT: what happened, the type of work, how hard, the seat's strengths and
+          weaknesses there, in the grader's own words, and a letter with its reason for each part the
+          work touched (--part). The grade is the average of the parts, in points: A 4, B 3, C 2, D 1, F 0.
+          A merged PR has one part more, its review: 4, less one per `fix` round and per review round after
+          the first that nobody recorded, and one per follow-up; a regression takes two off the whole.
+          Until its other parts have letters, its review is its grade. Work with no merged PR has no grade
+          before a part has a letter. --plan grades the plan apart. A seat's attempt scores F, whatever
+          its letters, when it was dropped and taken over by another seat, dropped and never taken again,
+          or reopened for a defect after it was put back. With --deduct CODE, the text is the event behind
+          a judged deduction from the run's report-cards.md, and an automatic-F code makes the grade 0;
+          --deduct POINTS takes points off for a reason no code names, and --give-back POINTS returns
+          some, never past 4.
           Without any of these it is a note, and grades nothing. Each entry, with why every point went
           or came back, is a row of the `grades` table (grades.json in a run kept in files).
   add and note take --class, a step class in the run's team.toml (a note's only from a chief).
@@ -165,8 +170,12 @@ tickets nobody has graded. A seat
 holding a ticket with no event on it for $BOARD_QUIET_MIN minutes (default 20) shows as quiet.
 
 models prints what every lane's grades say of each model, for deciding who gets a ticket: its average,
-and what it is good and bad at; with MODEL, the entries behind that. --good-at and --bad-at (the
-orchestrator or the person) say it anew for every lane. A lane has it once `./lane` on the Mac sent it.
+overall and for each type of work, and what it is good and bad at; with MODEL, the entries behind that.
+--good-at and --bad-at (the orchestrator or the person) say it anew for every lane. A lane has it once
+`./lane` on the Mac sent it.
+work prints the types of work those grades are under, what each covers and its models, the best first;
+with TYPE, every grade of that type. --into makes TYPE another name for one that is there already, and
+moves the grades it has, in every lane.
 
 The seats on the board are the tabs that are open right now, not only the ones agents.json
 lists. Every rebuild asks Rex (on the roster's `rex_server`, else this machine's) for the run's
@@ -356,7 +365,9 @@ OP_TEXT = {
 NO_TICKET = "-"  # the id of an event about a seat
 
 # What a grade says in the grader's own words, beside what happened: free text on purpose, no list to pick from.
-GRADE_WORDS = ("work", "difficulty", "strengths", "weaknesses")
+GRADE_WORDS = ("work", "means", "difficulty", "strengths", "weaknesses")
+
+PLANNING = "planning"  # the type of work a grade's --plan counts under
 
 UNSHOWN = ("read", "check", "told", "started", "counted")  # ops the activity list leaves out: one for every file or turn, or once a run
 
@@ -549,7 +560,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "points": None,
                 "grade": None,
                 "reason": None,
-                "graded": [],  # the seats `board grade` has said something of
+                "graded": [],  # the seats `board grade` has given letters
                 "held_by": None,
                 "findings": [],  # defect classes found since the last redesign ruling
                 "redesigns": [],  # the PR each redesign ruling was made on
@@ -634,8 +645,10 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t["regressions"].append({"audit": str(e["audit"]), "pr": outcome_pr(t), "text": e.get("text")})
         elif op == "round":
             t["rounds"].append(e)
-        elif op == "grade" and e.get("what_happened"):
-            t["graded"].append(e.get("for_seat"))
+        elif op == "grade" and e.get("what_happened"):  # a later grade replaces the one before it, letters and all
+            t["graded"] = [s for s in t["graded"] if s != e.get("for_seat")]
+            if e.get("parts"):
+                t["graded"].append(e.get("for_seat"))
         elif op == "handoff":
             t["handoff"] = {"ts": ts, "by": by, "text": e.get("text") or ""}
         t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
@@ -730,18 +743,20 @@ def causes(rounds: list[dict[str, Any]]) -> str:
 
 
 def mark(t: dict[str, Any], pr: str, followups: int) -> dict[str, Any]:
-    """What `t`'s merged PR `pr` scored, and the counts it scored on."""
+    """What `t`'s merged PR `pr` scored, and the counts it scored on. `review` is the part of that the rounds and
+    follow-ups decide: where the chief gave other parts letters, it is one of them."""
     rounds, regressions = rounds_of(t, pr), sum(r["pr"] == pr for r in t["regressions"])
     points = score(1 + costly(t, pr), followups, regressions)
     why = reason(rounds, followups, regressions)
-    if recorded(t, pr):
-        why += f" ({causes(recorded(t, pr))})"
-    return {"rounds": rounds, "followups": followups, "regressions": regressions,
-            "points": points, "grade": letter(points), "reason": why}  # fmt: skip
+    how = f" ({causes(recorded(t, pr))})" if recorded(t, pr) else ""
+    alone = score(1 + costly(t, pr), followups, 0)
+    return {"rounds": rounds, "followups": followups, "regressions": regressions, "points": points, "grade": letter(points), "reason": why + how,
+            "review": {"part": "review", "grade": letter(alone), "points": alone, "why": reason(rounds, followups, 0) + how}}  # fmt: skip
 
 
 def losses(t: dict[str, Any], pr: str) -> list[dict[str, Any]]:
-    """Why merged PR `pr` lost each of the points `mark` took off, in the words they were recorded with."""
+    """Why merged PR `pr` lost each of the points `mark` took off, in the words they were recorded with: a regression's off
+    the whole grade, the rest off its part `review`."""
     seat, got = t["merged_prs"][pr].get("for_seat"), t["marks"][pr]
     fixes = [r for r in recorded(t, pr) if r.get("cause") == "fix" and r.get("for_seat") == seat]
     out = [{"points": -1, "why": str(r.get("text")).removeprefix("round, fix: ")} for r in fixes]
@@ -749,6 +764,7 @@ def losses(t: dict[str, Any], pr: str) -> list[dict[str, Any]]:
         out.append({"points": -n, "why": f"{plural(n, 'review round')} nobody recorded"})
     if n := got["followups"]:
         out.append({"points": -n, "why": f"needed {plural(n, 'follow-up ticket')}"})
+    out = [d | {"part": "review"} for d in out]
     broke = [r for r in t["regressions"] if r["pr"] == pr]
     return out + [{"points": -2, "why": str(r["text"]).removeprefix("regression: ")} for r in broke]
 
@@ -2428,14 +2444,15 @@ def remind_cleanup(t: dict[str, Any]) -> None:
 
 
 def ungraded(t: dict[str, Any]) -> bool:
-    """Whether nobody has said what `t`'s work was worth; a chief's own ticket is not graded."""
+    """Whether nobody has given the parts of `t`'s work letters; a chief's own ticket is not graded."""
     return bool(t["owner"]) and t["owner"] not in (*chiefs(), *t["graded"])
 
 
 def remind_grade(seat: str, t: dict[str, Any]) -> None:
     if seat in chiefs() and ungraded(t):
-        print(f'{t["id"]}: now say what {t["owner"]}\'s work was worth: board grade {t["id"]} "<what happened>" '
-              '--work "<kind>" --difficulty "<how hard>" --strengths "<...>" --weaknesses "<...>"')
+        print(f'{t["id"]}: now grade {t["owner"]}\'s work, each part it touched: board grade {t["id"]} "<what happened>" '
+              '--work "<type, from board work>" --part "<part>: <A-F>, <why>" --part ... --difficulty "<how hard>" '
+              '--strengths "<...>" --weaknesses "<...>"')
 
 
 def default_base(root: str | Path) -> str:
@@ -3283,14 +3300,17 @@ def cmd_grade(run: Path, args: argparse.Namespace) -> int:
     text = one_line(args.note, "note", sys.maxsize)
     if text.upper() in GRADES:
         raise BoardError(
-            "grades are computed from points: say what happened, and take points off with --deduct or return "
-            "them with --give-back"
+            'say what happened, with a letter for each part of the work: --part "<part>: <letter>, <why>"'
         )
     if args.deduct or args.give_back is not None:
         return deduct(run, seat, args, text)
-    words = {k: one_line(getattr(args, k), k, sys.maxsize) for k in GRADE_WORDS if getattr(args, k)}
+    words: dict[str, Any] = {k: one_line(getattr(args, k), k, sys.maxsize) for k in GRADE_WORDS if getattr(args, k)}
+    if args.part:
+        words["parts"] = [lettered(p, "--part") for p in args.part]
+    if args.plan:
+        words["plan"] = lettered(args.plan, "--plan") | {"work": PLANNING}
     if args.for_seat and not words:
-        raise BoardError("--for goes with --deduct, --give-back or a grade's own words (--work, --strengths ...)")
+        raise BoardError("--for goes with --deduct, --give-back or a grade (--part, --work, --strengths ...)")
     said = {"text": brief(text), "what_happened": text} if words else {"text": kept(run, text, "note", args.id)}
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -3301,7 +3321,40 @@ def cmd_grade(run: Path, args: argparse.Namespace) -> int:
 
     (e,) = change(run, build)
     print(f"{args.id}: graded; {standing(run, args.id, e['for_seat'])}" if words else f"{args.id}: noted ({said['text']})")
+    types = {t["work"] for t in types_of(store.store_for(run).master())}
+    known = types | {type_name(g.get("work")) for g in read_events(run)[0] if g.get("means")}
+    if types and "work" in words and type_name(words["work"]) not in known:
+        print(f'new type of work "{type_name(words["work"])}": use one from `board work`, or grade it again with '
+              '--means "<what it covers>"')
     return 0
+
+
+def lettered(text: str, flag: str) -> dict[str, Any]:
+    """`text`, "<letter>, <why>" and for a part its name before them, as what the grade keeps of it."""
+    name = r"(?P<part>[^\s:].*?)\s*:\s*" if flag == "--part" else ""
+    got = re.fullmatch(name + r"(?P<grade>[A-DF])(?:\s*[,;:]|\s+[-–—])\s+(?P<why>\S.*)", one_line(text, flag, sys.maxsize), re.IGNORECASE)
+    if not got:
+        raise BoardError(f'{flag} {text!r}: write "{"<part>: " if name else ""}<letter>, <why>", the letter A, B, C, D or F')
+    said = got.groupdict()
+    return said | {"grade": said["grade"].upper(), "points": GRADES[said["grade"].upper()]}
+
+
+def type_name(work: Any) -> str:
+    """A type of work as every lane writes it, whatever its capitals and spaces (work_type in sync/setup.sql does the same)."""
+    return " ".join(str(work or "").lower().split())
+
+
+def types_of(every: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The types of work in every lane's grades, the most graded first, each with its models, the best first."""
+    out: dict[str, dict[str, Any]] = {}
+    for m in every:
+        for w in m.get("work") or []:
+            kind = out.setdefault(w["work"], {"work": w["work"], "means": w["means"], "pieces": 0, "models": []})
+            kind["pieces"] += w["pieces"]
+            kind["models"].append((m["model"], w["average"], w["pieces"]))
+    for kind in out.values():
+        kind["models"].sort(key=lambda m: (-m[1], -m[2], m[0]))
+    return sorted(out.values(), key=lambda k: (-k["pieces"], k["work"]))
 
 
 def brief(text: str) -> str:
@@ -3319,6 +3372,8 @@ def standing(run: Path, tid: str, seat: str) -> str:
     """What `seat` has on `tid` now: "agent2 has a C (2 points)"."""
     events = read_events(run)[0]
     g = [g for g in graded(events, fold(events), tid, roster(run)) if g["agent"] == seat][-1]
+    if not g["grade"]:
+        return f'{seat} has no grade yet: give each part of the work a letter with --part "<part>: <letter>, <why>"'
     return f"{seat} has a{'n' if g['grade'] in 'AF' else ''} {g['grade']} ({g['points']:g} points)"
 
 
@@ -4718,7 +4773,7 @@ def tally(
                 card["items"].append(
                     {"id": t["id"], "seat": str(o.get("for_seat") or ""), "model": str(o.get("model") or "?"), "pr": o.get("pr"),
                      "attempt": won.get((t["id"], pr), 0), "points": got["points"], "grade": got["grade"], "reason": got["reason"],
-                     "deductions": losses(t, pr), "now": ours(o, run_id)}
+                     "deductions": losses(t, pr), "now": ours(o, run_id), "review": got["review"], "broke": 2 * got["regressions"]}
                 )  # fmt: skip
         if t["state"] == "done" and t["owner"]:
             seats.setdefault(t["owner"], blank())["done"] += 1
@@ -4739,11 +4794,11 @@ def cards(
             for e in es:
                 e["now"] = ours(e, run_id)
         items = judged(card["items"], card["judged"])
-        now_pts = [i["points"] for i in items if i.pop("now")]
-        pts = [i.pop("points") for i in items]
+        now_pts = [i["points"] for i in items if i.pop("now") and i["points"] is not None]
+        pts = [p for i in items if (p := i.pop("points")) is not None]
         for i in items:
-            for k in ("seat", "model", "pr", "attempt", "deductions", "said"):  # for `graded`
-                i.pop(k)
+            for k in ("seat", "model", "pr", "attempt", "deductions", "said", "parts", "review", "broke"):  # for `graded`
+                i.pop(k, None)
         card = card | {"items": items}
         mean = sum(pts) / len(pts) if pts else None
         now_mean = sum(now_pts) / len(now_pts) if now_pts else None
@@ -4777,36 +4832,77 @@ def cards(
     }
 
 
+def whole_grades(events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]) -> None:
+    """Give each ticket that was put back the grade of its newest attempt, every part of it: `fold` has only what the
+    review of its last merged PR cost. An attempt nobody has graded yet shows none."""
+    tries = Counter(str(e["id"]) for e in events if e["op"] in ("take", "reassign"))
+    items = {
+        (i["id"], i["seat"], i["attempt"]): i
+        for card in tally(events, tickets)[0].values()
+        for i in judged(card["items"], card["judged"])
+    }
+    for t in tickets.values():
+        if t["state"] not in ("open", "taken"):
+            got = items.get((t["id"], t["owner"], tries[t["id"]]), {})
+            t |= {k: got.get(k) for k in ("points", "grade", "reason")}
+
+
 def judged(
     items: list[dict[str, Any]], said: dict[tuple[str, str, int], list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
     """A card's graded items with what a chief said of them: `said` has the grade and deduct events by ticket, seat
-    and which attempt was the seat's newest. The item of that attempt loses each deduction's points (never below 0),
-    drops to 0 on an automatic F, or gets points back (never past 4). An attempt with no item (no merged PR, or
-    the orchestrator's own) starts one from 4; one that was only deducted from has the seat's next item instead."""
+    and which attempt was the seat's newest. The item of that attempt is worth the average of its parts (`weigh`). It loses
+    each deduction's points (never below 0), drops to 0 on an automatic F, or gets points back (never past 4). An attempt
+    with no item (no merged PR, or the orchestrator's own) starts one, with no grade before a part has a letter, or from 4
+    when points are taken off it. One that was only deducted from has the seat's next item instead."""
     out = [i | {"deductions": [*i["deductions"]], "said": {}} for i in items]
+    found = []
     for (tid, seat, attempt), es in said.items():
         words = next((e for e in reversed(es) if e.get("what_happened")), {})
         later = [i for i in out if (i["id"], i["seat"]) == (tid, seat) and i["attempt"] >= attempt]
         item = min(later, key=lambda i: i["attempt"], default=None)
         if item is None or (words and item["attempt"] > attempt):
             item = {"id": tid, "seat": seat, "model": str(es[-1].get("model") or "?"), "pr": None, "attempt": attempt,
-                    "points": GRADES["A"], "grade": "A", "reason": "judged" if any(e.get("code") for e in es) else "graded",
+                    "points": None, "reason": "judged" if any(e.get("code") for e in es) else "not graded",
                     "deductions": [], "now": any(e.get("now") for e in es), "said": {}}  # fmt: skip
             out.append(item)
         item["said"] = words or item["said"]
-        for e in (e for e in es if e.get("code")):  # a grade's words change no points
+        found.append((item, es))
+    for item in out:
+        weigh(item)
+    for item, es in found:
+        for e in (e for e in es if e.get("code")):
+            if item["points"] is None:
+                item["points"] = GRADES["A"]
             code = str(e["code"])
             if e.get("auto_f"):
                 off, note = float(item["points"]), f"F: {code}"
             else:
                 off = float(e.get("points") or 0)
                 note = f"{-off:+g} {code}"
-            item["points"] = min(GRADES["A"], max(0, item["points"] - off))
+            item["points"] = round(min(GRADES["A"], max(0, item["points"] - off)), 2)
             item["reason"] = f"{item['reason']}, {note}"
             item["deductions"].append({"points": int(-off) if off.is_integer() else -off, "why": e.get("why") or e.get("text")})
+    for item in out:
         item["grade"] = letter(item["points"])
     return out
+
+
+def weigh(item: dict[str, Any]) -> None:
+    """Set a card's item to the average of the parts its grader gave letters. Of a merged PR, what its review cost is one
+    more part, and a regression comes off the whole. An attempt that failed stays an F."""
+    said = item["parts"] = [*item["said"].get("parts", [])]
+    if not said:
+        return
+    merged_ = item["pr"] is not None
+    letters = ", ".join(f"{p['part']} {p['grade']}" for p in said)
+    if merged_:
+        said.insert(0, item["review"])
+        item["reason"] = f"{item['reason']}, {letters}"
+    elif item["points"] is None:
+        item["reason"] = letters
+    if merged_ or item["points"] is None:
+        item["points"] = round(max(0, statistics.mean(p["points"] for p in said) - item.get("broke", 0)), 2)
 
 
 def graded(
@@ -4852,6 +4948,7 @@ def graded_as(
                 "points": i["points"], "grade": i["grade"],
                 "deductions": [d for d in i["deductions"] if d["points"] <= 0],
                 "given_back": [d for d in i["deductions"] if d["points"] > 0],
+                "parts": i["parts"], "plan": said.get("plan"),
                 **words, "difficulty": words["difficulty"] or t["difficulty"],
                 "graded_at": said.get("ts"),
                 "fix_rounds": costly(t, str(i["pr"])) if got else 0,
@@ -5017,6 +5114,7 @@ def board_view(
     if live is UNREAD:
         live = live_tabs(run)
     rc = cards(events, tickets, st.run_id)
+    whole_grades(events, tickets)
     at = datetime.now(UTC)
     now_held = {t["seat"]: t for t in tickets.values() if t["state"] == "taken"}
     reviewing = in_review(tickets)
@@ -5658,6 +5756,7 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
     """`show` prints the board; `show ID` one ticket: its row, its notes and its handoff."""
     events, bad = read_events(run)
     tickets = fold(events)
+    whole_grades(events, tickets)
     if bad:  # what is shown may be missing what those lines held
         print(f"{bad} unreadable lines in tickets.jsonl", file=sys.stderr)
     if getattr(args, "id", None):
@@ -5712,9 +5811,16 @@ def cmd_cards(run: Path, args: argparse.Namespace) -> int:
 def entry_lines(g: dict[str, Any], whose: str) -> list[str]:
     """One entry of the grades table as text."""
     about = [f"PR {g['pr']}" if g["pr"] else "", f"{g['effort']} effort" if g["effort"] else "", g["work"], g["difficulty"]]
-    out = [f"  - {g['grade']} ({g['points']:g}) {whose}: {', '.join(filter(None, about)) or 'nothing said of it'}"]
+    worth = f"{g['grade']} ({g['points']:g})" if g["grade"] else "not graded,"
+    if g.get("counted") is False:  # from before parts had letters
+        worth += ", not counted: nobody gave it,"
+    out = [f"  - {worth} {whose}: {', '.join(filter(None, about)) or 'nothing said of it'}"]
+    out += [f"    {p['part']}: {p['grade']}, {p['why']}" for p in g.get("parts") or []]
+    if g.get("plan"):
+        out.append(f"    its plan: {g['plan']['grade']}, {g['plan']['why']}")
     out += [f"    {k.replace('_', ' ')}: {g[k]}" for k in ("strengths", "weaknesses", "what_happened") if g[k]]
-    return out + [f"    {d['points']:+g}: {d['why']}" for d in (*g["deductions"], *g["given_back"])]
+    return out + [f"    {d['points']:+g}{' in ' + d['part'] if d.get('part') else ''}: {d['why']}"
+                  for d in (*g["deductions"], *g["given_back"])]  # fmt: skip
 
 
 def cmd_models(run: Path, args: argparse.Namespace) -> int:
@@ -5740,6 +5846,8 @@ def cmd_models(run: Path, args: argparse.Namespace) -> int:
             print(f"  its work on PRs: {letter(n['pr_average'])} ({n['pr_average']:.1f}) over {n['prs']}")
         if n.get("others"):
             print(f"  its work with no PR: {letter(n['other_average'])} ({n['other_average']:.1f}) over {n['others']}")
+        if m.get("work"):
+            print(f"  by type: {', '.join(f'{w['work']} {worth_of(w['average'], w['pieces'])}' for w in m['work'])}")
         for k in ("good_at", "bad_at"):  # what each run said, one per line, the newest first
             newest, *earlier = (m[k] or "nobody has said yet").splitlines()
             print(f"  {k.replace('_', ' ')}: {newest}")
@@ -5749,6 +5857,44 @@ def cmd_models(run: Path, args: argparse.Namespace) -> int:
                 print(f"    and {len(earlier)} earlier: board models {m['model']}")
         for g in m["results"] if args.model else []:
             print("\n".join(entry_lines(g, f"{g['lane']} {g['ticket']}")))
+    return 0
+
+
+def worth_of(average: float, pieces: int) -> str:
+    """An average in words: "B (2.5) over 3"."""
+    return f"{letter(average)} ({average:.1f}) over {pieces}"
+
+
+def cmd_work(run: Path, args: argparse.Namespace) -> int:
+    """The types of work every lane grades under; with WORK, who did it and how it went; with --into, one name for two."""
+    name = type_name(args.work)
+    if args.into:
+        seat, into = seat_of(args, run), type_name(args.into)
+        chief(seat, "puts two types of work together")
+        if not name:
+            raise BoardError(f'name the type that is "{into}" too: board work "<name>" --into "{into}"')
+        pg_store(run).sort_work(name, into, seat)
+        print(f'"{name}" is "{into}" from now on, in every lane\'s grades and the ones before')
+        if into not in [t["work"] for t in types_of(store.store_for(run).master())]:
+            print(f'nobody has graded under "{into}" before: if that is a slip, put it into the type you meant')
+        return 0
+    every = store.store_for(run).master()
+    types = types_of(every)
+    if not types:
+        print("No types of work from other lanes yet: name what you grade with `board grade --work`, and say what it "
+              "covers with --means.")
+        return 0
+    got = [t for t in types if name in ("", t["work"])]
+    if not got:
+        raise BoardError(f"no lane has graded {name!r}; one of: {', '.join(sorted(t['work'] for t in types))}")
+    for t in got:
+        print(f"{t['work']} ({plural(t['pieces'], 'piece')}): {t['means'] or 'nobody has said what it covers'}")
+        print(f"  {', '.join(f'{m} {worth_of(average, n)}' for m, average, n in t['models'])}")
+    order = [m for m, _, _ in got[0]["models"]] if name else []
+    for m in sorted((m for m in every if m["model"] in order), key=lambda m: order.index(m["model"])):
+        for g in m["results"]:
+            if name in (type_name(g["work"]), (g.get("plan") or {}).get("work")):
+                print("\n".join(entry_lines(g, f"{m['model']}, {g['lane']} {g['ticket']}")))
     return 0
 
 
@@ -6298,7 +6444,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("id")
     c.add_argument("note", help="what happened; with --deduct or --give-back, why")
-    c.add_argument("--work", help="what kind of work it was; it can be several kinds")
+    c.add_argument("--part", action="append", default=[], metavar="'PART: LETTER, WHY'",
+                   help="one part the work touched, such as its speed or the phone layout, with its letter; once for each")
+    c.add_argument("--plan", metavar="'LETTER, WHY'", help="what the plan was worth, apart from what was built from it")
+    c.add_argument("--work", help="the type of work: one `board work` lists, or a new one with --means")
+    c.add_argument("--means", help="what a new type of work covers, in one line")
     c.add_argument("--difficulty", help="how hard it was, and why")
     c.add_argument("--strengths", help='what the seat did well; "none" is an answer')
     c.add_argument("--weaknesses", help='what it did badly; "none" is an answer')
@@ -6352,6 +6502,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--good-at", help="what it is good at, for every lane (orchestrator or the person)")
     c.add_argument("--bad-at", help="what it is bad at, for every lane (orchestrator or the person)")
     c.add_argument("--json", action="store_true")
+    c = command("work", "the types of work every lane grades under, or with WORK who did it and how it went")
+    c.add_argument("work", nargs="?")
+    c.add_argument("--into", metavar="TYPE", help="the type WORK is another name for (orchestrator or the person)")
     command("render", "rebuild board.md and board.html")
     c = command(
         "recover", "worktrees with unfinished work, and the session that was in each"
@@ -6405,6 +6558,7 @@ HANDLERS = {
     "show": cmd_show,
     "cards": cmd_cards,
     "models": cmd_models,
+    "work": cmd_work,
     "render": cmd_render,
     "watch": cmd_watch,
 }

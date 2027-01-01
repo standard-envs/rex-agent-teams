@@ -277,7 +277,7 @@ def test_a_merged_pr_is_scored_from_its_review_rounds_and_follow_ups(run, monkey
     assert (got["T1"]["grade"], got["T1"]["reason"]) == ("D", "3 rounds, 1 follow-up")
     assert (got["T2"]["grade"], got["T2"]["reason"]) == ("A", "1 round")
     assert b(run, "grade", "T1", "B", "--seat", "orchestrator") == 2
-    assert "grades are computed" in capsys.readouterr().err
+    assert "a letter for each part" in capsys.readouterr().err
     assert b(run, "grade", "T1", "two heads needed a rebase", "--seat", "orchestrator") == 0
     rc = card_of(run, capsys)
     seat = rc["seats"]["agent1"]
