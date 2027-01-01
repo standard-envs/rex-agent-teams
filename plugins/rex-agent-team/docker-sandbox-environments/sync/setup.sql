@@ -107,7 +107,7 @@ begin
     order by 1, (r.row->>'ts')::timestamptz desc
     on conflict (name, lane, ticket) do update set work = excluded.work, said_at = excluded.said_at where n.said_at < excluded.said_at;
     with graded as materialized (
-        select g.*, work_type(g.entry->>'work', g.lane, g.ticket) as work,
+        select g.*, work_type(g.entry->>'work', g.lane, g.ticket) as work, work_type(g.entry->'plan'->>'work', null, null) as plan_work,
             -- Before parts had letters, work with no PR was an A nobody gave: it is shown, and not counted.
             not ((g.entry->>'points')::numeric = 4 and g.entry->>'pr' is null and g.entry->'deductions' = '[]'
                 and coalesce(g.entry->'parts', '[]') = '[]') as counted
@@ -115,7 +115,7 @@ begin
     ), pieces as (
         select model, work, (entry->>'points')::numeric as points from graded where counted and work is not null
         union all  -- a plan is a piece of work of its own (PLANNING in board.py)
-        select model, 'planning', (entry->'plan'->>'points')::numeric from graded where jsonb_typeof(entry->'plan') = 'object'
+        select model, plan_work, (entry->'plan'->>'points')::numeric from graded where plan_work is not null
     ), means as (  -- what the newest grade that named the type said of it
         select distinct on (work) work, means from (
             select work, entry->>'means' as means, updated_at as ts from graded
@@ -151,6 +151,7 @@ begin
             'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))) as metrics,
         jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'ticket', g.ticket, 'work', g.work)
             || case when counted then '{}' else '{"counted": false}' end::jsonb
+            || case when plan_work is null then '{}' else jsonb_build_object('plan', g.entry->'plan' || jsonb_build_object('work', plan_work)) end
             order by g.updated_at desc, g.lane, g.ticket) as results
     from graded g group by g.model having count(*) filter (where counted) > 0
     ), gone as (

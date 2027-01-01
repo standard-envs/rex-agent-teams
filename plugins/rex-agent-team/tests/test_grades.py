@@ -98,6 +98,28 @@ def test_work_with_no_pr_has_no_grade_until_its_parts_have_letters(team, capsys)
     assert "Not graded yet" not in capsys.readouterr().out
 
 
+def test_a_later_grade_without_letters_leaves_the_work_not_graded(team, capsys):
+    started(team)
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "drew the page", *WORDS, *PARTS, *ORCH)
+    b(team, "grade", "T1", "drew half the page", *WORDS, *ORCH)
+    capsys.readouterr()
+    b(team, "cards")
+    assert "Not graded yet: T1" in capsys.readouterr().out
+
+
+def test_the_board_shows_the_grade_of_the_newest_try(team, pr):
+    started(team)
+    b(team, "put", "T1", "--done", "--seat", "agent2")
+    b(team, "grade", "T1", "drew the page", *WORDS, *PARTS, *ORCH)  # a B, with no PR
+    b(team, "reopen", "T1", "one more page to do", *ORCH)
+    b(team, "take", "T1", "--seat", "agent2")
+    b(team, "put", "T1", "--pr", "7", "--seat", "agent2")
+    merged(team, pr, rounds=1)
+    assert [(e["attempt"], e["grade"]) for e in saved(team)] == [(1, "B"), (2, "A")]
+    assert "grade A (1 round)" in board.render_md(board.board_view(team, board.read_events(team)[0]))
+
+
 def test_review_rounds_are_one_part_of_a_prs_grade(team, pr, capsys):
     """Seven rounds on a page that came out right: they lower the grade, and are not the whole of it."""
     started(team, pr=7)
@@ -148,7 +170,7 @@ def test_a_plan_has_a_grade_of_its_own(team, pr):
     b(team, "grade", "T1", "built as planned", *WORDS, "--part", "speed: A, 20 ms", "--plan", "C, missed the rollback", *ORCH)
     (e,) = saved(team)
     assert e["grade"] == "A"  # the build's alone
-    assert e["plan"] == {"grade": "C", "points": 2, "why": "missed the rollback"}
+    assert e["plan"] == {"grade": "C", "points": 2, "why": "missed the rollback", "work": "planning"}
 
 
 @pytest.mark.parametrize("flags", [("--part", "phone layout"), ("--part", "phone layout: fine, fits"),
@@ -510,6 +532,10 @@ def test_work_lists_the_types_and_who_is_best_at_one(run, monkeypatch, capsys):
     assert b(run, "work", "Front End") == 0
     said = capsys.readouterr().out
     assert "m2 did it" in said and "looks: B, plain" in said and "database" not in said
+    planned = {**rows[0]["results"][0], "plan": {"grade": "D", "why": "missed the phone", "work": "plans"}}  # planning was put into plans
+    rows.append(typed("m4", plans=(1, 1.0)) | {"results": [planned]})
+    assert b(run, "work", "plans") == 0
+    assert "its plan: D, missed the phone" in capsys.readouterr().out
     assert b(run, "work", "gardening") == 2
     assert "one of: database, front end" in capsys.readouterr().err
 

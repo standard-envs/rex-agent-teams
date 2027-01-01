@@ -367,7 +367,7 @@ NO_TICKET = "-"  # the id of an event about a seat
 # What a grade says in the grader's own words, beside what happened: free text on purpose, no list to pick from.
 GRADE_WORDS = ("work", "means", "difficulty", "strengths", "weaknesses")
 
-PLANNING = "planning"  # the type of work a grade's --plan counts under (update_master in sync/setup.sql)
+PLANNING = "planning"  # the type of work a grade's --plan counts under
 
 UNSHOWN = ("read", "check", "told", "started", "counted")  # ops the activity list leaves out: one for every file or turn, or once a run
 
@@ -645,8 +645,10 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t["regressions"].append({"audit": str(e["audit"]), "pr": outcome_pr(t), "text": e.get("text")})
         elif op == "round":
             t["rounds"].append(e)
-        elif op == "grade" and e.get("parts"):
-            t["graded"].append(e.get("for_seat"))
+        elif op == "grade" and e.get("what_happened"):  # a later grade replaces the one before it, letters and all
+            t["graded"] = [s for s in t["graded"] if s != e.get("for_seat")]
+            if e.get("parts"):
+                t["graded"].append(e.get("for_seat"))
         elif op == "handoff":
             t["handoff"] = {"ts": ts, "by": by, "text": e.get("text") or ""}
         t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
@@ -3306,7 +3308,7 @@ def cmd_grade(run: Path, args: argparse.Namespace) -> int:
     if args.part:
         words["parts"] = [lettered(p, "--part") for p in args.part]
     if args.plan:
-        words["plan"] = lettered(args.plan, "--plan")
+        words["plan"] = lettered(args.plan, "--plan") | {"work": PLANNING}
     if args.for_seat and not words:
         raise BoardError("--for goes with --deduct, --give-back or a grade (--part, --work, --strengths ...)")
     said = {"text": brief(text), "what_happened": text} if words else {"text": kept(run, text, "note", args.id)}
@@ -4868,7 +4870,10 @@ def judged(
             item["deductions"].append({"points": int(-off) if off.is_integer() else -off, "why": e.get("why") or e.get("text")})
     for item in out:
         item["grade"] = letter(item["points"])
-    return out
+    first: dict[str, int] = {}  # a ticket's attempts together, the newest last
+    for item in out:
+        first.setdefault(item["id"], len(first))
+    return sorted(out, key=lambda i: (first[i["id"]], i["attempt"]))
 
 
 def weigh(item: dict[str, Any]) -> None:
@@ -5876,7 +5881,7 @@ def cmd_work(run: Path, args: argparse.Namespace) -> int:
     order = [m for m, _, _ in got[0]["models"]] if name else []
     for m in sorted((m for m in every if m["model"] in order), key=lambda m: order.index(m["model"])):
         for g in m["results"]:
-            if type_name(g["work"]) == name or (name == PLANNING and g.get("plan")):
+            if name in (type_name(g["work"]), (g.get("plan") or {}).get("work")):
                 print("\n".join(entry_lines(g, f"{m['model']}, {g['lane']} {g['ticket']}")))
     return 0
 
