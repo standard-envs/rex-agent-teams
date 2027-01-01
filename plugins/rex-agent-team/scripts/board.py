@@ -127,7 +127,7 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   answer  a seat says what it did about a mistake the second AI called out; `wrong N WHY` (the
           orchestrator or the person) strikes one it got wrong.
   size    a ticket's changed lines outside tests and lockfiles, from its worktree against the
-          merge base with --base (default origin/main), or a planned --lines count; exit 1 over
+          merge base with --base (default origin/HEAD, else origin/main), or a planned --lines count; exit 1 over
           team.toml's max_pr_lines.
   ready   reads PR's head, its unresolved review threads (every page), the checks at its head and
           the default branch's checks from GitHub; exit 1 when any is not ready or the PR's ticket
@@ -186,7 +186,7 @@ one exits. It stops when the run folder is gone, or when its own workspace is no
 run of the team now has the open one with its title. --once checks one time and exits.
 
 recover lists the repo's worktrees that still hold unfinished work: uncommitted changes, or commits
-past --base (default origin/main) with no merged or closed PR. Each comes with its branch, PR, last
+past --base (default origin/HEAD, else origin/main) with no merged or closed PR. Each comes with its branch, PR, last
 commit, and the newest Claude session under --projects (default ~/.claude/projects) whose cwd was
 inside it ("ended there" when its last cwd was), with the command that resumes that session.
 --since YYYY-MM-DD skips worktrees with neither git activity nor such a session since that day.
@@ -1500,7 +1500,10 @@ PR_NOW = (  # one line: gh passes it as a field
 THREADS = (
     "query($owner: String!, $name: String!, $number: Int!, $after: String) {"
     " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
-    " reviewThreads(first: 100, after: $after) { nodes { id isResolved }"
+    " author { login }"
+    " reviewThreads(first: 100, after: $after) { nodes { id isResolved"
+    " firstComment: comments(first: 1) { nodes { author { login } } }"
+    " lastComment: comments(last: 1) { totalCount nodes { author { login } } } }"
     " pageInfo { hasNextPage endCursor } } } } }"
 )
 
@@ -1574,8 +1577,26 @@ def wanted_skills(tickets: dict[str, dict[str, Any]], seat: str) -> list[str]:
     return roles.skills(t["class"]) if t else []
 
 
-def open_threads(number: int, cwd: str | None, repo: str | None = None) -> list[str]:
-    """The id of each unresolved review thread on PR `number`, read to the last page."""
+def _thread_answered(node: dict[str, Any], pr_author: str | None) -> bool:
+    """Whether an unresolved thread already has a PR-author reply after a reviewer's first comment."""
+    if not pr_author:
+        return False
+    first_nodes = (node.get("firstComment") or {}).get("nodes") or []
+    last = node.get("lastComment") or {}
+    last_nodes = last.get("nodes") or []
+    total = last.get("totalCount")
+    if not isinstance(total, int) or total < 2 or not first_nodes or not last_nodes:
+        return False
+    first_login = ((first_nodes[0] or {}).get("author") or {}).get("login")
+    last_login = ((last_nodes[-1] or {}).get("author") or {}).get("login")
+    return bool(first_login and last_login) and first_login != pr_author and last_login == pr_author
+
+
+def open_threads(
+    number: int, cwd: str | None, repo: str | None = None, unanswered: bool = False
+) -> list[str]:
+    """The id of each unresolved review thread on PR `number`, read to the last page.
+    With `unanswered=True`, skips threads where a reviewer opened and the PR author posted the latest reply."""
     out: list[str] = []
     after: dict[str, str] = {}
     while True:
@@ -1583,14 +1604,19 @@ def open_threads(number: int, cwd: str | None, repo: str | None = None) -> list[
         pr = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
         if not pr:
             raise BoardError(f"GitHub has no PR {number} in that repo")
+        pr_author = (pr.get("author") or {}).get("login")
         page = pr["reviewThreads"]
-        out += [n["id"] for n in page["nodes"] if not n["isResolved"]]
+        out += [
+            n["id"]
+            for n in page["nodes"]
+            if not n["isResolved"] and not (unanswered and _thread_answered(n, pr_author))
+        ]
         if not page["pageInfo"]["hasNextPage"]:
             return out
         after = {"after": page["pageInfo"]["endCursor"]}
 
 
-def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
+def pr_needs(t: dict[str, Any], cwd: str | None, unanswered: bool = False) -> str | None:
     """What ticket `t`'s open PR still needs from its seat, read from GitHub (`cwd` is in its repo),
     which works out whether a PR conflicts only once asked: an unknown is asked again."""
     repo = t.get("repo")
@@ -1602,7 +1628,7 @@ def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
         if p["mergeable"] != "UNKNOWN":
             break
         time.sleep(wait)
-    threads = len(open_threads(int(t["pr"]), cwd, repo))
+    threads = len(open_threads(int(t["pr"]), cwd, repo, unanswered=unanswered))
     tips = p["commits"]["nodes"]
     needs = [f"{plural(threads, 'open review thread')}"] if threads else []
     needs += ["a conflict with its base"] if p["mergeable"] == "CONFLICTING" else []
@@ -1631,7 +1657,7 @@ def left_prs(
     ]
 
 
-def pr_checked(run: Path, t: dict[str, Any]) -> str | None:
+def pr_checked(run: Path, t: dict[str, Any], unanswered: bool = False) -> str | None:
     """pr_needs, or None with a warning when GitHub cannot be read. The repo is the ticket's
     recorded `repo`, else its worktree's, else the one the run's seats were started in, never that
     of whatever folder the caller is in."""
@@ -1641,7 +1667,7 @@ def pr_checked(run: Path, t: dict[str, Any]) -> str | None:
     try:
         if cwd is None and not (repo or os.environ.get("GH_REPO")):
             raise BoardError("its worktree is not on this machine; set GH_REPO")
-        return pr_needs(t, cwd)
+        return pr_needs(t, cwd, unanswered=True) if unanswered else pr_needs(t, cwd)
     except BoardError as e:
         print(f"warning: PR {t['pr']} ({t['id']}) was not checked ({e})", file=sys.stderr)
         return None
@@ -2405,10 +2431,17 @@ def remind_grade(seat: str, t: dict[str, Any]) -> None:
               '--work "<kind>" --difficulty "<how hard>" --strengths "<...>" --weaknesses "<...>"')
 
 
+def default_base(root: str | Path) -> str:
+    """The remote's default branch as last fetched: what origin/HEAD names, or origin/main when it names nothing
+    that is still there (a renamed default branch, once pruned, leaves it dangling)."""
+    if not git(root, "rev-parse", "--verify", "--quiet", "origin/HEAD"):
+        return "origin/main"
+    return git(root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or "origin/HEAD"
+
+
 def on_default(root: Path, commit: str) -> bool:
     """Whether `commit` is on the remote's default branch as last fetched (origin/main in a clone that names none)."""
-    base = "origin/HEAD" if git(root, "rev-parse", "--verify", "--quiet", "origin/HEAD") else "origin/main"
-    return git(root, "merge-base", "--is-ancestor", commit, base) is not None
+    return git(root, "merge-base", "--is-ancestor", commit, default_base(root)) is not None
 
 
 def preserved_detached(root: Path, commit: str, merged_heads: set[str]) -> bool:
@@ -3807,9 +3840,10 @@ def cmd_size(run: Path, args: argparse.Namespace) -> int:
     if args.lines is not None:
         lines, what = args.lines, "planned"
         # only the ticket's own worktree: a seat planning its next ticket may still sit in the last one's
-        actual = _diff_lines(recorded, args.base) if recorded else 0
+        base = (args.base or default_base(recorded)) if recorded else None
+        actual = _diff_lines(recorded, base) if recorded and base else 0
         if actual is None:
-            print(secrets_hidden.hide(f"warning: git could not diff {recorded} against {args.base}; checked --lines only"), file=sys.stderr)
+            print(secrets_hidden.hide(f"warning: git could not diff {recorded} against {base}; checked --lines only"), file=sys.stderr)
         elif actual > args.lines:
             print(f"warning: {t['id']} already has more changes; measured them in place of --lines {args.lines}", file=sys.stderr)
             lines, what = actual, "changed"
@@ -3821,9 +3855,10 @@ def cmd_size(run: Path, args: argparse.Namespace) -> int:
                     f'`board note {t["id"]} "<line>" --worktree <path>`, or pass --lines N only for a Stop 1 plan'
                 )
             )
-        lines = _diff_lines(wt, args.base)
+        base = args.base or default_base(wt)
+        lines = _diff_lines(wt, base)
         if lines is None:
-            raise BoardError(secrets_hidden.hide(f"git could not diff {wt} against {args.base}"))
+            raise BoardError(secrets_hidden.hide(f"git could not diff {wt} against {base}"))
         if not recorded:
             print(
                 secrets_hidden.hide(
@@ -6012,7 +6047,8 @@ def cmd_recover(run: Path | None, args: argparse.Namespace) -> int:
             since = datetime.fromisoformat(args.since).astimezone().timestamp()
         except ValueError:
             raise BoardError(f"--since {args.since!r} is not a date (YYYY-MM-DD)")
-    rows = recover(repo, since, args.base, Path(args.projects).expanduser())
+    base = args.base or default_base(repo)
+    rows = recover(repo, since, base, Path(args.projects).expanduser())
     if args.json:
         print(json.dumps(rows, indent=2))
     else:
@@ -6027,7 +6063,7 @@ def cmd_recover(run: Path | None, args: argparse.Namespace) -> int:
                 r["pushed"]
             ]
             print(
-                f"\n{r['branch'] or '(detached)'}  ·  {r['dirty']} changed files · {r['ahead']} commits past {args.base} · {pushed} · {pr}"
+                f"\n{r['branch'] or '(detached)'}  ·  {r['dirty']} changed files · {r['ahead']} commits past {base} · {pushed} · {pr}"
             )
             print(f"  worktree: {r['worktree']}")
             if r["last_commit"]:
@@ -6065,7 +6101,7 @@ def cmd_recover(run: Path | None, args: argparse.Namespace) -> int:
                 tid = next_id({k: {} for k in taken_ids})
                 taken_ids.add(tid)
                 what = (
-                    f"{r['dirty']} changed files, {r['ahead']} commits past {args.base}"
+                    f"{r['dirty']} changed files, {r['ahead']} commits past {base}"
                 )
                 if r["session"]:
                     what += f"; last session {r['session']['id']} ({r['session']['resume']})"
@@ -6282,7 +6318,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c = command("size", "a ticket's changed lines against team.toml's max_pr_lines")
     c.add_argument("id")
-    c.add_argument("--base", default="origin/main")
+    c.add_argument("--base")
     c.add_argument("--lines", type=int, help="check a planned count instead (Stop 1)")
     c = command("ready", "the facts a ready claim rests on, read from GitHub")
     c.add_argument("pr", type=int)
@@ -6313,7 +6349,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("--repo", required=True)
     c.add_argument("--since", help="YYYY-MM-DD")
-    c.add_argument("--base", default="origin/main")
+    c.add_argument("--base")
     c.add_argument("--projects", default="~/.claude/projects")
     c.add_argument("--json", action="store_true")
     c.add_argument(

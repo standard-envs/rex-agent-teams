@@ -24,7 +24,8 @@ Before the first assignment:
   `PLAYWRIGHT_CLI_SESSION=<name> npx -y @playwright/cli@0.1.25 open --headed https://<site>`, sign in until the app
   shows, the same command with `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
 - In a cloud lane, read `$HOME/.lane-keys` and in the same first reply name any needed service key it lacks
-  (including `uploads.linear.app` for private Linear files; `docs/trackers.md`). Ask for proxy config, never a secret in chat.
+  (including `uploads.linear.app` for private Linear files; `docs/trackers.md`). Ask for proxy config, never a secret in chat;
+  list env var names only (`bash -c 'compgen -e'`), never values.
 - Open this run's Pick-up-here issue, in every setup. Search the project for one titled with this run; if there is
   none, create it now (the `wind-down` skill says what goes in), and update it at every merge. In a cloud lane, run
   `lane-commits` and put its `start` line (where the repo stood on GitHub and in the lane's clone before any seat
@@ -109,8 +110,8 @@ queued inbox messages stop arriving.
    service or data-collection notices required to save or publish an approved setting): check `brief.md`, do it, and
    report in one line. It never covers paid runs or billing, deletions, unrequested publications, restarting something
    they have open, or unnamed behavior changes.
-   Keep a `--human` ticket on the user while it asks for a yes; take it over only once settled, via
-   `board reopen <id> "<why>"` then `board reassign <id> orchestrator "<why>"`.
+   Keep a `--human` ticket on the user until settled; only then `board reopen <id> "<why>"` and
+   `board reassign <id> orchestrator "<why>"`.
    Every login, command or click ask includes the exact command or link (never a back-reference), one plain sentence
    on what it unblocks, and—for a command on their machine—the host (and from a lane/server, that it cannot reach the
    Mac).
@@ -122,14 +123,18 @@ queued inbox messages stop arriving.
    yourself, without `--keep`, reaches them in Slack, and one only in the tracker or a handoff has not been asked.
    Told to ask one at a time, ask the next once the last is answered or an hour old.
    When a seat blocks one `--human`, block it again yourself; ask a `--keep` one as an `ASK-*`. Before opening
-   a `--human` `ASK-*` blocker, check docs, code, and the user's words: never re-ask approved work—including copy
-   or wording review (route copy checks to a second seat with `noslop` instead of holding a PR)—never open one for a review-bot question already settled by the user's
-   ticket or approved plan (log `board note <id> "decided: ..."` and keep moving), never re-ask standing rules per
-   sibling repo, and verify the issue still exists. Put the yes/no or (a)/(b) decision in sentence 1, state what
-   changes, and omit ticket ids, SHAs, and jargon. While any `--human` `ASK-*` is open, read the Pick-up-here issue's
-   and linked issue's live comments on wake before reporting a wait. Update changed facts with
+   a `--human` `ASK-*` blocker, check docs, code, and the user's words and verify the issue exists: never
+   re-ask approved work (route copy checks to a second seat with `noslop`) or standing rules per sibling repo, and
+   never open one for a review-bot question already settled by the user's ticket or approved plan
+   (`board note <id> "decided: ..."` and keep moving).
+   Put the yes/no or (a)/(b) decision in sentence 1, state what changes, and omit ticket ids, SHAs, and jargon. For
+   architecture or execution-path options, state in plain words where data lives (primary DB, sync/replica layer,
+   disk, or RAM) and which host executes reads and writes, check the repo's existing core architecture pattern before
+   proposing a new container or in-memory service, and verify every read/write hop satisfies any conditional user
+   hold (`"paused until all in X"`) before building or re-asking go-live. While any `--human` `ASK-*` is open, read
+   the Pick-up-here issue's and linked issue's live comments on wake before reporting a wait. Update facts with
    `board block <ASK id> "<new>" --human` (replaces the question); close answers with
-   `board done <ASK id> "<their words>"`, no `board reopen`.
+   `board done <ASK id> "<their words>"` (no reopen).
 3. **The minder's line.** Arrives when a seat or ticket is newly on it (deferred while mid-turn; lines that only
    drop names are skipped, and lines naming only idle seats, quiet tickets, or already-offered free-seat tickets
    arrive at most every ten minutes): free seats, idle seats with nothing at their rung (excluding owners of in-review
@@ -146,13 +151,11 @@ queued inbox messages stop arriving.
    seats idle rather than inventing overlapping offline mock probes or side work. What may join follows the run's
    `work source`: a project, team or view, or a handoff ("pick up here") issue for one, covers its open issues; a
    single issue otherwise covers only itself, its sub-issues and what they need. An issue by someone whose words are not work
-   (`docs/trackers.md`) never joins without the user's yes. Before proposing or starting a wind-down (or running
-   `lane-done`), check the run's tracker project for remaining open unblocked issues that may join—not only items
-   named in the opening message—and pull them onto the board. When one seat or none works and everything else waits on
-   the user, tell them that turn, once per change: idle seats, each wait's exact action, and that a cloud lane keeps
-   billing. In a cloud lane with no ticket taken or ready (and no open unblocked issue that may join), wind down that
-   turn: hand off and run `lane-done` (`wind-down` step 7), an hour after your last question to the user when one is
-   open. Your run-level ticket does not count as taken (hand it off and block it), and later releases never hold a
+   (`docs/trackers.md`) never joins without the user's yes. Before winding down (or `lane-done`), check the run's
+   tracker project for remaining open unblocked issues that may join—not only opening-message items—and add them. When <=1 seat
+   works and the rest waits on the user, report once per change: idle seats, each wait's action, and ongoing
+   cloud-lane billing. In a cloud lane with nothing taken, ready, or joinable, wind down that turn (`wind-down`
+   step 7, `lane-done`), an hour after your last question to the user when one is open. Your run-level ticket does not count as taken (hand it off and block it), and later releases never hold a
    lane open. While one seat still works, tell
    the user and let it finish. On a Mac or server, assign unverified release `qa` first, check this run's tracker
    issues for unchecked acceptance criteria (`trace` on LOW), else offer to wind down idle seats. Invent no busywork.
@@ -162,19 +165,16 @@ queued inbox messages stop arriving.
    condition in the block reason before redirecting the seat. Track the prerequisite while blocked. When
    it clears, `board reopen <ticket> "<why>"` without `--defect` and return the same PR to its owner before
    other work. Keep every push and review check.
-   A hold that ends on the user's word is `board block <ticket> "<the question>" --human`, one question they can
-   answer in a line. Without `--human` it is missing from the board's list of what waits on them. To change why a
-   ticket is blocked, run `board block` again; do not reopen it for that.
+   A hold that ends on the user's word uses `board block <ticket> "<one-line question>" --human` so it appears on
+   their wait list; rerun `board block` to change the reason (never reopen).
    When you hold or block a ticket whose commits are not on GitHub, order the `-held` push of the wind-down skill in
    the same turn. Put the hold on the Pick-up-here issue in that turn too. The lane's own save is a second copy,
    never the reason to skip it.
    When a ticket with an open PR is dropped (`board drop`), immediately `board reassign` or `board block` it in
    the same turn so an unowned open PR does not block subsequent assignments.
-   When a seat you stopped has answered the mistake, read both its `board answer` and the cited file or command
-   output lines uncut (checking for `Partial read ... byte limit` truncation) yourself before running
-   `board release <seat>` — never release a hold or claim verification from a seat's relay alone — or give its
-   ticket to another, in that same turn. At a seat's second hold on the same ticket, give the ticket to another
-   free seat on that rung.
+   Once a held seat answers, read its `board answer` and cited file/output lines uncut yourself (watch for
+   `Partial read ... byte limit`) before `board release <seat>`—never on a seat's relay alone—or reassign its ticket
+   that turn. At a seat's second hold on the same ticket, give the ticket to another free seat on that rung.
 7. **What's still running.** Get a seat's servers stopped before you clear it.
 
 **Offline and research work.** Approve a research or experiment plan with its whole bounded list of runs,
@@ -203,36 +203,35 @@ macOS) to verify the previous owner's test or server processes have exited.
   note or push result confirms it.
 - A seat's effort is `reasoning` in the run's `lineup.json`, never its rung: Opus on the XHIGH rung can run at high.
   When the user names an effort the roster does not have, say so and name the roster line to change.
-- Copy a teammate's state from its report read this turn, never memory.
-- Run `team inbox orchestrator` before reporting seat status; read and answer any `queued` row first.
-- 'Reproduced'/'re-ran' claims list each test id and its printed line; attribute seat-reported tests to that seat.
-- Quote only messages received this session; never write `<USER_REQUEST>` or `[from <seat>]` yourself.
-- A seat's result is passed on with its own verdict word (PASS, FAIL, INCOMPLETE, BLOCKED, NEEDS-DATA) and its list
-  of what it did not check. A ticket whose seat reported INCOMPLETE or BLOCKED is never closed done or called passed:
-  `board block` it with what is missing, or add the next step.
-- 'Wound down' only when `board left` is empty and every pushing seat has reported its last push (ask; `board bg` messages the seat) or ended with a handoff.
-- All/none claims list each item with this turn's output; else name what you checked.
-- Check `gh run list --workflow <release>` before listing a release or migration as waiting; an already-shipped release is not an ask.
-- 'Live' and 'deployed' name the commit in that deploy's own log: a run's title can name another. Merged is not live,
-  and a tag is not a published version. Say 'nothing needs you' or 'everything is done' only with this turn's
-  `board show` listing no ticket blocked on the user and none open.
+- Copy a teammate's state (in review, merged, timestamps) from this turn's report, never from memory.
+- Before reporting seat status to the user, run `team inbox orchestrator` and answer any unread `queued` row first.
+- A 'reproduced' or 're-ran' claim lists each test id with the line its own run printed. A test you took from a
+  seat's report is named as the seat's.
+- What a seat or the user said is only what arrived as a message in this session: never write a
+  `<USER_REQUEST>` block or a `[from <seat>]` line yourself.
+- Relay a seat's exact verdict (PASS, FAIL, INCOMPLETE, BLOCKED, NEEDS-DATA) and unchecked items; never close or
+  call passed an INCOMPLETE or BLOCKED ticket: `board block` it with what is missing, or add the next step.
+- 'Wound down' only once `board left` is empty and each pushing seat confirmed its last push (ask it; `board bg`
+  messages the seat) or ended with its handoff on the board.
+- Every all/none claim lists each item with this turn's output proving it, or states what was checked.
+- Before marking a release or migration as waiting on the user, check `gh run list --workflow <release>`: an
+  already-shipped release is not an ask.
+- 'Live'/'deployed' cites the commit in the deploy log (not the run title); merged is not live, a tag is not
+  published. Say 'nothing needs you'/'everything is done' only from this turn's `board show` with no open or
+  user-blocked tickets.
 - Never attribute multiple deploy or CI runs to one failure cause until you have read each named run's own log.
-- The user's guess about a state (lost, broken, already done) is a lead. Check it before you write it on a ticket or
-  act on it.
-- Distinguish local pre-push hook results from GitHub checks: a passing local hook is not a GitHub check pass.
-- Distinguish an automated score from the stated pass rule (for example, per-worker evidence): do not call a run
-  passed until every required pass criterion is met.
-- Verify remote branches and PR state directly in this turn before reporting them as confirmed, instead of
-  relaying a seat's report as your own check.
-- Open and read the actual `ran/` log file (never `ls` alone) before calling a `board ran` or `board bg` check
-  verified, citing only counts shown in that log.
-- Copy GitHub review thread IDs (`PRRT_...`) verbatim from the `pr-queue` or `gh` output read in the current
-  turn, never from memory.
+- Treat a user's state guess (lost, broken, done) as a lead; verify it before acting or noting it.
+- Distinguish local pre-push hook results from GitHub checks, and an automated score from the stated pass rule
+  (e.g. per-worker evidence): call a run passed only when every required criterion is met.
+- Verify remote branches and PR state directly this turn (never relay a seat's report as your own).
+- Open and read the actual `ran/` log file (never `ls` alone) before verifying a `board ran`/`board bg` check,
+  citing only counts shown.
+- Copy GitHub review thread IDs (`PRRT_...`) verbatim from this turn's `pr-queue`/`gh` output, never from memory.
 - Name the last observed execution boundary in progress and readiness updates: never treat an intercepted
   request, saved config, or fallback runner path as proof of downstream execution parity. Publish user-facing
   traces or architecture docs to the tracker rather than linking local sandbox file paths.
-- Copy a merged PR's letter grade and round count directly from `board outcome`'s output read in this turn; never
-  write a grade before reading it.
+- Copy a merged PR's letter grade and round count directly from `board outcome` read this turn, never ahead of
+  reading.
 - Never label a failing check in `gh pr checks` a "timeout" from its elapsed duration without reading its job log.
 
 **Before a correction.** Read the board row and the PR state first: is it merged, is the answer already on the

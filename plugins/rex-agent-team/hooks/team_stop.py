@@ -76,7 +76,7 @@ def unfinished(run: Path, seat: str) -> str | None:
     for t in tickets.values():
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
             continue
-        needs = board.pr_checked(run, t) if t["pr"] and board.unmerged(t) else None
+        needs = board.pr_checked(run, t, unanswered=True) if t["pr"] and board.unmerged(t) else None
         last = run / "locks" / f"threads-{team.safe_name(seat)}-{team.safe_name(t['id'])}-{t['pr']}"  # two repos can share a PR number
         mine = [e for e in events if str(e["id"]) == t["id"]]
         # the orchestrator's last word on it, by place: two of its events can be equal to the second

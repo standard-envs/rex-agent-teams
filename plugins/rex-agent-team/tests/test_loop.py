@@ -332,7 +332,7 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                "drain its output streams", "explicit readiness probe", "<cmd> --help",
                                "--allow-escape-sequences", "actions/jobs/<id>/logs",
                                "prospective verification claims", "pre-push hook passed", "verified by GitHub review bots",
-                               "env | grep", "env | cut -d= -f1 | grep", "companion or secondary repository",
+                               "env | grep", "bash -c 'compgen -e' | grep", "companion or secondary repository",
                                "Partial read", "ByteOffset", "explicit edited file paths", "git add ."]),
     ("everyone/context-check", ["For each sentence you added or changed", "file:line of every condition", "name the function that owns it",
                                 "then the repo's own docs", "say where you looked", "a difference from them is theirs to approve",

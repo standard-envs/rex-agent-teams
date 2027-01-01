@@ -4,7 +4,7 @@ that starts other agents, runs shell commands or edits files.
 
   review.py [--run RUN_DIR] [--seat SEAT] TICKET [--base REF] [--again WHY]
 
-It diffs the ticket's worktree against the merge base with --base (default origin/main), records a
+It diffs the ticket's worktree against the merge base with --base (default origin/HEAD, else origin/main), records a
 `local review` note on the board, and runs `claude -p --model sonnet --disallowedTools
 Agent,Task,Workflow,Bash,Edit,Write,NotebookEdit` on the diff; the review prints to stdout. A ticket gets one local review per attempt (reopening or clearing a lost worktree resets the gate): a
 rebase does not call for another. When the code changed after the review, or the repo's push hook refuses
@@ -14,7 +14,7 @@ that, CI and the review bots on GitHub review each push.
 When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), or
 `review_commands` for the seat's CLI (`claude`, `codex`, ...), that command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
 the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own) and
-gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/main`) and `TEAM_CLI` set to the program
+gets `TEAM_REVIEW_BASE` set to `--base` (default `origin/HEAD`, else `origin/main`) and `TEAM_CLI` set to the program
 the seat's command in the roster runs, such as `claude` or `codex`, in its environment, so it can diff
 the requested base and route by CLI instead of seat name. When the primary reviewer fails with a provider rate limit (HTTP 429, `rate_limit`,
 `RESOURCE_EXHAUSTED`, `hit your limit`) and `review_fallback` is set in `team.toml` to a different
@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run")
     p.add_argument("--seat")
     p.add_argument("ticket")
-    p.add_argument("--base", default="origin/main")
+    p.add_argument("--base")
     p.add_argument(
         "--again", metavar="WHY", help="the code changed since the last review, or the push hook refuses it after a rebase"
     )
@@ -148,11 +148,12 @@ def main(argv: list[str] | None = None) -> int:
         wt = board.workdir(t)
         if not wt:
             raise board.BoardError(f"{t['id']} has no worktree on this machine")
-        diff = board.git(wt, "diff", "--merge-base", args.base)
+        base = args.base or board.default_base(wt)
+        diff = board.git(wt, "diff", "--merge-base", base)
         if diff is None:
-            raise board.BoardError(f"git could not diff {wt} against {args.base}")
+            raise board.BoardError(f"git could not diff {wt} against {base}")
         if not diff.strip():
-            raise board.BoardError(f"{t['id']} has no changes against {args.base}")
+            raise board.BoardError(f"{t['id']} has no changes against {base}")
         why = board.one_line(args.again, "why") if args.again else None
         cli = team.harness_of(board.roster(run).get(seat, {}))
         command = review_command(run, cli)
@@ -170,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     # Without TEAM_TRANSPORT the reviewer's plugin hooks leave the seat's inbox alone; TEAM_RUN stays
     # for the team guard.
     env = {k: v for k, v in os.environ.items() if k != "TEAM_TRANSPORT"}
-    env_command = {**env, "TEAM_REVIEW_BASE": args.base, "TEAM_CLI": cli}
+    env_command = {**env, "TEAM_REVIEW_BASE": base, "TEAM_CLI": cli}
     try:
         if command:
             code, limited = run_reviewer(command, None, wt, env_command, bool(fallback))
