@@ -15,7 +15,7 @@ and nothing is decided by one:
      reviewed the head. A slow bot gives a `reviewing` row after ROUND and a `stalled` row after STALL.
      Both can suggest skipping a review bot. A repo with no checks holds it up for NO_CHECKS. A PR
      with nothing left on it whose base branch has since changed files it changes too is a `stale` row, which
-     says to rebase: its tests ran on the older base. Each clear PR is written to the board's "Clear on
+     asks for a trial merge, as its tests ran on the older base. Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again. A PR on no
@@ -239,6 +239,16 @@ def overlap(pr: dict[str, Any]) -> list[str] | None:
     return sorted(p for p in paths(ours) & paths(theirs) if not p.endswith(".md"))
 
 
+def trial(pr: dict[str, Any]) -> str:
+    """What a `stale` row asks for: a local merge shows the same tree as a rebase, and the reviewed head stays."""
+    base = pr["baseRefName"]
+    return (
+        f"in the PR's clean worktree run `git fetch origin && git merge --no-commit --no-ff origin/{base}`, run the"
+        f" tests of those files, then `git merge --abort`. If they pass, run `board ready {pr['number']}`; if the"
+        f" merge or a test fails, rebase onto {base}, fix it and push"
+    )
+
+
 def clear(pr: dict[str, Any], was: dict[str, Any] | None = None) -> tuple[str, str] | None:
     """(state, what is left) once GitHub is done with the PR's head; None while it is not. `was` is the PR's
     newest row: its comparison stands while neither the head nor the base tip has moved since."""
@@ -271,12 +281,12 @@ def clear(pr: dict[str, Any], was: dict[str, Any] | None = None) -> tuple[str, s
     if both is None:
         return "stale", (
             f"GitHub lists only {COMPARE_FILES} files of a comparison, so whether {pr['baseRefName']} has changed"
-            f" files this PR changes is unknown: rebase onto {pr['baseRefName']}, run the tests and push"
+            f" files this PR changes is unknown: {trial(pr)}"
         )
     if both:
         return "stale", (
             f"{pr['baseRefName']} has changed {', '.join(both)} since this branch left it, which this PR"
-            f" changes too: rebase onto {pr['baseRefName']}, run the tests and push"
+            f" changes too: {trial(pr)}"
         )
     return "clean", f"no open threads and checks done: run `board ready {pr['number']}`"
 
