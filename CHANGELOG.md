@@ -33,6 +33,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - Plain Docker `./lane` forwards `-e LANE_MOUNTS=...` when `LANE_MOUNTS` is set, `bin/lane-start` exports `LANE_MOUNTS` into `$HOME/.lane-env` (needs `./build && ./lane upload`, or `./build-portable`), and `hooks/team_guard.py` permits recursive cleanup of active ticket scratch under writable `<mount>/.cache/<ticket id>` while keeping `:ro` mounts and non-ticket `.cache` folders refused.
 - The `server-b` skill says which drive to use: the brief carries a line per drive, scratch goes in `~/.cache/<ticket>`, a drive can be out of files with space left (`df -i`), and a very large data repo is never a ticket's worktree.
 - Skills: `orchestrator-loop` requires realistic-scale memory and event-loop lag proof for any new batch job, full-table scan, or index builder before Stop 2, clarifies that `board hold` blocks edits, commits and pushes (verify `board answer` while held, then `board release` before asking for edits or commits), answers a seat's rule-conflict objection before reassigning the same command, and trims under 46,080 bytes so it reads uncut in one call; `seat-basics` clarifies that its no-polling ban governs the seat's own turn and waits, never an existing repo CLI tool's internal progress or metrics collector run inside `board bg` or `board ran`.
+- A PR the queue calls `stale` gets a trial merge in its worktree first, and a rebase and push only when that fails. Two finished PRs each paid about 47 minutes and a review round for a rebase that changed no code.
+- In a cloud lane the orchestrator files each browser sign-in QA will lack as a board question with the first build ticket, so it reaches Slack. One asked for in passing left a release unchecked signed in.
+- `board note --worktree` says when git will not run the `.githooks/pre-push` that worktree ships, with the command that fixes it. A push to a companion repo ran no check and still exited 0.
+- The lane image has `lsof`, so a server a seat left up is found and the tests that need it run. A lane gets this with its next image.
 
 ## rex-agent-team 0.12.0 and rex-issue-lanes 0.6.0 (2026-12-30)
 
