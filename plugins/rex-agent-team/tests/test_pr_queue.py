@@ -598,7 +598,7 @@ def test_a_base_that_moved_under_the_same_answer_is_a_row_told_once(monkeypatch,
 def asks_for_a_trial_merge(text):
     """The trial merge pushes nothing, so the reviewed head stays; the rebase is only for a failed trial."""
     trial, failed = text.split("fails, ")
-    assert "`git fetch origin && git merge --no-commit --no-ff origin/main`" in trial
+    assert "`git fetch origin && git merge --no-commit --no-ff origin/main`" in trial and "where origin is a fork" in trial
     assert trial.index("--no-commit") < trial.index("`git merge --abort`") < trial.index("`board ready 7`")
     assert "rebase" not in trial and failed == "rebase onto main, fix it and push"
 

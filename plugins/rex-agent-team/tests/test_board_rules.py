@@ -1734,10 +1734,13 @@ def test_note_says_when_git_runs_no_hook_the_repo_ships(run, tmp_path, capsys, s
     capsys.readouterr()
     assert b(run, *seated("note", "T1", "started", "--worktree", str(wt))) == 0
     out = capsys.readouterr().out
-    assert f"git runs no pre-push hook in {wt}" in out and "`git config core.hooksPath .githooks`" in out
+    assert f"git runs no pre-push hook in {wt}" in out and "git config core.hooksPath .githooks`" in out
     subprocess.run(["git", "-C", str(wt), "config", "core.hooksPath", ".githooks"], check=True)
     assert b(run, *seated("note", "T1", "again", "--worktree", str(wt))) == 0
     assert "pre-push" not in capsys.readouterr().out
+    hook.chmod(0o644)  # git skips a hook it cannot run, wherever hooksPath points
+    assert b(run, *seated("note", "T1", "once more", "--worktree", str(wt))) == 0
+    assert "`chmod +x .githooks/pre-push" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("seated", SEATED)
