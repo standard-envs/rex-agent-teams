@@ -42,6 +42,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -241,12 +242,12 @@ def overlap(pr: dict[str, Any]) -> list[str] | None:
 
 def trial(pr: dict[str, Any]) -> str:
     """What a `stale` row asks for: a local merge shows the same tree as a rebase, and the reviewed head stays."""
-    base = pr["baseRefName"]
+    base = shlex.quote(f"origin/{pr['baseRefName']}")
     return (
-        f"in the PR's clean worktree run `git fetch origin && git merge --no-commit --no-ff origin/{base}`"
+        f"in the PR's clean worktree run `git fetch origin && git merge --no-commit --no-ff {base}`"
         " (where origin is a fork, use the remote of the PR's own repo), run the tests of those files, then"
-        f" `git merge --abort`. If they pass, run `board ready {pr['number']}`; if the merge or a test fails,"
-        f" rebase onto {base}, fix it and push"
+        f" `git merge --abort` in every case. If they pass, run `board ready {pr['number']}`; if the merge or a"
+        " test fails, rebase onto its base, fix it and push"
     )
 
 
