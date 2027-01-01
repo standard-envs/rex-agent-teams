@@ -1955,6 +1955,12 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
     if new[0]["op"] == "put":
         warn_run(held | {k: v for k, v in fields.items() if v})
     print(f"{args.id}: {text}")
+    wt = fields.get("worktree")
+    if wt and Path(wt, ".githooks", "pre-push").is_file() and not pre_push_hook(wt):
+        print(secrets_hidden.hide(
+            f"{args.id}: git runs no pre-push hook in {wt}, so a push from it is unchecked: run `lane-ready` in it,"
+            " or `git config core.hooksPath .githooks`"
+        ))  # fmt: skip
     if args.pr is None:  # checked too, 1,220 saved notes with --pr got three reminders, all wrong
         unlisted_pr(run, args.id, args.text or "")
     return 0
