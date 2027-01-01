@@ -18,12 +18,12 @@ Before the first assignment:
   when it has parts; its verdict answers the question on the ticket that asked.
 - Ask the user for every production number, access or signed-in check the backlog needs, all in one
   message.
-- In a cloud lane, read `$HOME/.lane-sign-ins` and ask once in your first reply for any missing
-  browser sign-in (`./lane sign-in <lane> <name>` on their Mac); open one page per needed sign-in to check
-  expiry. It only sends a file already saved on the Mac: for missing, empty, or expired ones, give all the steps:
+- In a cloud lane, read `$HOME/.lane-sign-ins` and open one page per needed sign-in to check expiry. File each
+  one QA will lack as an `ASK-` question with the first build ticket, never as "later". `./lane sign-in <lane>
+  <name>` only sends a file saved on the Mac: for missing, empty, or expired ones, give every step:
   `PLAYWRIGHT_CLI_SESSION=<name> npx -y @playwright/cli@0.1.25 open --headed https://<site>`, sign in until the app
   shows, the same command with `state-save local/auth-<name>.json`, then `./lane sign-in <lane> auth-<name>`.
-- In a cloud lane, read `$HOME/.lane-keys` and in the same first reply name any needed service key it lacks
+- In a cloud lane, read `$HOME/.lane-keys` and in your first reply name any needed service key it lacks
   (including `uploads.linear.app` for private Linear files; `docs/trackers.md`). Ask for proxy config, never a secret in chat.
 - Open this run's Pick-up-here issue, in every setup. Search the project for one titled with this run; if there is
   none, create it now (the `wind-down` skill says what goes in), and update it at every merge. In a cloud lane, run
@@ -387,9 +387,9 @@ plus any companion repo holding an open ticket PR) every minute—and immediatel
 start no listener of your own. It holds notices until the run hears from you or a seat, skipping PRs closed or pushed
 since. Each repo-insider PR whose head settled (checks/bots done, check failed, or conflict) appears in "Clear on
 GitHub" with one message per run ticket carrying open thread ids and text (untracked PRs show "on no ticket: not
-told", refreshed every 10th poll). A `stale` row means base changed files the PR edits: have its seat rebase, re-test,
-and push before merge. A bot with no review summary whose head checks all ended without passing, or one whose summary
-says its review failed, holds nothing up (`board ready` lists both under 'did not review').
+told", refreshed every 10th poll). A `stale` row means base changed files the PR edits, no conflict: its seat runs the
+row's trial merge and pushes a rebase only if that fails. A bot with no review summary whose head checks all ended
+without passing, or one whose summary says its review failed, holds nothing up (`board ready` lists both under 'did not review').
 
 **Slow review bots (2026-12-26).** Keep moving. With no checks, allow 5 minutes to start; `reviewing` fires at 20
 minutes and `stalled` at 1 hour. Act on either notice (or earlier once you or another reviewer checked this head)
@@ -441,8 +441,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    for docs only). Only you or the user can run `board norun`, on any ticket, taken or not: when a seat says nothing in
    its ticket can run, run it yourself, never hand the seat the command. Read `board ready`'s whole output; never pipe it through grep or tail.
    `board ready <pr>`: the head, every review thread, every required check, and `main`'s required checks green. A check
-   the branch does not require (Aikido, a review bot's check) never holds a merge. When `pr-queue` flags a PR
-   `stale` (including at GitHub's 300-file compare limit), require a rebase and re-test before merging. When `board ready` prints
+   the branch does not require (Aikido, a review bot's check) never holds a merge. Merge a `stale` PR
+   only once its trial merge passes. When `board ready` prints
    `review text with no thread`, read each point at its link and have it answered on the PR before the merge; no
    open thread does not mean no open finding.
 4. Run `gh pr merge <pr> --squash --match-head-commit <sha>` in its own Bash call after `board ready` prints ready
