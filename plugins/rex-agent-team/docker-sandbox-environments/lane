@@ -922,6 +922,11 @@ service_stage() (  # <build | create> [options]: upload a fresh context even whe
     trap 'rm -rf -- "$stage" ${carry:+"$carry"}' EXIT
     roster_settings
     "$here/build" stage "$stage" || exit  # create captures stdout, where Bash can turn off errexit
+    # A launch from the service's own page or a trigger never passes through here, so a build saves .env's address there too.
+    if [[ $1 == build && -n ${LANES_DATABASE_URL-} ]]; then
+        printf '%s\n' "$LANES_DATABASE_URL" | se sandbox secret set-custom --env LANES_DATABASE_URL --plain >&2 ||
+            echo "lane: the service did not save LANES_DATABASE_URL, so a launch from its page or a trigger goes by what was saved there before. An se without set-custom --plain is too old for it" >&2
+    fi
     # Listed only once it is saved: the service refuses a launch that lacks a listed key.
     saved=$(se sandbox secret ls --json | jq 'any(.[]; .name == "LANES_DATABASE_URL" and .kind == "plain" and .selected)') ||
         { echo "lane: the service did not say which keys are saved, so it is not known whether these lanes share a database. Try again" >&2; exit 1; }
