@@ -137,10 +137,10 @@ Do not wait on replies: a seat whose final handoff is on the board is done.
    pane, then deletes the lane. A lane where no ticket is taken or ready and every open one waits on the
    user or a release is at its end too: push every branch, hand off, and run `lane-done` in that turn once `board left`
    names nothing.
-   **An open question to the user holds the lane for one hour**, from the last one asked. Answer their replies,
+   **An open question to the user holds the lane for five hours**, from the last one asked. Answer their replies,
    ask each unasked one (the `orchestrator-loop` skill, 'What waits on the user'), then run
-   `board bg <ASK id> -- sleep 3600` and end your turn. A reply wakes you: do what it opens, and start the hour
+   `board bg <ASK id> -- sleep 18000` and end your turn. A reply wakes you: do what it opens, and start the five hours
    again if a question is still open. When the timer's message comes with no reply since, put the open questions in the handoff and run `lane-done`. The user's
-   word to stop, and a message that the lane's time is nearly up, need no hour.
+   word to stop, and a message that the lane's time is nearly up, need no wait.
    Before the last update of the Pick-up-here issue, run `lane-commits end` and put its
    `start` and `end` lines at the top: where the repo started and ended, on GitHub and in the lane's clone.
