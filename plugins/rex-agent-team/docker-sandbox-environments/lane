@@ -326,7 +326,19 @@ kept() {  # <lane> <vm id>: set dir to the folder of this VM’s checked save
     done
     return 1
 }
-end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it
+fetch() (  # <vm id>: unpack here what the service saved of a lane: pack.sh's archive, as lane-pack made it (sandbox.se.toml)
+    got=$(mktemp -d "$saved/.fetched.XXXXXX") || exit 1
+    trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf -- "$got"' EXIT
+    # se downloads all that was saved, and unpushed.tar is gigabytes. A file has its name once it is whole, this one before that: stop there.
+    se sandbox files "$1" --download "$got" </dev/null >/dev/null 2>&1 &
+    pid=$!
+    while [[ ! -e $got/files/.lane-save.tgz ]]; do
+        kill -0 "$pid" 2>/dev/null || { [[ -e $got/files/.lane-save.tgz ]] && break; exit 1; }
+        sleep 1
+    done
+    tar -xzf "$got/files/.lane-save.tgz"
+)
+end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it. A service lane is gone by now: this brings its save here
     say() { tee -a "$log" <<<"$1" >&2; }  # here, and in the save.log that stays with the traces
     files() { find "$1" -type f ! -path "$1/save.log" 2>/dev/null | wc -l; }
     lock() {  # the follow loop and ./lane rm can save one lane at once: one of them past here at a time, until it ends
@@ -340,7 +352,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         trap 'rmdir "$held"' EXIT
     }
     keep() {
-        say "lane: $lane was NOT deleted: $1"
+        if [[ $runtime == se ]]; then say "lane: $lane is NOT saved on this Mac: $1"; else say "lane: $lane was NOT deleted: $1"; fi
         # What came stays, whatever is wrong with it: on 2026-12-22 a lane's time ran out after 20 failed saves, and
         # its traces were gone with it. One copy per VM: the fullest, and every file that only another try brought.
         # With no run.json it is not a saved run.
@@ -368,6 +380,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     if kept "$lane" "$vm"; then
         cd "$dir" || keep "could not open $dir"
         echo "$lane is saved already, in $dir"
+        [[ $runtime != se ]] || exit 0
     else
         mkdir -p "$saved" && part=$(mktemp -d "$saved/.unchecked-$vm.XXXXXX") && cd "$part" || keep "could not make a folder in $saved"
         log=$part.log
@@ -383,7 +396,9 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
                     keep "Docker would not start the stopped lane to save it"
             fi
         fi
+        [[ $runtime != se ]] || fetch "$vm" || keep "the service has no save of it yet, or it could not be downloaded"
         for ((try = 0; ; try++)); do
+            [[ $runtime != se ]] || break
             { ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$lane" "$vm")" bash -s <"$here/sync/pack.sh" |
                 tar -xz; } 2> >(tee -a "$log" >&2) && break
             st=("${PIPESTATUS[@]}")  # of ssh and tar: braces round one pipeline leave its codes as they are
@@ -419,11 +434,14 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         else
             session=$vm  # no orchestrator was running
         fi
-        setup && copy "$lane" "$vm" all || keep "its record could not be copied"
+        setup && { [[ $runtime == se ]] || copy "$lane" "$vm" all; } || keep "its record could not be copied"
         [[ -s lane-saved/counts ]] || keep "the lane did not say what its record holds"
         while IFS='|' read -r tbl n; do
             have=$(psql -XqAt -v vm="$vm" -v tbl="$tbl" -d "$db" <<<"select count(*) from record where vm = :'vm' and tbl = :'tbl'")
-            [[ $n =~ ^[0-9]+$ && $have =~ ^[0-9]+$ ]] && ((have >= n)) || keep "its record has $n $tbl, and the copy $have"
+            [[ $n =~ ^[0-9]+$ && $have =~ ^[0-9]+$ ]] && ((have >= n)) || {
+                [[ $runtime == se ]] || keep "its record has $n $tbl, and the copy $have"
+                say "its record has $n $tbl, and this Mac ${have:-0}: lane-saved/board.sql has them all"
+            }
         done <lane-saved/counts
         # One folder per lane, one run in it per save: <date>-<time>-<first 8 of the session id>, or of the VM id's last 8
         # when no orchestrator ran (every VM id starts alike). run.json names the lane, so nothing reads it from a path.
@@ -458,13 +476,15 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         rmdir "$held" && trap - EXIT
     fi
     part= log=$dir/save.log
-    [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
-    dock rm "$lane" --force || keep "Docker would not delete it"
-    revoke "$vm"
-    rex hosts remove "$lane" >/dev/null 2>&1 || true
-    note "$lane" "$vm" gone || true
-    unboard "$(at "$lane" "$vm")"
-    echo "Deleted $lane"
+    if [[ $runtime != se ]]; then
+        [[ $(id "$lane") == "$vm" ]] || keep "another lane has its name now"
+        dock rm "$lane" --force || keep "Docker would not delete it"
+        revoke "$vm"
+        rex hosts remove "$lane" >/dev/null 2>&1 || true
+        note "$lane" "$vm" gone || true
+        unboard "$(at "$lane" "$vm")"
+        echo "Deleted $lane"
+    fi
     # The board as the team left it, to score the run by. Only now, so a slow Linear keeps no lane up. From /, as below.
     [[ -z ${LANE_LINEAR_KEY-} ]] || why=$(cd / && linear "$dir/linear-end" 2>&1 >/dev/null) ||
         say "${why:-lane: the Linear board could not be copied}. The run is saved without it; ./lane linear copies it as it stands now"
@@ -484,7 +504,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
     # Last, as a round may start from it. The lane is saved and gone by now, whatever the workflow answers.
     # Also when that row failed: the event names the run in the app, not the row, and after lane-done nothing else ends that run.
-    ended "$lane" "$(jq -r '.workflow_id // ""' "$dir/run.json")" "$(jq -r '.run // ""' "$dir/run.json")" workflow.run.ended "$dir/lane-saved/outcomes.json" || true
+    [[ $runtime == se ]] || ended "$lane" "$(jq -r '.workflow_id // ""' "$dir/run.json")" "$(jq -r '.run // ""' "$dir/run.json")" workflow.run.ended "$dir/lane-saved/outcomes.json" || true
 )
 tell() { osascript -e "display notification \"$1\" with title \"Lanes\"" >/dev/null 2>&1 || true; }
 poke() { say_to_lead "$(ref "$1" "$2")" "$3"; }  # <lane> <vm id> <text>: to the lane's orchestrator, whatever its CLI
@@ -762,7 +782,16 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
     fi
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
-    [[ $runtime != se ]] || return 0
+    if [[ $runtime == se ]]; then
+        # The service saves a lane as it ends, and can take a day over it. A lane that only stopped has no save, and may run again.
+        case $state in ""|deleted|ended|saving|stopping) ;; *) return 0 ;; esac
+        for ((r = 0; r < 288; r++)); do
+            ! end "$1" "$2" || { tell "$1 is saved on this Mac"; return 0; }
+            sleep 300
+        done
+        tell "$1 is NOT saved on this Mac: see sync/$1.log"
+        return 0
+    fi
     # A lane this did not save: its run is over, with no event. The app still takes what comes after: ./lane rm's event, or a woken lane's traces.
     [[ $why == "is saved and deleted" ]] || { workflow=$(workflow_id) && ended "$1" "$workflow" "$run"; } || true
 }

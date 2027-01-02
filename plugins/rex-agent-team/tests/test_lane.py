@@ -1373,6 +1373,8 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
                 "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
                 "sandbox build "*) test -f "$3/se.toml" ;;
                 "sandbox exec "*) cat >> "$HOME/exec-input"; exit "${EXEC_STATUS:-0}" ;;
+                "sandbox files "*) [[ -f $HOME/save.tgz && $(grep -c "sandbox files" "$HOME/log") -gt ${SAVE_AFTER:-0} ]] || exit 1
+                    mkdir -p "$5/files"; cp "$HOME/save.tgz" "$5/files/.lane-save.tgz"; echo "$$" > "$HOME/rest"; exec /bin/sleep 20 ;;
                 "sandbox rm "*) [[ ! -f $HOME/after ]] || mv "$HOME/after" "$HOME/rows"; exit "${REMOVE_STATUS:-0}" ;;
                 *) exit 2 ;;
             esac""",
@@ -1389,7 +1391,9 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
             fi""",
         psql="""echo "psql $*" >> "$HOME/log"; q=$(cat)
             if [[ $* == *mac.sql* ]]; then echo "$q" >> "$HOME/blocks"
-            elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo 2026-12-22T12:31:00Z; fi""",
+            elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo 2026-12-22T12:31:00Z
+            elif [[ $* == *tbl=events* ]]; then echo 5
+            elif [[ $q == *"jsonb_each(l.agents)"* ]]; then echo '[{"seat": "agent1", "sessions": [{"id": "a"}]}]'; fi""",
         pkill="", sleep="", createdb="",
         osascript='echo "$*" >> "$HOME/notices"',
         pgrep='[[ -z $DB_STARTING && -z $CHECK_FOLLOW ]]',
@@ -1455,6 +1459,7 @@ def test_the_live_view_takes_the_address_the_sandbox_service_gives_it_and_no_oth
 @pytest.mark.parametrize("state", ["", "deleted", "ended", "failed", "stopped", "saving", "stopping", "starting", "resuming"])
 def test_service_follow_revokes_host_keys_only_on_terminal_exit(tmp_path, state):
     """Remove the original key on each configured host without SSH to the sandbox."""
+    (tmp_path / "save.tgz").write_bytes(copy_of(GOOD))
     run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state=state, LANE_SSH_HOSTS="build test")
     assert run.returncode == 0 and calls[0] == "se sandbox ls --json"
     cleanup = [c for c in calls if c.startswith("ssh ")]
@@ -1551,9 +1556,35 @@ def test_service_build_stages_then_uploads_and_cleans_up(tmp_path, command):
     assert not stage.exists()
 
 
-@pytest.mark.parametrize("state", ["stopped", "stopping", "saving", "failed", ""])
+@pytest.mark.parametrize("state", ["", "ended", "saving", "stopping"])
+def test_service_follow_brings_an_ended_lane_s_save_to_this_mac(tmp_path, state):
+    """The service saves the lane. That save becomes a run here, and trace-to-skill is told of it, without waking or removing the lane."""
+    (tmp_path / "save.tgz").write_bytes(copy_of(GOOD | {"lane-saved/workflow_id": WORKFLOW.encode()}))
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state=state, SAVE_AFTER="1")
+    assert run.returncode == 0, run.stderr
+    assert sum("sandbox files" in c for c in calls) == 2  # not there the first time
+    (kept,) = (tmp_path / "saved" / "x-2").iterdir()
+    facts = json.loads((kept / "run.json").read_text())
+    assert (kept / LOG).read_bytes() == b"log" and facts["vm"] == SANDBOX and facts["seats"][0]["seat"] == "agent1"
+    assert sum(c.startswith("psql") and f"folder={kept}" in c for c in calls) == 1
+    assert not any(c.startswith("ssh ") or " rm " in c for c in calls)
+    assert [p.name for p in (tmp_path / "saved").iterdir()] == ["x-2"]
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "rest").read_text()), 0)  # the rest of the download, gigabytes of it, was stopped
+
+
+def test_a_service_save_ahead_of_this_mac_s_record_is_kept_and_says_so(tmp_path):
+    """The lane is gone, so its last rows cannot be copied again: its own dump has them."""
+    (tmp_path / "save.tgz").write_bytes(copy_of(GOOD | {"lane-saved/counts": b"events|9\n"}))
+    run, _ = service_lane(tmp_path, "follow", "x-2", SANDBOX, state="")
+    assert run.returncode == 0, run.stderr
+    (kept,) = (tmp_path / "saved" / "x-2").iterdir()
+    assert "its record has 9 events, and this Mac 5: lane-saved/board.sql has them all" in (kept / "save.log").read_text()
+
+
+@pytest.mark.parametrize("state", ["stopped", "failed"])
 def test_service_follow_leaves_a_nonrunning_sandbox_alone(tmp_path, state):
-    """Following a stopped or missing sandbox ends before SSH can wake it."""
+    """Following a stopped or failed sandbox ends before SSH can wake it."""
     run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state=state)
     assert run.returncode == 0, run.stderr
     assert calls == ["se sandbox ls --json"]
@@ -1633,8 +1664,9 @@ def test_service_sign_in_reaches_the_returned_sandbox(tmp_path):
 
 def test_service_follow_does_not_connect_to_a_replacement(tmp_path):
     """The running row must still have the identity sync started with."""
+    (tmp_path / "save.tgz").write_bytes(copy_of(GOOD))
     run, calls = service_lane(tmp_path, "follow", "x-2", "b212c780-3521-4ec3-890a-e203ed600081")
-    assert run.returncode == 0 and calls == ["se sandbox ls --json"]
+    assert run.returncode == 0 and not any(c.startswith("ssh ") for c in calls)
 
 
 def test_service_rm_respects_cancellation(tmp_path):
