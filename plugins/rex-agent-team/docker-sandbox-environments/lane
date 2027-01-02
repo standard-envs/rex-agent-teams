@@ -436,10 +436,11 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         to=$(jq -c . lane-saved/commits/end.json 2>/dev/null) || to=null
         workflow=$(cat lane-saved/workflow_id 2>/dev/null) || workflow=
         run=$(cat lane-saved/run 2>/dev/null) || run=
-        jq -n --arg lane "$lane" --arg session "$session" --arg workflow "$workflow" --arg run "$run" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" \
+        seats=$(psql -XqAt -v ON_ERROR_STOP=1 -v vm="$vm" -d "$db" <"$here/sync/seats.sql") || { seats=null; say "run.json has no seats: they could not be read"; }
+        jq -n --arg lane "$lane" --arg session "$session" --arg workflow "$workflow" --arg run "$run" --arg vm "$vm" --arg at "$at" --argjson from "${from:-null}" --argjson to "${to:-null}" --argjson seats "${seats:-null}" \
             '{lane: $lane, session: (if $session == $vm then null else $session end),
               workflow_id: (if $workflow == "" then null else $workflow end), run: (if $run == "" then null else $run end), vm: $vm, saved_at: $at,
-              commits: {start: $from, end: $to}}' >run.json ||
+              commits: {start: $from, end: $to}, seats: $seats}' >run.json ||
             keep "could not write its run.json"
         lock  # mv onto a folder that is there moves into it
         if kept "$lane" "$vm"; then  # by the other, while this one was copying
