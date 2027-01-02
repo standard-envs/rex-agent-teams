@@ -296,9 +296,10 @@ revoke execute on function team.start(text, text) from public;
 do $$ begin
     if exists (select from pg_roles where rolname = 'lanes_writer') then
         grant usage on schema team to lanes_writer;
+        revoke all on all tables in schema team from lanes_writer;  -- what an older version of this file gave
         grant select on all tables in schema team to lanes_writer;
-        grant insert, update on team.runs, team.seats, team.events, team.ledger, team.messages, team.logbook, team.notes, team.comments,
-            team.sessions, team.grades to lanes_writer;
+        grant insert on team.events, team.ledger, team.messages, team.logbook, team.comments, team.sessions to lanes_writer;
+        grant insert, update on team.runs, team.seats, team.notes, team.grades to lanes_writer;
         grant execute on function team.start(text, text) to lanes_writer;
         grant usage on all sequences in schema team to lanes_writer;
     end if;
