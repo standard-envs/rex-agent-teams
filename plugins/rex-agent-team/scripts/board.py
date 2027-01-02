@@ -3512,20 +3512,13 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
     except BoardError as e:
         print(f"warning: recorded without PR {pr}'s head ({e})", file=sys.stderr)
 
-    duplicate = False
-
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        nonlocal duplicate
         t = ticket(tickets, args.id)
         if (t["pr"], t["owner"], t["taken_at"]) != attempt:
             raise Refused(
                 f"{t['id']} changed while PR {pr} was read (now PR {t['pr']}, "
                 f"{t['owner']}); run round again"
             )
-        prior = recorded(t, pr)
-        duplicate = bool(head and prior and (prior[-1].get("head"), prior[-1].get("cause")) == (head, args.cause))
-        if duplicate:  # a round ends in a push, and there was none; GitHub's own count still covers a missed one
-            return []
         return [
             event(seat, "round", t["id"], text=f"round, {args.cause}: {text}", cause=args.cause,
                   pr=pr, head=head, for_seat=t["owner"], model=t["model"])
@@ -3535,8 +3528,6 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
     t = tickets_now(run)[args.id]
     n = rounds_of(t, pr)
     print(f"{args.id}: PR {pr} is on round {n} ({causes(recorded(t, pr))})")
-    if duplicate:
-        print(f"not counted again: PR {pr} already has a {args.cause} round at {head[:10]}, with no push since", file=sys.stderr)
     return 0
 
 

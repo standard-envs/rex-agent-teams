@@ -6,7 +6,6 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - `board ruling` counts redesigns from before a ticket's PR opened too, so the second one says to take the part out either way; a ticket reopened for a new PR starts again from its reopening.
 - `board finding <id>` prints the ticket's own classes first, where cut output still shows them.
-- `board round` no longer counts a second round of one cause at the same commit, which lowered the seat's grade with no push between them.
 - The orchestrator is sent back once for a mistake it has not answered, as every other seat is.
 - A lane on the sandbox service (`LANE_CLOUD=se`) is saved on your Mac when it ends, as a Docker lane is: its session logs, its `run.json` and the row that tells trace-to-skill of a run. Its save stayed on the service, so none of those runs reached trace-to-skill on the Mac. `LANE_CLOUD=se ./lane follow <lane> <sandbox id>` brings one that ended before.
 - A lane waits five hours for your answer before it ends, where it waited one. That goes for a question in Slack, for the directions a team with impeccable shows you, and for the nudge your Mac sends a quiet lane. The lane still ends by its 24-hour limit. A lane gets this with its next image.

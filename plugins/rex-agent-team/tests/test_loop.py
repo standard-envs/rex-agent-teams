@@ -92,7 +92,6 @@ def test_an_open_pr_shows_its_rounds_and_a_clean_first_pass_is_one(run, pr, caps
     started(run, pr=7)
     started(run, seat="agent1", n=2, pr=8)
     b(run, "round", "T2", "fix", "a missed case", *ORCH)
-    b(run, "round", "T2", "fix", "the same round again", *ORCH)  # no push since the first: not counted
     pr["rounds"] = 2
     capsys.readouterr()
     assert b(run, "cards") == 0
