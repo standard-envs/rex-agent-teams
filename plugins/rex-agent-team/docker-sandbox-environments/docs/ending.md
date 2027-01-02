@@ -1,6 +1,6 @@
 # Ending a lane
 
-This page describes Docker lanes. For `LANE_CLOUD=se`, see [Sandbox service](../README.md#sandbox-service) for completion, timeout and manual removal.
+This page describes Docker lanes. For `LANE_CLOUD=se`, see [Sandbox service](../README.md#sandbox-service) for completion, timeout, manual removal, and how its save reaches your Mac. What is saved is the same.
 
 **Usually you do nothing.** The team's brief tells it that the lane is temporary. When its work is finished, or you tell the orchestrator to wind down, it pushes its branches, puts a handoff in Linear or GitHub, and runs `lane-done`. When only your answers are left, it asks you every open question, waits five hours after the last one, and then does the same. `lane-done` refuses while `board left` names anything still open (a reply of yours nobody answered, a ticket still taken, a started ticket with no handoff; a PR still open needs only its ticket's handoff), and lists it. It takes no arguments: `lane-done --help`, or anything else after it, prints its usage and leaves the lane up. Your Mac does the rest, in about two minutes:
 
