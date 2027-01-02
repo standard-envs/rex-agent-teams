@@ -2673,13 +2673,13 @@ def test_from_the_second_redesign_of_a_pr_on_the_ruling_says_to_take_the_part_ou
     assert ruling() == plain
     assert f"redesign 2 on this ticket: {take_out}" in ruling()  # no PR yet
     b(run, "take", "T1", "--seat", "agent1")
-    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent1") == 0
-    assert f"redesign 3 on this PR: {take_out}" in ruling()
-    b(run, "reopen", "T1", "more to do", "--seat", "orchestrator")
-    b(run, "take", "T1", "--seat", "agent1")
-    ruling()
-    assert b(run, "put", "T1", "--pr", "8", "--seat", "agent1") == 0
-    assert f"redesign 2 on this PR: {take_out}" in ruling()  # the one since the reopening counts, PR 7's do not
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    for pr in ("7", "8"):  # on its next PR only the rulings since the reopening count
+        assert b(run, "reopen", "T1", "more to do", "--seat", "orchestrator") == 0
+        b(run, "take", "T1", "--seat", "agent1")
+        ruling()
+        assert b(run, "put", "T1", "--pr", pr, "--seat", "agent1") == 0
+        assert f"redesign 2 on this PR: {take_out}" in ruling()
 
 
 @pytest.mark.parametrize("verb", ["put", "done"])

@@ -624,8 +624,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "drop":
             t.update(state="open", seat=None)
         elif op == "reopen":
-            if t["pr"] is not None:
-                before[tid] = len(t["redesigns"])
+            before[tid] = len(t["redesigns"])
             t.update(state="open", seat=None, reopens=t["reopens"] + 1)
         elif op == "ran":
             t["ran"] = None if e.get("code") or (e.get("scratch") and t["pr"]) else e
