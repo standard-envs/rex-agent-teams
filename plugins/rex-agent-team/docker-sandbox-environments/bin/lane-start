@@ -133,8 +133,8 @@ if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
     else
         dir_se=$(mktemp -d) || dir_se=
         if [[ -n $dir_se ]] && se_connect; then
-            export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=$lane
-            printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$lane" >> "$HOME/.lane-env"
+            export SE_WORKFLOW_ID=$LANE_WORKFLOW_ID SE_WORKFLOW_LANE=${LANE_TRACE_LANE:-$lane}
+            printf 'export SE_WORKFLOW_ID=%q\nexport SE_WORKFLOW_LANE=%q\n' "$LANE_WORKFLOW_ID" "$SE_WORKFLOW_LANE" >> "$HOME/.lane-env"
             trace_seats se_connect_cli
         else
             echo "lane-start: se workflow connect failed; live tracing is off" >&2
@@ -143,8 +143,8 @@ if [[ -n ${LANE_WORKFLOW_ID-} ]]; then
     fi
 elif [[ -n ${SE_NAME-} && -n ${SE_WORKFLOW_ID-} ]]; then
     # The launcher gives each seat its run and its name when it knows the lane (scripts/orchestra.py).
-    export SE_WORKFLOW_LANE=$lane
-    printf 'export SE_WORKFLOW_LANE=%q\n' "$lane" >> "$HOME/.lane-env"
+    export SE_WORKFLOW_LANE=${LANE_TRACE_LANE:-$lane}
+    printf 'export SE_WORKFLOW_LANE=%q\n' "$SE_WORKFLOW_LANE" >> "$HOME/.lane-env"
     trace_seats se_add_hooks
 fi
 unset LANE_WORKFLOW_KEY

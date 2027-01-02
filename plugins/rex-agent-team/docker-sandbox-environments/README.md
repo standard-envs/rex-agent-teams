@@ -54,7 +54,7 @@ A trigger's **Command** box takes the settings a terminal does, in front of `lan
 LANE_ROSTER=b lane-start {name} # $SE_PROMPT
 ```
 
-The box starts with the roster of the last `LANE_CLOUD=se ./lane up` or `./lane build`. Without `LANE_ROSTER` the lane starts roster A. The settings that work there are `LANE_ROSTER`, `LANE_RTK`, `LANE_WITHOUT`, `LANE_SETUP` and `LANE_REVIEW`. The rest, such as `LANE_MCP`, belong to the image or the setup.
+The box starts with the roster of the last `LANE_CLOUD=se ./lane up` or `./lane build`. Without `LANE_ROSTER` the lane starts roster A. The settings that work there are `LANE_ROSTER`, `LANE_RTK`, `LANE_WITHOUT`, `LANE_SETUP`, `LANE_REVIEW` and [`LANE_TRACE_LANE`](docs/settings.md). The rest, such as `LANE_MCP`, belong to the image or the setup.
 
 `up` also opens the lane on your Mac, which a launch from the service cannot do. Once its page says it is running, open it yourself, with its name in place of `billing`:
 

@@ -63,7 +63,7 @@ find "$stage" -name .DS_Store -delete
 
 if [[ ${1-} == stage ]]; then
     # What the setup's command, or a trigger's Command box, sets in front of lane-start wins over these.
-    for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_RTK; do
+    for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_RTK LANE_TRACE_LANE; do
         [[ -z ${!v+x} ]] || printf '[[ -n ${%s+x} ]] || export %s=%q\n' "$v" "$v" "${!v}"
     done > "$stage/lane.env"
     mkdir "$stage/rosters"

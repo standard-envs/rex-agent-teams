@@ -1057,7 +1057,7 @@ EOF
         roster_settings
         LANE_WORKFLOW_ID=$(workflow_id) || echo "lane: $2 will not be traced" >&2
         [[ -z $LANE_WORKFLOW_ID ]] || export LANE_WORKFLOW=$LANE_WORKFLOW_ID  # follow ends the run there, whatever it is called by then
-        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
+        for v in LANE_SETUP LANE_REVIEW LANE_WITHOUT LANE_ROSTER_JSON LANE_RTK LANE_TRACE_LANE LANE_WORKFLOW_ID LANE_WORKFLOW_URL ${host:+LANE_PROXY LANE_PROXY_KEY}; do  # the settings that lane-start reads
             [[ -z ${!v-} ]] || keys+=$'\n'"export $v=$(printf %q "${!v}")"
         done
         if [[ $runtime == docker ]]; then
