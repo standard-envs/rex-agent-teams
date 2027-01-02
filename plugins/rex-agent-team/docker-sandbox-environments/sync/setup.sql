@@ -47,17 +47,19 @@ create index if not exists record_grades on record (tbl) where tbl in ('grades',
 create or replace view grades as
     select t.lane, t.ticket, t.updated_at, e.entry->>'model' as model,
         -- A plan that is all an attempt was graded for is the piece of work itself.
-        case when jsonb_typeof(e.entry->'points') = 'number' then e.entry else (e.entry - '{plan,means}'::text[]) || ((e.entry->'plan') - 'why')
+        case when jsonb_typeof(e.entry->'points') = 'number' or jsonb_typeof(e.entry->'plan') is distinct from 'object' then e.entry
+            else (e.entry - '{plan,means}'::text[]) || ((e.entry->'plan') - 'why')
             || jsonb_build_object('parts', jsonb_build_array(e.entry->'plan' || '{"part": "plan"}')) end as entry,
         -- By ticket: an attempt that was dropped names no PR, and the seat that took over opened one.
-        jsonb_path_exists(t.results, '$[*].pr ? (@ != null)') as with_pr
-    from (select distinct on (row->>'team', row->>'ticket') row->>'team' as lane, row->>'ticket' as ticket,
+        jsonb_path_exists(t.results, '$[*].pr ? (@ != null)') as with_pr,
+        -- An entry from an older lane does not say its run: then it is the one that saved the ticket's grades last.
+        coalesce(e.entry->>'run', t.run_id) as run_id
+    from (select distinct on (row->>'team', row->>'ticket') row->>'team' as lane, row->>'ticket' as ticket, row->>'run_id' as run_id,
               (row->>'updated_at')::timestamptz as updated_at, row->'results' as results
           from record join lane using (vm) where tbl = 'grades' and row->>'team' = name
           order by row->>'team', row->>'ticket', (row->>'updated_at')::timestamptz desc) t,
         jsonb_array_elements(case jsonb_typeof(t.results) when 'array' then t.results else '[]' end) as e (entry)
-    where not e.entry ? 'replaced' and 'number' in (jsonb_typeof(e.entry->'points'), jsonb_typeof(e.entry->'plan'->'points'))
-        and jsonb_path_exists(t.results, '$[*].graded_at ? (@ != null)');
+    where not e.entry ? 'replaced' and jsonb_path_exists(t.results, '$[*].graded_at ? (@ != null)');
 -- Which type of work a name stands for, where a grade did not say the type itself. An orchestrator says it with
 -- `board work <name> --into <type>`. A row with a lane and a ticket is for that one grade, whatever it said, and a row may
 -- say what its type covers. update_master reads it each time, so the grades given before move too.
@@ -82,6 +84,19 @@ create or replace function work_type(said text, of_lane text, of_ticket text) re
             where w.n > was.n order by w.said_at desc, w.type limit 1),
         (select type from walk order by n desc limit 1));
 $$ language sql stable;
+-- The person's own grade of work any lane did, given on a master board: of one piece of it, or with no ticket of a whole
+-- run. It reaches here as a note of the lane whose board they were on, and update_master keeps the newest. One with no
+-- points was taken back.
+create table if not exists rated (
+    lane text not null,
+    run text not null,
+    ticket text not null default '',
+    attempt int not null default 0,
+    points numeric,
+    why text not null default '',
+    said_at timestamptz not null default now(),
+    primary key (lane, run, ticket, attempt)
+);
 -- Every lane's grades by model, worked out again by mac.sql when a copy brings one, and sent to each lane by ./lane follow.
 -- The same table as in a lane (schema/006-grades.sql, 007). An orchestrator's own deductions are not its model's work.
 create table if not exists master_grades (
@@ -103,16 +118,36 @@ begin
     from record r join lane l using (vm) where r.tbl = 'notes' and r.row->>'key' like 'work:%' and r.row->>'team' = l.name
     order by 1, (r.row->>'ts')::timestamptz desc
     on conflict (name, lane, ticket) do update set work = excluded.work, said_at = excluded.said_at where n.said_at < excluded.said_at;
-    with graded as materialized (
+    insert into rated as n (lane, run, ticket, attempt, points, why, said_at)
+    select distinct on (1, 2, 3, 4) v->>'lane', v->>'run', v->>'ticket', (v->>'attempt')::int, (v->>'points')::numeric, v->>'why', ts
+    from (select r.row->'value' as v, (r.row->>'ts')::timestamptz as ts
+        from record r join lane l using (vm) where r.tbl = 'notes' and r.row->>'key' like 'rated:%' and r.row->>'team' = l.name) s
+    order by 1, 2, 3, 4, ts desc
+    on conflict (lane, run, ticket, attempt) do update set points = excluded.points, why = excluded.why, said_at = excluded.said_at
+        where n.said_at < excluded.said_at;
+    with said_of as (
         select g.*, work_type(g.entry->>'work', g.lane, g.ticket) as work, work_type(g.entry->'plan'->>'work', null, null) as plan_work,
             -- Before parts had letters, work with no PR was an A nobody gave: it is shown, and not counted.
-            not ((g.entry->>'points')::numeric = 4 and g.entry->>'pr' is null and g.entry->'deductions' = '[]'
+            not ((g.entry->>'points')::numeric is not distinct from 4 and g.entry->>'pr' is null and g.entry->'deductions' = '[]'
                 and coalesce(g.entry->'parts', '[]') = '[]') as counted
         from grades g where g.entry->>'agent' <> 'orchestrator'
+    ), graded as materialized (  -- the person's own grade is half of the total, and all of it where nobody else gave one
+        select s.*, own.rated, own.person, round(coalesce((lead + own.points) / 2, lead, own.points), 2) as total,
+            round(coalesce((plan + own.of_run) / 2, plan), 2) as plan_total  -- a grade of one piece is not one of its plan
+        from said_of s cross join lateral (
+            select case when s.counted then (s.entry->>'points')::numeric end as lead, (s.entry->'plan'->>'points')::numeric as plan) l
+        cross join lateral (  -- their last word on the piece and on its run, a grade taken back too: the newest with points counts
+            select coalesce(jsonb_agg(said order by said_at), '[]') as rated,
+                (array_agg(said order by said_at desc) filter (where points is not null))[1] as person,
+                (array_agg(points order by said_at desc) filter (where points is not null))[1] as points,
+                max(points) filter (where ticket = '') as of_run
+            from (select *, jsonb_build_object('ticket', ticket, 'points', points, 'why', why, 'said_at', said_at) as said from rated) r
+            where r.lane = s.lane and r.run = s.run_id
+                and (r.ticket = '' or r.ticket = s.ticket and r.attempt = (s.entry->>'attempt')::int)) own
     ), pieces as (
-        select model, work, (entry->>'points')::numeric as points from graded where counted and work is not null
+        select model, work, total as points from graded where total is not null and work is not null
         union all  -- a plan is a piece of work of its own (PLANNING in board.py)
-        select model, plan_work, (entry->'plan'->>'points')::numeric from graded where plan_work is not null
+        select model, plan_work, plan_total from graded where plan_work is not null
     ), means as (  -- what the newest grade that named the type said of it, or else one that named what was put into it
         select distinct on (work) work, means from (
             select work, entry->>'means' as means, updated_at as ts, lower(btrim(regexp_replace(entry->>'work', '\s+', ' ', 'g'))) as name
@@ -133,24 +168,23 @@ begin
             from record join lane using (vm) where tbl = 'notes' and row->>'key' ~ '^(good|bad)_at:' and row->>'team' = name
         ) n group by what, model
     ), summed as (
-    select g.model, count(distinct (g.lane, g.ticket)) filter (where counted) as tickets,
-        round(avg((g.entry->>'points')::numeric) filter (where counted), 2) as average,
+    select g.model, count(distinct (g.lane, g.ticket)) filter (where total is not null) as tickets,
+        round(avg(total), 2) as average,
         (select text from said where what = 'good_at' and said.model = g.model) as good_at,
         (select text from said where what = 'bad_at' and said.model = g.model) as bad_at,
         jsonb_build_object(  -- rounds, mistakes and minutes are of all the work a model did, with a grade or without
             'fix_rounds', sum((g.entry->>'fix_rounds')::int), 'followups', sum((g.entry->>'followups')::int),
             'regressions', sum((g.entry->>'regressions')::int), 'mistakes', sum((g.entry->>'mistakes')::int),
             -- Apart, as work with no PR has no review rounds to lose points on.
-            'prs', count(*) filter (where counted and g.with_pr),
-            'pr_average', round(avg((g.entry->>'points')::numeric) filter (where counted and g.with_pr), 2),
-            'others', count(*) filter (where counted and not g.with_pr),
-            'other_average', round(avg((g.entry->>'points')::numeric) filter (where counted and not g.with_pr), 2),
+            'prs', count(total) filter (where g.with_pr), 'pr_average', round(avg(total) filter (where g.with_pr), 2),
+            'others', count(total) filter (where not g.with_pr), 'other_average', round(avg(total) filter (where not g.with_pr), 2),
             'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))) as metrics,
-        jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'ticket', g.ticket, 'work', g.work)
+        jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'run', g.run_id, 'ticket', g.ticket, 'work', g.work, 'total', g.total,
+                'person', g.person, 'rated', g.rated)
             || case when counted then '{}' else '{"counted": false}' end::jsonb
-            || case when plan_work is null then '{}' else jsonb_build_object('plan', g.entry->'plan' || jsonb_build_object('work', plan_work)) end
+            || case when plan_work is null then '{}' else jsonb_build_object('plan', g.entry->'plan' || jsonb_build_object('work', plan_work, 'total', plan_total)) end
             order by g.updated_at desc, g.lane, g.ticket) as results
-    from graded g group by g.model having count(*) filter (where counted) > 0
+    from graded g group by g.model having count(total) > 0  -- a lane's master_grades takes no model without an average
     ), gone as (
         delete from master_grades m where not exists (select from summed where summed.model = m.model)
     )

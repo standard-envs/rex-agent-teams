@@ -221,18 +221,26 @@ class PgStore:
     def say_of_model(self, model: str, what: str, text: str, by: str) -> None:
         """What a model was `good_at` or `bad_at` in this run: a note, since the Mac copies those, and update_master
         there puts what every run said of the model together. Said again in one run, it replaces what that run said."""
-        self._run(
-            "insert into notes (team, key, value, by) values (:'team', :'what' || ':' || :'model' || ' ' || :'run', to_jsonb(:'text'::text), :'by') "
-            "on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();",
-            what=what, model=model, text=text, by=by,
-        )
+        self._note(f"{what}:{model} {self.run_id}", text, by)
 
     def sort_work(self, name: str, into: str, by: str) -> None:
         """Make the type of work `name` another name for `into`, in every lane's grades: a note, for update_master."""
+        self._note(f"work:{self.run_id}:{name}", into, by)
+
+    def rate(self, given: dict[str, Any], by: str) -> None:
+        """Save the person's own grade of work any lane did ({lane, run, ticket, attempt, points, why}; no ticket: of the
+        whole run), in place of the one they gave it here before: a note, for update_master."""
+        self._note("rated:" + ":".join(str(given[k]) for k in ("lane", "run", "ticket", "attempt")), given, by)
+
+    def ratings(self) -> list[dict[str, Any]]:
+        """The person's own grades given on this team's board: {value, ts}."""
+        return self._rows("select value, ts from notes where team = :'team' and key like 'rated:%'")
+
+    def _note(self, key: str, value: Any, by: str) -> None:
         self._run(
-            "insert into notes (team, key, value, by) values (:'team', 'work:' || :'run' || ':' || :'name', to_jsonb(:'into'::text), :'by') "
+            "insert into notes (team, key, value, by) values (:'team', :'key', :'value'::jsonb, :'by') "
             "on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = now();",
-            name=name, into=into, by=by,
+            key=key, value=json.dumps(value, ensure_ascii=False), by=by,
         )
 
     def roster_data(self) -> dict[str, Any] | None:

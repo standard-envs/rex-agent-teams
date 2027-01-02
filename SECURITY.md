@@ -31,12 +31,12 @@ Every seat's `command` lives in its roster file (`plugins/*/lineups/*-roster.jso
 - On the Linux server, it binds to the server's Tailscale IPv4 address.
 - For issue lanes and alert triage, it binds to the Mac's Tailscale IPv4 address, or `127.0.0.1` without Tailscale. With `store` taken out of their lineup they have no board server: they serve their **whole run folder** read-only on the Tailscale address while the board session runs (`python3 -m http.server --directory <run>`). Briefs, plans, messages and logs in that folder can be read by anyone your tailnet lets reach the Mac. That server does not check the `Host` header, so a web page open in a browser on one of your tailnet devices could use DNS rebinding to read the folder too. Keep secrets out of run folders.
 
-To block DNS rebinding, the board server (`board_server.py`) accepts its configured address and its tailnet names on a tailnet bind. On a loopback bind it accepts its configured address, `localhost`, and valid `*.localhost` names on the listening port. A comment must meet both conditions.
+To block DNS rebinding, the board server (`board_server.py`) accepts its configured address and its tailnet names on a tailnet bind. On a loopback bind it accepts its configured address, `localhost`, and valid `*.localhost` names on the listening port. A comment, and a grade given on the master board, must meet both conditions.
 
 - Its `Origin` is exactly `http://` followed by the accepted `Host`, and the request targets the board's listening port.
 - The request comes from this machine (on a loopback board), or from a device that belongs to the same Tailscale user who runs the board (checked with `tailscale whois`).
 
-A saved comment is delivered to an agent's prompt, so anyone who can post a comment can instruct that agent. On a loopback board that is any account on the machine: run a team on a Mac nobody else signs in to.
+A saved comment is delivered to an agent's prompt, so anyone who can post a comment can instruct that agent. The reason of a grade is read by the orchestrators of every lane. On a loopback board that is any account on the machine: run a team on a Mac nobody else signs in to.
 
 What a reviewer writes on a run's PR is delivered to an agent's prompt too (`plugins/rex-agent-team/scripts/minder.py`), but only from the repo's owner, members and collaborators and the bots installed on it. A bot can repeat what a stranger wrote, and an agent can still read the whole PR itself with `gh`.
 

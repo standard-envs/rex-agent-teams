@@ -286,6 +286,24 @@ def test_a_regression_found_later_corrects_the_saved_grade(team, pr):
     assert e["deductions"] == [{"points": -2, "why": "logins fail on Safari"}]
 
 
+def test_an_attempt_keeps_its_run_when_a_later_run_says_more_of_it(fake_pg, monkeypatch, pr):
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    monkeypatch.setenv("GH_REPO", "owner/repo")
+    monkeypatch.delenv("TEAM_SEAT", raising=False)
+    first, later = fake_pg("r1", ROSTER), fake_pg("r2", ROSTER)
+    started(first, pr=7)
+    merged(first, pr, rounds=1)
+    b(first, "grade", "T1", "clean", *WORDS, *ORCH)
+    b(later, "regression", "T1", "logins fail on Safari", *ORCH)
+    b(later, "grade", "T1", "clean, but it missed Safari", *WORDS, *ORCH)
+    assert [(e["regressions"], e["run"]) for e in saved(later) if "replaced" not in e] == [(1, "r1")]
+    b(later, "reopen", "T1", "logins fail on Safari", "--defect", *ORCH)
+    b(later, "take", "T1", "--seat", "agent2")
+    b(later, "put", "T1", "--pr", "8", "--seat", "agent2")
+    b(later, "grade", "T1", "checked on Safari", *WORDS, *GOOD, *ORCH)
+    assert [(e["attempt"], e["run"]) for e in saved(later) if "replaced" not in e] == [(1, "r1"), (2, "r2")]
+
+
 def test_a_regression_is_no_reason_of_the_review_part(team, pr):
     started(team, pr=7)
     merged(team, pr, rounds=2)

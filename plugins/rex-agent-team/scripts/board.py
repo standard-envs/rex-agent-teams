@@ -1251,8 +1251,8 @@ def save_grades(run: Path, st: Any, events: list[dict[str, Any]], new: list[dict
     """Bring the saved grades of the finished or blocked tickets `new` touched up to date with `events`. The events are the
     record: a grade that cannot be saved now is saved at the ticket's next change, so it never fails the command."""
     touched = {str(e["id"]) for e in new if e["op"] not in UNSHOWN}
+    events = [{"run_id": st.run_id} | e for e in events]  # as the store gives them back
     if any(e["op"] in ("mistake", "wrong") for e in new):  # about a seat: they count on the tickets it had
-        events = [{"run_id": st.run_id} | e for e in events]  # as the store gives them back
         touched |= {tid for e in new if e.get("for_seat") for tid, _ in mistaken(events, str(e["for_seat"]), struck=True)}
     if not touched - {NO_TICKET}:
         return
@@ -4642,6 +4642,7 @@ def tally(
             "blocked": 0,
             "done": 0,
             "minutes": {},  # (ticket, attempt) -> how long it took, from take to put
+            "ran": {},  # (ticket, attempt) -> the run it last moved in, whatever a later run says of it
             "points": [],
             "rounds": [],
             "followups": 0,
@@ -4704,6 +4705,7 @@ def tally(
             for card in both(by, model):
                 card["taken"] += 1
             seats[by]["models"].add(model)
+            seats[by]["ran"][tid, takes[tid]] = e.get("run_id")
         elif op == "reassign":
             to, model = str(e.get("to")), str(e.get("model") or "?")
             if tid in held:
@@ -4726,6 +4728,7 @@ def tally(
             for card in both(to, model):
                 card["taken"] += 1
             seats[to]["models"].add(model)
+            seats[to]["ran"][tid, takes[tid]] = e.get("run_id")
         elif op == "deduct" or (op == "grade" and e.get("what_happened")) or (op == "regression" and e.get("for_seat")):
             for card in both(who := str(e.get("for_seat") or ""), str(e.get("model") or "?")):
                 card["judged"].setdefault((tid, who, nth.get((tid, who), 0)), []).append(e)
@@ -4738,6 +4741,7 @@ def tally(
             drops[tid] = e
             seat, model, t0 = held.pop(tid)
             key = {"put": "put", "drop": "dropped", "block": "blocked"}[op]
+            seats[seat]["ran"][tid, nth[tid, seat]] = e.get("run_id")
             a, b = parse_ts(t0), parse_ts(ts)
             for card in both(seat, model):
                 card[key] += 1
@@ -4749,7 +4753,10 @@ def tally(
             merged.add(tid)
             voided.discard(tid)
             last_pr[tid] = str(e.get("pr"))
-            won[tid, last_pr[tid]] = nth.get((tid, str(e.get("for_seat") or "")), 0)
+            seat = str(e.get("for_seat") or "")
+            won[tid, last_pr[tid]] = nth.get((tid, seat), 0)
+            if seat in seats:
+                seats[seat]["ran"][tid, won[tid, last_pr[tid]]] = e.get("run_id")
         elif op == "reopen" and tid in put:
             attempt = put.pop(tid)
             if e.get("cause", "defect") == "defect":
@@ -4944,7 +4951,8 @@ def graded_as(
             )
             words = {k: said.get(k) for k in (*GRADE_WORDS, "what_happened")}
             out.append(({
-                "agent": seat, "attempt": i["attempt"], "model": model, "effort": effort, "pr": i["pr"],
+                "agent": seat, "attempt": i["attempt"], "run": card["ran"].get((tid, i["attempt"])),
+                "model": model, "effort": effort, "pr": i["pr"],
                 "points": i["points"], "grade": i["grade"],
                 "deductions": [d for d in i["deductions"] if d["points"] <= 0],
                 "given_back": [d for d in i["deductions"] if d["points"] > 0],
@@ -5513,6 +5521,7 @@ td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .empty{color:var(--fg3);font-size:12.5px}
 .notice{margin:10px 0 0;padding:6px 10px;border:1px solid var(--line);border-left:3px solid var(--review);border-radius:4px;background:var(--panel);font-size:13px}
 .more>summary{cursor:pointer;color:var(--fg3);font-size:12.5px;margin-top:6px}
+.show{display:inline-block;margin-top:10px;font:12px var(--mono);padding:4px 12px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--fg);text-decoration:none}
 .cm{margin-top:4px;font-size:12.5px}
 .cm summary{cursor:pointer;color:var(--fg2);font:12px var(--mono)}
 .cm ol{list-style:none;margin:6px 0;padding:0;display:grid;gap:6px}
@@ -5698,6 +5707,7 @@ def render_html(v: dict[str, Any]) -> str:
     notice = (
         f'<p class="notice" role="status">{esc(v["notice"])}</p>' if v.get("notice") else ""
     )
+    master = '<a class="show" href="/master">Show master board</a>' if v.get("server") else ""
     if v.get("server"):
         # drawn again unless a comment is being written or read, or a column's folded tickets are
         # open; after a POST without the script the page lands on the ticket (its #t-ID), and the
@@ -5731,7 +5741,7 @@ def render_html(v: dict[str, Any]) -> str:
 <header><h1>Board · run {esc(v["run"])}</h1>
 <p class="sub">updated {esc(updated)} · reloads every {RELOAD_S}s · record: {esc(v["record"])}</p>
 <p class="sub">{esc(seats_line(v))}</p>
-<div class="chips">{chips}</div>{notice}</header>
+<div class="chips">{chips}</div>{master}{notice}</header>
 <section><h2>Report cards</h2><div class="box"><table>{head}{"".join(seat_rows) or '<tr><td colspan="10" class="empty">no seats yet</td></tr>'}</table></div>{again}</section>
 <section><h2>Scores by model</h2><div class="box"><table>{mhead}{"".join(model_rows) or '<tr><td colspan="8" class="empty">no tickets taken yet</td></tr>'}</table></div></section>
 <section><h2>Rounds by PR</h2>{html_prs(v)}</section>
@@ -5808,6 +5818,14 @@ def cmd_cards(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def of_plan(plan: dict[str, Any]) -> str:
+    """A plan's own grade as text, and what it counts as where the person graded the whole run it is of."""
+    points = plan.get("points")
+    total = plan.get("total", points)
+    more = "" if total == points else f"; with {human.name()}'s grade of the run this counts as {total:g}"
+    return f"{plan['grade']}, {plan['why']}{more}"
+
+
 def entry_lines(g: dict[str, Any], whose: str) -> list[str]:
     """One entry of the grades table as text."""
     about = [f"PR {g['pr']}" if g["pr"] else "", f"{g['effort']} effort" if g["effort"] else "", g["work"], g["difficulty"]]
@@ -5815,9 +5833,12 @@ def entry_lines(g: dict[str, Any], whose: str) -> list[str]:
     if g.get("counted") is False:  # from before parts had letters
         worth += ", not counted: nobody gave it,"
     out = [f"  - {worth} {whose}: {', '.join(filter(None, about)) or 'nothing said of it'}"]
+    if own := g.get("person"):
+        out.append(f"    {human.name()}'s own grade: {letter(own['points'])}{', ' + own['why'] if own['why'] else ''}; "
+                   f"with it this counts as {g['total']:g}")
     out += [f"    {p['part']}: {p['grade']}, {p['why']}" for p in g.get("parts") or []]
     if g.get("plan"):
-        out.append(f"    its plan: {g['plan']['grade']}, {g['plan']['why']}")
+        out.append(f"    its plan: {of_plan(g['plan'])}")
     out += [f"    {k.replace('_', ' ')}: {g[k]}" for k in ("strengths", "weaknesses", "what_happened") if g[k]]
     return out + [f"    {d['points']:+g}{' in ' + d['part'] if d.get('part') else ''}: {d['why']}"
                   for d in (*g["deductions"], *g["given_back"])]  # fmt: skip

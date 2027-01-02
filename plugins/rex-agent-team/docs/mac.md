@@ -59,7 +59,7 @@ If you ran the team on files first, give its lineup a `store` and `launch/mac` s
 
 The board at `http://127.0.0.1:8897/` is bound to this Mac by default. Set `board_bind` and `board_port` in `lineups/mac.json` to change its address. A loopback board accepts its configured address, `localhost`, and valid `*.localhost` names on its listening port.
 
-Each page load is drawn fresh from the database. The page draws itself again every 10 seconds, except while a comment box is open or holds text, or a column's `and N more` is open. `/board.md` serves the same content as markdown. In a terminal: `board.py show` and `board.py cards`; from a shell outside the team's tabs, add `--run <run folder>`.
+Each page load is drawn fresh from the database. The page draws itself again every 10 seconds, except while a comment box is open or holds text, or a column's `and N more` is open. `/board.md` serves the same content as markdown, and **Show master board** opens the [graded work of every lane](../README.md#the-board-and-comments). In a terminal: `board.py show` and `board.py cards`; from a shell outside the team's tabs, add `--run <run folder>`.
 
 Every ticket has a comments line (`add a comment`, or `N comments`). Done and Not ready yet show their newest 20 cards; the rest are under `and N more` at the foot of the column. Open the line, write, and press **Add comment**:
 
