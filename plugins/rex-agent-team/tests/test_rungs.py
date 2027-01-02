@@ -82,10 +82,13 @@ def lane_lineup(tmp_path, roster, without=""):
 
 
 @pytest.mark.parametrize("roster", sorted((LANES / "rosters").glob("*.json")), ids=lambda p: p.stem)
-def test_every_seat_of_a_lane_roster_sits_on_a_rung(roster, tmp_path):
+def test_every_seat_of_a_lane_roster_sits_on_a_rung_or_the_roster_has_none(roster, tmp_path):
     lineup, seats = lane_lineup(tmp_path, roster)
-    assert list(lineup["rungs"]) == RUNGS
-    assert {n for names in lineup["rungs"].values() for n in names} == {s["model_window"] for s in seats}
+    if json.loads(roster.read_text()).get("rungs") == {}:  # the orchestrator picks who takes what
+        assert lineup["rungs"] == {}
+    else:
+        assert list(lineup["rungs"]) == RUNGS
+        assert {n for names in lineup["rungs"].values() for n in names} == {s["model_window"] for s in seats}
     assert (lineup["board_port"], orchestra.board.live_view_port(tmp_path)) == (1, 2)  # the board's button opens it
 
 

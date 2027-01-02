@@ -7,12 +7,8 @@
     "command": "agy --dangerously-skip-permissions --model {model}"
   },
   "rungs": {
-    "XHIGH": [
-      "neon"
-    ],
-    "HIGH": [
-      "neon"
-    ],
+    "XHIGH": [],
+    "HIGH": [],
     "MEDIUM": [
       "terra",
       "grok",

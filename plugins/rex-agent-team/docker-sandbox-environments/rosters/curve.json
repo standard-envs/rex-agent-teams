@@ -7,10 +7,28 @@
     "command": "agy --dangerously-skip-permissions --model {model}"
   },
   "rungs": {
-    "XHIGH": ["opus", "neon", "astra", "astra2"],
-    "HIGH": ["opus", "neon", "astra", "sol", "astra2"],
-    "MEDIUM": ["sonnet", "terra", "grok", "grok2", "helium"],
-    "LOW": ["haiku", "luna"]
+    "XHIGH": [
+      "opus",
+      "neon",
+      "astra",
+      "astra2"
+    ],
+    "HIGH": [
+      "opus",
+      "neon",
+      "astra",
+      "sol",
+      "astra2"
+    ],
+    "MEDIUM": [
+      "terra",
+      "grok",
+      "grok2",
+      "helium"
+    ],
+    "LOW": [
+      "haiku"
+    ]
   },
   "seats": [
     {
