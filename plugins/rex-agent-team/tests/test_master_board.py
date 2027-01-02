@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 import sys
 import urllib.request
@@ -180,6 +181,15 @@ def test_only_a_served_board_has_the_button(served, prun):
     assert "Show master board</a>" in urllib.request.urlopen(served, timeout=5).read().decode()
     events = board.read_events(prun)[0]
     assert "Show master board</a>" not in board.views(prun, events, server=False)[1]
+
+
+def test_a_lanes_board_has_a_button_to_the_live_view_of_its_browsers(served, prun):
+    page = lambda: urllib.request.urlopen(served, timeout=5).read().decode()  # noqa: E731
+    assert "Show live view" not in page()  # a team on your own machine has none
+    lineup = prun / "lineup.json"
+    had = json.loads(lineup.read_text()) if lineup.exists() else {}
+    lineup.write_text(json.dumps(had | {"live_view_port": 16592}))
+    assert '<a class="show" href="http://127.0.0.1:16592/" target="_blank" rel="noopener">Show live view</a>' in page()
 
 
 def test_board_models_gives_the_persons_grade_too(prun, grades, capsys):

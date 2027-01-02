@@ -74,7 +74,7 @@ def lane_lineup(tmp_path, roster, without=""):
     start = (LANES / "bin" / "lane-start").read_text()
     step = start[start.index('jq --arg l "$lane"') : start.index("run=/opt/lane/plugin")].replace("/opt/lane/lane.json", str(LANES / "lane.json"))
     roster_a = PLUGINS / "rex-agent-team" / "lineups" / "mac-roster.json"
-    script = f'set -e; lane=x port=1; roster=$(lane-roster "{roster_a}"); {step}'
+    script = f'set -e; lane=x port=1 view=2; roster=$(lane-roster "{roster_a}"); {step}'
     subprocess.run(["bash", "-c", script], env=env, check=True)
     raw, seats = orchestra.load_lineup(tmp_path / ".lane.json")
     (tmp_path / "lineup.json").write_bytes(raw)
@@ -86,6 +86,7 @@ def test_every_seat_of_a_lane_roster_sits_on_a_rung(roster, tmp_path):
     lineup, seats = lane_lineup(tmp_path, roster)
     assert list(lineup["rungs"]) == RUNGS
     assert {n for names in lineup["rungs"].values() for n in names} == {s["model_window"] for s in seats}
+    assert (lineup["board_port"], orchestra.board.live_view_port(tmp_path)) == (1, 2)  # the board's button opens it
 
 
 def test_roster_e_tiers_claude_seats_by_model_and_effort_under_roster_as_orchestrator(tmp_path):

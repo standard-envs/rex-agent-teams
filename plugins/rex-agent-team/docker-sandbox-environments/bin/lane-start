@@ -184,14 +184,18 @@ grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
 [[ ! -s ~/.lane-carry ]] ||
     psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f /opt/lane/carry-in.sql < ~/.lane-carry
 port=$((20000 + $(printf %s "$lane" | cksum | cut -d" " -f1) % 10000))
+view=$((port - 10000))  # the live view of every seat's browser (lane-view), where ./lane looks for it too
+echo "export LANE_VIEW=http://127.0.0.1:$view/" >> ~/.lane-env
 if [[ -n ${SE_NAME-} ]]; then
-    curl -q --noproxy '*' --max-time 1 --fail --silent \
-        -H 'Content-Type: application/json' --data "{\"name\": \"Board\", \"port\": $port}" \
-        http://127.0.0.1:7070/ports >/dev/null 2>&1 || true
+    for named in "\"Board\", \"port\": $port" "\"Live view\", \"port\": $view"; do
+        curl -q --noproxy '*' --max-time 1 --fail --silent \
+            -H 'Content-Type: application/json' --data "{\"name\": $named}" \
+            http://127.0.0.1:7070/ports >/dev/null 2>&1 || true
+    done
 fi
 # LANE_WITHOUT: the seats to leave out, by their names in the roster (model_window). A roster with seats of its own
 # brings the `rungs` that name them, in place of lane.json's.
-jq --arg l "$lane" --argjson p "$port" --arg r "$roster" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
+jq --arg l "$lane" --argjson p "$port" --argjson v "$view" --arg r "$roster" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .live_view_port = $v | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
     | .rungs = ($own[0].rungs // .rungs) | .without as $w | .rungs |= map_values(. - $w)' /opt/lane/lane.json > ~/.lane.json
 run=/opt/lane/plugin/templates/team-run/team.toml
 # LANE_REVIEW: the command that reviews a ticket before its first push.
@@ -225,6 +229,7 @@ rex server start >/dev/null 2>&1 || true
 export LANE_USAGE_RUN=/dev/shm/lane-usage.run
 rm -f "$LANE_USAGE_RUN" || echo "lane-start: could not clear the previous alert target" >&2
 nohup lane-usage >/dev/null 2>&1 </dev/null &
+nohup lane-view "$view" >/dev/null 2>&1 </dev/null &
 if [[ -z $launch_prompt ]]; then
     AGENT_TEAM_MAC_LINEUP=~/.lane.json exec /opt/lane/plugin/launch/mac "$dir" --workspace "$lane"
 fi

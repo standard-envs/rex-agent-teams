@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parents[1] / "docker-sandbox-environments"
 
 
 @pytest.mark.parametrize("reply", [204, 404])
-def test_lane_start_reports_board_port(tmp_path, reply):
+def test_lane_start_reports_the_ports_of_the_board_and_the_live_view(tmp_path, reply):
     start = (HERE / "bin/lane-start").read_text()
     step = start[start.index("port=$((20000"):start.index("# LANE_WITHOUT:")]
     received = []
@@ -45,6 +45,7 @@ def test_lane_start_reports_board_port(tmp_path, reply):
             env=env, check=True, capture_output=True, text=True, timeout=3,
         )
         assert result.stdout == "26592\n" and result.stderr == ""
+        assert 'export LANE_VIEW=http://127.0.0.1:16592/' in (tmp_path / ".lane-env").read_text().splitlines()  # for every seat
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Relay) as relay:
         thread = threading.Thread(target=relay.serve_forever, args=(0.01,), daemon=True)
@@ -53,7 +54,8 @@ def test_lane_start_reports_board_port(tmp_path, reply):
             launch(relay.server_port, service=False)
             assert received == []
             launch(relay.server_port, service=True)
-            assert received == [("/ports", "application/json", {"name": "Board", "port": 26592})]
+            named = [{"name": "Board", "port": 26592}, {"name": "Live view", "port": 16592}]
+            assert received == [("/ports", "application/json", body) for body in named]
         finally:
             relay.shutdown()
             thread.join(timeout=1)

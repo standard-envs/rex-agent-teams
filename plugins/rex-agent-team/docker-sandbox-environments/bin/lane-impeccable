@@ -4,7 +4,7 @@
 # installer copies the skill and the checker's hooks from there, so a lane downloads nothing.
 set -euo pipefail
 src=~/.local/share/impeccable
-say='export IMPECCABLE_NO_UPDATE_CHECK=1 IMPECCABLE_QUESTION_DISABLED=1'  # its question page needs a user's browser
+say='export IMPECCABLE_NO_UPDATE_CHECK=1'
 # Its page checks start the lane's Chromium: without its own sandbox only where the machine forbids one (lane-browser).
 unshare -Urpnf true 2>/dev/null || say+=' PUPPETEER_DANGEROUS_NO_SANDBOX=true'
 eval "$say"

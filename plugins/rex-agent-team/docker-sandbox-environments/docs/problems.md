@@ -31,7 +31,7 @@
 | `SBX could not read Docker credentials because macOS Keychain denied access`, with another Mac in `LANE_HOST` | Docker's service is not running there, and an ssh session cannot start it | On that Mac's own screen, run `sbx ls`, which starts it |
 | `the Keychain of ... is still locked`, with another Mac in `LANE_HOST` | The password was wrong, or there was no terminal to type it in | Run the command again in a terminal, with that Mac's login password |
 | `lane: no image yet` with `LANE_HOST` set | That machine has no image of its own | `LANE_HOST=<machine> ./lane upload` |
-| `no tunnel to the board` | Another program has that port, or the lane is stopped | `./lane ls`, then `./lane board <lane>` |
+| `no tunnel to the board` or `to the live view` | Another program has that port, or the lane is stopped | `./lane ls`, then `./lane board <lane>` |
 | `could not copy ...` from `./lane` | Postgres is not running on the Mac, or the lane is stopping | `pg_isready`, then `./lane sync <lane>` |
 | `lane-done` says "not ending the lane" | The board still has a taken ticket or a started ticket with no handoff (an open PR needs only its ticket's handoff) | Tell the orchestrator to settle what it lists. To end the lane anyway, `./lane rm <lane>` |
 | The team ran `lane-done` and the lane is still up | The Mac is not copying it, or a check failed | Read `sync/<lane>.log`. If a check failed, `./lane rm <lane>` tries again. Otherwise, `./lane sync <lane>` |

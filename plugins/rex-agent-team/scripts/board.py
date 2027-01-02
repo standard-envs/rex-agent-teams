@@ -5233,6 +5233,15 @@ def write_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def live_view_port(run: Path) -> int | None:
+    """The port of the page that shows a lane's seats' browsers live, which lane-start writes in its lineup."""
+    try:
+        port = json.loads((run / "lineup.json").read_text()).get("live_view_port")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return port if isinstance(port, int) else None
+
+
 def views(
     run: Path,
     events: list[dict[str, Any]],
@@ -5244,7 +5253,7 @@ def views(
     """board.md and board.html for these events. `server` is the board server's page: each ticket
     shows its comments and a box to add one, and `notice` (a POST's outcome) is one line on top."""
     v = board_view(run, events, live)
-    v["server"], v["notice"] = server, notice
+    v["server"], v["notice"], v["live_view"] = server, notice, live_view_port(run)
     return render_md(v), render_html(v)
 
 
@@ -5707,7 +5716,10 @@ def render_html(v: dict[str, Any]) -> str:
     notice = (
         f'<p class="notice" role="status">{esc(v["notice"])}</p>' if v.get("notice") else ""
     )
-    master = '<a class="show" href="/master">Show master board</a>' if v.get("server") else ""
+    buttons = '<a class="show" href="/master">Show master board</a>' if v.get("server") else ""
+    if v.get("server") and v.get("live_view"):
+        # every way in, the sandbox service's <id>.localhost too, is a tunnel to this port of 127.0.0.1
+        buttons += f' <a class="show" href="http://127.0.0.1:{v["live_view"]}/" target="_blank" rel="noopener">Show live view</a>'
     if v.get("server"):
         # drawn again unless a comment is being written or read, or a column's folded tickets are
         # open; after a POST without the script the page lands on the ticket (its #t-ID), and the
@@ -5741,7 +5753,7 @@ def render_html(v: dict[str, Any]) -> str:
 <header><h1>Board · run {esc(v["run"])}</h1>
 <p class="sub">updated {esc(updated)} · reloads every {RELOAD_S}s · record: {esc(v["record"])}</p>
 <p class="sub">{esc(seats_line(v))}</p>
-<div class="chips">{chips}</div>{master}{notice}</header>
+<div class="chips">{chips}</div>{buttons}{notice}</header>
 <section><h2>Report cards</h2><div class="box"><table>{head}{"".join(seat_rows) or '<tr><td colspan="10" class="empty">no seats yet</td></tr>'}</table></div>{again}</section>
 <section><h2>Scores by model</h2><div class="box"><table>{mhead}{"".join(model_rows) or '<tr><td colspan="8" class="empty">no tickets taken yet</td></tr>'}</table></div></section>
 <section><h2>Rounds by PR</h2>{html_prs(v)}</section>

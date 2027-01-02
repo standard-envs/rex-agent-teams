@@ -1403,6 +1403,40 @@ def test_service_up_preserves_the_record_after_setup_failure(tmp_path, failure, 
     assert (run.returncode != 0) == (failure == "BOARD_STATUS")
 
 
+@pytest.mark.parametrize("taken", [False, True], ids=["both open", "the live view's port is taken"])
+def test_the_live_view_opens_beside_the_board_and_never_keeps_it_shut(tmp_path, taken):
+    lane_in(tmp_path)
+    asked, port = tmp_path / "asked", 20000 + int(subprocess.run(["cksum"], input=b"x", capture_output=True, check=True).stdout.split()[0]) % 10000
+    view = port - 10000  # as lane-start has it
+    env = fake(tmp_path, pgrep="exit 1", ssh=f'echo "$*" >> {asked}; [[ "$*" != *"{view}:"* ]] || exit {int(taken)}')
+    step = (tmp_path / "lane").read_text()
+    step = step[step.index("port() {"):step.index("sign_ins=")] + step[step.index("tunnel() {"):step.index("unboard() {")]
+    run = subprocess.run(["bash", "-c", f"set -euo pipefail; at() {{ echo lane.host; }}; id() {{ echo vm; }}\n{step}\nboard x"],
+                         env=env, capture_output=True, text=True)  # fmt: skip
+    assert run.returncode == 0, run.stderr
+    assert [line.split(" -L ")[1] for line in asked.read_text().splitlines()] == [f"{p}:127.0.0.1:{p} lane.host" for p in (port, view)]
+    assert f"Board of x: http://127.0.0.1:{port}/" in run.stdout
+    assert (f"http://127.0.0.1:{view}/" in run.stdout) is not taken and (str(view) in run.stderr) is taken
+
+
+def test_the_live_view_starts_again_when_it_stops(tmp_path):
+    asked = tmp_path / "asked"
+    env = fake(tmp_path, sleep=":", **{"playwright-cli": f'echo "$* $NODE_OPTIONS" >> {asked}; [[ $(wc -l < {asked}) -lt 2 ]] || kill $PPID'})
+    subprocess.run([HERE / "bin/lane-view", "16592"], env=env, capture_output=True, timeout=5)
+    asks = f"show --port 16592 --host 127.0.0.1 --require {HERE}/bin/lane-view.cjs"  # this machine alone can open it
+    assert asked.read_text().splitlines() == [asks] * 2
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node, which every lane has")
+@pytest.mark.parametrize("event", ["request", "upgrade"])
+def test_the_live_view_takes_the_address_the_sandbox_service_gives_it_and_no_other(event):
+    say = 'require("http").createServer().on(process.argv[1], r => console.log(r.headers.host, r.headers["x-forwarded-host"]))'
+    hosts = ["9f9f-31.localhost:16592", "127.0.0.1:16592", "a.localhost.example.com:16592", "example.com:16592"]
+    script = f"const s = {say}; for (const host of process.argv.slice(2)) s.emit(process.argv[1], {{ headers: {{ host }} }});"
+    run = subprocess.run(["node", "--require", HERE / "bin/lane-view.cjs", "-e", script, event, *hosts], capture_output=True, text=True)
+    assert run.stdout.splitlines() == [f"localhost:16592 {hosts[0]}"] + [f"{h} undefined" for h in hosts[1:]], run.stderr
+
+
 @pytest.mark.parametrize("state", ["", "deleted", "ended", "failed", "stopped", "saving", "stopping", "starting", "resuming"])
 def test_service_follow_revokes_host_keys_only_on_terminal_exit(tmp_path, state):
     """Remove the original key on each configured host without SSH to the sandbox."""
@@ -4943,7 +4977,8 @@ def test_impeccable_is_installed_from_the_image_for_every_cli_and_told_to_every_
     told = (IMPECCABLE / "team.md").read_text()
     assert brief.read_text() == f"# Brief\n\n{told}\n## The board\n\nWork.\n"
     shell = subprocess.run(["bash", "-c", f". {home}/.lane-env; env"], env={}, capture_output=True, text=True).stdout.split()
-    assert {"IMPECCABLE_NO_UPDATE_CHECK=1", "IMPECCABLE_QUESTION_DISABLED=1"} <= set(shell)
+    assert "IMPECCABLE_NO_UPDATE_CHECK=1" in shell
+    assert not [s for s in shell if s.startswith("IMPECCABLE_QUESTION")]  # off, a seat could not show the user its choices
     assert ("PUPPETEER_DANGEROUS_NO_SANDBOX=true" in shell) is not sandbox  # as lane-browser
 
 

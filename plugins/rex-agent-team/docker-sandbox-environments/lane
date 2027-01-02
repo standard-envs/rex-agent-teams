@@ -170,14 +170,22 @@ sign_in() {  # <lane> <name>: one browser sign-in for every seat's lane-browser 
     printf '%s\n' "$state" |
         inside -i "$1" bash -lc 'umask 077; cat > $HOME/"$0".json && echo "$0.json is in, for lane-browser"' "$2"
 }
-board() {  # over SSH, so only this Mac can open it
-    local vm at p
+tunnel() {  # <its ssh address> <port>: over SSH, so only this Mac can open it
+    pgrep -qf -- "-L $2:127.0.0.1:$2 $1" ||
+        ssh -fN -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L "$2:127.0.0.1:$2" "$1" </dev/null >/dev/null 2>&1
+}
+board() {  # the board, and the live view of its seats' browsers (bin/lane-view), which never keeps the board shut
+    local vm at p view
     vm=${2:-$(id "$1")}
     at=$(at "$1" "$vm") p=$(port "$1")
-    pgrep -qf -- "-L $p:127.0.0.1:$p $at" ||
-        ssh -fN -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L "$p:127.0.0.1:$p" "$at" </dev/null >/dev/null 2>&1 ||
-        { echo "lane: no tunnel to the board of $1 (is port $p in use on this Mac?)" >&2; return 1; }
+    view=$((p - 10000))
+    tunnel "$at" "$p" || { echo "lane: no tunnel to the board of $1 (is port $p in use on this Mac?)" >&2; return 1; }
     echo "Board of $1: http://127.0.0.1:$p/"
+    if tunnel "$at" "$view"; then
+        echo "Live view of its seats' browsers: http://127.0.0.1:$view/"
+    else
+        echo "lane: no tunnel to the live view of $1 (is port $view in use on this Mac?)" >&2
+    fi
 }
 unboard() { pkill -f -- "-L [0-9.:]+ $1" || true; }  # <its ssh address>
 # LANE_SSH_HOSTS: hosts this Mac reaches by their name in its ssh config, such as a build machine on the lane's Tailscale
