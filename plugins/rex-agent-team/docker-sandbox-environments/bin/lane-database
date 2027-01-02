@@ -37,7 +37,8 @@ def main() -> None:
     passes.write_text("\n".join([line, *kept]) + "\n")
     # A machine that went to sleep answers nothing: give up on a connection in 10 seconds, and on a silent one in 30.
     options = quote(f"-c search_path=team -c lanes.vm={vm}", safe="")
-    address = (f"postgresql://{quote(user, safe='')}@{host}:{port}/{db}?options={options}"
+    given = url.query and f"{url.query}&"  # such as sslmode
+    address = (f"postgresql://{quote(user, safe='')}@{host}:{port}/{db}?{given}options={options}"
                "&connect_timeout=10&keepalives_idle=15&keepalives_interval=5&keepalives_count=3&tcp_user_timeout=30000")
     pg.run(address, "select start(:'vm', :'lane');", vm=vm, lane=lane)
     print(address)

@@ -59,9 +59,9 @@ create or replace view public.record as
 create or replace function team.start(lane_vm text, lane_name text) returns void as $$
 begin
     insert into public.lane (vm, name) values (lane_vm, lane_name) on conflict (vm) do update set copied = now();
-    with gone as (delete from team.seats where team = lane_name and vm is distinct from lane_vm returning *)
+    with gone as (delete from team.seats where team = lane_name and vm <> lane_vm returning *)
     insert into public.record_copied (vm, tbl, key, row, copied)
-        select vm, 'seats', team || '/' || tab, to_jsonb(gone) - '{vm,copied}'::text[], copied from gone where vm is not null
+        select vm, 'seats', team || '/' || tab, to_jsonb(gone) - '{vm,copied}'::text[], copied from gone
         on conflict (vm, tbl, key) do update set row = excluded.row, copied = excluded.copied;
 end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
@@ -291,11 +291,15 @@ do $$ begin
     end if;
 end $$;
 create or replace view team.master_grades as select * from public.master_grades;
--- The login in LANES_DATABASE_URL adds and updates, and cannot delete: nothing a lane does can remove a row here.
+-- The login in LANES_DATABASE_URL adds and updates rows of the teams' tables alone, and cannot delete any.
+revoke execute on function team.start(text, text) from public;
 do $$ begin
     if exists (select from pg_roles where rolname = 'lanes_writer') then
         grant usage on schema team to lanes_writer;
-        grant select, insert, update on all tables in schema team to lanes_writer;
+        grant select on all tables in schema team to lanes_writer;
+        grant insert, update on team.runs, team.seats, team.events, team.ledger, team.messages, team.logbook, team.notes, team.comments,
+            team.sessions, team.grades to lanes_writer;
+        grant execute on function team.start(text, text) to lanes_writer;
         grant usage on all sequences in schema team to lanes_writer;
     end if;
 end $$;
