@@ -179,10 +179,13 @@ grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
 # The team's record is Postgres: the one LANES_DATABASE_URL names, shared with every other lane, or else one in this VM.
 # Shared, it has the history of this board already, under the lane's name. The board gets the port ./lane on the Mac works out from the
 # same name: the page takes comments only at its own port, so the tunnel has to use it at both ends.
+# ./lane sends a lane on the sandbox service that address as the launch's own file, ~/.lane-carry, ahead of a saved one.
 store=$(jq -r .store /opt/lane/lane.json)
+[[ ! -s ~/.lane-carry ]] || carried=$(sed -n '1{s/^LANES_DATABASE_URL=//p;q;}' ~/.lane-carry)
+LANES_DATABASE_URL=${carried:-${LANES_DATABASE_URL-}}
 if [[ -n ${LANES_DATABASE_URL-} ]]; then
-    store=$(lane-database "$lane")
-    unset LANES_DATABASE_URL
+    store=$(LANES_DATABASE_URL=$LANES_DATABASE_URL lane-database "$lane")
+    unset LANES_DATABASE_URL LANE_VM
 else
     /opt/lane/plugin/server/setup-db
 fi

@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `./lane up` gives a lane on the sandbox service or in a plain Docker container the database address in `.env` (`LANES_DATABASE_URL`), so it works straight in your `lanes` Postgres with nothing to save on the service. `LANE_PROMPT` sends the orchestrator its first message, so one command starts a team and its work.
 - A lane on the sandbox service can work straight in your `lanes` Postgres, with none of its own: save `LANES_DATABASE_URL` once as a plain key on the service, and `./lane build` gives it to every lane. Every team's rows are there as they are written, with no copy to start. A name used before goes on with its last board. A team waits while the database cannot be reached, and its login cannot delete. [Setup](plugins/rex-agent-team/docker-sandbox-environments/docs/setup.md).
 - The orchestrator of the `control-pane`, `front-end` and `harbor` rosters runs on high reasoning, as in the other Neon-led rosters.
 - A lane started from the sandbox service's site gets your saved browser sign-ins when you run `./lane board` or `./lane sync` on it, and its orchestrator is told. Only `./lane up` sent them before, so a team launched there could not check a page behind a login.

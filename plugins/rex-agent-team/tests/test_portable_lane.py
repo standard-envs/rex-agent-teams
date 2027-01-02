@@ -817,6 +817,22 @@ def test_docker_up_gives_the_lane_a_made_up_slack_token_for_what_its_listener_ca
         assert "S3CRET" not in text
 
 
+def test_docker_up_pipes_the_database_address_and_the_first_prompt(tmp_path):
+    """A lane that works in this Mac's database gets no copy of the history, which is there already."""
+    lane_in(tmp_path)
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env").write_text("LANE_RUNTIME=docker\nLANE_HOST=box\nLANE_REPO=o/r\nLANES_DATABASE_URL=postgresql://w:s3cret@h/lanes\n")
+    env = fake(tmp_path, docker=fake_docker(has_overlay=True), ssh=TO_BOX, curl="", gh="exit 1", createdb="", rex="", pgrep="exit 1", nohup="",
+               psql='echo "$*" >> "$HOME/psql-log"; cat >/dev/null')
+    run = subprocess.run([tmp_path / "lane", "up", "x"], env=env | {"LANE_PROMPT": "Take issue 12"}, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    piped = (tmp_path / "exec-stdin").read_text()
+    assert "export LANES_DATABASE_URL=postgresql://w:s3cret@h/lanes LANE_VM=a1b2c3d4e5f6@docker.box\n" in piped
+    assert "export SE_PROMPT=Take\\ issue\\ 12\n" in piped
+    assert "carry-out.sql" not in (tmp_path / "psql-log").read_text()
+    assert "s3cret" not in run.stdout + run.stderr + (tmp_path / "docker-log").read_text()
+
+
 def test_docker_up_shares_the_folders_of_lane_mounts_with_the_lane_alone(tmp_path):
     """Each is at its own path in the lane, with Docker's options after a colon. The container with the keys gets none."""
     lane_in(tmp_path)

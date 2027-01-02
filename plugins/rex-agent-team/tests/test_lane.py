@@ -1370,7 +1370,8 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
         se="""echo "se $*" >> "$HOME/log"
             case "$*" in
                 "sandbox ls --json") cat "$HOME/rows"; [[ ! -f $HOME/next ]] || mv "$HOME/next" "$HOME/rows" ;;
-                "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
+                "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; [[ $* != *--carry-in* ]] || cp -p "${!#}" "$HOME/carried"
+                    cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
                 "sandbox secret ls --json") echo "${SAVED_KEYS-[]}"; [[ -n ${SAVED_KEYS-[]} ]] ;;
                 "sandbox build "*) cp "$3/se.toml" "$HOME/built.toml" ;;
                 "sandbox exec "*'cat $HOME/.lane-sign-ins'*) echo "$SIGN_INS" ;;
@@ -1553,6 +1554,36 @@ def test_service_up_uses_returned_name_and_requested_repo(tmp_path):
     assert sum("sync/mac.sql" in call and "name=x-2" in call for call in calls) == 1
     assert "Board of x-2:" in run.stdout and f"x-2,ssh://{SANDBOX}.sandbox," in (tmp_path / "lanes.csv").read_text()
     assert not any(word in "\n".join(calls) for word in ("sbx ", "carry-out.sql", ".lane-carry", "lane-start", "lane-join"))
+
+
+def test_service_up_sends_the_database_address_and_the_first_prompt(tmp_path):
+    """The address goes beside the launch, in a file of its own that is gone after it: on no command line, in no image."""
+    address = "postgresql://lanes_writer:s3cret@100.64.0.1/lanes"
+    (tmp_path / ".env").write_text("LANES_DATABASE_URL=\n")  # as in the example; the one given with the command wins
+    run, calls = service_lane(tmp_path, "up", "x", "owner/repo", LANES_DATABASE_URL=address, LANE_PROMPT="Take issue 12, then stop")
+    assert run.returncode == 0, run.stderr
+    (create,) = [c for c in calls if c.startswith("se sandbox create ")]
+    sent = Path(create.split(" --carry-in ")[1])
+    assert " --prompt Take issue 12, then stop " in create and not sent.exists() and sent == sent.resolve()
+    assert (carried := tmp_path / "carried").read_text() == f"LANES_DATABASE_URL={address}\n"
+    assert carried.stat().st_mode & 0o777 == 0o600
+    assert "s3cret" not in "\n".join(calls) + run.stdout + run.stderr
+
+
+@pytest.mark.parametrize("carried, saved, asked", [
+    ("LANES_DATABASE_URL=postgresql://w:p%3Aw@h/lanes\n", "postgresql://saved/lanes", "postgresql://w:p%3Aw@h/lanes"),
+    ("\\set a 1\n", "", ""), (None, "postgresql://saved/lanes", "postgresql://saved/lanes"), (None, "", "")])
+def test_lane_start_takes_the_database_address_its_launch_carried(tmp_path, carried, saved, asked):
+    script = (HERE / "bin/lane-start").read_text()
+    block = script[script.index("store=$(jq -r .store"):script.index("# The team is the lane's name")]
+    if carried:
+        (tmp_path / ".lane-carry").write_text(carried)
+    env = fake(tmp_path, jq="echo postgresql:///own", **{"lane-database": 'echo "$1 $LANES_DATABASE_URL" > "$HOME/asked"; echo shared'})
+    run = subprocess.run(["bash", "-c", "set -euo pipefail; lane=billing; " + block.replace("/opt/lane/plugin/server/setup-db", "true")
+                          + '\necho "$store ${LANES_DATABASE_URL-}"'], capture_output=True, text=True, timeout=10,
+                         env=env | ({"LANES_DATABASE_URL": saved} if saved else {}))
+    assert run.stdout == ("shared \n" if asked else "postgresql:///own \n"), run.stderr
+    assert not asked or (tmp_path / "asked").read_text() == f"billing {asked}\n"
 
 
 @pytest.mark.parametrize("command", ["build", "upload"])
@@ -3866,7 +3897,7 @@ def test_the_repos_setup_gets_none_of_the_lanes_logins(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
     (repo / "tool/setup.sh").write_text(f"env > {tmp_path}/seen; mkdir -p node_modules && touch node_modules/.modules.yaml\n")
     logins = ["GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY",
-              "CLAUDE_CODE_OAUTH_TOKEN", "LANE_CODEX_TOKEN", "LANE_AGY_TOKEN", "CURSOR_AUTH_TOKEN", "LANE_PROXY_KEY", "LANE_TAILSCALE_KEY"]  # fmt: skip
+              "CLAUDE_CODE_OAUTH_TOKEN", "LANE_CODEX_TOKEN", "LANE_AGY_TOKEN", "CURSOR_AUTH_TOKEN", "LANE_PROXY_KEY", "LANE_TAILSCALE_KEY", "LANES_DATABASE_URL"]  # fmt: skip
     run = lane_ready(repo, env | {v: "s3cret" for v in logins} | {"NODE_EXTRA_CA_CERTS": "/etc/ca.pem"})
     assert run.returncode == 0, run.stderr
     seen = (tmp_path / "seen").read_text()

@@ -917,9 +917,9 @@ site_sign_ins() {  # <lane>: send the saved sign-ins it does not list yet; one t
     [[ -z $new ]] || tell_sign_in "$vm" "$1" "$new"
 }
 service_stage() (  # <build | create> [options]: upload a fresh context even when the lane name is unchanged
-    local stage saved
+    local stage saved carry=
     stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-service.XXXXXX") || exit
-    trap 'rm -rf -- "$stage"' EXIT
+    trap 'rm -rf -- "$stage" ${carry:+"$carry"}' EXIT
     roster_settings
     "$here/build" stage "$stage" || exit  # create captures stdout, where Bash can turn off errexit
     # Listed only once it is saved: the service refuses a launch that lacks a listed key.
@@ -931,6 +931,13 @@ service_stage() (  # <build | create> [options]: upload a fresh context even whe
     fi
     # Lanes that write here themselves (LANES_DATABASE_URL) need the tables this image's plugin uses.
     setup >&2 || echo "lane: the tables in $db could not be brought up to date; a lane that writes to it may fail" >&2
+    # .env's own address goes beside the launch and never in the image: the service puts it in the lane's ~/.lane-carry
+    # before lane-start runs. se follows no link on the file's way, and a Mac's temporary folder is behind one.
+    if [[ $1 == create && -n ${LANES_DATABASE_URL-} ]]; then
+        carry=$(mktemp "$(cd -- "${TMPDIR:-/tmp}" && pwd -P)/lane-carry.XXXXXX") || exit
+        printf 'LANES_DATABASE_URL=%s\n' "$LANES_DATABASE_URL" > "$carry" || exit
+        set -- "$@" --carry-in "$carry"
+    fi
     se sandbox "$1" "$stage" "${@:2}"
 )
 service_up() {  # <board> <repo>: the service starts lane-start in its clone
@@ -938,7 +945,7 @@ service_up() {  # <board> <repo>: the service starts lane-start in its clone
     [[ $ttl =~ ^(([0-9]+)h)?(([0-9]+)m)?$ ]] ||
         { echo "lane: give LANE_TTL in hours and minutes, such as 8h, 90m or 1h30m" >&2; return 2; }
     minutes=$((10#${BASH_REMATCH[2]:-0} * 60 + 10#${BASH_REMATCH[4]:-0}))
-    answer=$(LANE_REPO="$2" service_stage create --name "$1" --repo "$2" --ttl "${minutes}m" --json)
+    answer=$(LANE_REPO="$2" service_stage create --name "$1" --repo "$2" --ttl "${minutes}m" --json ${LANE_PROMPT:+--prompt "$LANE_PROMPT"})
     name=$(jq -er '.name' <<<"$answer")
     vm=$(jq -er '.sandbox_id' <<<"$answer")
     echo "Created $name ($vm). Billing may continue if setup fails. Check se sandbox ls."
@@ -1242,9 +1249,14 @@ EOF
         # By itself, so that nothing lane-start runs can read the Tailscale key.
         [[ -z $host ]] || printf '%s' "$LANE_TAILSCALE_KEY" | dock exec -i "$2" bash -lc 'exec lane-join "$0" "$1" "$2"' "$2" "$host" "$port"
         # The board's history, from the last lane of this name as this Mac saved it; lane-start loads it before any seat starts.
+        # A plain Docker lane given LANES_DATABASE_URL works in this database itself, where that history is already.
         setup
-        psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
-            dock exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
+        if [[ $runtime == docker && -n ${LANES_DATABASE_URL-} ]]; then
+            keys+=$'\n'"export LANES_DATABASE_URL=$(printf %q "$LANES_DATABASE_URL") LANE_VM=$(printf %q "$(id "$2")")"
+        else
+            psql -XqAt -v ON_ERROR_STOP=1 -v name="$2" -d "$db" -f "$here/sync/carry-out.sql" |
+                dock exec -i "$2" bash -lc 'umask 077; cat > ~/.lane-carry; echo "$(wc -l < ~/.lane-carry) rows of history for this board"'
+        fi
         # What the last lane of this name never pushed (sync/pack.sh), from its newest save: the orchestrator fetches from it.
         # Kept out of the clone, as the lane wrote it: a file under .git could run there.
         last=
@@ -1271,6 +1283,7 @@ EOF
             echo "lane: this run's eval has no Linear board to start from; ./lane linear copies it as it stands now" >&2
         # Docker gives the lane its stand-in for the token; ./secrets sent it.
         [[ $runtime != sbx || -z ${LANE_SLACK_TOKEN-} || -z ${LANE_SLACK_USER-} ]] || keys+=$'\n'"export TEAM_SLACK_USER=$(printf %q "$LANE_SLACK_USER")"
+        [[ -z ${LANE_PROMPT-} ]] || keys+=$'\n'"export SE_PROMPT=$(printf %q "$LANE_PROMPT")"
         # The logins Docker's cloud will not hold go in on this pipe; lane-start keeps them in ~/.lane-env.
         printf '%s\n' "$keys" | dock exec -i "$2" bash -lc \
             'eval "$(cat)"; touch ~/.lane-env; chmod 600 ~/.lane-env; exec lane-start "$0" "$1" </dev/null' "$2" "$repo"

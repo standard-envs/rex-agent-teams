@@ -86,7 +86,7 @@ You need an Apple silicon Mac, a git clone of this repo, and the tools in [step 
 [Setting up a Mac for lanes](docs/setup.md) has each step in order: what it is for, the commands, and a check that shows it worked. In short:
 
 1. Install Git, Docker, `sbx`, Rex and its `rex` command, `jq`, `gh`, Node and Python 3.14 or newer.
-2. Run Postgres 18 on the Mac. `./lane` makes the `lanes` database in it (`LANE_DB`); each lane has its own Postgres on port 5433, unless it [works straight in that one](docs/setup.md) (`LANES_DATABASE_URL`, on the sandbox service).
+2. Run Postgres 18 on the Mac. `./lane` makes the `lanes` database in it (`LANE_DB`); each lane has its own Postgres on port 5433, unless it [works straight in that one](docs/setup.md) (`LANES_DATABASE_URL`).
 3. Sign in to GitHub with `gh auth login`.
 4. Sign in to Docker and let SSH reach its cloud. The second command adds one `Include` line to `~/.ssh/config`.
    ```
