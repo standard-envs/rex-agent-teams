@@ -56,7 +56,13 @@ def test_a_call_waits_for_a_database_that_is_away_and_then_runs_once(tmp_path, m
 
 def test_a_login_the_server_refuses_is_not_waited_for(tmp_path, monkeypatch):
     fake = tmp_path / "psql"
-    fake.write_text("""#!/bin/bash\necho 'psql: error: connection to server at "mac" (100.64.0.1), port 5432 failed: FATAL:  password authentication failed' >&2; exit 2\n""")
+    fake.write_text("""#!/bin/bash
+cat >&2 <<'END'
+psql: error: connection to server at "mac" (fd7a::1), port 5432 failed: Connection refused
+connection to server at "mac" (100.64.0.1), port 5432 failed: FATAL:  password authentication failed
+END
+exit 2
+""")
     fake.chmod(0o755)
     monkeypatch.setenv("AGENT_TEAM_PSQL", str(fake))
     with pytest.raises(pg.PgError, match="password authentication failed"):

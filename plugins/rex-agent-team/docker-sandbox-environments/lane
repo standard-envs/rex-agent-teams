@@ -267,7 +267,7 @@ setup() {
     psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$here/sync/setup.sql" 2>&1 >/dev/null | { grep -v NOTICE || true; }
 }
 # Whether a lane writes its record in this database itself (LANES_DATABASE_URL), so that there is nothing to copy.
-writes_here() { [[ $(psql -XqAt -v vm="$1" -d "$db" <<<"select exists (select from team.runs where vm = :'vm')" 2>/dev/null) == t ]]; }  # <vm id>
+writes_here() { [[ $(psql -XqAt -v vm="$1" -d "$db" <<<"select shared from lane where vm = :'vm'" 2>/dev/null) == t ]]; }  # <vm id>
 # About 1 in 25 ssh connections to a lane fail before they connect: Docker's sbx makes each one's certificate as it
 # opens, and ssh then reports "identity_sign: private key ... contents do not match public" (2026-12-15). ssh exits
 # 255 for that and for no connection at all, so a save or a copy tries again that many more times, 3 seconds apart.

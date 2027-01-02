@@ -10,6 +10,7 @@ alter table lane add column if not exists seen bigint not null default 0;  -- wh
 -- Each seat's CLI sessions, oldest first, as {"orchestrator": ["<id>"], "agent3": ["<id>", "<id after a /clear>"]}:
 -- the saved session logs that are that seat's. mac.sql sets it from the copied rows at every copy.
 alter table lane add column if not exists agents jsonb not null default '{}';
+alter table lane add column if not exists shared boolean not null default false;  -- it writes its rows here itself (team.start)
 -- A lane's rows are in one of two places, and `record` reads both as one. `record_copied` has those brought from a lane
 -- that keeps its record in a Postgres of its own. The tables in schema `team` have those a lane writes here itself
 -- (LANES_DATABASE_URL); they are the plugin's own (schema/), each row with the lane that wrote it last and when.
@@ -58,7 +59,7 @@ create or replace view public.record as
 -- one's go with the copied rows first, where they stay that lane's.
 create or replace function team.start(lane_vm text, lane_name text) returns void as $$
 begin
-    insert into public.lane (vm, name) values (lane_vm, lane_name) on conflict (vm) do update set copied = now();
+    insert into public.lane (vm, name, shared) values (lane_vm, lane_name, true) on conflict (vm) do update set copied = now(), shared = true;
     with gone as (delete from team.seats where team = lane_name and vm <> lane_vm returning *)
     insert into public.record_copied (vm, tbl, key, row, copied)
         select vm, 'seats', team || '/' || tab, to_jsonb(gone) - '{vm,copied}'::text[], copied from gone
@@ -67,9 +68,12 @@ end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
 -- For reading. vm tells apart two lanes that had one name. A lane starts with the board's history from the
 -- last lane of its name (carry-out.sql), so the newest lane of a name holds all of it, and the rows it carried
--- are under each lane that had them: join `newest` on (lane, vm) to read each once.
+-- are under each lane that had them: join `newest` on (lane, vm) to read each once. Lanes that write here themselves
+-- carry nothing: those of one name have one board, each row under the lane that wrote it, so `newest` has them all.
 create or replace view newest as
-    select distinct on (name) name as lane, vm from lane order by name, first desc;
+    select l.name as lane, l.vm from lane l
+        join (select distinct on (name) name, vm, shared from lane order by name, first desc) last using (name)
+        where l.vm = last.vm or (l.shared and last.shared);
 create or replace view messages as
     select l.name as lane, r.vm, (r.key)::bigint as n, r.row->'body'->>'utc' as utc, r.row->'body'->>'from' as sender,
            r.row->'body'->>'to' as seat, r.row->'body'->>'text' as text
@@ -264,6 +268,7 @@ create or replace trigger saved_notify after insert on saved for each row execut
 -- What mac.sql does after each copy, for the rows a lane writes here itself: each seat's sessions, and the grades added up.
 create or replace function team.sessions_of() returns trigger as $$
 begin
+    perform from public.lane where vm = new.vm for update;  -- of two seats that start at once, the second lists the first's too
     update public.lane set agents = coalesce((
         select jsonb_object_agg(seat, ids) from (
             select seat, jsonb_agg(session_id order by started, session_id) as ids from team.sessions where vm = new.vm group by 1) s), '{}')

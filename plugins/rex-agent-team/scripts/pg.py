@@ -32,7 +32,8 @@ SETUP_HINT = (
     "is Postgres set up? run launch/server --setup-db on the server, launch/mac --setup-db on a Mac"
 )
 NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
-AWAY = re.compile(r"connection to server at .* failed: (?!FATAL|ERROR)")  # never got through, rather than refused by the server
+AWAY = re.compile(r"connection to server at .* failed: ")  # never got through, at any of the host's addresses
+REFUSED = re.compile(r"\b(FATAL|ERROR): +(?!the database system is )")  # turned away, and not for a server still starting up
 AGAIN = 5  # seconds between two tries
 BIG = 65536  # a value longer than this goes to psql through a file, not the command line
 # postgresql@18 is keg-only: without the link there is no psql on PATH
@@ -73,7 +74,7 @@ def psql(dsn: str, sql: str, values: dict[str, Any], single: bool = False) -> st
                 raise PgError(f"cannot run {exe[0]}: {e.strerror}; {SETUP_HINT}")
             # A store on another machine is away while that machine sleeps. Nothing ran if psql never got through, so
             # the same call is made again until it does.
-            if r.returncode != 2 or not AWAY.search(r.stderr) or not urlsplit(dsn).hostname:
+            if r.returncode != 2 or not AWAY.search(r.stderr) or REFUSED.search(r.stderr) or not urlsplit(dsn).hostname:
                 break
             if not waiting:
                 waiting = True

@@ -3,7 +3,7 @@
 -- holds it all. Seats and sessions belong to the lane they ran in, and lane-done to the lane it ended.
 copy (
     select tbl, row from record
-    where vm = (select vm from lane where name = :'name' order by first desc limit 1)
+    where vm in (select vm from newest where lane = :'name')
         and tbl in ('runs', 'events', 'ledger', 'messages', 'logbook', 'comments', 'notes', 'grades')
         and row->>'team' = :'name'
         and not (tbl = 'notes' and row->>'key' = 'lane-done')

@@ -1394,7 +1394,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
         psql="""echo "psql $*" >> "$HOME/log"; q=$(cat)
             if [[ $* == *mac.sql* ]]; then echo "$q" >> "$HOME/blocks"
             elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo 2026-12-22T12:31:00Z
-            elif [[ $q == *team.runs* ]]; then echo "${WRITES_HERE:-f}"
+            elif [[ $q == *"select shared"* ]]; then echo "${WRITES_HERE:-f}"
             elif [[ $* == *tbl=events* ]]; then echo 5
             elif [[ $q == *"jsonb_each(l.agents)"* ]]; then echo '[{"seat": "agent1", "sessions": [{"id": "a"}]}]'; fi""",
         pkill="", sleep="", createdb="",
