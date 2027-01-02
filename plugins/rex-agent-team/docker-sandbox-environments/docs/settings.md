@@ -29,6 +29,7 @@ Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses th
 | `LANE_SLACK_TOKEN` | The bot token of [your Slack app](../../docs/slack.md), through which a lane's orchestrator asks you what it is blocked on you for. No agent can read it: a plain Docker lane has it added [beside it](own-machine.md#plain-docker-containers), `sbx` and the sandbox service add it themselves once you [sent it there](../../docs/slack.md#set-up-once). Keep it in `.env` | Questions show on the board only |
 | `LANE_SLACK_USER` | Your member ID in that Slack (`U...`). Questions mention it, and only its replies go back to the lane. Both are needed | Questions show on the board only |
 | `LANE_TTL` | Cloud time limit. For `se`, use hours and minutes such as `8h`, `90m` or `1h30m` | `23h50m` |
+| `LANE_PROMPT` | The orchestrator's first message, sent once the team is open: `"Take issue 12"` | It waits for you to start the run |
 | `LANE_SETUP` | A command to run in the fresh clone before the team opens: `"make install"` | Only the tools the repo pins are set up |
 | `LANE_REVIEW` | The command that reviews a ticket's work before its first push | The team's own review |
 | `LANE_SSH_HOSTS` | Machines the lane may ssh to, with spaces: `"build-box other-box"` | None |
@@ -87,7 +88,7 @@ To start one Docker lane without tracing, empty all three: `LANE_WORKFLOW= LANE_
 | `LANE_SAVED` | Where a finished lane's logs go | `~/.local/share/rex-lanes` |
 | `LANE_IDLE` | Seconds of quiet before the Mac notifies you and nudges a started team once | `1200` |
 | `LANE_DB` | The Postgres database with every lane's board and messages | `lanes` |
-| `LANES_DATABASE_URL`, a key saved on the sandbox service and not in `.env` | The address of that database, for a lane on the sandbox service to [work straight in it](setup.md) | The lane has its own, and the Mac copies it |
+| `LANES_DATABASE_URL` | The address of that database, for a lane on the sandbox service or in a plain Docker container to [work straight in it](setup.md) | The lane has its own, and the Mac copies it |
 | `LANE_LIST` | The list of the lanes this Mac started | `lanes.csv`, beside `./lane` |
 | `LANE_CONVERT` | A command that turns a folder of session logs into ATIF, run once a lane is saved | None |
 
