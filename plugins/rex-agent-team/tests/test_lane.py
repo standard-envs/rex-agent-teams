@@ -86,7 +86,8 @@ def end(tmp, tgz, ssh_exit=0, lane_env=None, answers="now\nn\n", **more):
         ssh=ssh,
         psql='q=$(cat); [[ $q != *shutdown-ready* ]] || { echo worker; [[ ! $ALL_READY ]] || echo lead; }; '
              '[[ $q != *"count(*)"* ]] || echo 5; [[ $q != *"insert into saved"* ]] || '
-             f'{{ [[ ! -e {tmp}/rows-fail ]] || exit 1; echo "saved $*" >> {tmp}/events; }}',
+             f'{{ [[ ! -e {tmp}/rows-fail ]] || exit 1; echo "saved $*" >> {tmp}/events; }}; '
+             f'[[ $q != *"jsonb_each(l.agents)"* ]] || cat {tmp}/seats',
         createdb="", rex="", pkill="", date=DATE, **more,
     ) | (lane_env or {})  # fmt: skip
     run = subprocess.run([tmp / "lane", "rm", "x"], check=False, input=answers, env=env, capture_output=True, text=True)
@@ -259,6 +260,20 @@ def test_a_saved_run_keeps_where_the_repo_started_and_ended(tmp_path):
     assert deleted == ["--cloud rm x --force"], run.stderr
     (kept,) = (tmp_path / "saved" / "x").iterdir()
     assert json.loads((kept / "run.json").read_text())["commits"] == {"start": start, "end": finish}
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["the record has them", "the record cannot be read"])
+def test_a_saved_run_lists_each_seat_with_its_chats(tmp_path, known):
+    """trace-to-skill ties a chat after a /clear to the run by this list, and a run without one is saved all the same."""
+    seats = [{"seat": "orchestrator", "cli": "claude", "model": "m1", "reasoning": "high", "sessions": [{"id": SESSION}]},
+             {"seat": "agent1", "cli": "codex", "model": "m2", "reasoning": "high", "sessions": [{"id": "a"}, {"id": "b"}]}]  # fmt: skip
+    if known:
+        (tmp_path / "seats").write_text(json.dumps(seats))
+    deleted, run = end(tmp_path, copy_of(GOOD))
+    assert deleted == ["--cloud rm x --force"], run.stderr
+    (kept,) = (tmp_path / "saved" / "x").iterdir()
+    assert json.loads((kept / "run.json").read_text())["seats"] == (seats if known else None)
+    assert ("run.json has no seats" in (kept / "save.log").read_text()) == (not known)
 
 
 def test_a_saved_run_records_its_workflow_id_or_null(tmp_path):

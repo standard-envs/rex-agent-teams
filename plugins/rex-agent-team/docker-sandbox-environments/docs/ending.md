@@ -52,7 +52,7 @@ Each lane gets a folder named after it in `~/.local/share/rex-lanes` (or `LANE_S
 | `linear-end/<project>/` | the same as the team left it, read once the run was saved and the lane deleted |
 | `atif/` | the converted logs |
 | `save.log` | how the save went: how many files came whole, each that did not, each saved under another name, what the lane said, and every earlier try |
-| `run.json` | the lane's name, the orchestrator's session id (null when none ran; captured in `lane-saved/session` across Claude, Antigravity, Codex, Pi, and Grok/Cursor), `workflow_id` and `run` (both null when no workflow was connected), the VM id, when it was saved, and `commits`: where the repo started and ended |
+| `run.json` | the lane's name, the orchestrator's session id (null when none ran; captured in `lane-saved/session` across Claude, Antigravity, Codex, Pi, and Grok/Cursor), `workflow_id` and `run` (both null when no workflow was connected), the VM id, when it was saved, `commits`: where the repo started and ended, and `seats`: each seat's `cli`, `model` and `reasoning`, and in `sessions` the `id` of each of its chats, oldest first (a cleared seat starts a new one). trace-to-skill reads `session` and `seats` to put every chat under the orchestrator's; without them it goes by the messages it finds and leaves out a chat that got none |
 
 When the lane was connected to a live workflow, your Mac tells the workflow that its run ended:
 
