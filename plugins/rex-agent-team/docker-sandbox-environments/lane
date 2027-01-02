@@ -917,11 +917,18 @@ site_sign_ins() {  # <lane>: send the saved sign-ins it does not list yet; one t
     [[ -z $new ]] || tell_sign_in "$vm" "$1" "$new"
 }
 service_stage() (  # <build | create> [options]: upload a fresh context even when the lane name is unchanged
-    local stage
+    local stage saved
     stage=$(mktemp -d "${TMPDIR:-/tmp}/lane-service.XXXXXX") || exit
     trap 'rm -rf -- "$stage"' EXIT
     roster_settings
     "$here/build" stage "$stage" || exit  # create captures stdout, where Bash can turn off errexit
+    # Listed only once it is saved: the service refuses a launch that lacks a listed key.
+    saved=$(se sandbox secret ls --json | jq 'any(.[]; .name == "LANES_DATABASE_URL" and .kind == "plain" and .selected)') ||
+        { echo "lane: the service did not say which keys are saved, so it is not known whether these lanes share a database. Try again" >&2; exit 1; }
+    if [[ $saved == true ]]; then
+        sed -E 's/^(secrets = \[.*)\]$/\1, "LANES_DATABASE_URL"]/' "$stage/se.toml" >"$stage/se.toml.new" && mv "$stage/se.toml.new" "$stage/se.toml" || exit
+        echo "lane: lanes of this image work straight in the database that the saved LANES_DATABASE_URL names" >&2
+    fi
     # Lanes that write here themselves (LANES_DATABASE_URL) need the tables this image's plugin uses.
     setup >&2 || echo "lane: the tables in $db could not be brought up to date; a lane that writes to it may fail" >&2
     se sandbox "$1" "$stage" "${@:2}"

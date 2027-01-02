@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- A lane on the sandbox service can work straight in your `lanes` Postgres, with none of its own: set `LANES_DATABASE_URL` in the sandbox. Every team's rows are there as they are written, with no copy to start. A name used before goes on with its last board. A team waits while the database cannot be reached, and its login cannot delete. [Setup](plugins/rex-agent-team/docker-sandbox-environments/docs/setup.md).
+- A lane on the sandbox service can work straight in your `lanes` Postgres, with none of its own: save `LANES_DATABASE_URL` once as a plain key on the service, and `./lane build` gives it to every lane. Every team's rows are there as they are written, with no copy to start. A name used before goes on with its last board. A team waits while the database cannot be reached, and its login cannot delete. [Setup](plugins/rex-agent-team/docker-sandbox-environments/docs/setup.md).
 - The orchestrator of the `control-pane`, `front-end` and `harbor` rosters runs on high reasoning, as in the other Neon-led rosters.
 - A lane started from the sandbox service's site gets your saved browser sign-ins when you run `./lane board` or `./lane sync` on it, and its orchestrator is told. Only `./lane up` sent them before, so a team launched there could not check a page behind a login.
 - Eleven more rosters come with the plugin, so an image built from a fresh clone has them too: `curve`, `rungless`, `control-pane`, `harbor`, `front-end`, `gemini`, `gemini-codex`, `gemini-only`, `astra-gemini`, `astra-opus` and `smoke`. [The commands page](plugins/rex-agent-team/docker-sandbox-environments/docs/commands.md#rosters) says what each is for.
