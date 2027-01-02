@@ -3897,7 +3897,7 @@ def test_the_repos_setup_gets_none_of_the_lanes_logins(tmp_path):
     repo, env = repo_for_the_hook(tmp_path)
     (repo / "tool/setup.sh").write_text(f"env > {tmp_path}/seen; mkdir -p node_modules && touch node_modules/.modules.yaml\n")
     logins = ["GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY",
-              "CLAUDE_CODE_OAUTH_TOKEN", "LANE_CODEX_TOKEN", "LANE_AGY_TOKEN", "CURSOR_AUTH_TOKEN", "LANE_PROXY_KEY", "LANE_TAILSCALE_KEY"]  # fmt: skip
+              "CLAUDE_CODE_OAUTH_TOKEN", "LANE_CODEX_TOKEN", "LANE_AGY_TOKEN", "CURSOR_AUTH_TOKEN", "LANE_PROXY_KEY", "LANE_TAILSCALE_KEY", "LANES_DATABASE_URL"]  # fmt: skip
     run = lane_ready(repo, env | {v: "s3cret" for v in logins} | {"NODE_EXTRA_CA_CERTS": "/etc/ca.pem"})
     assert run.returncode == 0, run.stderr
     seen = (tmp_path / "seen").read_text()

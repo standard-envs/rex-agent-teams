@@ -29,7 +29,7 @@ Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses th
 | `LANE_SLACK_TOKEN` | The bot token of [your Slack app](../../docs/slack.md), through which a lane's orchestrator asks you what it is blocked on you for. No agent can read it: a plain Docker lane has it added [beside it](own-machine.md#plain-docker-containers), `sbx` and the sandbox service add it themselves once you [sent it there](../../docs/slack.md#set-up-once). Keep it in `.env` | Questions show on the board only |
 | `LANE_SLACK_USER` | Your member ID in that Slack (`U...`). Questions mention it, and only its replies go back to the lane. Both are needed | Questions show on the board only |
 | `LANE_TTL` | Cloud time limit. For `se`, use hours and minutes such as `8h`, `90m` or `1h30m` | `23h50m` |
-| `LANE_PROMPT` | The orchestrator's first message, sent once the team is open: `"Take issue 12"` | It waits for you to start the run |
+| `LANE_PROMPT` | The orchestrator's first message, sent once the team is open: `"/rex-agent-team:start-team here's an issue: <url>"`, or plain words | It waits for you to start the run |
 | `LANE_SETUP` | A command to run in the fresh clone before the team opens: `"make install"` | Only the tools the repo pins are set up |
 | `LANE_REVIEW` | The command that reviews a ticket's work before its first push | The team's own review |
 | `LANE_SSH_HOSTS` | Machines the lane may ssh to, with spaces: `"build-box other-box"` | None |
