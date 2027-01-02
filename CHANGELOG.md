@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The orchestrator of the `control-pane`, `front-end` and `harbor` rosters runs on high reasoning, as in the other Neon-led rosters.
 - A lane started from the sandbox service's site gets your saved browser sign-ins when you run `./lane board` or `./lane sync` on it, and its orchestrator is told. Only `./lane up` sent them before, so a team launched there could not check a page behind a login.
 - Eleven more rosters come with the plugin, so an image built from a fresh clone has them too: `curve`, `rungless`, `control-pane`, `harbor`, `front-end`, `gemini`, `gemini-codex`, `gemini-only`, `astra-gemini`, `astra-opus` and `smoke`. [The commands page](plugins/rex-agent-team/docker-sandbox-environments/docs/commands.md#rosters) says what each is for.
 - `board ruling` counts redesigns from before a ticket's PR opened too, so the second one says to take the part out either way; a ticket reopened for a new PR starts again from its reopening.
