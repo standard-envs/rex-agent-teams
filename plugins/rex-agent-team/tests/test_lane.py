@@ -2661,7 +2661,8 @@ def test_lane_start_records_where_the_repo_starts_before_the_team_starts():
 SEATS = {"codex": "", "agy": "", "pi": "", "cursor-agent": ""}  # the CLIs whose hooks se adds, by their commands
 
 
-def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_path):
+@pytest.mark.parametrize("pooled", ["", "epics"])
+def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_path, pooled):
     start = (HERE / "bin/lane-start").read_text()
     step = "set -euo pipefail\n" + start[start.index("# Live tracing:"):start.index("# The browser trusts")]
     workflow_id = "12345678-1234-4234-8234-123456789abc"
@@ -2669,12 +2670,12 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
         if [[ $1 == workflow ]]; then cat > {tmp_path}/connect-stdin; pwd > {tmp_path}/connect-cwd; else cat > {tmp_path}/auth-stdin; fi''',
                timeout=f'echo "$*" >> {tmp_path}/timeout-calls; shift; exec "$@"', **SEATS) | {
         "LANE_WORKFLOW_ID": workflow_id, "LANE_WORKFLOW_URL": "https://example.test/api/ge",
-        "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing",
+        "LANE_WORKFLOW_KEY": "workflow-secret", "lane": "billing", "LANE_TRACE_LANE": pooled,
     }  # fmt: skip
     run = subprocess.run(["bash", "-c", step + '\nprintf "%s|%s\\n" "${SE_WORKFLOW_ID-}" "${SE_WORKFLOW_LANE-}"'],
                          env=env, capture_output=True, text=True)  # fmt: skip
     assert run.returncode == 0, run.stderr
-    assert run.stdout.strip() == f"{workflow_id}|billing"
+    assert run.stdout.strip() == f"{workflow_id}|billing"  # LANE_TRACE_LANE too: ./lane ends the run by the lane's own name
     calls = ["auth --url https://example.test/api/ge --key-stdin", f"workflow connect {workflow_id} --key-stdin"] + [
         f"workflow connect {workflow_id} --key-stdin --cli {cli}" for cli in ("codex", "antigravity", "pi", "grok")
     ]

@@ -20,6 +20,7 @@ Read by `./lane up`. The [sandbox service](../README.md#sandbox-service) uses th
 | `LANE_ROSTER` | [The team](commands.md#rosters): `b`, `c`, `d`, `e`, or a file of your own in `rosters/` | Roster A |
 | `LANE_WITHOUT` | Seats to leave out, by [name](#seat-names), with commas: `neon,grok` | Every seat |
 | `LANE_RTK` | [rtk](../../README.md#cloud-lane), which shortens the shell output a seat reads: `true`, or some seats, `opus,terra` | Off |
+| `LANE_TRACE_LANE` | On the sandbox service, the lane its live traces go under in the app, such as `epics` for several planning lanes at once. Each run's name there still ends in its own lane's, and the board, the save and the grades stay the lane's own. A Docker lane takes no notice of it | The lane's name |
 | `LANE_REPO` | The repo to work in, as `owner/name`. `./lane up billing owner/other` wins over it | You name it each time |
 | `LANE_MCP` | Tools for every seat on `sbx`, such as `linear,notion`. Empty (`LANE_MCP=`) is none. On the sandbox service, the servers this lane gets of those you connected there, such as `linear,cloudflare`; empty keeps the manifest's | `linear` |
 | `LANE_MCP_URL` | MCP gateway address for `LANE_RUNTIME=docker`, such as `https://dev.standardenvs.com/api/mcp` | None |

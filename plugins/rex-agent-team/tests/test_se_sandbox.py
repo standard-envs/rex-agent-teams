@@ -718,8 +718,9 @@ def test_service_done_tells_the_workflow_before_the_service_ends_the_lane(tmp_pa
     assert ("was not told" in result.stderr) == bool(se_exit)
 
 
+@pytest.mark.parametrize("pooled", ["", "epics"])
 @pytest.mark.parametrize("broken", ["", "pi"])
-def test_service_start_adds_the_tracing_hooks_without_connecting(tmp_path, broken):
+def test_service_start_adds_the_tracing_hooks_without_connecting(tmp_path, broken, pooled):
     """The service gives the workflow, so se's installer adds each CLI's hooks and nothing asks it to connect."""
     start = (HERE / "bin/lane-start").read_text()
     step = "set -euo pipefail\n" + start[start.index("# Live tracing:"):start.index("# The browser trusts")]
@@ -739,12 +740,12 @@ def test_service_start_adds_the_tracing_hooks_without_connecting(tmp_path, broke
         path.write_text(f"#!/bin/bash\n{body}\n")
         path.chmod(0o755)
     env = {"HOME": str(tmp_path), "PATH": f"{commands}:/usr/bin:/bin", "lane": "billing", "SE_NAME": "billing",
-           "SE_WORKFLOW_ID": "trace", "TEAM_PLUGINS_ROOT": str(tmp_path / "plugins")}
+           "SE_WORKFLOW_ID": "trace", "TEAM_PLUGINS_ROOT": str(tmp_path / "plugins")} | ({"LANE_TRACE_LANE": pooled} if pooled else {})
     run = subprocess.run(["bash", "-c", step + '\nprintf %s "$SE_WORKFLOW_LANE"'], check=False, env=env, text=True, capture_output=True)
-    assert run.returncode == 0 and run.stdout == "billing", run.stderr
+    assert run.returncode == 0 and run.stdout == (pooled or "billing"), run.stderr
     assert (tmp_path / "added").read_text().split() == ["codex", "antigravity", "pi", "grok"]
     assert (tmp_path / "plugins/live-traces").is_dir() and not (tmp_path / "se-called").exists()
-    assert (tmp_path / ".lane-env").read_text() == "export SE_WORKFLOW_LANE=billing\n"
+    assert (tmp_path / ".lane-env").read_text() == f"export SE_WORKFLOW_LANE={pooled or 'billing'}\n"
     assert run.stderr == (f"lane-start: se could not add its hooks, so {broken} seats are not traced\n" if broken else "")
 
 
