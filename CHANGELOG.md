@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- `LANE_TRACE_LANE=epics` puts a lane's live traces under the lane `epics` in the app, so lanes that run at once under names of their own can share one there. It needs a new image.
+- On the sandbox service, `LANE_TRACE_LANE=epics` puts a lane's live traces under the lane `epics` in the app, so lanes that run at once under names of their own can share one there. It needs a new image.
 - A lane on the sandbox service (`LANE_CLOUD=se`) is saved on your Mac when it ends, as a Docker lane is: its session logs, its `run.json` and the row that tells trace-to-skill of a run. Its save stayed on the service, so none of those runs reached trace-to-skill on the Mac. `LANE_CLOUD=se ./lane follow <lane> <sandbox id>` brings one that ended before.
 - A lane waits five hours for your answer before it ends, where it waited one. That goes for a question in Slack, for the directions a team with impeccable shows you, and for the nudge your Mac sends a quiet lane. The lane still ends by its 24-hour limit. A lane gets this with its next image.
 - A saved lane's `run.json` lists its seats: each one's CLI, model and chats, oldest first. A seat starts a new chat each time it is cleared, and trace-to-skill left out of a refinement every chat that got no message from the orchestrator. Your Mac writes the list, so a lane needs no new image for it; runs saved before have none.

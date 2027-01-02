@@ -2675,7 +2675,7 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
     run = subprocess.run(["bash", "-c", step + '\nprintf "%s|%s\\n" "${SE_WORKFLOW_ID-}" "${SE_WORKFLOW_LANE-}"'],
                          env=env, capture_output=True, text=True)  # fmt: skip
     assert run.returncode == 0, run.stderr
-    assert run.stdout.strip() == f"{workflow_id}|{pooled or 'billing'}"
+    assert run.stdout.strip() == f"{workflow_id}|billing"  # LANE_TRACE_LANE too: ./lane ends the run by the lane's own name
     calls = ["auth --url https://example.test/api/ge --key-stdin", f"workflow connect {workflow_id} --key-stdin"] + [
         f"workflow connect {workflow_id} --key-stdin --cli {cli}" for cli in ("codex", "antigravity", "pi", "grok")
     ]
@@ -2687,7 +2687,7 @@ def test_lane_start_connects_workflow_with_key_on_stdin_and_sets_seat_env(tmp_pa
     connect_cwd = Path((tmp_path / "connect-cwd").read_text().strip())
     assert connect_cwd != tmp_path and not connect_cwd.exists()
     env_file = (tmp_path / ".lane-env").read_text()
-    assert f"export SE_WORKFLOW_ID={workflow_id}\n" in env_file and f"export SE_WORKFLOW_LANE={pooled or 'billing'}\n" in env_file
+    assert f"export SE_WORKFLOW_ID={workflow_id}\n" in env_file and "export SE_WORKFLOW_LANE=billing\n" in env_file
     assert "workflow-secret" not in env_file and "workflow-secret" not in run.stdout + run.stderr
 
 
