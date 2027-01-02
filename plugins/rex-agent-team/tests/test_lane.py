@@ -1559,6 +1559,7 @@ def test_service_up_uses_returned_name_and_requested_repo(tmp_path):
 def test_service_up_sends_the_database_address_and_the_first_prompt(tmp_path):
     """The address goes beside the launch, in a file of its own that is gone after it: on no command line, in no image."""
     address = "postgresql://lanes_writer:s3cret@100.64.0.1/lanes"
+    (tmp_path / ".env").write_text("LANES_DATABASE_URL=\n")  # as in the example; the one given with the command wins
     run, calls = service_lane(tmp_path, "up", "x", "owner/repo", LANES_DATABASE_URL=address, LANE_PROMPT="Take issue 12, then stop")
     assert run.returncode == 0, run.stderr
     (create,) = [c for c in calls if c.startswith("se sandbox create ")]
@@ -1569,17 +1570,19 @@ def test_service_up_sends_the_database_address_and_the_first_prompt(tmp_path):
     assert "s3cret" not in "\n".join(calls) + run.stdout + run.stderr
 
 
-@pytest.mark.parametrize("carried, asked", [
-    ("LANES_DATABASE_URL=postgresql://w:p%3Aw@h/lanes\n", "postgresql://w:p%3Aw@h/lanes"), ("\\set a 1\n", ""), (None, "")])
-def test_lane_start_takes_the_database_address_its_launch_carried(tmp_path, carried, asked):
+@pytest.mark.parametrize("carried, saved, asked", [
+    ("LANES_DATABASE_URL=postgresql://w:p%3Aw@h/lanes\n", "postgresql://saved/lanes", "postgresql://w:p%3Aw@h/lanes"),
+    ("\\set a 1\n", "", ""), (None, "postgresql://saved/lanes", "postgresql://saved/lanes"), (None, "", "")])
+def test_lane_start_takes_the_database_address_its_launch_carried(tmp_path, carried, saved, asked):
     script = (HERE / "bin/lane-start").read_text()
     block = script[script.index("store=$(jq -r .store"):script.index("# The team is the lane's name")]
     if carried:
         (tmp_path / ".lane-carry").write_text(carried)
     env = fake(tmp_path, jq="echo postgresql:///own", **{"lane-database": 'echo "$1 $LANES_DATABASE_URL" > "$HOME/asked"; echo shared'})
     run = subprocess.run(["bash", "-c", "set -euo pipefail; lane=billing; " + block.replace("/opt/lane/plugin/server/setup-db", "true")
-                          + '\necho "$store ${LANES_DATABASE_URL-gone}"'], capture_output=True, text=True, timeout=10, env=env)
-    assert run.stdout == ("shared gone\n" if asked else "postgresql:///own \n" if carried else "postgresql:///own gone\n"), run.stderr
+                          + '\necho "$store ${LANES_DATABASE_URL-}"'], capture_output=True, text=True, timeout=10,
+                         env=env | ({"LANES_DATABASE_URL": saved} if saved else {}))
+    assert run.stdout == ("shared \n" if asked else "postgresql:///own \n"), run.stderr
     assert not asked or (tmp_path / "asked").read_text() == f"billing {asked}\n"
 
 
