@@ -66,6 +66,11 @@ def test_a_piece_shows_both_grades_the_total_and_the_reasons(served, grades):
     assert "not counted yet" not in text
 
 
+def test_a_line_break_in_a_post_adds_no_header_to_the_answer(served, grades):
+    _, headers, _ = rate(served, "A", "nice", ticket="T9\r\nX-Added: 1")
+    assert "X-Added" not in headers and headers["Location"].endswith("-T9%0D%0AX-Added%3A%201-1")
+
+
 def test_a_saved_grade_lands_on_its_piece_and_waits_until_it_is_counted(served, prun, grades):
     code, headers, _ = rate(served, "A", "looks great")
     assert (code, said(headers)) == (303, "saved: A for T9 in pages")
@@ -88,6 +93,24 @@ def test_a_grade_of_the_whole_run_stands_on_each_piece_and_in_its_own_box(served
     assert chosen(page.split('id="g-pages-2027-01-01-pages-T9-1"')[1].split("</details>")[0]) == []
     rate(served, "", ticket="", attempt="0")  # taken back
     assert "not counted yet" not in urllib.request.urlopen(served + "/master", timeout=5).read().decode()
+
+
+@pytest.mark.parametrize("ticket, attempt", [("T9", "1"), ("", "0")])
+def test_a_counted_grade_taken_back_is_gone_at_once(served, grades, ticket, attempt):
+    counted = {"ticket": ticket, "points": 4, "why": "clean", "said_at": "2027-01-01T11:00:00+00:00"}
+    grades[:] = [model("m1", piece(total=3, person=counted))]
+    rate(served, "", ticket=ticket, attempt=attempt)
+    assert "C 2 - not counted yet B 3" in row(served) and "the user" not in row(served)
+    page = urllib.request.urlopen(served + "/master", timeout=5).read().decode()
+    assert chosen(page) == [] and 'value="clean"' not in page
+    rate(served, "D", ticket="T9")
+    assert "C 2 D 1 not counted yet B 3" in row(served)
+
+
+def test_a_grade_of_one_piece_is_not_one_of_the_same_ticket_in_another_run(served, grades):
+    grades[:] = [model("m1", piece(), piece(run="2027-01-05-pages"))]
+    rate(served, "A", "looks great")
+    assert "A 4 not counted yet" in row(served) and "not counted yet" not in row(served, "g-pages-2027-01-05-pages-T9-1")
 
 
 @pytest.mark.parametrize("given, why", [({"grade": "E"}, "one of A, B, C, D, F"), ({"grade": "A", "lane": ""}, "names a lane"),

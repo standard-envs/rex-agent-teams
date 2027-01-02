@@ -7,7 +7,6 @@ piece's grade. Until the Mac has copied it and sent the grades back, the page sh
 
 from __future__ import annotations
 
-import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -61,19 +60,27 @@ def rate(run: Path, by: str, given: dict[str, str]) -> str:
 
 
 def pieces(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Every model's row, the best first, and every piece of work, the newest first. A grade the person gave on this
-    board stands on its piece as `waits` until the Mac has counted it."""
+    """Every model's row, the best first, and every piece of work, the newest first. A grade the person gave or took back
+    on this board stands on its piece as `waits` until the Mac has counted that."""
     st = board.pg_store(run)
     every = st.master()
-    said = [r["value"] | {"said_at": r["ts"]} for r in st.ratings() if r["value"]["points"] is not None]
+    said = [r["value"] | {"said_at": r["ts"]} for r in st.ratings()]
+
+    def at(r: dict[str, Any]) -> Any:
+        return board.parse_ts(r["said_at"])
+
     out = []
     for m in every:
         for g in m["results"]:
             g = {"run": "", "total": g["points"], "person": None, **g, "model": m["model"]}  # a Mac from before these sends none
-            mine = [r for r in said if r["lane"] == g["lane"] and (
-                (r["ticket"], r["attempt"]) == (g["ticket"], g["attempt"]) or (r["ticket"], r["run"]) == ("", g["run"]))]  # fmt: skip
+            mine = [r for r in said if (r["lane"], r["run"]) == (g["lane"], g["run"])
+                    and (r["ticket"], r["attempt"]) in (("", 0), (g["ticket"], g["attempt"]))]  # fmt: skip
+            counted, back = g["person"], None
+            if counted:
+                back = next((r for r in mine if r["points"] is None and r["ticket"] == counted["ticket"] and at(r) > at(counted)), None)
+                g["person"] = None if back else counted
             # first the one that counts already: it is the same one when they are as old
-            newest = max(filter(None, (g["person"], *mine)), key=lambda r: board.parse_ts(r["said_at"]), default=None)
+            newest = max((r for r in (g["person"], *mine) if r and r["points"] is not None), key=at, default=back)
             g["waits"] = None if newest is g["person"] else newest
             out.append(g)
     return every, sorted(out, key=lambda g: g.get("graded_at") or "", reverse=True)
@@ -140,7 +147,7 @@ def piece(g: dict[str, Any]) -> str:
     told += [("its plan", f"{g['plan']['grade']}, {g['plan']['why']}")] if g.get("plan") else []
     told += [(k.replace("_", " "), g[k]) for k in ("what_happened", "difficulty", "strengths", "weaknesses") if g[k]]
     told += [(f"{d['points']:+g}", d["why"]) for d in (*g["deductions"], *g["given_back"])]
-    told += [(human.name(), f"{board.letter(mine['points'])}{', ' + mine['why'] if mine['why'] else ''}")] if mine else []
+    told += [(human.name(), f"{board.letter(mine['points'])}{', ' + mine['why'] if mine['why'] else ''}")] if mine.get("points") is not None else []
     words = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in told)
     return (
         f'<details class="piece" id="{esc(anchor(g["lane"], g["run"], g["ticket"], g["attempt"]))}"><summary>'
@@ -190,4 +197,4 @@ def page(run: Path, notice: str = "") -> str:
 
 def landing(given: dict[str, str]) -> str:
     """Where on the page a saved grade shows."""
-    return urllib.parse.quote(anchor(*(given[k] for k in ("lane", "run", "ticket", "attempt"))))
+    return anchor(*(given[k] for k in ("lane", "run", "ticket", "attempt")))

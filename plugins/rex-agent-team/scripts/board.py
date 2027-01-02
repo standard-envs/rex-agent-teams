@@ -1251,8 +1251,8 @@ def save_grades(run: Path, st: Any, events: list[dict[str, Any]], new: list[dict
     """Bring the saved grades of the finished or blocked tickets `new` touched up to date with `events`. The events are the
     record: a grade that cannot be saved now is saved at the ticket's next change, so it never fails the command."""
     touched = {str(e["id"]) for e in new if e["op"] not in UNSHOWN}
+    events = [{"run_id": st.run_id} | e for e in events]  # as the store gives them back
     if any(e["op"] in ("mistake", "wrong") for e in new):  # about a seat: they count on the tickets it had
-        events = [{"run_id": st.run_id} | e for e in events]  # as the store gives them back
         touched |= {tid for e in new if e.get("for_seat") for tid, _ in mistaken(events, str(e["for_seat"]), struck=True)}
     if not touched - {NO_TICKET}:
         return
@@ -4642,6 +4642,7 @@ def tally(
             "blocked": 0,
             "done": 0,
             "minutes": {},  # (ticket, attempt) -> how long it took, from take to put
+            "ran": {},  # (ticket, attempt) -> the run it last moved in, whatever a later run says of it
             "points": [],
             "rounds": [],
             "followups": 0,
@@ -4704,6 +4705,7 @@ def tally(
             for card in both(by, model):
                 card["taken"] += 1
             seats[by]["models"].add(model)
+            seats[by]["ran"][tid, takes[tid]] = e.get("run_id")
         elif op == "reassign":
             to, model = str(e.get("to")), str(e.get("model") or "?")
             if tid in held:
@@ -4726,6 +4728,7 @@ def tally(
             for card in both(to, model):
                 card["taken"] += 1
             seats[to]["models"].add(model)
+            seats[to]["ran"][tid, takes[tid]] = e.get("run_id")
         elif op == "deduct" or (op == "grade" and e.get("what_happened")) or (op == "regression" and e.get("for_seat")):
             for card in both(who := str(e.get("for_seat") or ""), str(e.get("model") or "?")):
                 card["judged"].setdefault((tid, who, nth.get((tid, who), 0)), []).append(e)
@@ -4738,6 +4741,7 @@ def tally(
             drops[tid] = e
             seat, model, t0 = held.pop(tid)
             key = {"put": "put", "drop": "dropped", "block": "blocked"}[op]
+            seats[seat]["ran"][tid, nth[tid, seat]] = e.get("run_id")
             a, b = parse_ts(t0), parse_ts(ts)
             for card in both(seat, model):
                 card[key] += 1
@@ -4749,7 +4753,10 @@ def tally(
             merged.add(tid)
             voided.discard(tid)
             last_pr[tid] = str(e.get("pr"))
-            won[tid, last_pr[tid]] = nth.get((tid, str(e.get("for_seat") or "")), 0)
+            seat = str(e.get("for_seat") or "")
+            won[tid, last_pr[tid]] = nth.get((tid, seat), 0)
+            if seat in seats:
+                seats[seat]["ran"][tid, won[tid, last_pr[tid]]] = e.get("run_id")
         elif op == "reopen" and tid in put:
             attempt = put.pop(tid)
             if e.get("cause", "defect") == "defect":
@@ -4944,7 +4951,8 @@ def graded_as(
             )
             words = {k: said.get(k) for k in (*GRADE_WORDS, "what_happened")}
             out.append(({
-                "agent": seat, "attempt": i["attempt"], "model": model, "effort": effort, "pr": i["pr"],
+                "agent": seat, "attempt": i["attempt"], "run": card["ran"].get((tid, i["attempt"])),
+                "model": model, "effort": effort, "pr": i["pr"],
                 "points": i["points"], "grade": i["grade"],
                 "deductions": [d for d in i["deductions"] if d["points"] <= 0],
                 "given_back": [d for d in i["deductions"] if d["points"] > 0],

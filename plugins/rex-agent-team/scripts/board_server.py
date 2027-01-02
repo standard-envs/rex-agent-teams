@@ -300,12 +300,13 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
                 if stays:
                     return self.saved(t, text or "")
                 outcome = f"comment saved on {tid}, {notify(run, t, text or '')}"
-            self.back("/", outcome, "t-" + urllib.parse.quote(tid))
+            self.back("/", outcome, f"t-{tid}")
 
         def back(self, page: str, outcome: str, at: str) -> None:
             """Send the browser back to `page`, at the element `at`, with what happened as its notice."""
+            where = f"{page}?said={urllib.parse.quote(outcome)}&sig={sign(outcome)}#{urllib.parse.quote(at)}"  # no line break gets through
             self.send_response(303)
-            self.send_header("Location", f"{page}?said={urllib.parse.quote(outcome)}&sig={sign(outcome)}#{at}")
+            self.send_header("Location", where)
             self.send_header("Content-Length", "0")
             self.end_headers()
 

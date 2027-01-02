@@ -51,7 +51,9 @@ create or replace view grades as
             else (e.entry - '{plan,means}'::text[]) || ((e.entry->'plan') - 'why')
             || jsonb_build_object('parts', jsonb_build_array(e.entry->'plan' || '{"part": "plan"}')) end as entry,
         -- By ticket: an attempt that was dropped names no PR, and the seat that took over opened one.
-        jsonb_path_exists(t.results, '$[*].pr ? (@ != null)') as with_pr, t.run_id
+        jsonb_path_exists(t.results, '$[*].pr ? (@ != null)') as with_pr,
+        -- An entry from an older lane does not say its run: then it is the one that saved the ticket's grades last.
+        coalesce(e.entry->>'run', t.run_id) as run_id
     from (select distinct on (row->>'team', row->>'ticket') row->>'team' as lane, row->>'ticket' as ticket, row->>'run_id' as run_id,
               (row->>'updated_at')::timestamptz as updated_at, row->'results' as results
           from record join lane using (vm) where tbl = 'grades' and row->>'team' = name
@@ -134,8 +136,8 @@ begin
         from said_of s cross join lateral (select case when s.counted then (s.entry->>'points')::numeric end as lead) l
         left join lateral (
             select r.points, jsonb_build_object('ticket', r.ticket, 'points', r.points, 'why', r.why, 'said_at', r.said_at) as person
-            from rated r where r.lane = s.lane and r.points is not null
-                and (r.ticket = s.ticket and r.attempt = (s.entry->>'attempt')::int or r.ticket = '' and r.run = s.run_id)
+            from rated r where r.lane = s.lane and r.run = s.run_id and r.points is not null
+                and (r.ticket = '' or r.ticket = s.ticket and r.attempt = (s.entry->>'attempt')::int)
             order by r.said_at desc limit 1) own on true
     ), pieces as (
         select model, work, total as points from graded where total is not null and work is not null
@@ -176,7 +178,7 @@ begin
             || case when counted then '{}' else '{"counted": false}' end::jsonb
             || case when plan_work is null then '{}' else jsonb_build_object('plan', g.entry->'plan' || jsonb_build_object('work', plan_work)) end
             order by g.updated_at desc, g.lane, g.ticket) as results
-    from graded g group by g.model having count(total) > 0
+    from graded g group by g.model having count(total) > 0  -- a lane's master_grades takes no model without an average
     ), gone as (
         delete from master_grades m where not exists (select from summed where summed.model = m.model)
     )
