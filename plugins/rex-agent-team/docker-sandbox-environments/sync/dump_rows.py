@@ -10,6 +10,7 @@ import sys
 # The key of each table's rows, as lane.sql makes it.
 KEYS = {"runs": ("id",), "seats": ("team", "tab"), "notes": ("team", "key"), "sessions": ("team", "seat", "session_id"),
         "grades": ("team", "ticket")} | dict.fromkeys(["events", "ledger", "messages", "logbook", "comments"], ("n",))  # fmt: skip
+# All that COPY TO escapes: it reads octal and hex escapes, and never writes one.
 ESCAPED = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 
 
