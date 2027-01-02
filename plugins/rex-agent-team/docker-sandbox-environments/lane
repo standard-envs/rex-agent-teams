@@ -859,18 +859,47 @@ roster_settings() {  # resolve the roster and check the rtk seat list before sta
     [[ -z ${LANE_RTK-} || $LANE_RTK =~ ^[A-Za-z0-9._-]+([[:space:]]*,[[:space:]]*[A-Za-z0-9._-]+)*$ ]] ||
         { echo "lane: LANE_RTK is true or seats by name, as opus,agent3, not: $LANE_RTK" >&2; exit 2; }
 }
+name_sign_ins() {  # add to the three every other auth-<name> saved in local/
+    local f
+    for f in "$here"/local/auth-*.json; do
+        f=${f##*/} f=${f%.json}
+        [[ ! $f =~ $auth_name || " $sign_ins " == *" $f "* ]] || sign_ins+=" $f"
+    done
+}
 send_sign_ins() {  # <exec target>: include the names the orchestrator can use
     local f went
     # Your browser sign-ins; $HOME/.lane-sign-ins lists those that went in, for the orchestrator to ask for the rest.
     went=
-    for f in "$here"/local/auth-*.json; do  # and every other auth-<name> saved there, after the three
-        f=${f##*/} f=${f%.json}
-        [[ ! $f =~ $auth_name || " $sign_ins " == *" $f "* ]] || sign_ins+=" $f"
-    done
+    name_sign_ins
     for f in $sign_ins; do
         if sign_in "$1" "$f"; then went+=$f$'\n'; fi
     done
     printf '%s' "$went" | inside -i "$1" bash -lc 'umask 077; cat > $HOME/.lane-sign-ins'
+}
+list_sign_in() {  # <exec target> <name>: add it to the list the orchestrator reads
+    inside "$1" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$2"
+}
+tell_sign_in() {  # <exec target> <lane> <names>
+    local src=0
+    say_to_lead "$1" "${3//, /.json, }.json is in, for lane-browser" || src=$?
+    if ((src == 2)); then
+        echo "lane: notice that $3 is in was held because $2's orchestrator's prompt holds a draft or open prompt" >&2
+    elif ((src != 0)); then
+        echo "lane: could not tell $2's orchestrator that $3 is in" >&2
+    fi
+}
+site_sign_ins() {  # <lane>: send the saved sign-ins it does not list yet; one that the site started, not `up`, lists none
+    local vm has f new=
+    [[ $runtime == se ]] || return 0
+    vm=$(id "$1")
+    has=$(inside "$vm" bash -lc 'cat $HOME/.lane-sign-ins 2>/dev/null || true' </dev/null) ||
+        { echo "lane: could not ask $1 which sign-ins it has. ./lane sync $1 tries again" >&2; return 0; }
+    name_sign_ins
+    for f in $sign_ins; do
+        [[ $'\n'$has$'\n' != *$'\n'$f$'\n'* && (-x $here/local/sign-in || -f $here/local/$f.json) ]] || continue
+        if sign_in "$vm" "$f" && list_sign_in "$vm" "$f"; then new+="${new:+, }$f"; fi
+    done
+    [[ -z $new ]] || tell_sign_in "$vm" "$1" "$new"
 }
 service_stage() (  # <build | create> [options]: upload a fresh context even when the lane name is unchanged
     local stage
@@ -1231,16 +1260,10 @@ EOF
         target=$(id "$2")
         [[ $runtime == se ]] || target=$2
         sign_in "$target" "$3" || exit 1
-        inside "$target" bash -lc 'umask 077; grep -qsxF "$0" $HOME/.lane-sign-ins || echo "$0" >> $HOME/.lane-sign-ins' "$3"
-        src=0
-        say_to_lead "$target" "$3.json is in, for lane-browser" || src=$?
-        if ((src == 2)); then
-            echo "lane: notice that $3 is in was held because $2's orchestrator's prompt holds a draft or open prompt" >&2
-        elif ((src != 0)); then
-            echo "lane: could not tell $2's orchestrator that $3 is in" >&2
-        fi ;;
-    board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/" ;;  # copying is what closes the tunnel
-    sync) [[ $# == 2 ]] || usage; sync "$2" ;;
+        list_sign_in "$target" "$3"
+        tell_sign_in "$target" "$2" "$3" ;;
+    board) [[ $# == 2 ]] || usage; sync "$2"; board "$2"; open "http://127.0.0.1:$(port "$2")/"; site_sign_ins "$2" ;;  # copying is what closes the tunnel
+    sync) [[ $# == 2 ]] || usage; sync "$2"; site_sign_ins "$2" ;;
     rtk)
         [[ $# == 2 ]] || usage
         target=$(id "$2")
