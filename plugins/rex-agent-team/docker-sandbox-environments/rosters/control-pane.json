@@ -2,7 +2,7 @@
   "orchestrator": {
     "cli": "agy",
     "model": "gemini-4-neon-{reasoning}",
-    "reasoning": "medium",
+    "reasoning": "high",
     "model_window": "neon",
     "command": "agy --dangerously-skip-permissions --model {model}"
   },
