@@ -5718,6 +5718,7 @@ def render_html(v: dict[str, Any]) -> str:
     )
     buttons = '<a class="show" href="/master">Show master board</a>' if v.get("server") else ""
     if v.get("server") and v.get("live_view"):
+        # every way in, the sandbox service's <id>.localhost too, is a tunnel to this port of 127.0.0.1
         buttons += f' <a class="show" href="http://127.0.0.1:{v["live_view"]}/" target="_blank" rel="noopener">Show live view</a>'
     if v.get("server"):
         # drawn again unless a comment is being written or read, or a column's folded tickets are
