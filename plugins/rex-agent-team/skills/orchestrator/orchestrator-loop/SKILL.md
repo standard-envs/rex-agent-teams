@@ -155,7 +155,7 @@ queued inbox messages stop arriving.
    tracker project for remaining open unblocked issues that may join—not only opening-message items—and add them. When <=1 seat
    works and the rest waits on the user, report once per change: idle seats, each wait's action, and ongoing
    cloud-lane billing. In a cloud lane with nothing taken, ready, or joinable, wind down that turn (`wind-down`
-   step 7, `lane-done`), an hour after your last question to the user when one is open. Your run-level ticket does not count as taken (hand it off and block it), and later releases never hold a
+   step 7, `lane-done`), five hours after your last question to the user when one is open. Your run-level ticket does not count as taken (hand it off and block it), and later releases never hold a
    lane open. While one seat still works, tell
    the user and let it finish. On a Mac or server, assign unverified release `qa` first, check this run's tracker
    issues for unchecked acceptance criteria (`trace` on LOW), else offer to wind down idle seats. Invent no busywork.

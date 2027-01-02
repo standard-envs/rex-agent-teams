@@ -728,7 +728,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
                 [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
             fi
             prc=0
-            poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on a release or on a question the user has had for an hour, write the handoff and run lane-done (wind-down, step 7). If only newer questions to the user are left, keep waiting for the answer. Otherwise, say on the board what each seat is doing, and get the stuck ones going." || prc=$?
+            poke "$1" "$2" "Nothing new has reached the board for $((SECONDS / 60)) minutes. If the work is finished, or every open ticket waits on a release or on a question the user has had for five hours, write the handoff and run lane-done (wind-down, step 7). If only newer questions to the user are left, keep waiting for the answer. Otherwise, say on the board what each seat is doing, and get the stuck ones going." || prc=$?
             if ((prc == 0)); then
                 warned=$last  # remember the send even if the receipt cannot be written
                 # A held or unlogged send can outlive follow without a messages row.

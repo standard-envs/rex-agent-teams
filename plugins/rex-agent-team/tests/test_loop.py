@@ -472,22 +472,22 @@ def test_the_worth_section_calls_style_and_rename_findings_not_valid():
     assert "Mock-database semantics" in text and "offline scratch proof" in text
 
 
-def test_a_lane_asks_in_slack_and_waits_an_hour_before_it_ends():
+def test_a_lane_asks_in_slack_and_waits_five_hours_before_it_ends():
     def text(path):
         return " ".join((SCRIPTS.parent / path).read_text().split())
 
     loop = text("skills/orchestrator/orchestrator-loop/SKILL.md")
     assert "only a question you block yourself, without `--keep`, reaches them in Slack" in loop
     assert "Told to ask one at a time, ask the next once the last is answered or an hour old." in loop
-    assert "an hour after your last question to the user" in loop and "never hold a lane open" in loop
+    assert "five hours after your last question to the user" in loop and "never hold a lane open" in loop
     ending = text("skills/everyone/wind-down/SKILL.md")
-    assert "run `board bg <ASK id> -- sleep 3600` and end your turn" in ending
+    assert "run `board bg <ASK id> -- sleep 18000` and end your turn" in ending
     assert "from the last one asked" in ending
     assert "only its own questions reach them in Slack" in text("skills/everyone/seat-basics/SKILL.md")
     # the lane's brief and the Mac's nudge give the same order
-    assert "give them an hour to answer first" in text("docker-sandbox-environments/sandbox.md")
+    assert "give them five hours to answer first" in text("docker-sandbox-environments/sandbox.md")
     nudge = text("docker-sandbox-environments/lane")
-    assert "on a question the user has had for an hour" in nudge
+    assert "on a question the user has had for five hours" in nudge
     assert "If only newer questions to the user are left, keep waiting for the answer." in nudge
 
 
