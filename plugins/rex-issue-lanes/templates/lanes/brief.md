@@ -63,7 +63,7 @@ Work in the ticket's worktree when it names one. Otherwise make `.worktrees/<iss
 
 ## Stop 2: the diff, before the PR
 
-Write `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<issue>-diff.md`, send one line, and after "approved" open a non-draft PR linking the build issue to auto-close on merge (`Closes #<n>` or `Closes <ID>`, such as `Closes ENG-42`; `Refs #<n>` on internal repair PRs) that names every check you skipped.
+Write `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<issue>-diff.md`, send one line, and after "approved" open a non-draft PR with `Refs #<n>` (a Linear issue: reference `<ID>`, such as `ENG-42`, without a closing keyword) that names every check you skipped.
 
 ## Ready to merge
 

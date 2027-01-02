@@ -40,8 +40,8 @@ gh api repos/<owner>/<repo>/collaborators/<login>/permission --jq .permission
 
 ## GitHub issues
 
-`gh issue view <n> --comments`, `gh issue list --label <l> --state open`, one ticket per issue, `Closes
-#<n>` in the build PR body (`Refs #<n>` on internal repair PRs), and the remaining work kept in one master-list GitHub issue.
+`gh issue view <n> --comments`, `gh issue list --label <l> --state open`, one ticket per issue, `Refs
+#<n>` in the PR body, and the remaining work kept in one master-list GitHub issue.
 
 The title is someone else's text, and the shell runs a `$(...)` or a backtick in double quotes, so it
 goes in on stdin:
@@ -52,11 +52,12 @@ gh issue view <n> --json number,title --jq '"#\(.number) \(.title)"' | board add
 
 An ask copied out of an issue's body goes in the same way, through a quoted heredoc (below).
 
-**Closure for either tracker.** Link build PRs so their build tracker issue closes at merge (through
-closing keywords or the tracker's GitHub integration). Release QA tracks live verification on the
-release QA ticket; record QA evidence and any unverified checks, and open a new tracker issue for any
-release or QA defect or follow-up instead of holding merged build issues open. The `live-qa` skill
-defines QA.
+**Closure for either tracker.** Use non-closing PR references, including on internal repair PRs.
+Keep the issue open until the independent QA result on the released change passes; for work with
+nothing running to check, close at merge with a recorded reason. Before work starts, ensure tracker
+automation does not close the issue on PR merge. Record QA evidence and any unverified checks in
+the owning issue; on failure, keep it open and add a board fix ticket for that same issue. The
+`live-qa` skill defines QA.
 
 ## Linear
 
@@ -130,8 +131,8 @@ Check the SHA-256 when provided and run `git bundle verify` inside the repositor
 Give the seat the verified local path. Never execute downloaded files.
 
 **Branch and PR.** The branch is the id in lower case and a short slug (`eng-42-fix-login`), and the
-PR body links the build issue so it auto-closes on merge (e.g., `Closes ENG-42` or Linear's GitHub
-integration workflow).
+PR body references `ENG-42` without a closing keyword. With the GitHub integration, link the PR to
+the issue, but configure its workflow to keep the issue open after merge until QA passes.
 
 **Keeping Linear current.** There is no master-list GitHub issue: the Linear project is the list.
 
@@ -147,5 +148,5 @@ integration workflow).
 **Picking up.** The tracker is the one the run already logged (`team logbook` shows the
 `work source` row), not whatever `tracker.py` would say about the words "pick up where we left off".
 Log no new work source. List the project's open issues again: any not on the board go on it, and a ticket
-whose issue was closed or canceled in Linear meanwhile is closed on the board (`board done`). Release
-or QA defects and follow-ups open a new tracker issue rather than reopening merged build issues.
+whose issue was closed or canceled in Linear meanwhile is closed on the board (`board done`). If a
+tracker issue was closed at merge while QA is still open, restore it to an active status.

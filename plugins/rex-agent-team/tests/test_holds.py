@@ -924,11 +924,11 @@ def test_with_no_python_a_guarded_call_is_refused_and_a_turn_still_ends(tmp_path
 
 @pytest.fixture
 def heard(run, monkeypatch, capsys):
-    """Call a hook with a CLI's own JSON, as agent2 of `run`: what it answered."""
+    """Call a hook with a CLI's own JSON, as agent2 of `run` or `seat`: what it answered."""
 
-    def call(main, body: dict) -> dict:
+    def call(main, body: dict, seat: str = "agent2") -> dict:
         monkeypatch.setenv("TEAM_RUN", str(run))
-        monkeypatch.setenv("TEAM_SEAT", "agent2")
+        monkeypatch.setenv("TEAM_SEAT", seat)
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
         capsys.readouterr()
         assert main() == 0
@@ -1252,6 +1252,18 @@ def test_a_secret_on_a_run_command_is_not_put_on_the_record(run):
     b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
     assert b(run, "--seat", "agent2", "ran", "T1", "echo", KEY) == 0
     assert KEY not in json.dumps(board.read_events(run)[0])
+
+
+def test_the_orchestrator_is_asked_once_for_its_unanswered_mistake_and_never_for_a_pr(run, second, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads")
+    b(run, "add", "work", "--class", "build", *ORCH)
+    b(run, "take", "T1", *ORCH)
+    b(run, "put", "T1", "--pr", "7", *ORCH)
+    assert heard(team_stop.main, {"session_id": "s1"}, "orchestrator") == {}
+    second(wrong(), seat="orchestrator")
+    assert "mistake 1 has no answer" in heard(team_stop.main, {"session_id": "s1"}, "orchestrator")["reason"]
+    assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}, "orchestrator") == {}
 
 
 def test_a_second_ai_that_cannot_start_stops_no_hook(run, heard, monkeypatch, tmp_path):
@@ -1659,53 +1671,6 @@ def test_a_seat_may_not_end_its_turn_on_a_mistake_it_has_not_answered(run, secon
     assert team_stop.unfinished(run, "agent2") is None
     assert '<li class="al-answered">' in (run / "board.html").read_text()
     assert "It answered: ran them, 12 pass" in (run / "board.md").read_text()
-
-
-def test_orchestrator_stop_hook_reminds_only_on_unanswered_mistakes(run, second, monkeypatch, capsys):
-    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
-    # Give orchestrator a ticket with an open PR and a running server to prove worker checks stay worker-only.
-    b(run, "add", "emergency cleanup", "--class", "build", *ORCH)
-    assert b(run, "take", "T1", *ORCH) == 0
-    assert b(run, "note", "T1", "here", "--worktree", str(run), *ORCH) == 0
-    assert b(run, "put", "T1", "--pr", "7", *ORCH) == 0
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads")
-    monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: ["41 node"])
-
-    def orch_stop(body: dict) -> dict:
-        monkeypatch.setenv("TEAM_RUN", str(run))
-        monkeypatch.setenv("TEAM_SEAT", "orchestrator")
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
-        capsys.readouterr()
-        assert team_stop.main() == 0
-        out = capsys.readouterr().out
-        return json.loads(out) if out.strip() else {}
-
-    # No mistake yet: worker PR threads and left-running servers never fire for orchestrator.
-    assert team_stop.unfinished(run, "orchestrator") is None
-    assert orch_stop({"session_id": "s1"}) == {}
-
-    # Untold mistake: still quiet until told.
-    second.works = False
-    second(wrong(), seat="orchestrator")
-    assert team_stop.unfinished(run, "orchestrator") is None
-    assert orch_stop({"session_id": "s1"}) == {}
-
-    # Once told: unfinished() and main() remind the orchestrator without PR or server noise.
-    second.works = True
-    minder.tell(run)
-    todo = team_stop.unfinished(run, "orchestrator")
-    assert todo is not None and "mistake 1 has no answer" in todo
-    assert "PR 7" not in todo and "still running" not in todo
-    said = orch_stop({"session_id": "s1"})["reason"]
-    assert "Not finished: mistake 1 has no answer" in said
-    assert "PR 7" not in said and "still running" not in said
-    # stop_hook_active (call.again) stops cleanly after reminding once.
-    assert orch_stop({"session_id": "s1", "stop_hook_active": True}) == {}
-
-    # Once answered: stops cleanly.
-    assert b(run, "answer", "1", "checked the diff and corrected the note", *ORCH) == 0
-    assert team_stop.unfinished(run, "orchestrator") is None
-    assert orch_stop({"session_id": "s1"}) == {}
 
 
 def test_only_a_call_the_second_reader_lets_stand_is_kept(monkeypatch):

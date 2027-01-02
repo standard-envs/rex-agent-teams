@@ -46,7 +46,7 @@ Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/rex-agent-team/lanes/run
 
 ## QA after release
 
-A merge does not ship: the orchestrator gathers merged PRs into a release (rex-agent-team's `orchestrator-loop` skill). After a release, a MEDIUM-or-higher lane other than the builder checks the changes on the running app, once per release. The build ticket and build tracker issue close at merge, while the release QA ticket stays open until QA passes; any QA failure or release follow-up opens a new tracker issue, as described in [rex-agent-team's QA section](../rex-agent-team/README.md#qa-on-released-work). For an existing run without the `qa` class, first copy the template's `[steps.qa]` block into its `team.toml`.
+A merge does not ship: the orchestrator gathers merged PRs into a release (rex-agent-team's `orchestrator-loop` skill). After a release, a MEDIUM-or-higher lane other than the builder checks the changes on the running app, once per release. The build ticket closes at merge, but the QA ticket and tracker issues stay open until QA passes; changes with nothing running to check close at merge with a recorded reason, as described in [rex-agent-team's QA section](../rex-agent-team/README.md#qa-on-released-work). For an existing run without the `qa` class, first copy the template's `[steps.qa]` block into its `team.toml`.
 
 ## Files
 

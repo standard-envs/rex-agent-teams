@@ -18,7 +18,7 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 
 ## Tests
 
-1. Every fix comes with a test that fails before it and passes after it.
+1. A fix that changes what a script does comes with one short test that fails before it: extend an existing test first, and write none for wording, a printed message, where an option stands or a constant's value.
 2. Every test can fail: it breaks when the code under test breaks, so it asserts behavior, never a value the code itself computed or a mock echoing its input.
 3. New tests run in under a second against the fakes the suite puts on `PATH` (agent CLIs, cmux, tmux, ssh, gh, Tailscale), and no test starts a database: one that needs a team's record uses the `fake_pg` stand-in in `plugins/rex-agent-team/tests/conftest.py`.
 4. Fixtures match the shape the scripts write: real lineup, roster, `agents.json` and board-event shapes.
@@ -44,7 +44,7 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 1. Do task work in a git worktree under this repo's `.worktrees/` or `.claude/worktrees/` on its own branch, and keep the root checkout on `main`.
 2. One purpose per PR.
 3. Update a branch by rebasing onto `origin/main` and pushing with `--force-with-lease`; PRs are squash-merged.
-4. Validate every review finding against the code: a valid one is fixed in the PR with a test, and an invalid one is answered with the evidence and a short note at the flagged code, then resolved.
+4. Validate every review finding against the code: a valid one is fixed in the PR, with a test where Tests rule 1 asks for one, and an invalid one is answered with the evidence and a short note at the flagged code, then resolved.
 5. Every valid finding is fixed in the PR that raised it; there is no round limit and no follow-up PR. At the second finding of one defect class, stop patching and redesign that part in the same PR.
 6. Merge only the head commit every review has finished on: each review bot's summary names that commit as completed, the test suite passed on it locally (CI does not run it), and no thread is open; a quiet thread list before a review reports is a review still running.
 7. A reviewer, bot or agent, rates a finding by what breaks in a real team run, says how likely that is, and says who could trigger it; the files under `skills/`, `templates/` and `docs/` are instructions seats run, so a wrong command there rates as a code bug.

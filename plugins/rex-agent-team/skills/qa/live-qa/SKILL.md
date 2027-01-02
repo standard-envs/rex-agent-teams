@@ -64,8 +64,8 @@ there is no code and no PR.
     only its byte count) on any non-zero exit.
 11. **A checker mistake on a verdict:** re-read the spec before you change the verdict. When the spec
    stands, answer with `board answer N` and the spec line.
-12. **Post the QA result as a comment on the tracker issue yourself;** leave any follow-up issue to the
-    orchestrator.
+12. **Post the QA result as a comment on the tracker issue yourself;** leave its status for the
+    orchestrator to close.
 13. **Privacy on a hosted site.** Record the role, the path without ids, counts and visible state only.
    Never print or paste ids or parts of them, task labels or snapshot text into notes, logs or the
    tracker; select elements by structure and count.
@@ -75,16 +75,18 @@ there is no code and no PR.
 
 ## The orchestrator
 
-- **At merge,** close the build ticket; build tracker issues close at merge (never revert them to active). Merging does not ship or start QA.
+- **At merge,** close the build ticket as usual. A merge does not ship, so it does not start QA.
 - **When you pick a release's commit,** before its image build, add one QA ticket for it:
   `board add "QA: <release>" --class qa --needs <the build tickets in it, comma separated>`
-  (a QA fix reuses it). It holds the deploy watch (`board bg`) and tracks live verification of the release.
-  **Once Deploy succeeds,** assign it with each PR's acceptance criteria, the environment, the verified route
-  or tab navigation path (or tell the seat to check routes and tabs before navigating, rather than guessing
-  URLs) and what it needs; never before. QA runs per release, not per merge. Ask the user at once for anything missing.
+  (a QA fix reuses the QA ticket it came from). It holds the release's deploy watch (`board bg`), and is an
+  internal ticket for the same tracker issues, which stay open. **Once Deploy succeeds,** assign it with
+  each PR's acceptance criteria, the environment, the verified route or tab navigation path (or tell the
+  seat to check the app's routes and tabs before navigating, rather than guessing URLs) and what it needs;
+  never before, when there is nothing to check. QA runs per release, not per merge. Ask the user at once for anything missing.
 - **A server has no user's browser:** QA that needs one goes to a Mac seat.
-- **On pass,** the QA seat closes the QA ticket (step 6). **On failure,** open a new tracker issue for the
-  failure or follow-up, add a fix ticket, block the QA ticket on it, then reopen and recheck after the fix releases.
-- **Nothing runs to check** (docs, rules, tests or skill text alone)? Record why on the tracker issue, with no
-  QA ticket. A release of only such changes still gets one QA ticket for the deploy watch, closed with that reason once Deploy succeeds.
+- **On pass,** the QA seat has closed the QA ticket (step 6); you close the tracker issue. **On failure,** block the QA ticket on the fix
+  ticket, then reopen it and repeat QA after the fix releases.
+- **Nothing runs to check** (docs, rules, tests or skill text alone)? Record why on the tracker issue and
+  close it at merge, with no QA ticket. A release made only of such changes still gets its one QA ticket,
+  for the deploy watch, closed with that reason once Deploy succeeds.
 - A run older than the class needs the template's `[steps.qa]` block copied into its `team.toml`.

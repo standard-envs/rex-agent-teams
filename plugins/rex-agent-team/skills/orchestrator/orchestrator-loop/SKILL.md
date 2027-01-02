@@ -348,16 +348,15 @@ verdict against every site named, never from summary. One ruling per stop; a rep
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it. A correction that changes what the user agreed to waits for their yes.
 
-At a second `board ruling <id> redesign` on one attempt (pre-PR or post-PR), or a `board round`
-`FIX_ROUNDS_ALERT` (4+ fix rounds across distinct class names on one PR), narrow it or park it (`board block`)
-yourself. The ruling names the part with findings and takes it out of the PR (a new rule, check, or wording is
-just another patch). Keep only standalone files with no open finding; move dependent files (such as a migration
-they read) with it. `board add` the rest (`--needs` this ticket) and `board note <id> "decided: narrowed after
-redesign/spiral; <part> moved to <new id>"`. Report rounds and hours in your next summary so the user can say
-'go on' to restore it; block `--human` only when the user asked for the moved part by name. The moved part
-leaves with its findings, so nothing merges with one open. If a narrowed PR hits another non-rebase round in
-the same area or opposing review bots oscillate, park it (`board block`) or carve out the oscillating surface
-immediately instead of more patch rounds.
+At a second `board ruling <id> redesign` on one attempt, before or after its PR opens, narrow it yourself. The
+ruling names the part with findings and takes it out of the PR (a new rule, check, or wording for it is just
+another patch). Keep only files with no open finding that work standalone; move dependent files (such as a
+migration they read) with it. `board add` the rest (`--needs` this ticket) and `board note <id> "decided:
+narrowed after the second redesign; <part> moved to <new id>"`. Report rounds and hours in your next summary
+so the user can say 'go on' to restore it; block `--human` only when the user asked for the moved part by name
+in this PR. The moved part leaves with its findings, so nothing merges with one open. If a narrowed PR hits
+another non-rebase round in the same area or opposing review bots oscillate, park it (`board block`) or carve
+out the entire oscillating surface immediately instead of burning more patch rounds.
 
 ## Review rounds
 

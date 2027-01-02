@@ -379,7 +379,6 @@ RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
 TOP_EFFORTS = ("high", "xhigh", "max")  # a seat launched at one of these may sit on XHIGH; high since Opus moved to it (2026-12-21)
 FINDINGS_STOP = 2  # findings of one defect class that stop the patching until a redesign ruling
 FINDINGS_ALERT = 5  # 2026-12-29: one PR logged 12 --new findings over 2h45m before stopping
-FIX_ROUNDS_ALERT = 4  # 2027-01-02: PR ran 31 fix rounds (11.9h); five sibling PRs ran 6-10 fix rounds
 # The judged deductions a chief records with `grade --deduct`, as the run's report-cards.md lists
 # them: points off that ticket's grade for the seat named, or None for an automatic F.
 DEDUCTIONS: dict[str, float | None] = {
@@ -513,7 +512,7 @@ def implementation(e: dict[str, Any]) -> bool:
 def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The tickets as the events leave them."""
     tickets: dict[str, dict[str, Any]] = {}
-    reopened_after_pr: set[str] = set()
+    before: dict[str, int] = {}  # a reopened ticket's redesign rulings up to then
     for e in events:
         tid, op, ts, by = (
             str(e["id"]),
@@ -583,9 +582,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 t.update(correction=e.get("correction"), handed_off=False)
             if implementation(e):
                 t.update(worked=True, correction=None)
-        if e.get("pr") not in (None, "") and tid in reopened_after_pr and str(e["pr"]) != str(t["pr"]):
-            t["redesigns"] = []
-            reopened_after_pr.discard(tid)
+        if e.get("pr") not in (None, "") and tid in before and str(e["pr"]) != str(t["pr"]):
+            t["redesigns"] = t["redesigns"][before.pop(tid):]  # the new PR's own count starts at the reopening
         for key in ("spec", "spec_text", "branch", "worktree", "pr", "repo", "class", "difficulty"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
@@ -627,7 +625,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t.update(state="open", seat=None)
         elif op == "reopen":
             if t["pr"] is not None:
-                reopened_after_pr.add(tid)
+                before[tid] = len(t["redesigns"])
             t.update(state="open", seat=None, reopens=t["reopens"] + 1)
         elif op == "ran":
             t["ran"] = None if e.get("code") or (e.get("scratch") and t["pr"]) else e
@@ -3525,7 +3523,9 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
                 f"{t['owner']}); run round again"
             )
         prior = recorded(t, pr)
-        duplicate = bool(head and prior and prior[-1].get("head") == head and prior[-1].get("cause") == args.cause)
+        duplicate = bool(head and prior and (prior[-1].get("head"), prior[-1].get("cause")) == (head, args.cause))
+        if duplicate:  # a round ends in a push, and there was none; GitHub's own count still covers a missed one
+            return []
         return [
             event(seat, "round", t["id"], text=f"round, {args.cause}: {text}", cause=args.cause,
                   pr=pr, head=head, for_seat=t["owner"], model=t["model"])
@@ -3533,17 +3533,10 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     t = tickets_now(run)[args.id]
-    rounds = recorded(t, pr)
     n = rounds_of(t, pr)
-    print(f"{args.id}: PR {pr} is on round {n} ({causes(rounds)})")
+    print(f"{args.id}: PR {pr} is on round {n} ({causes(recorded(t, pr))})")
     if duplicate:
-        print(f"warning: PR {pr} ({args.id}) already recorded a {args.cause} round at {head[:10]}", file=sys.stderr)
-    fixes = sum(r.get("cause") == "fix" for r in rounds)
-    if args.cause == "fix" and fixes >= FIX_ROUNDS_ALERT:
-        print(
-            f"alert: PR {pr} ({args.id}) has {fixes} fix rounds — narrow the recurring surface "
-            f"out into a follow-up ticket or park it (`board block {args.id} ...`) instead of another patch round"
-        )
+        print(f"not counted again: PR {pr} already has a {args.cause} round at {head[:10]}, with no push since", file=sys.stderr)
     return 0
 
 
