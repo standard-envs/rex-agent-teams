@@ -59,8 +59,19 @@ Each can go in `.env` instead, as the default for every lane. The command line w
 | `c` | Roster A's seats, with an orchestrator on Codex |
 | `d` | Roster A's seats, with an orchestrator on Grok (Cursor) |
 | `e` | Every seat on Claude |
+| `curve` | Ten seats on every CLI, with an orchestrator on Gemini |
+| `rungless` | The seats of `curve` on no rung: the orchestrator picks who takes what |
+| `control-pane` | Ten seats on no rung, two of them on Terra to test pages, with an orchestrator on Gemini |
+| `harbor` | Eight seats on every CLI, on no rung, with an orchestrator on Gemini |
+| `front-end` | The seats of `harbor`, with [impeccable](starting.md#a-design-skill-for-a-front-end-team) |
+| `gemini` | Ten seats, four of them on Gemini, with an orchestrator on Claude |
+| `gemini-codex` | Nine seats and none on Claude, with an orchestrator on Gemini |
+| `gemini-only` | Six seats and none on Claude or Codex, with an orchestrator on Gemini |
+| `astra-gemini` | Nine seats and none on Claude, with an orchestrator on Codex |
+| `astra-opus` | Nine seats, with an orchestrator on Codex |
+| `smoke` | Five small seats on no rung, to try a lane out |
 
-[Rosters](starting.md#rosters) has each one's models and efforts. For one of your own, save `rosters/<name>.json` and use `LANE_ROSTER=<name>`.
+[Rosters](starting.md#rosters) has the models and efforts of A to E, and each other one's are in its file in `rosters/`. For one of your own, save `rosters/<name>.json` and use `LANE_ROSTER=<name>`.
 
 ## Look at a lane
 

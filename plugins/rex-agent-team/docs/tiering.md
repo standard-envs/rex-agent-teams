@@ -19,8 +19,8 @@ roster; moving any other seat is an edit to the lineup's `rungs`.
 | LOW | near-mechanical: simple lookups, data work, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
-Reasoning levels are set in each roster and are not changed from here. With every roster as it
-ships but lane roster E, whose seats are all Claude, Opus and Neon run at high, both on XHIGH, and both still take HIGH work; Astra runs at
+Reasoning levels are set in each roster and are not changed from here. In roster A and lane rosters B to D
+as they ship, Opus and Neon run at high, both on XHIGH, and both still take HIGH work; Astra runs at
 high, on HIGH. Neon ran at xhigh until 2026-12-20 and Opus until 2026-12-21: xhigh had shown little gain
 over high and cost far more usage, and high reaches XHIGH since. Neon stays
 on XHIGH so a second model family can review. Until 2026-12-09 only Opus was there, and a database ticket

@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Eleven more rosters come with the plugin, so an image built from a fresh clone has them too: `curve`, `rungless`, `control-pane`, `harbor`, `front-end`, `gemini`, `gemini-codex`, `gemini-only`, `astra-gemini`, `astra-opus` and `smoke`. [The commands page](plugins/rex-agent-team/docker-sandbox-environments/docs/commands.md#rosters) says what each is for.
 - `board ruling` counts redesigns from before a ticket's PR opened too, so the second one says to take the part out either way; a ticket reopened for a new PR starts again from its reopening.
 - `board finding <id>` prints the ticket's own classes first, where cut output still shows them.
 - The orchestrator is sent back once for a mistake it has not answered, as every other seat is.
