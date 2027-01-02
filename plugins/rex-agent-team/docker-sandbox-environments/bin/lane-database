@@ -28,13 +28,13 @@ def main() -> None:
     name = os.uname().nodename
     of_se = re.fullmatch(r"se-sbx-(\w{8})(\w{4})(\w{4})(\w{4})(\w{12})", name)
     vm = os.environ.get("LANE_VM") or ("-".join(of_se.groups()) if of_se else name)
-    fields = (host, str(port), db, user, unquote(url.password or ""))
-    line = ":".join(f.replace("\\", r"\\").replace(":", r"\:") for f in fields)
-    passes = Path.home() / ".pgpass"
-    passes.touch(mode=0o600)
-    passes.chmod(0o600)
-    kept = [had for had in passes.read_text().splitlines() if had != line]
-    passes.write_text("\n".join([line, *kept]) + "\n")
+    if url.password:  # for this login on any host, port and database, however the address spells them
+        line = ":".join(["*:*:*", *(unquote(f).replace("\\", r"\\").replace(":", r"\:") for f in (url.username, url.password))])
+        passes = Path.home() / ".pgpass"
+        passes.touch(mode=0o600)
+        passes.chmod(0o600)
+        kept = [had for had in passes.read_text().splitlines() if had != line]
+        passes.write_text("\n".join([line, *kept]) + "\n")
     # A machine that went to sleep answers nothing: give up on a connection in 10 seconds, and on a silent one in 30.
     options = quote(f"-c search_path=team -c lanes.vm={vm}", safe="")
     given = "".join(f"{k}={quote(v, safe='')}&" for k, v in parse_qsl(url.query) if k not in ("password", "sslpassword"))

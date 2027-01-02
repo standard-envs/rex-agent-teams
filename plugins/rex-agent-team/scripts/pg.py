@@ -33,7 +33,8 @@ SETUP_HINT = (
 )
 NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
 AWAY = re.compile(r"connection to server at .* failed: ")  # never got through, at any of the host's addresses
-REFUSED = re.compile(r"\b(FATAL|ERROR): +(?!the database system is )")  # turned away, and not for a server still starting up
+# Turned away, and not by a server that is still starting up; the last two are libpq's own words.
+REFUSED = re.compile(r"\b(FATAL|ERROR):(?! +the database system is )|does not support SSL|no password supplied")
 AGAIN = 5  # seconds between two tries
 BIG = 65536  # a value longer than this goes to psql through a file, not the command line
 # postgresql@18 is keg-only: without the link there is no psql on PATH
@@ -78,7 +79,8 @@ def psql(dsn: str, sql: str, values: dict[str, Any], single: bool = False) -> st
                 break
             if not waiting:
                 waiting = True
-                print(f"waiting for the database on {urlsplit(dsn).hostname}, which does not answer", file=sys.stderr)
+                why = AWAY.split(r.stderr)[-1].splitlines()[0]
+                print(f"waiting for the database on {urlsplit(dsn).hostname}: {why}", file=sys.stderr)
             time.sleep(AGAIN)
     if r.returncode:
         lines = [ln for ln in (r.stderr or r.stdout).splitlines() if ln.strip()]

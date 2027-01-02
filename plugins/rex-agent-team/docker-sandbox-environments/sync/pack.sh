@@ -209,7 +209,7 @@ has_session_log() {
 if [[ ! -s $keep/session ]]; then
     id=$(psql -XqAt -v ON_ERROR_STOP=1 -v run="$run" -v team="$(jq -r .lineup .lane.json 2>/dev/null)" -d "$store" 2>/dev/null <<'SQL'
 select session_id from sessions
-where seat = 'orchestrator' and (:'run' = '' and team = :'team' or run_id = :'run')
+where seat = 'orchestrator' and ((:'run' = '' and team = :'team') or run_id = :'run')
 order by started desc limit 1;
 SQL
     ) || id=

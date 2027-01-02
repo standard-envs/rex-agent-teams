@@ -5,7 +5,7 @@
 #   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build). With
 #                                    LANE_HOST, to that machine, building the one for its processor first if need be
 #   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
-#                                    its board. Docker lanes carry over the last board of that name
+#                                    its board. Docker lanes, and lanes that write here, go on with that name's last one
 #   LANE_HOST=<machine> LANE_ROSTER=e LANE_RTK=true ./lane up <lane>    settings for one lane go in front of it
 #   ./lane show <lane>               print the address to paste into the Rex app (up does this too)
 #   ./lane sign-in <lane> <name>     hand a running lane one browser sign-in: auth-admin, auth-owner, auth-user or any

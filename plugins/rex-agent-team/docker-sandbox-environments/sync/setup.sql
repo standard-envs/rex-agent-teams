@@ -55,11 +55,51 @@ create or replace view public.record as
     union all select vm, 'comments', n::text, to_jsonb(t) - '{vm,copied}'::text[], copied from team.comments t
     union all select vm, 'sessions', team || '/' || seat || '/' || session_id, to_jsonb(t) - '{vm,copied}'::text[], copied from team.sessions t
     union all select vm, 'grades', team || '/' || ticket, to_jsonb(t) - '{vm,copied}'::text[], copied from team.grades t;
--- A lane says it is here before its team starts. The next lane of the same name would replace the last one's seats and the
--- note that it ended, so those go with the copied rows first, where they stay that lane's.
+-- A lane says it is here before its team starts. Where the last lane of its name had its own Postgres, the board goes on
+-- from the copy of it (as carry-out.sql does for Docker lanes): each of its runs that is not here yet, numbered anew. The
+-- next lane of the same name would replace the last one's seats and the note that it ended, so those go with the copied
+-- rows first, where they stay that lane's.
 create or replace function team.start(lane_vm text, lane_name text) returns void as $$
+declare
+    last public.lane;
+    ids jsonb;  -- each run to bring over, and its id here: one that another team has too gets this team's name
+    t text;
+    cols text;
 begin
+    perform pg_advisory_xact_lock(hashtext('team.start ' || lane_name));  -- of two at once, the second finds the first's board
+    if not exists (select from public.lane where vm = lane_vm and shared) then
+        select l.* into last from public.lane l where l.name = lane_name and l.vm <> lane_vm
+            and exists (select from public.record r where r.vm = l.vm and r.tbl = 'runs' and r.row->>'team' = lane_name)
+            order by l.first desc limit 1;
+    end if;
     insert into public.lane (vm, name, shared) values (lane_vm, lane_name, true) on conflict (vm) do update set copied = now(), shared = true;
+    if not last.shared then
+        select coalesce(jsonb_object_agg(id, case when exists (select from team.runs h where h.id = r.id) then r.id || '-' || lane_name else r.id end), '{}')
+            into ids from (select row->>'id' as id from public.record_copied where vm = last.vm and tbl = 'runs' and row->>'team' = lane_name) r
+            where not exists (select from team.runs h where h.team = lane_name and h.id in (r.id, r.id || '-' || lane_name));
+        insert into team.runs (id, team, started, scratch, roster)
+            select ids->>r.id, r.team, r.started, r.scratch, r.roster
+            from public.record_copied c, jsonb_populate_record(null::team.runs, c.row) r
+            where c.vm = last.vm and c.tbl = 'runs' and r.team = lane_name and ids ? r.id;
+        foreach t in array array['events', 'ledger', 'messages', 'logbook', 'comments'] loop
+            select string_agg(quote_ident(attname), ', ') into cols from pg_attribute
+                where attrelid = ('team.' || t)::regclass and attnum > 0 and not attisdropped and attname not in ('n', 'run_id', 'vm', 'copied');
+            execute format('insert into team.%1$I (run_id, %2$s) select $1->>r.run_id, %2$s
+                from public.record_copied c, jsonb_populate_record(null::team.%1$I, c.row - ''{vm,copied}''::text[]) r
+                where c.vm = $2 and c.tbl = %1$L and r.team = $3 and $1 ? r.run_id order by r.n', t, cols) using ids, last.vm, lane_name;
+        end loop;
+        insert into team.grades as h (team, ticket, run_id, results, updated_at)
+            select r.team, r.ticket, (select id from team.runs where id = coalesce(ids->>r.run_id, r.run_id)), r.results, r.updated_at
+            from public.record_copied c, jsonb_populate_record(null::team.grades, c.row) r
+            where c.vm = last.vm and c.tbl = 'grades' and r.team = lane_name
+            on conflict (team, ticket) do update set run_id = excluded.run_id, results = excluded.results, updated_at = excluded.updated_at
+                where h.updated_at < excluded.updated_at;
+        insert into team.notes as h (team, key, value, by, ts)
+            select r.team, r.key, r.value, r.by, r.ts
+            from public.record_copied c, jsonb_populate_record(null::team.notes, c.row) r
+            where c.vm = last.vm and c.tbl = 'notes' and r.team = lane_name and r.key <> 'lane-done'
+            on conflict (team, key) do update set value = excluded.value, by = excluded.by, ts = excluded.ts where h.ts < excluded.ts;
+    end if;
     with gone as (delete from team.seats where team = lane_name and vm <> lane_vm returning *)
     insert into public.record_copied (vm, tbl, key, row, copied)
         select vm, 'seats', team || '/' || tab, to_jsonb(gone) - '{vm,copied}'::text[], copied from gone
@@ -71,10 +111,9 @@ begin
 end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
 -- For reading. vm tells apart two lanes that had one name. A lane starts with the board's history from the
--- last lane of its name (carry-out.sql), so the newest lane of a name holds all of it, and the rows it carried
--- are under each lane that had them: join `newest` on (lane, vm) to read each once. Lanes that write here themselves
--- carry nothing: those of one name have one board, each row under the lane that wrote it, so `newest` has them all. They do
--- not take over the board of a lane with its own Postgres (docs/setup.md), as no lane on the service did before.
+-- last lane of its name (carry-out.sql, team.start), so the newest lane of a name holds all of it, and the rows it carried
+-- are under each lane that had them: join `newest` on (lane, vm) to read each once. Lanes of one name that write here
+-- themselves have one board, each row under the lane that wrote it, so `newest` has them all.
 create or replace view newest as
     select l.name as lane, l.vm from lane l
         join (select distinct on (name) name, vm, shared from lane order by name, first desc) last using (name)
