@@ -55,8 +55,8 @@ create or replace view public.record as
     union all select vm, 'comments', n::text, to_jsonb(t) - '{vm,copied}'::text[], copied from team.comments t
     union all select vm, 'sessions', team || '/' || seat || '/' || session_id, to_jsonb(t) - '{vm,copied}'::text[], copied from team.sessions t
     union all select vm, 'grades', team || '/' || ticket, to_jsonb(t) - '{vm,copied}'::text[], copied from team.grades t;
--- A lane says it is here before its team starts. A seat's row is replaced by the next lane of the same name, so the last
--- one's go with the copied rows first, where they stay that lane's.
+-- A lane says it is here before its team starts. The next lane of the same name would replace the last one's seats and the
+-- note that it ended, so those go with the copied rows first, where they stay that lane's.
 create or replace function team.start(lane_vm text, lane_name text) returns void as $$
 begin
     insert into public.lane (vm, name, shared) values (lane_vm, lane_name, true) on conflict (vm) do update set copied = now(), shared = true;
@@ -64,12 +64,17 @@ begin
     insert into public.record_copied (vm, tbl, key, row, copied)
         select vm, 'seats', team || '/' || tab, to_jsonb(gone) - '{vm,copied}'::text[], copied from gone
         on conflict (vm, tbl, key) do update set row = excluded.row, copied = excluded.copied;
+    with gone as (delete from team.notes where team = lane_name and key = 'lane-done' and vm <> lane_vm returning *)
+    insert into public.record_copied (vm, tbl, key, row, copied)
+        select vm, 'notes', team || '/' || key, to_jsonb(gone) - '{vm,copied}'::text[], copied from gone
+        on conflict (vm, tbl, key) do update set row = excluded.row, copied = excluded.copied;
 end;
 $$ language plpgsql security definer set search_path = public, pg_temp;
 -- For reading. vm tells apart two lanes that had one name. A lane starts with the board's history from the
 -- last lane of its name (carry-out.sql), so the newest lane of a name holds all of it, and the rows it carried
 -- are under each lane that had them: join `newest` on (lane, vm) to read each once. Lanes that write here themselves
--- carry nothing: those of one name have one board, each row under the lane that wrote it, so `newest` has them all.
+-- carry nothing: those of one name have one board, each row under the lane that wrote it, so `newest` has them all. They do
+-- not take over the board of a lane with its own Postgres (docs/setup.md), as no lane on the service did before.
 create or replace view newest as
     select l.name as lane, l.vm from lane l
         join (select distinct on (name) name, vm, shared from lane order by name, first desc) last using (name)

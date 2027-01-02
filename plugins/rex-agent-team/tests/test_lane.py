@@ -6010,15 +6010,16 @@ def test_lane_keeps_lane_when_named_orchestrator_session_has_no_supported_log(tm
     assert "x was NOT deleted" in run.stderr
 
 
-def test_a_lane_on_the_shared_database_keeps_its_password_out_of_the_address(tmp_path):
+@pytest.mark.parametrize(("host", "in_pgpass"), [("100.64.0.1", "100.64.0.1"), ("[fd7a::1]", r"fd7a\:\:1")])
+def test_a_lane_on_the_shared_database_keeps_its_password_out_of_the_address(tmp_path, host, in_pgpass):
     env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql')
     run = subprocess.run([HERE / "bin/lane-database", "billing"], capture_output=True, text=True, timeout=10, env=env | {
-        "LANE_PLUGIN": str(HERE.parent), "LANE_VM": "vm-1", "LANES_DATABASE_URL": "postgresql://writer:p%3Aw@100.64.0.1/lanes?sslmode=require"})
+        "LANE_PLUGIN": str(HERE.parent), "LANE_VM": "vm-1", "LANES_DATABASE_URL": f"postgresql://writer:p%3Aw@{host}/lanes?sslmode=require"})
     assert run.returncode == 0, run.stderr
-    assert run.stdout.startswith("postgresql://writer@100.64.0.1:5432/lanes?sslmode=require&options=-c%20search_path%3Dteam%20-c%20lanes.vm%3Dvm-1&")
+    assert run.stdout.startswith(f"postgresql://writer@{host}:5432/lanes?sslmode=require&options=-c%20search_path%3Dteam%20-c%20lanes.vm%3Dvm-1&")
     assert "p:w" not in (said := run.stdout + run.stderr + (tmp_path / "args").read_text()) and "p%3Aw" not in said
     passes = tmp_path / ".pgpass"
-    assert passes.read_text() == "100.64.0.1:5432:lanes:writer:p\\:w\n" and passes.stat().st_mode & 0o777 == 0o600
+    assert passes.read_text() == f"{in_pgpass}:5432:lanes:writer:p\\:w\n" and passes.stat().st_mode & 0o777 == 0o600
 
 
 def test_follow_copies_nothing_from_a_lane_that_writes_here_itself(tmp_path):

@@ -86,7 +86,7 @@ It has one row per lane. If Postgres is down when a lane starts, `./lane up` sto
 3. Give the sandbox the value `LANES_DATABASE_URL=postgresql://lanes_writer:<password>@<your Mac's Tailscale IP>/lanes` as a plain environment variable.
 4. Run `LANE_CLOUD=se ./lane build`, which also brings the tables up to date. Run it before you launch with a newer plugin.
 
-A lane started under a name that was used before goes on with that board. While your Mac sleeps its teams wait: each command says `waiting for the database` and carries on when the Mac is back. Lanes in Docker keep their own Postgres, as they have no way to reach yours.
+A lane started under a name that was used before goes on with the board its lanes wrote here. It does not take over the board of a lane that had its own Postgres: that stays in `lanes` to read. While your Mac sleeps its teams wait: each command says `waiting for the database` and carries on when the Mac is back. Lanes in Docker keep their own Postgres, as they have no way to reach yours.
 
 **The lane's own Postgres.** Without `LANES_DATABASE_URL`, `lane-start` makes one inside each lane: a Postgres cluster on port 5433, a database `rex_agent_team` and a role for the lane's user, with no password. The team's tickets and messages live there. There is nothing to set up. To check it from the Mac once a lane is up:
 

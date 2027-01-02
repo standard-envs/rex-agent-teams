@@ -38,7 +38,8 @@ def main() -> None:
     # A machine that went to sleep answers nothing: give up on a connection in 10 seconds, and on a silent one in 30.
     options = quote(f"-c search_path=team -c lanes.vm={vm}", safe="")
     given = "".join(f"{k}={quote(v, safe='')}&" for k, v in parse_qsl(url.query) if k not in ("password", "sslpassword"))
-    address = (f"postgresql://{quote(user, safe='')}@{host}:{port}/{db}?{given}options={options}"
+    at = f"[{host}]" if ":" in host else host  # IPv6
+    address = (f"postgresql://{quote(user, safe='')}@{at}:{port}/{db}?{given}options={options}"
                "&connect_timeout=10&keepalives_idle=15&keepalives_interval=5&keepalives_count=3&tcp_user_timeout=30000")
     pg.run(address, "select start(:'vm', :'lane');", vm=vm, lane=lane)
     print(address)
