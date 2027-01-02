@@ -1373,6 +1373,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
                 "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; [[ $* != *--carry-in* ]] || cp -p "${!#}" "$HOME/carried"
                     cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
                 "sandbox secret ls --json") echo "${SAVED_KEYS-[]}"; [[ -n ${SAVED_KEYS-[]} ]] ;;
+                "sandbox secret set-custom --env LANES_DATABASE_URL --plain") cat > "$HOME/saved-key"; [[ -z ${OLD_SE-} ]] ;;
                 "sandbox build "*) cp "$3/se.toml" "$HOME/built.toml" ;;
                 "sandbox exec "*'cat $HOME/.lane-sign-ins'*) echo "$SIGN_INS" ;;
                 "sandbox exec "*) cat >> "$HOME/exec-input"; exit "${EXEC_STATUS:-0}" ;;
@@ -1605,6 +1606,18 @@ def test_service_build_lists_the_database_key_once_a_lane_can_read_it(tmp_path, 
     assert run.returncode == 0, run.stderr
     access = tomllib.loads((tmp_path / "built.toml").read_text())["sandbox"]["access"]
     assert access["secrets"] == ["GITHUB", "ANTHROPIC_PROXY", *listed]
+
+
+@pytest.mark.parametrize("command, old_se, sent", [("build", False, True), ("build", True, True), ("up", False, False)])
+def test_service_build_saves_the_database_address_for_launches_from_the_page(tmp_path, command, old_se, sent):
+    """The address is on no command line, and an se that cannot save it stops no build."""
+    address = "postgresql://lanes_writer:s3cret@100.64.0.1/lanes"
+    args = ["up", "x-2", "o/r"] if command == "up" else ["build"]
+    run, calls = service_lane(tmp_path, *args, LANES_DATABASE_URL=address, OLD_SE="1" if old_se else "")
+    assert run.returncode == 0, run.stderr
+    assert ((tmp_path / "saved-key").exists() and (tmp_path / "saved-key").read_text() == f"{address}\n") == sent
+    assert not any("s3cret" in c for c in calls) and "s3cret" not in run.stdout + run.stderr
+    assert ("did not save LANES_DATABASE_URL" in run.stderr) == old_se
 
 
 def test_service_build_stops_when_the_saved_keys_are_not_known(tmp_path):
