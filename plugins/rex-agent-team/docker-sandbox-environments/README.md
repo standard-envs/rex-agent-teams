@@ -63,7 +63,7 @@ LANE_CLOUD=se ./lane show billing
 LANE_CLOUD=se ./lane board billing
 ```
 
-`show` adds the lane to Rex and prints the address to paste there. `board` opens its board in your browser and keeps a copy of its record on your Mac. `LANE_CLOUD=se ./lane sign-in billing auth-admin` sends it one of your saved browser sign-ins. A lane started this way has no key for `LANE_SSH_HOSTS`.
+`show` adds the lane to Rex and prints the address to paste there. `board` opens its board in your browser and keeps a copy of its record on your Mac. `board` and `sync` also send the lane any saved browser sign-in it does not have yet, so one that the site started gets them too, and tell its orchestrator. `LANE_CLOUD=se ./lane sign-in billing auth-admin` sends one again, or a new one. A lane started this way has no key for `LANE_SSH_HOSTS`.
 
 Use the returned name, such as `billing-2`, for later commands. If the list shows two sandboxes with that name, `./lane` cannot look one up by name. In Rex, choose **Add Remote Host** and paste the printed `ssh://<id>.sandbox` address. Open the lane and give the orchestrator your task. The team starts with an empty board because the launcher skips the previous board and unpushed work. After creation, `up` needs an SSH address to continue and tries to send available browser sign-ins.
 

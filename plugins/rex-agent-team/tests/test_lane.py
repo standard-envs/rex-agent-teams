@@ -1372,6 +1372,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
                 "sandbox ls --json") cat "$HOME/rows"; [[ ! -f $HOME/next ]] || mv "$HOME/next" "$HOME/rows" ;;
                 "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
                 "sandbox build "*) test -f "$3/se.toml" ;;
+                "sandbox exec "*'cat $HOME/.lane-sign-ins'*) echo "$SIGN_INS" ;;
                 "sandbox exec "*) cat >> "$HOME/exec-input"; exit "${EXEC_STATUS:-0}" ;;
                 "sandbox files "*) [[ -f $HOME/save.tgz && $(grep -c "sandbox files" "$HOME/log") -gt ${SAVE_AFTER:-0} ]] || exit 1
                     mkdir -p "$5/files"; cp "$HOME/save.tgz" "$5/files/.lane-save.tgz"; echo "$$" > "$HOME/rest"; exec /bin/sleep 20 ;;
@@ -1380,6 +1381,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
             esac""",
         sbx='echo "sbx $*" >> "$HOME/log"; echo "[]"',
         docker='echo "docker $*" >> "$HOME/log"; exit 1',
+        open="",  # never this Mac's own browser
         rex='echo "rex $*" >> "$HOME/log"; [[ $* != "hosts add "* ]] || exit "${REX_STATUS:-0}"',
         ssh="""echo "ssh $*" >> "$HOME/log"; cat >/dev/null
             if [[ $1 == -fN ]]; then exit "${BOARD_STATUS:-0}"; fi
@@ -1747,6 +1749,18 @@ def test_service_rm_respects_cancellation(tmp_path):
     """Declining the existing prompt leaves the sandbox alone."""
     run, calls = service_lane(tmp_path, "rm", "x-2", answer="n\n")
     assert run.returncode != 0 and calls == ["se sandbox ls --json"]
+
+
+@pytest.mark.parametrize("has,sent", [("", ["auth-owner", "auth-user"]), ("auth-owner", ["auth-user"]), ("auth-owner\nauth-user", [])])
+def test_the_board_of_a_lane_its_site_started_sends_the_sign_ins_it_lacks(tmp_path, has, sent):
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local/auth-owner.json").write_text('{"session": "s"}')
+    (tmp_path / "local/sign-in").write_text('#!/bin/bash\n[[ $1 == auth-user ]] && echo "{}"\n')  # one of your own, with no file saved
+    (tmp_path / "local/sign-in").chmod(0o755)
+    run, calls = service_lane(tmp_path, "board", "x-2", SIGN_INS=has)
+    assert run.returncode == 0, run.stderr
+    assert [c.rsplit(" ", 1)[1] for c in calls if 'is in, for lane-browser" ' in c] == sent
+    assert not sent or [c for c in calls if "send orchestrator" in c and c.endswith(f" {'.json, '.join(sent)}.json is in, for lane-browser")]
 
 
 def test_service_sync_does_not_wake_a_stopped_lane(tmp_path):

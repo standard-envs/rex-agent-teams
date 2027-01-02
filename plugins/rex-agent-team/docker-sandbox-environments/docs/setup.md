@@ -253,7 +253,7 @@ sbx --cloud exec <lane> bash -lc 'cat ~/.lane-hosts; ssh build-box true && echo 
 
 ## 9. Browser sign-ins (optional)
 
-**What for.** Every seat has a headless browser, `lane-browser`. It is built into the image ([step 10](#10-build-and-upload-the-image)), so there is nothing to install for it. It is signed in to nothing. A seat that checks a site behind a login (QA of a page, for example) needs the site's sign-in, which only you can make, because the site asks for two-factor approval. You make it once on this Mac, in a visible browser, and save it; `./lane up` puts it in each lane's home folder.
+**What for.** Every seat has a headless browser, `lane-browser`. It is built into the image ([step 10](#10-build-and-upload-the-image)), so there is nothing to install for it. It is signed in to nothing. A seat that checks a site behind a login (QA of a page, for example) needs the site's sign-in, which only you can make, because the site asks for two-factor approval. You make it once on this Mac, in a visible browser, and save it; `./lane up` puts it in each lane's home folder, and `./lane board` does for a lane that the site started.
 
 Make one for each kind of user the site has (`admin`, `owner`, `user`):
 
