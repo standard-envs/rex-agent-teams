@@ -87,6 +87,7 @@ To start one Docker lane without tracing, empty all three: `LANE_WORKFLOW= LANE_
 | `LANE_SAVED` | Where a finished lane's logs go | `~/.local/share/rex-lanes` |
 | `LANE_IDLE` | Seconds of quiet before the Mac notifies you and nudges a started team once | `1200` |
 | `LANE_DB` | The Postgres database with every lane's board and messages | `lanes` |
+| `LANES_DATABASE_URL`, set in the sandbox and not in `.env` | The address of that database, for a lane on the sandbox service to [work straight in it](setup.md) | The lane has its own, and the Mac copies it |
 | `LANE_LIST` | The list of the lanes this Mac started | `lanes.csv`, beside `./lane` |
 | `LANE_CONVERT` | A command that turns a folder of session logs into ATIF, run once a lane is saved | None |
 

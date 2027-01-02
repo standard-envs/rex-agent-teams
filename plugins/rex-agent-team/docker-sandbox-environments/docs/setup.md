@@ -74,7 +74,21 @@ psql lanes -c "select name, vm, copied from lane"
 
 It has one row per lane. If Postgres is down when a lane starts, `./lane up` stops after Docker made the lane and before its team starts: start Postgres, delete the half-made lane with `./lane rm <lane>` (say `y` when it asks to delete it anyway), and run `./lane up` again. If Postgres goes down while a lane runs, the Mac writes each failed copy to `sync/<lane>.log`, sends the notification `<lane> has not been copied for at least 10 minutes` if it stays down that long, and catches up once it is back.
 
-**The lane's own Postgres.** Inside each lane, `lane-start` makes a Postgres cluster on port 5433, a database `rex_agent_team` and a role for the lane's user, with no password. The team's tickets and messages live there. There is nothing to set up. To check it from the Mac once a lane is up:
+**One database for every lane.** A lane on the sandbox service can work straight in your `lanes` database and have none of its own, so every team's rows are there as they are written, with nothing to run on your Mac. Its tables are in the schema `team`, and the table and views above read them together with the older lanes' copies.
+
+1. Make the login, once. Step 4 gives it its rights: to add and update the teams' rows, and to delete none:
+
+   ```
+   psql postgres -c "create role lanes_writer login password '<a long password>'"
+   ```
+
+2. Let your tailnet in with that password: add `host lanes lanes_writer 100.64.0.0/10 scram-sha-256` to `pg_hba.conf`, have `listen_addresses` cover the Mac's Tailscale address, and restart Postgres.
+3. Give the sandbox the value `LANES_DATABASE_URL=postgresql://lanes_writer:<password>@<your Mac's Tailscale IP>/lanes` as a plain environment variable.
+4. Set `LANE_TAILNET` in `.env` if your sandboxes do not join your tailnet yet. Run `LANE_CLOUD=se ./lane build`, which also brings the tables up to date. Run it before you launch with a newer plugin.
+
+A lane started under a name that was used before goes on with that name's last board, also where that lane had its own Postgres. While your Mac sleeps its teams wait: each command says `waiting for the database` and carries on when the Mac is back. Lanes in Docker keep their own Postgres, as they have no way to reach yours.
+
+**The lane's own Postgres.** Without `LANES_DATABASE_URL`, `lane-start` makes one inside each lane: a Postgres cluster on port 5433, a database `rex_agent_team` and a role for the lane's user, with no password. The team's tickets and messages live there. There is nothing to set up. To check it from the Mac once a lane is up:
 
 ```
 sbx --cloud exec <lane> bash -lc 'psql -XqAt "postgresql:///rex_agent_team?port=5433" -c "select count(*) from messages"'

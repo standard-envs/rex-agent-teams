@@ -79,7 +79,7 @@ Type `/` there to see the plugin's other commands and skills. A seat's message t
 
 ## While it runs
 
-**The record** is a Postgres database inside the lane: the board, its comments, and every message between seats. `./lane up` copies it into the Mac's own Postgres, the database `lanes`, as it changes: the Mac keeps one connection open to the lane, which looks for changes every 2 seconds and sends only those. After a Mac restart or a pause, `./lane sync <lane>` starts that again. To read it:
+**The record** is a Postgres database inside the lane (or [one that every lane shares](setup.md), with `LANES_DATABASE_URL`): the board, its comments, and every message between seats. `./lane up` copies it into the Mac's own Postgres, the database `lanes`, as it changes: the Mac keeps one connection open to the lane, which looks for changes every 2 seconds and sends only those. After a Mac restart or a pause, `./lane sync <lane>` starts that again. To read it:
 
 ```
 psql lanes -c "select utc, sender, seat, text from messages join newest using (lane, vm) where lane = 'billing' order by n"

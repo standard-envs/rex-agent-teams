@@ -548,7 +548,7 @@ def test_existing_clone_gets_save_excludes(tmp_path):
 
 def test_service_done_requests_finish_after_board_and_record(tmp_path):
     """A successful lane-done asks the service to finish after recording the end."""
-    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    (tmp_path / ".lane.json").write_text('{"lineup":"example","store":"postgresql:///rex_agent_team?port=5433"}')
     plugin = tmp_path / "plugin/bin"
     plugin.mkdir(parents=True)
     board = plugin / "board"
@@ -573,7 +573,7 @@ def test_service_done_requests_finish_after_board_and_record(tmp_path):
 
 def test_service_done_sends_board_outcomes(tmp_path):
     """A traced lane sends its board's graded events before the service ends it."""
-    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    (tmp_path / ".lane.json").write_text('{"lineup":"example","store":"postgresql:///rex_agent_team?port=5433"}')
     run = tmp_path / "run"
     run.mkdir()
     events = [
@@ -623,7 +623,7 @@ def test_service_done_sends_board_outcomes(tmp_path):
 ])
 def test_service_done_retries_only_an_unknown_outcomes_option(tmp_path, failure, calls, unreadable):
     """An older CLI gets a plain end; another failure does not duplicate an end."""
-    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    (tmp_path / ".lane.json").write_text('{"lineup":"example","store":"postgresql:///rex_agent_team?port=5433"}')
     run = tmp_path / "run"
     run.mkdir()
     if unreadable:
@@ -655,7 +655,7 @@ def test_service_done_retries_only_an_unknown_outcomes_option(tmp_path, failure,
 
 def test_service_done_finishes_when_outcomes_collector_stalls(tmp_path):
     """A stalled collector cannot prevent a plain end and service finish."""
-    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    (tmp_path / ".lane.json").write_text('{"lineup":"example","store":"postgresql:///rex_agent_team?port=5433"}')
     plugin = tmp_path / "plugin"
     (plugin / "bin").mkdir(parents=True)
     (plugin / "scripts").mkdir()
@@ -694,7 +694,7 @@ def test_service_done_finishes_when_outcomes_collector_stalls(tmp_path):
 @pytest.mark.parametrize(("traced", "se_exit"), [(True, 0), (True, 1), (False, 0)])
 def test_service_done_tells_the_workflow_before_the_service_ends_the_lane(tmp_path, traced, se_exit):
     """The run's end reaches the workflow under the run's own name, and a refusal does not keep the lane up."""
-    (tmp_path / ".lane.json").write_text('{"lineup":"example"}')
+    (tmp_path / ".lane.json").write_text('{"lineup":"example","store":"postgresql:///rex_agent_team?port=5433"}')
     plugin = tmp_path / "plugin/bin"
     commands = tmp_path / "bin"
     plugin.mkdir(parents=True)

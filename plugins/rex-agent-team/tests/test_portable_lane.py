@@ -42,7 +42,7 @@ def copy_of(files: dict[str, bytes]) -> bytes:
 def lane_in(tmp: Path) -> None:
     scripts = tmp.parent / "scripts"
     scripts.mkdir(exist_ok=True)
-    for f in ("with-python",):
+    for f in ("with-python", "pg.py"):
         if not (scripts / f).exists():
             shutil.copy(HERE.parent / "scripts" / f, scripts)
     for f in ("lane", "lane-keys.py", "watch", "settings", "secrets", "secrets-workflow"):

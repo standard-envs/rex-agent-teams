@@ -15,6 +15,7 @@ stores the same way.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -393,9 +394,10 @@ def new_run(scratch: Path, dsn: str, team: str, run_id: str, lock: Path,
         write_atomic(scratch / STORE_FILE, json.dumps(
             {"store": dsn, "team": team, "run": run_id, "lock": str(lock)}, indent=2) + "\n")
     except OSError:  # undone, row and folder, so the id is free and a retry starts clean
-        s._run("delete from runs where id = :'run';")
         if made:
             shutil.rmtree(scratch, ignore_errors=True)
+        with contextlib.suppress(pg.PgError):  # a lane's login may not delete: its row stays, and the disk's error is what shows
+            s._run("delete from runs where id = :'run';")
         raise
     return s
 

@@ -181,7 +181,10 @@ if [[ -n $workflow && -n $run && -d $run_dir ]] &&
         echo "the board outcomes could not be read"
     fi
 fi
-psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" > "$keep/counts" <<'SQL' || rm -f "$keep/counts"
+store=$(jq -r '.store // empty' .lane.json 2>/dev/null) || store=
+store=${store:-postgresql:///rex_agent_team?port=5433}
+# A lane that writes to the Mac's own database (LANES_DATABASE_URL) has nothing of its record to bring.
+[[ $store != postgresql:///* ]] || psql -XqAt -v ON_ERROR_STOP=1 -d "$store" > "$keep/counts" <<'SQL' || rm -f "$keep/counts"
 select 'events', count(*) from events union all select 'ledger', count(*) from ledger
 union all select 'messages', count(*) from messages union all select 'logbook', count(*) from logbook
 union all select 'comments', count(*) from comments;
@@ -204,16 +207,16 @@ has_session_log() {
     return 1
 }
 if [[ ! -s $keep/session ]]; then
-    id=$(psql -XqAt -v ON_ERROR_STOP=1 -v run="$run" -d "postgresql:///rex_agent_team?port=5433" 2>/dev/null <<'SQL'
+    id=$(psql -XqAt -v ON_ERROR_STOP=1 -v run="$run" -v team="$(jq -r .lineup .lane.json 2>/dev/null)" -d "$store" 2>/dev/null <<'SQL'
 select session_id from sessions
-where seat = 'orchestrator' and (:'run' = '' or run_id = :'run')
+where seat = 'orchestrator' and ((:'run' = '' and team = :'team') or run_id = :'run')
 order by started desc limit 1;
 SQL
     ) || id=
     ! has_session_log "$id" || echo "$id" > "$keep/session"
 fi
-if [[ -n ${SE_NAME-} ]]; then
-    pg_dump -d "postgresql:///rex_agent_team?port=5433" > "$keep/board.sql" || {
+if [[ -n ${SE_NAME-} && $store == postgresql:///* ]]; then
+    pg_dump -d "$store" > "$keep/board.sql" || {
         rm -f "$keep/board.sql"
         echo "the board database could not be dumped" >> "$keep/not-saved"
     }

@@ -22,6 +22,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -31,6 +32,10 @@ SETUP_HINT = (
     "is Postgres set up? run launch/server --setup-db on the server, launch/mac --setup-db on a Mac"
 )
 NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+AWAY = re.compile(r"connection to server at .* failed: ")  # never got through, at any of the host's addresses
+# Turned away, and not by a server that is still starting up; the last two are libpq's own words.
+REFUSED = re.compile(r"\b(FATAL|ERROR):(?! +the database system is )|does not support SSL|no password supplied")
+AGAIN = 5  # seconds between two tries
 BIG = 65536  # a value longer than this goes to psql through a file, not the command line
 # postgresql@18 is keg-only: without the link there is no psql on PATH
 NO_SERVER = ("on this Mac: brew install postgresql@18 && brew link --force postgresql@18 "
@@ -60,12 +65,23 @@ def psql(dsn: str, sql: str, values: dict[str, Any], single: bool = False) -> st
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text + "\n")  # psql drops one trailing newline from a backtick's output
             head.append(f"\\set {name} `cat {shlex.quote(str(path))}`\n")
-        try:
-            r = subprocess.run(
-                argv + ["-f", "-"], input="".join(head) + sql, capture_output=True, text=True
-            )
-        except OSError as e:
-            raise PgError(f"cannot run {exe[0]}: {e.strerror}; {SETUP_HINT}")
+        waiting = False
+        while True:
+            try:
+                r = subprocess.run(
+                    argv + ["-f", "-"], input="".join(head) + sql, capture_output=True, text=True
+                )
+            except OSError as e:
+                raise PgError(f"cannot run {exe[0]}: {e.strerror}; {SETUP_HINT}")
+            # A store on another machine is away while that machine sleeps. Nothing ran if psql never got through, so
+            # the same call is made again until it does.
+            if r.returncode != 2 or not AWAY.search(r.stderr) or REFUSED.search(r.stderr) or not urlsplit(dsn).hostname:
+                break
+            if not waiting:
+                waiting = True
+                why = AWAY.split(r.stderr)[-1].splitlines()[0]
+                print(f"waiting for the database on {urlsplit(dsn).hostname}: {why}", file=sys.stderr)
+            time.sleep(AGAIN)
     if r.returncode:
         lines = [ln for ln in (r.stderr or r.stdout).splitlines() if ln.strip()]
         errs = [ln for ln in lines if re.search(r"\b(ERROR|FATAL|PANIC):", ln)]

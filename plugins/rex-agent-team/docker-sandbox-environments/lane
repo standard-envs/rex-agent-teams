@@ -5,7 +5,7 @@
 #   ./lane upload                    send the image built by ./build to Docker's cloud (again after each build). With
 #                                    LANE_HOST, to that machine, building the one for its processor first if need be
 #   ./lane up <lane> [owner/name]    one VM: the repo in it (default LANE_REPO), the team open in Rex. Name it after
-#                                    its board. Docker lanes carry over the last board of that name
+#                                    its board. Docker lanes, and lanes that write here, go on with that name's last one
 #   LANE_HOST=<machine> LANE_ROSTER=e LANE_RTK=true ./lane up <lane>    settings for one lane go in front of it
 #   ./lane show <lane>               print the address to paste into the Rex app (up does this too)
 #   ./lane sign-in <lane> <name>     hand a running lane one browser sign-in: auth-admin, auth-owner, auth-user or any
@@ -260,13 +260,21 @@ note() (  # <lane> <vm id> [gone]: the lane's row written, or with gone, removed
 )
 # The lane's Postgres record, copied into this Mac's Postgres (database LANE_DB, default lanes) and kept there.
 db=${LANE_DB:-lanes}
-setup() { createdb "$db" 2>/dev/null || true; psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$here/sync/setup.sql" 2>&1 >/dev/null | { grep -v NOTICE || true; }; }
+setup() {
+    createdb "$db" 2>/dev/null || true
+    psql -Xq -v ON_ERROR_STOP=1 -d "$db" -c 'set client_min_messages = warning; create schema if not exists team' </dev/null &&
+        PGOPTIONS='-c search_path=team' "$here/../scripts/with-python" "$here/../scripts/pg.py" migrate --dsn "postgresql:///$db" >/dev/null || return
+    psql -Xq -v ON_ERROR_STOP=1 -d "$db" -f "$here/sync/setup.sql" 2>&1 >/dev/null | { grep -v NOTICE || true; }
+}
+# Whether a lane writes its record in this database itself (LANES_DATABASE_URL), so that there is nothing to copy.
+writes_here() { [[ $(psql -XqAt -v vm="$1" -d "$db" <<<"select shared from lane where vm = :'vm'" 2>/dev/null) == t ]]; }  # <vm id>
 # About 1 in 25 ssh connections to a lane fail before they connect: Docker's sbx makes each one's certificate as it
 # opens, and ssh then reports "identity_sign: private key ... contents do not match public" (2026-12-15). ssh exits
 # 255 for that and for no connection at all, so a save or a copy tries again that many more times, 3 seconds apart.
 tries=4
 copy() {  # <lane> <vm id> [all]: one copy of what is new, or of everything
     local have try st
+    ! writes_here "$2" || return 0
     have=$(seen "$2") || return
     [[ ${3-} != all ]] || have=0
     for ((try = 0; ; try++)); do
@@ -441,14 +449,15 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
             session=$vm  # no orchestrator was running
         fi
         setup || keep "its record could not be copied"
-        if [[ $runtime == se ]]; then  # it cannot be asked again, and its dump has what this Mac missed
+        if writes_here "$vm"; then :  # every row is here already
+        elif [[ $runtime == se ]]; then  # it cannot be asked again, and its dump has what this Mac missed
             "$here/../scripts/with-python" "$here/sync/dump_rows.py" lane-saved/board.sql |
                 psql -Xq -v ON_ERROR_STOP=1 -v vm="$vm" -v name="$lane" -d "$db" -f "$here/sync/mac.sql" ||
                 say "its record could not be read from lane-saved/board.sql"
         else
             copy "$lane" "$vm" all || keep "its record could not be copied"
         fi
-        [[ -s lane-saved/counts ]] || keep "the lane did not say what its record holds"
+        if writes_here "$vm"; then : >lane-saved/counts; else [[ -s lane-saved/counts ]] || keep "the lane did not say what its record holds"; fi
         while IFS='|' read -r tbl n; do
             have=$(psql -XqAt -v vm="$vm" -v tbl="$tbl" -d "$db" <<<"select count(*) from record where vm = :'vm' and tbl = :'tbl'")
             [[ $n =~ ^[0-9]+$ && $have =~ ^[0-9]+$ ]] && ((have >= n)) || {
@@ -595,6 +604,7 @@ send_grades() {  # <lane> <vm id> <since>: every lane's grades by model (update_
     { [[ -z $rows ]] || printf '%s\n' "$rows"; } | ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 "$(at "$1" "$2")" \
         'if [ -e /opt/lane/master-in.sql ]; then psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f /opt/lane/master-in.sql; else cat >/dev/null; fi'
 }
+master() { psql -XqAt -d "$db" <<<"select coalesce(max(updated_at), '-infinity'), string_agg(model, ',' order by model) from master_grades"; }  # how new the grades by model are, and of which
 hang_up() {  # follow's connection to the lane closed: descriptor 3, pid and up are follow's own
     exec 3<&-
     kill "$pid" 2>/dev/null || true
@@ -626,7 +636,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
             [[ $state == running ]] || { why="is ${state:-deleted}"; continue; }
             # Through a named pipe on descriptor 3, which macOS's Bash 3.2 can do, keeping the connection's pid. The pipe
             # is in a folder of its own, and only this user can open it: the record goes through it.
-            if have=$(seen "$2") && fifo=$(mktemp -d "${TMPDIR:-/tmp}/lane-stream.XXXXXX"); then
+            if ! writes_here "$2" && have=$(seen "$2") && fifo=$(mktemp -d "${TMPDIR:-/tmp}/lane-stream.XXXXXX"); then
                 if mkfifo -m 600 "$fifo/p"; then
                     stream "$(at "$1" "$2")" "$have" >"$fifo/p" &
                     pid=$!
@@ -640,8 +650,13 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
         # clocks below run at least every 30 seconds. A connection that is gone ends within 45 (ServerAliveInterval), and
         # a lane whose database hangs ends it within a minute (stream.sh's time limits).
         # No read timeout: Bash 3.2 cannot tell one from the end, and drops what it had read of the line.
-        r=1
-        ((!up)) || { IFS= read -r -u 3 line && r=0; }
+        r=1 line=
+        if ((up)); then
+            IFS= read -r -u 3 line && r=0
+        elif writes_here "$2"; then
+            sleep 10
+            r=0 sent=$(master)  # it reads every lane's grades here too
+        fi
         # An empty line is the lane saying it is still there, with nothing left to save: on to the clocks.
         if ((r == 0)) && [[ -n $line ]]; then
             block+=$line$'\n'
@@ -666,7 +681,7 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
         else
             started= r=1
         fi
-        if ((r == 0 && $(now) >= resend)) && graded=$(psql -XqAt -d "$db" <<<"select coalesce(max(updated_at), '-infinity'), string_agg(model, ',' order by model) from master_grades") &&
+        if ((r == 0 && $(now) >= resend)) && graded=$(master) &&
             [[ -n $graded && $graded != "$sent" ]]; then
             if send_grades "$1" "$2" "${sent%%|*}"; then sent=$graded
             else resend=$(($(now) + 60)); echo "$(date) could not send $1 the lanes' grades: trying again in a minute"; fi
@@ -907,6 +922,8 @@ service_stage() (  # <build | create> [options]: upload a fresh context even whe
     trap 'rm -rf -- "$stage"' EXIT
     roster_settings
     "$here/build" stage "$stage" || exit  # create captures stdout, where Bash can turn off errexit
+    # Lanes that write here themselves (LANES_DATABASE_URL) need the tables this image's plugin uses.
+    setup >&2 || echo "lane: the tables in $db could not be brought up to date; a lane that writes to it may fail" >&2
     se sandbox "$1" "$stage" "${@:2}"
 )
 service_up() {  # <board> <repo>: the service starts lane-start in its clone

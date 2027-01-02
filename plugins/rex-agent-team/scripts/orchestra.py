@@ -1237,10 +1237,15 @@ def cmd_up(args: argparse.Namespace) -> int:
     if serve:  # a held port stops up here, before the new run
         board_server.check_port(bind, port)
     if fresh:
-        store.new_run(
-            run, dsn, team_name, run.name, teamrun.STATE / team_name / "board.lock",
-            {"transport": "rex", "run": run.name},
-        )  # fmt: skip
+        try:
+            store.new_run(
+                run, dsn, team_name, run.name, teamrun.STATE / team_name / "board.lock",
+                {"transport": "rex", "run": run.name},
+            )  # fmt: skip
+        except pg.PgError:  # a team on another machine took the id since it was read here: take the next
+            if args.run or run.name not in store.run_ids(dsn):
+                raise
+            return cmd_up(args)
     prepare_run(run, raw, opts["templates"], opts["paths"])
     if serve:
         url = board_server.ensure(run, bind, port)  # up before the page first loads

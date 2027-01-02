@@ -49,7 +49,7 @@ def lane_in(tmp):
     """The scripts that run on the Mac, in a folder with no one's own .env."""
     scripts = tmp.parent / "scripts"
     scripts.mkdir(exist_ok=True)
-    for f in ("with-python", "workflow_outcomes.py", "secrets_hidden.py"):
+    for f in ("with-python", "workflow_outcomes.py", "secrets_hidden.py", "pg.py"):
         if not (scripts / f).exists():
             shutil.copy(HERE.parent / "scripts" / f, scripts)
     for f in ("lane", "watch", "settings", "secrets-workflow"):
@@ -1394,6 +1394,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
         psql="""echo "psql $*" >> "$HOME/log"; q=$(cat)
             if [[ $* == *mac.sql* ]]; then echo "$q" >> "$HOME/blocks"
             elif [[ $q == *lane-done* && -z $DISCONNECT ]]; then echo 2026-12-22T12:31:00Z
+            elif [[ $q == *"select shared"* ]]; then echo "${WRITES_HERE:-f}"
             elif [[ $* == *tbl=events* ]]; then echo 5
             elif [[ $q == *"jsonb_each(l.agents)"* ]]; then echo '[{"seat": "agent1", "sessions": [{"id": "a"}]}]'; fi""",
         pkill="", sleep="", createdb="",
@@ -1409,6 +1410,11 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
                                  check=False, pass_fds=(write,), env=env | settings)
         (tmp / "started").write_text(started.read())
     return run, (tmp / "log").read_text().splitlines() if (tmp / "log").exists() else []
+
+
+def service_calls(calls):
+    """The calls without those to this Mac's own database."""
+    return [c for c in calls if not c.startswith("psql ")]
 
 
 @pytest.mark.parametrize("failure, problem", [("REX_STATUS", "Rex"), ("EXEC_STATUS", "sign-in list"), ("BOARD_STATUS", "tunnel")])
@@ -1540,7 +1546,7 @@ def test_service_up_uses_returned_name_and_requested_repo(tmp_path):
     run, calls = service_lane(tmp_path, "up", "x", "owner/project", LANE_REPO="owner/default", LANE_PROXY="unused")
     assert run.returncode == 0, run.stderr
     stage = Path(calls[0].removeprefix("stage stage "))
-    assert calls[1] == f"se sandbox create {stage} --name x --repo owner/project --ttl 1430m --json"
+    assert service_calls(calls)[1] == f"se sandbox create {stage} --name x --repo owner/project --ttl 1430m --json"
     assert not stage.exists()
     assert f"rex hosts add x-2 ssh://{SANDBOX}.sandbox" in calls
     assert sum("sync/mac.sql" in call and "name=x-2" in call for call in calls) == 1
@@ -1554,7 +1560,8 @@ def test_service_build_stages_then_uploads_and_cleans_up(tmp_path, command):
     run, calls = service_lane(tmp_path, command)
     assert run.returncode == 0, run.stderr
     stage = Path(calls[0].removeprefix("stage stage "))
-    assert calls == [f"stage stage {stage}", f"se sandbox build {stage}"]
+    assert service_calls(calls) == [f"stage stage {stage}", f"se sandbox build {stage}"]
+    assert any("sync/setup.sql" in c for c in calls[:-1]) and calls[-1].startswith("se ")  # the shared tables come first
     assert not stage.exists()
 
 
@@ -1788,7 +1795,7 @@ def test_service_up_propagates_failure_and_cleans_the_stage(tmp_path, failure):
     if failure == "STAGE_STATUS":
         assert len(calls) == 1
     else:
-        assert len(calls) == 2 and calls[1].startswith("se sandbox create ")
+        assert len(service_calls(calls)) == 2 and service_calls(calls)[1].startswith("se sandbox create ")
 
 
 def test_service_up_stages_the_roster_and_a_compound_duration(tmp_path):
@@ -1797,7 +1804,7 @@ def test_service_up_stages_the_roster_and_a_compound_duration(tmp_path):
     shutil.copy(HERE / "rosters/b.json", tmp_path / "rosters/b.json")
     run, calls = service_lane(tmp_path, "up", "x", "owner/repo", LANE_ROSTER="b", LANE_TTL="1h08m")
     assert run.returncode == 0, run.stderr
-    assert calls[1].endswith("--ttl 68m --json")
+    assert service_calls(calls)[1].endswith("--ttl 68m --json")
     assert (tmp_path / "roster").read_text() == "b"
 
 
@@ -2858,7 +2865,7 @@ def test_lane_start_stops_waiting_for_se_auth_at_the_limit(tmp_path):
 
 
 def test_lane_done_records_where_the_repo_ended_once_nothing_is_left(tmp_path):
-    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board", "store": "postgresql:///rex_agent_team?port=5433"}')
     env = fake(tmp_path, psql=f"echo psql >> {tmp_path}/did; cat > /dev/null", board="exit 0",
                **{"lane-commits": f'echo "lane-commits $*" >> {tmp_path}/did'})  # fmt: skip
     env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}
@@ -2868,7 +2875,7 @@ def test_lane_done_records_where_the_repo_ended_once_nothing_is_left(tmp_path):
 
 
 def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
-    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board", "store": "postgresql:///rex_agent_team?port=5433"}')
     env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql', board="exit 0")
     env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}  # its bin/board: nothing left
     run = subprocess.run([HERE / "bin/lane-done"], env=env, capture_output=True, text=True)
@@ -2879,7 +2886,7 @@ def test_lane_done_is_said_by_the_lanes_own_team(tmp_path):
 
 @pytest.mark.parametrize("arg", ["--help", "-h", "now"])
 def test_lane_done_with_anything_after_it_ends_nothing(tmp_path, arg):
-    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board", "store": "postgresql:///rex_agent_team?port=5433"}')
     env = fake(tmp_path, psql=f"cat > {tmp_path}/sql") | {"TEAM_SEAT": "orchestrator"}
     run = subprocess.run([HERE / "bin/lane-done", arg], env=env, capture_output=True, text=True)
     assert run.returncode == 2 and "usage: lane-done" in run.stderr
@@ -3995,7 +4002,7 @@ def test_lane_repo_prepares_the_repo_when_it_is_run_by_a_relative_path(tmp_path)
 
 
 def test_lane_done_refuses_while_the_board_has_work_left(tmp_path):
-    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board", "store": "postgresql:///rex_agent_team?port=5433"}')
     (tmp_path / "plugin" / "bin").mkdir(parents=True)
     board = tmp_path / "plugin" / "bin" / "board"
     board.write_text('#!/bin/bash\n[[ $* == "left --end" ]] && echo "- PR 7 (T2) is not merged" && exit 1\n')
@@ -4015,7 +4022,7 @@ def test_lane_done_refuses_while_the_board_has_work_left(tmp_path):
     ],
 )
 def test_lane_done_opens_the_board_again_only_when_its_end_is_surely_not_recorded(tmp_path, check, says, board_calls):
-    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board"}')
+    (tmp_path / ".lane.json").write_text('{"lineup": "billing-board", "store": "postgresql:///rex_agent_team?port=5433"}')
     psql = f'q=$(cat); [[ $q == *"count(*)"* ]] || exit 3; {check}'
     env = fake(tmp_path, psql=psql, board=f'echo "$*" >> {tmp_path}/board')
     env |= {"TEAM_SEAT": "orchestrator", "LANE_PLUGIN": str(tmp_path)}
@@ -6001,3 +6008,28 @@ def test_lane_keeps_lane_when_named_orchestrator_session_has_no_supported_log(tm
     assert not deleted
     assert "the orchestrator's own log is missing" in run.stderr
     assert "x was NOT deleted" in run.stderr
+
+
+@pytest.mark.parametrize("host", ["100.64.0.1", "[fd7a::1]"])
+def test_a_lane_on_the_shared_database_keeps_its_password_out_of_the_address(tmp_path, host):
+    env = fake(tmp_path, psql=f'echo "$*" > {tmp_path}/args; cat > {tmp_path}/sql')
+    run = subprocess.run([HERE / "bin/lane-database", "billing"], capture_output=True, text=True, timeout=10, env=env | {
+        "LANE_PLUGIN": str(HERE.parent), "LANE_VM": "vm-1", "LANES_DATABASE_URL": f"postgresql://writer:p%3Aw@{host}/lanes?sslmode=require"})
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.startswith(f"postgresql://writer@{host}:5432/lanes?sslmode=require&options=-c%20search_path%3Dteam%20-c%20lanes.vm%3Dvm-1&")
+    assert "p:w" not in (said := run.stdout + run.stderr + (tmp_path / "args").read_text()) and "p%3Aw" not in said
+    passes = tmp_path / ".pgpass"
+    assert passes.read_text() == "*:*:*:writer:p\\:w\n" and passes.stat().st_mode & 0o777 == 0o600
+
+
+def test_follow_copies_nothing_from_a_lane_that_writes_here_itself(tmp_path):
+    (tmp_path / "next").write_text(json.dumps([{"name": "x-2", "sandbox_id": SANDBOX, "state": "stopped"}]))
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, WRITES_HERE="t")
+    assert run.returncode == 0, run.stderr
+    assert not [c for c in calls if c.startswith("ssh ") or "mac.sql" in c]
+
+
+def test_a_save_takes_no_rows_of_a_database_every_lane_shares(tmp_path):
+    (tmp_path / ".lane.json").write_text('{"lineup": "x", "store": "postgresql://writer@mac/lanes"}')
+    files, _ = packed(tmp_path, pg_dump="echo every lane", env='export SE_NAME=x; exec /usr/bin/env "$@"')
+    assert LOG in files and not {"lane-saved/board.sql", "lane-saved/counts"} & set(files)

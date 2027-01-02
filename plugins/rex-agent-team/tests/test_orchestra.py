@@ -1050,3 +1050,27 @@ def test_a_helper_started_from_a_seats_pane_is_no_seat_and_in_no_pane(tmp_path, 
     monkeypatch.setattr(orchestra.subprocess, "Popen", lambda argv, **kw: got.update(kw["env"]))
     orchestra.in_background(tmp_path, "minder", "minder.py", "--run", str(tmp_path))
     assert got and not {"TEAM_SEAT", "TEAM_RUN", "REX_BLOCK", "CMUX_TUI_TERMINAL_ID"} & set(got)
+
+
+def test_an_id_another_lane_took_meanwhile_gives_way_to_the_next(env, monkeypatch):
+    class Started(Exception):
+        """The second id is taken up, which is all this test asks."""
+
+    taken, tried = set(), []
+
+    def new_run(scratch, *_):
+        tried.append(scratch.name)
+        if taken:
+            raise Started
+        taken.add(scratch.name)
+        raise orchestra.pg.PgError("duplicate key")
+
+    clock(monkeypatch, "2026-12-24 07:23:01")
+    monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "0")
+    monkeypatch.setattr(orchestra.store, "run_ids", lambda dsn: set(taken))
+    monkeypatch.setattr(orchestra.store, "new_run", new_run)
+    lineup = env["tmp"] / "shared.json"
+    lineup.write_text(json.dumps(json.loads(env["lineup"].read_text()) | {"store": "postgresql:///rex_agent_team"}))
+    with pytest.raises(Started):
+        up(env, lineup=lineup)
+    assert tried == [tried[0], tried[0] + "-a"]
