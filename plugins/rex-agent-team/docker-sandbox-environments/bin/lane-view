@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The live view: one page with every seat's lane-browser under its seat's name, to watch and to click in. Those browsers
+# may be signed in as the user, so only this machine can open it; the user's Mac does over SSH, as the board (`board` in ./lane).
+while :; do
+    playwright-cli show --port "$1" --host 127.0.0.1
+    sleep 5
+done

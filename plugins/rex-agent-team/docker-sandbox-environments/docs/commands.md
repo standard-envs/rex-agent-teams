@@ -68,7 +68,7 @@ Each can go in `.env` instead, as the default for every lane. The command line w
 |---|---|
 | `./lane ls` | Lists what is running, in the cloud and on your machines, with each lane's Rex address and board link |
 | `./lane show billing` | Prints the address to paste into the Rex app |
-| `./lane board billing` | Opens the board in your browser |
+| `./lane board billing` | Opens the board in your browser, and prints the address of the [live view](starting.md#while-it-runs) of its seats' browsers |
 | `./lane rtk billing` | Shows what rtk has saved each seat so far |
 | `./lane linear` | [Copies the Linear board](ending.md#the-linear-board) as it stands now, for an eval to start from. `./lane up` and the save do it for each lane by themselves |
 | `./watch billing` | Mirrors the orchestrator in a Rex terminal on the Mac, for a phone that reaches only the Mac's Rex. |
