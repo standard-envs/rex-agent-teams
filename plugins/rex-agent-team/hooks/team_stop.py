@@ -3,8 +3,8 @@
 
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
 for. A seat on any CLI but Claude Code is kept going to read the messages queued in its inbox, the
-orchestrator too. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
-a ticket in review still runs, or it has not answered a mistake. Open review threads, a
+orchestrator too. And it keeps the seat going, once a turn, while it has not answered a mistake (the
+orchestrator too), its open PR needs work, or a server it started for a ticket in review still runs. Open review threads, a
 base conflict, or both together are said once per state. A held seat may always stop. A PR's needs, and a server in the ticket's folder,
 wait while a `board bg` or `board ran --bg` the seat started for its ticket still runs.
 """
@@ -72,6 +72,8 @@ def unfinished(run: Path, seat: str) -> str | None:
         for m in board.mistakes(run, events)
         if m["for_seat"] == seat and m["told"] and not m["answer"] and not (waiting and fresh(m))
     ]
+    if seat == "orchestrator":  # PRs and servers are their seats' to see to
+        return "; ".join(todo) or None
     said: dict[Path, str] = {}  # written once nothing can time out any more: a reminder not given is given again
     for t in tickets.values():
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
@@ -124,7 +126,7 @@ def main() -> int:
         takes = False
     said = messages(Path(run), seat) if takes else ""
     todo = None
-    if not call.again and seat != "orchestrator":  # checked beside the messages: the next stop is `again`
+    if not call.again:  # checked beside the messages: the next stop is `again`
         signal.signal(signal.SIGALRM, late)
         signal.setitimer(signal.ITIMER_REAL, LIMIT)
         try:

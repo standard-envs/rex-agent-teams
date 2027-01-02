@@ -2669,16 +2669,17 @@ def test_from_the_second_redesign_of_a_pr_on_the_ruling_says_to_take_the_part_ou
         return capsys.readouterr().out
 
     plain = "T1: redesign ruling recorded; the findings count starts again\n"
-    assert [ruling(), ruling()] == [plain, plain]  # no PR yet
+    take_out = "name the part the findings are in and take it out"
+    assert ruling() == plain
+    assert f"redesign 2 on this ticket: {take_out}" in ruling()  # no PR yet
     b(run, "take", "T1", "--seat", "agent1")
-    for pr in ("7", "8"):  # each PR has a count of its own
-        assert b(run, "put", "T1", "--pr", pr, "--seat", "agent1") == 0
-        assert ruling() == plain
-        for n in (2, 3):
-            said = ruling()
-            assert said.startswith(plain) and f"redesign {n} on this PR: name the part the findings are in and take it out" in said
-        b(run, "reopen", "T1", "more to do", "--seat", "orchestrator")
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    for pr in ("7", "8"):  # on its next PR only the rulings since the reopening count
+        assert b(run, "reopen", "T1", "more to do", "--seat", "orchestrator") == 0
         b(run, "take", "T1", "--seat", "agent1")
+        ruling()
+        assert b(run, "put", "T1", "--pr", pr, "--seat", "agent1") == 0
+        assert f"redesign 2 on this PR: {take_out}" in ruling()
 
 
 @pytest.mark.parametrize("verb", ["put", "done"])

@@ -4,7 +4,7 @@
 
 ## How it was tested
 
-<!-- The failing test you added first, and the suite run. -->
+<!-- The test that fails without this change, if it changes what a script does, and the suite run. -->
 
 - [ ] `pytest -q plugins/rex-agent-team/tests plugins/rex-issue-lanes/tests` passes
 - [ ] The plugin README and CHANGELOG.md are updated if a command, flag, setting or layout changed

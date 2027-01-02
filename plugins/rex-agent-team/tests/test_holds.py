@@ -924,11 +924,11 @@ def test_with_no_python_a_guarded_call_is_refused_and_a_turn_still_ends(tmp_path
 
 @pytest.fixture
 def heard(run, monkeypatch, capsys):
-    """Call a hook with a CLI's own JSON, as agent2 of `run`: what it answered."""
+    """Call a hook with a CLI's own JSON, as agent2 of `run` or `seat`: what it answered."""
 
-    def call(main, body: dict) -> dict:
+    def call(main, body: dict, seat: str = "agent2") -> dict:
         monkeypatch.setenv("TEAM_RUN", str(run))
-        monkeypatch.setenv("TEAM_SEAT", "agent2")
+        monkeypatch.setenv("TEAM_SEAT", seat)
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
         capsys.readouterr()
         assert main() == 0
@@ -1252,6 +1252,18 @@ def test_a_secret_on_a_run_command_is_not_put_on_the_record(run):
     b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
     assert b(run, "--seat", "agent2", "ran", "T1", "echo", KEY) == 0
     assert KEY not in json.dumps(board.read_events(run)[0])
+
+
+def test_the_orchestrator_is_asked_once_for_its_unanswered_mistake_and_never_for_a_pr(run, second, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd, **_: "2 open review threads")
+    b(run, "add", "work", "--class", "build", *ORCH)
+    b(run, "take", "T1", *ORCH)
+    b(run, "put", "T1", "--pr", "7", *ORCH)
+    assert heard(team_stop.main, {"session_id": "s1"}, "orchestrator") == {}
+    second(wrong(), seat="orchestrator")
+    assert "mistake 1 has no answer" in heard(team_stop.main, {"session_id": "s1"}, "orchestrator")["reason"]
+    assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}, "orchestrator") == {}
 
 
 def test_a_second_ai_that_cannot_start_stops_no_hook(run, heard, monkeypatch, tmp_path):

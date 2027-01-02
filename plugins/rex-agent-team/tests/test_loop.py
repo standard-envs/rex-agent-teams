@@ -192,7 +192,7 @@ def test_findings_are_picked_by_number_so_one_cause_keeps_one_name(run, capsys):
     capsys.readouterr()
     assert b(run, "finding", "T2") == 0
     out = capsys.readouterr().out
-    assert out.startswith("1. quoting\n2. race (1 on T2)\n")
+    assert out.startswith("on T2 (1 active): 2. race (1)\n1. quoting\n2. race (1 on T2)\n")
     assert b(run, "finding", "T2", "9", "--seat", "agent1") == 2
     # a batch recorded from one listing: each number still means the class it was listed with
     assert b(run, "finding", "T1", "2", "--seat", "agent2") == 0
@@ -406,7 +406,7 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                  "exercise every distinct caller path", "practical feature-behavior tests",
                                  "repos/OWNER/NAME/pulls/comments/<comment_id>", "-F body=@<file>",
                                  "AGENTS.md", "bwrap",
-                                 "summarizes this ticket's active classes at the bottom with their numbers",
+                                 "summarizes this ticket's active classes at the top with their numbers",
                                  "Name each class by the shared mechanism",
                                  "never one `--new` class per symptom line"]),
     ("qa/live-qa", ["$HOME/.cache/lane-browser/$TEAM_SEAT/", "NOT CHECKED", "board handoff",

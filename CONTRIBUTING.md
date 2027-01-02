@@ -24,7 +24,7 @@ CI does not run the tests, to save its minutes: run the suite yourself before yo
 ## Making a change
 
 - Work on a branch and open a pull request against `main`.
-- Write a failing test first, then the fix. A bug fix comes with the test that would have caught it.
+- A fix that changes what a script does comes with one short test that would have caught it. Extend an existing test first, and write none for wording, a printed message, where an option stands or a constant's value.
 - Keep scripts standard-library-only, and keep `python3` 3.14 as the floor.
 - Keep personal details out of shipped files: no hostnames, tailnet names, home paths or private repo names in lineups, docs or tests. Use `~`, `<repo>` or an example name instead.
 - Update the plugin's README when you change a command, flag, setting or file layout, and add a line to [CHANGELOG.md](CHANGELOG.md).
