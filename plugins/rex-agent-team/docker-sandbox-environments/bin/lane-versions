@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The version of each CLI in this image; fails if one is missing or does not run.
 set -euo pipefail
-for cli in claude codex agy cursor-agent pi playwright-cli; do
+for cli in claude codex agy cursor-agent pi playwright-cli impeccable; do
     v=$("$cli" --version </dev/null 2>/dev/null)
     printf '%-14s %s\n' "$cli" "${v%%$'\n'*}"
 done

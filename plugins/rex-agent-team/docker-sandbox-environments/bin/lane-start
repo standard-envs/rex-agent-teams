@@ -206,6 +206,11 @@ check="lane-ready --check"
 [[ -z ${MCP_GATEWAY_URL-} ]] || check="lane-mcp --check; m=\$?; $check && [ \$m = 0 ]"
 set=$(c=$check awk '/^setup_check = / { print "setup_check = \"" ENVIRON["c"] "\""; next } 1' "$run")
 printf '%s\n' "$set" > "$run"
+# "impeccable": true in the roster: the design skill and its checker for that team alone (lane-impeccable), before any seat
+# starts. A lane whose setup fails still starts.
+if jq -e '.impeccable == true' "$roster" >/dev/null && ! lane-impeccable; then
+    echo "lane-start: impeccable could not be set up; the seats run without it" >&2
+fi
 # LANE_RTK: rtk's hooks, before any seat starts. A lane whose setup fails still starts, without rtk: with LANE_RTK gone
 # from here and every shell, a hook setup did install hands each command back as typed (bin/rtk).
 if [[ -n ${LANE_RTK-} ]] && ! lane-rtk setup; then

@@ -59,6 +59,12 @@ RUN npm install -g --no-fund --no-audit @playwright/cli && sudo apt-get update \
  && playwright-cli install-browser chromium --with-deps --only-shell \
  && sudo apt-get install -y --no-install-recommends libnss3-tools && sudo rm -rf /var/lib/apt/lists/*
 
+# impeccable, only for a team whose roster asks for it (bin/lane-impeccable): its installer and its whole repository, docs
+# included, at the same release. home/ adds the lane's own files for it in lane/.
+RUN npm install -g --no-fund --no-audit impeccable@4.13.22 \
+ && git clone -q --depth 1 --branch skill-v4.13.22 https://github.com/pbakaus/impeccable ~/.local/share/impeccable \
+ && test "$(git -C ~/.local/share/impeccable rev-parse HEAD)" = 0e1a11e3f501388468b5d9949534f95a45dbb554
+
 # mise and Bun, with Corepack for repos that still use pnpm. mise.lock is left alone: a repo may lock only Intel Linux,
 # which an ARM image is not; the versions stay the ones in its mise.toml.
 RUN curl -fsSL https://mise.run -o /tmp/i && sh /tmp/i && rm /tmp/i

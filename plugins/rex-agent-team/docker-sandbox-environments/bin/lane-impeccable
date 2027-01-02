@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# impeccable (github.com/pbakaus/impeccable), a design skill with a checker, for every seat of a team whose roster has
+# "impeccable": true (lane-start). The image holds its whole repository, and this lane's own files for it in lane/. The
+# installer copies the skill and the checker's hooks from there, so a lane downloads nothing.
+set -euo pipefail
+src=~/.local/share/impeccable
+say='export IMPECCABLE_NO_UPDATE_CHECK=1 IMPECCABLE_QUESTION_DISABLED=1'  # its question page needs a user's browser
+# Its page checks start the lane's Chromium: without its own sandbox only where the machine forbids one (lane-browser).
+unshare -Urpnf true 2>/dev/null || say+=' PUPPETEER_DANGEROUS_NO_SANDBOX=true'
+eval "$say"
+IMPECCABLE_BUNDLE_PATH=$src impeccable install --scope=global --providers=claude,codex,antigravity,pi --yes </dev/null
+impeccable telemetry off </dev/null
+# Grok reads the skill where Codex does. The installer's hook for it is Cursor's, which home/.grok/config.toml turns
+# off, so it gets one of its own, which renames the fields of Grok's call to those the checker reads.
+mkdir -p ~/.grok/hooks
+cp "$src/lane/grok-hooks.json" ~/.grok/hooks/impeccable.json
+echo "$say" >> ~/.lane-env
+# How the team works with it, in the brief every seat reads.
+brief=${LANE_ROOT-}/opt/lane/plugin/templates/team-run/brief.md  # LANE_ROOT: the tests' own
+if ! grep -q '^## Front-end work: impeccable$' "$brief"; then
+    new=$(awk -v add="$src/lane/team.md" '/^## The board$/ { while ((getline line < add) > 0) print line; print "" } 1' "$brief")
+    printf '%s\n' "$new" > "$brief"
+fi

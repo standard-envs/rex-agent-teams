@@ -51,6 +51,20 @@ With one model family, a review there goes to another seat but never to another 
 
 A roster with seats of its own gives each its own `model_window`, and `rungs` that list those names, as `rosters/e.json` does. A lane on an image built before `lane-start` read them starts those seats on no rung, so any seat may take any ticket: `./build && ./lane upload` first.
 
+### A design skill for a front-end team
+
+With `"impeccable": true` in its roster file, a team starts with [impeccable](https://github.com/pbakaus/impeccable), a design skill with a checker. Every other roster starts without it:
+
+```
+{ "impeccable": true, "orchestrator": { ... }, "seats": [ ... ] }
+```
+
+Every seat gets the skill. The checker reads each UI file a seat writes and hands it what it finds: after the edit in Claude Code, Codex, Grok and Pi, and when the turn ends in those and Antigravity. The brief then tells the team that a seat that did not build a page reviews it before its PR, with the skill's `critique` (out of 40) and `audit` (out of 20), and that both scores count in the builder's grade.
+
+The image holds the project's whole repository, its docs included, at release 4.13.22, in `~/.local/share/impeccable`. A lane installs it from there and downloads nothing, and its usage reports and update checks are off. This lane's own files for it, the team's text and Grok's hook, are in `home/.local/share/impeccable/lane/` here. An image built before this was added ignores the key: `./build && ./lane upload` first. To take a newer release, change the version, the tag and the commit in `lane.dockerfile`.
+
+### One board for every roster
+
 The board is still the lane's name, so every roster shares one board, its report cards and its notes: switch between them from one lane to the next. A board runs in one lane at a time, as each lane starts from the Mac's copy of the last. Give a roster a lane name of its own and it gets its own VM, board database and clone; give it an existing name and it shares that board. With `LANE_PROXY`, an Antigravity or Grok orchestrator goes through your proxy as the seats do.
 
 The image installs the plugin into Antigravity (`agy plugin install`), which makes each command a skill, so in an Antigravity orchestrator's pane start it with:
