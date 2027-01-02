@@ -195,7 +195,7 @@ if [[ -n ${SE_NAME-} ]]; then
 fi
 # LANE_WITHOUT: the seats to leave out, by their names in the roster (model_window). A roster with seats of its own
 # brings the `rungs` that name them, in place of lane.json's.
-jq --arg l "$lane" --argjson p "$port" --arg v "http://127.0.0.1:$view/" --arg r "$roster" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .live_view = $v | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
+jq --arg l "$lane" --argjson p "$port" --argjson v "$view" --arg r "$roster" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .live_view_port = $v | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
     | .rungs = ($own[0].rungs // .rungs) | .without as $w | .rungs |= map_values(. - $w)' /opt/lane/lane.json > ~/.lane.json
 run=/opt/lane/plugin/templates/team-run/team.toml
 # LANE_REVIEW: the command that reviews a ticket before its first push.

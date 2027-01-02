@@ -188,7 +188,7 @@ def test_a_lanes_board_has_a_button_to_the_live_view_of_its_browsers(served, pru
     assert "Show live view" not in page()  # a team on your own machine has none
     lineup = prun / "lineup.json"
     had = json.loads(lineup.read_text()) if lineup.exists() else {}
-    lineup.write_text(json.dumps(had | {"live_view": "http://127.0.0.1:16592/"}))
+    lineup.write_text(json.dumps(had | {"live_view_port": 16592}))
     assert '<a class="show" href="http://127.0.0.1:16592/" target="_blank" rel="noopener">Show live view</a>' in page()
 
 

@@ -5233,12 +5233,13 @@ def write_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def live_view(run: Path) -> str:
-    """The page that shows a lane's seats' browsers live (`live_view` in its lineup, from lane-start), or ""."""
+def live_view_port(run: Path) -> int | None:
+    """The port of the page that shows a lane's seats' browsers live, which lane-start writes in its lineup."""
     try:
-        return str(json.loads((run / "lineup.json").read_text()).get("live_view") or "")
+        port = json.loads((run / "lineup.json").read_text()).get("live_view_port")
     except (OSError, ValueError, AttributeError):
-        return ""
+        return None
+    return port if isinstance(port, int) else None
 
 
 def views(
@@ -5252,7 +5253,7 @@ def views(
     """board.md and board.html for these events. `server` is the board server's page: each ticket
     shows its comments and a box to add one, and `notice` (a POST's outcome) is one line on top."""
     v = board_view(run, events, live)
-    v["server"], v["notice"], v["live_view"] = server, notice, live_view(run)
+    v["server"], v["notice"], v["live_view"] = server, notice, live_view_port(run)
     return render_md(v), render_html(v)
 
 
@@ -5717,7 +5718,7 @@ def render_html(v: dict[str, Any]) -> str:
     )
     buttons = '<a class="show" href="/master">Show master board</a>' if v.get("server") else ""
     if v.get("server") and v.get("live_view"):
-        buttons += f' <a class="show" href="{esc(v["live_view"])}" target="_blank" rel="noopener">Show live view</a>'
+        buttons += f' <a class="show" href="http://127.0.0.1:{v["live_view"]}/" target="_blank" rel="noopener">Show live view</a>'
     if v.get("server"):
         # drawn again unless a comment is being written or read, or a column's folded tickets are
         # open; after a POST without the script the page lands on the ticket (its #t-ID), and the

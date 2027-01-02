@@ -1421,9 +1421,20 @@ def test_the_live_view_opens_beside_the_board_and_never_keeps_it_shut(tmp_path, 
 
 def test_the_live_view_starts_again_when_it_stops(tmp_path):
     asked = tmp_path / "asked"
-    env = fake(tmp_path, sleep=":", **{"playwright-cli": f'echo "$*" >> {asked}; [[ $(wc -l < {asked}) -lt 2 ]] || kill $PPID'})
+    env = fake(tmp_path, sleep=":", **{"playwright-cli": f'echo "$* $NODE_OPTIONS" >> {asked}; [[ $(wc -l < {asked}) -lt 2 ]] || kill $PPID'})
     subprocess.run([HERE / "bin/lane-view", "16592"], env=env, capture_output=True, timeout=5)
-    assert asked.read_text().splitlines() == ["show --port 16592 --host 127.0.0.1"] * 2  # this machine alone can open it
+    asks = f"show --port 16592 --host 127.0.0.1 --require {HERE}/bin/lane-view.cjs"  # this machine alone can open it
+    assert asked.read_text().splitlines() == [asks] * 2
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node, which every lane has")
+@pytest.mark.parametrize("event", ["request", "upgrade"])
+def test_the_live_view_takes_the_address_the_sandbox_service_gives_it_and_no_other(event):
+    say = 'require("http").createServer().on(process.argv[1], r => console.log(r.headers.host, r.headers["x-forwarded-host"]))'
+    hosts = ["9f9f-31.localhost:16592", "127.0.0.1:16592", "a.localhost.example.com:16592", "example.com:16592"]
+    script = f"const s = {say}; for (const host of process.argv.slice(2)) s.emit(process.argv[1], {{ headers: {{ host }} }});"
+    run = subprocess.run(["node", "--require", HERE / "bin/lane-view.cjs", "-e", script, event, *hosts], capture_output=True, text=True)
+    assert run.stdout.splitlines() == [f"localhost:16592 {hosts[0]}"] + [f"{h} undefined" for h in hosts[1:]], run.stderr
 
 
 @pytest.mark.parametrize("state", ["", "deleted", "ended", "failed", "stopped", "saving", "stopping", "starting", "resuming"])
