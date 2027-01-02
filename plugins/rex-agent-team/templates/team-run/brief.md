@@ -84,7 +84,7 @@ Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a
 
 Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "plan sent"`, then wait for "approved". Write no code before it.
 
-**Stop 2, before the PR.** Give the recorded scope and revision of the real run, including any edits. Write the output of `git diff --stat origin/main`, the planned size beside the actual one, and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body references `ENG-42` without a closing keyword; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
+**Stop 2, before the PR.** Give the recorded scope and revision of the real run, including any edits. Write the output of `git diff --stat origin/main`, the planned size beside the actual one, and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body links `ENG-42` to auto-close on merge (e.g., `Closes ENG-42`); the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
 
 ## While you build
 

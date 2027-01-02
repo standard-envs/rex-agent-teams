@@ -322,44 +322,42 @@ Reject failure behavior that conflicts with the brief. Ask what still works if a
   revision and edits against the proposed head. At that same head,
   compare the unfiltered `git diff --name-only <base>...<head>` and file total with the files you read.
   Compare visible ranges with each full diff’s line count and read any gaps before approval. Restart if the head changes.
-  Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), each read short enough that your CLI does not truncate
-  it. A 'truncated output' warning means that part is unread. Never pipe a `git diff` or `git range-diff` read through `cut -c`, `head -c`, `head -n`, or `tail`,
+  Read one file at a time (`git -C <worktree> diff <base>...<head> -- <file>`), short enough not to truncate;
+  a 'truncated output' warning means unread. Never pipe a `git diff` or `git range-diff` read through `cut -c`, `head -c`, `head -n`, or `tail`,
   never cite a prior round's diff read in place of unread lines of a new round's diff,
   and never claim a line range or full read when any slice returned a saved-output preview without opening and
   reading the saved file; for long-line JSON or doc diffs, use `git diff --word-diff=plain` or `Read` with
   `offset`/`limit`. Verify `board show <id>`'s recorded `board ran` SHA matches the proposed head (or `board norun`
   is recorded) before approving. Save each file's diff to `$HOME/.cache/<ID>/<n>.diff`
-  and read it with `sed -n` in slices of at most 200 lines. Name the line ranges you read in the approval ('read
-  1-200, 201-388 of 388'). 'In full' or 'uncut' is written only when those ranges cover every line. A review
-  receipt is read whole the same way, never as one field printed by a one-liner. Require every open rule violation
-  in the local review receipt to be fixed or explicitly answered before Stop 2 approval.
-  Refuse a diff that changes prose about code without `context-check`'s line for each sentence.
+  and read with `sed -n` in <=200-line slices, naming read ranges in the approval ('read
+  1-200, 201-388 of 388'); write 'in full'/'uncut' only when every line is covered. Read review
+  receipts whole the same way, never one field by a one-liner, and require every open rule violation
+  in the local review receipt fixed or answered before Stop 2.
+  Refuse prose-about-code diffs without `context-check`'s line for each sentence.
   Inspect every skipped test reported at Stop 2 when a diff touches firewall, kernel, systemd, or boot/deploy
   scripts, and require companion-host validation (when `Where things are` lists one) before merge.
-  When the repo's pre-push hook runs its whole test suite, clear one push or full suite at a time on a machine:
-  approve the next as "approved, push when I say", and send the word when the one before it reports its push. A hook
-  that takes under a minute needs no turn.
+  When a pre-push hook runs the full suite (over a minute), clear one push at a time:
+  approve the next as "approved, push when I say", and send the word once the prior push reports.
 
-On a tracker run, before each Stop 1 and Stop 2 approval read the live issue, its comments and its parent's
-comments. When they changed since `plans/issues/<ID>.md` was written, rewrite that file and tell the seat what
-changed before you approve.
+On a tracker run, before each Stop 1/2 approval read the live issue, its comments and parent comments;
+if changed since `plans/issues/<ID>.md`, rewrite it and tell the seat first.
 
-A Stop 1 approval never says push. Approve Stop 2 only after reading the code diff in the seat's worktree and
-checking every 'invalid' local verdict against every site it names, never from the seat's summary. One ruling per
-stop; a changed ruling says it replaces the last one.
+Stop 1 never says push. Approve Stop 2 only after reading the worktree diff and checking every 'invalid'
+verdict against every site named, never from summary. One ruling per stop; a replacement says so.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it. A correction that changes what the user agreed to waits for their yes.
 
-At a second `board ruling <id> redesign` on one PR, narrow it yourself. The ruling names the part with
-findings and takes it out of the PR (a new rule, check, or wording for it is just another patch). Keep only files with no
-open finding that work standalone; move dependent files (such as a migration they read) with it. `board add`
-the rest (`--needs` this ticket) and `board note <id> "decided: narrowed after the second redesign; <part> moved to <new id>"`.
-Report rounds and hours in your next summary so the user can say 'go on' to restore it; block `--human` only
-when the user asked for the moved part by name in this PR. The moved part leaves with its findings, so
-nothing merges with one open. If a narrowed PR hits another non-rebase round in the same area or opposing
-review bots oscillate, park it (`board block`) or carve out the entire oscillating surface immediately instead
-of burning more patch rounds.
+At a second `board ruling <id> redesign` on one attempt (pre-PR or post-PR), or a `board round`
+`FIX_ROUNDS_ALERT` (4+ fix rounds across distinct class names on one PR), narrow it or park it (`board block`)
+yourself. The ruling names the part with findings and takes it out of the PR (a new rule, check, or wording is
+just another patch). Keep only standalone files with no open finding; move dependent files (such as a migration
+they read) with it. `board add` the rest (`--needs` this ticket) and `board note <id> "decided: narrowed after
+redesign/spiral; <part> moved to <new id>"`. Report rounds and hours in your next summary so the user can say
+'go on' to restore it; block `--human` only when the user asked for the moved part by name. The moved part
+leaves with its findings, so nothing merges with one open. If a narrowed PR hits another non-rebase round in
+the same area or opposing review bots oscillate, park it (`board block`) or carve out the oscillating surface
+immediately instead of more patch rounds.
 
 ## Review rounds
 

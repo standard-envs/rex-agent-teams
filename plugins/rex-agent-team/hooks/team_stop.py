@@ -3,8 +3,9 @@
 
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
 for. A seat on any CLI but Claude Code is kept going to read the messages queued in its inbox, the
-orchestrator too. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
-a ticket in review still runs, or it has not answered a mistake. Open review threads, a
+orchestrator too. And it keeps the seat going, once a turn, while it has not answered a mistake (the
+orchestrator too), or — for workers — while its open PR needs work or a server it started for
+a ticket in review still runs. Open review threads, a
 base conflict, or both together are said once per state. A held seat may always stop. A PR's needs, and a server in the ticket's folder,
 wait while a `board bg` or `board ran --bg` the seat started for its ticket still runs.
 """
@@ -49,29 +50,36 @@ def when(ts: object) -> datetime | None:
         return None
 
 
-def unfinished(run: Path, seat: str) -> str | None:
-    """What `seat` still has to do before it stops; None when it may."""
-    events = board.read_events(run)[0]
-    if seat in board.holds_now(run, events):
-        return None
-    tickets = board.fold(events)
+def unanswered_mistakes(run: Path, seat: str, events: list[dict], waiting: bool) -> list[str]:
+    """Told, unanswered checker mistakes for `seat`."""
     told = {
         (e.get("run_id"), e.get("n")): when(e.get("ts"))
         for e in events
         if e["op"] == "told" and e["for_seat"] == seat
     }
-    waiting = holds.running(run, {t["id"] for t in tickets.values() if (t["seat"] or t["owner"]) == seat})
 
     def fresh(m: dict) -> bool:
         at = told.get((m.get("run_id"), m["n"]))
         return bool(at and datetime.now(UTC) - at < FRESH)
 
-    todo = [
+    return [
         f'mistake {m["n"]} has no answer ({m["what"]} {m["fix"]} Then `board answer {m["n"]} "<what you did>"`;'
         " an answer of what you are waiting on is enough for now)"
         for m in board.mistakes(run, events)
         if m["for_seat"] == seat and m["told"] and not m["answer"] and not (waiting and fresh(m))
     ]
+
+
+def unfinished(run: Path, seat: str) -> str | None:
+    """What `seat` still has to do before it stops; None when it may."""
+    events = board.read_events(run)[0]
+    if seat in board.holds_now(run, events):
+        return None
+    if seat == "orchestrator":
+        return "; ".join(unanswered_mistakes(run, seat, events, waiting=False)) or None
+    tickets = board.fold(events)
+    waiting = holds.running(run, {t["id"] for t in tickets.values() if (t["seat"] or t["owner"]) == seat})
+    todo = unanswered_mistakes(run, seat, events, waiting=waiting)
     said: dict[Path, str] = {}  # written once nothing can time out any more: a reminder not given is given again
     for t in tickets.values():
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
@@ -124,7 +132,7 @@ def main() -> int:
         takes = False
     said = messages(Path(run), seat) if takes else ""
     todo = None
-    if not call.again and seat != "orchestrator":  # checked beside the messages: the next stop is `again`
+    if not call.again:  # checked beside the messages: the next stop is `again`
         signal.signal(signal.SIGALRM, late)
         signal.setitimer(signal.ITIMER_REAL, LIMIT)
         try:

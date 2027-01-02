@@ -192,7 +192,7 @@ def test_findings_are_picked_by_number_so_one_cause_keeps_one_name(run, capsys):
     capsys.readouterr()
     assert b(run, "finding", "T2") == 0
     out = capsys.readouterr().out
-    assert out.startswith("1. quoting\n2. race (1 on T2)\n")
+    assert out.startswith("on T2 (1 active): 2. race (1)\n1. quoting\n2. race (1 on T2)\n")
     assert b(run, "finding", "T2", "9", "--seat", "agent1") == 2
     # a batch recorded from one listing: each number still means the class it was listed with
     assert b(run, "finding", "T1", "2", "--seat", "agent2") == 0
@@ -398,7 +398,9 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                        "At a seat's second hold on the same ticket, give the ticket to another free seat on that rung",
                                        "Split a PR instead of approving or line-golfing it when `board size` refuses over `max_pr_lines`",
                                        "(on a stacked PR, `--base <the branch below>`)",
-                                       "gh pr list --limit 100 --json number,files"]),
+                                       "gh pr list --limit 100 --json number,files",
+                                       "FIX_ROUNDS_ALERT",
+                                       "pre-PR or post-PR"]),
     ("orchestrator/plan-epic", ["800 changed lines outside tests and lockfiles"]),
     ("builder/review-findings", ["disposable", "inherited Git", "failed directory change", "reviewing", "stalled", "slow bot", "conflict", "No finding is built or passed by default", "Reproducing it with made-up input is not enough", "does a real user, a real tool or an unattended run cause it", "Three times yes: fix it in its PR with a test", "A finding is valid when all three answers are yes", "one that reproduces but fails a question in step 2 is invalid", "Answer a point without a thread",
                                  "declining a bot finding that will otherwise be re-raised", "one-line comment at the flagged line",
@@ -406,12 +408,14 @@ def test_server_approval_runs_the_change_before_checking_readiness():
                                  "exercise every distinct caller path", "practical feature-behavior tests",
                                  "repos/OWNER/NAME/pulls/comments/<comment_id>", "-F body=@<file>",
                                  "AGENTS.md", "bwrap",
-                                 "summarizes this ticket's active classes at the bottom with their numbers",
+                                 "summarizes this ticket's active classes at the top with their numbers",
                                  "Name each class by the shared mechanism",
                                  "never one `--new` class per symptom line"]),
     ("qa/live-qa", ["$HOME/.cache/lane-browser/$TEAM_SEAT/", "NOT CHECKED", "board handoff",
                     "Offline scratch probes under `$HOME/.cache` never substitute for verifying the live or real execution path",
-                    "stop rather than stacking overlapping offline scratch probes"]),
+                    "stop rather than stacking overlapping offline scratch probes",
+                    "build tracker issues close at merge",
+                    "open a new tracker issue"]),
     ("orchestrator/save-tokens", ["write `ok` and nothing else", "never to say that nothing has"]),
     ("everyone/wind-down", ["creator", "board worktree-rm", "before reassignment", "board left", "project description", "issue comments", "read back",
                             "worktree created in an earlier run", "lane-browser", "background databases in an uncut process list", "every mistake row of the run",
@@ -515,6 +519,7 @@ def test_lane_cleanup_protects_open_work():
 
 def test_edited_skills_stay_within_word_budget():
     assert len((roles.SKILLS / "builder/review-findings/SKILL.md").read_text().split()) <= 1478
+    assert len((roles.SKILLS / "qa/live-qa/SKILL.md").read_text().split()) <= 1318
     loop = roles.SKILLS / "orchestrator/orchestrator-loop/SKILL.md"
-    assert len(loop.read_text().split()) <= 8119
+    assert len(loop.read_text().split()) <= 7475
     assert loop.stat().st_size <= 46_080  # what Antigravity reads in one call: a lead got it cut (2026-12-29)

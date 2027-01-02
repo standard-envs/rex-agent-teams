@@ -40,7 +40,7 @@ patch opened the edge the next round found. This is the way a round goes instead
    a test run or a summary, and never use 'only', 'all', 'never' or 'always' without the read that shows
    it. In one run, 11 of 24 findings and 3 of 4 redesign stops were this class.
 4. **Record its defect class** for every valid finding, local review included. `board finding <id>` lists
-   the run's classes and summarizes this ticket's active classes at the bottom with their numbers. Ask
+   the run's classes and summarizes this ticket's active classes at the top with their numbers. Ask
    "same cause?": record a match by number (`board finding <id> <n>`), or add one with
    `board finding <id> "<class>" --new "<why it's different>"`. Name each class by the shared mechanism
    (such as hand-rolled URI parsing or stale form-toggle state), never one `--new` class per symptom line;

@@ -2658,27 +2658,41 @@ def test_a_long_round_or_ruling_keeps_its_full_text_in_a_file(run, monkeypatch, 
 
 @pytest.mark.parametrize("where", [0, 1, 4], ids=["before the verb", "after the verb", "after the arguments"])
 def test_from_the_second_redesign_of_a_pr_on_the_ruling_says_to_take_the_part_out(run, monkeypatch, capsys, where):
-    """One PR had 11 redesign rulings, each a new rule for the same part (2026-12-23)."""
+    """Pre-PR and post-PR redesign rulings share one attempt count; reopening for a new PR resets it."""
     monkeypatch.setattr(board, "pr_facts", lambda number, cwd, repo: {"head": "abc123"})
     b(run, "add", "work", "--class", "build", "--seat", "orchestrator")
+    b(run, "add", "work 2", "--class", "build", "--seat", "orchestrator")
 
-    def ruling() -> str:
-        argv = ["ruling", "T1", "redesign", "one lock"]
+    def ruling(tid: str) -> str:
+        argv = ["ruling", tid, "redesign", "one lock"]
         capsys.readouterr()
         assert b(run, *argv[:where], "--seat", "orchestrator", *argv[where:]) == 0
         return capsys.readouterr().out
 
-    plain = "T1: redesign ruling recorded; the findings count starts again\n"
-    assert [ruling(), ruling()] == [plain, plain]  # no PR yet
-    b(run, "take", "T1", "--seat", "agent1")
-    for pr in ("7", "8"):  # each PR has a count of its own
-        assert b(run, "put", "T1", "--pr", pr, "--seat", "agent1") == 0
-        assert ruling() == plain
-        for n in (2, 3):
-            said = ruling()
-            assert said.startswith(plain) and f"redesign {n} on this PR: name the part the findings are in and take it out" in said
-        b(run, "reopen", "T1", "more to do", "--seat", "orchestrator")
-        b(run, "take", "T1", "--seat", "agent1")
+    def plain(tid: str) -> str:
+        return f"{tid}: redesign ruling recorded; the findings count starts again\n"
+
+    # Pre-PR: 1st is plain, 2nd triggers the narrowing directive even before a PR opens.
+    assert ruling("T1") == plain("T1")
+    said = ruling("T1")
+    assert said.startswith(plain("T1")) and "redesign 2 on this ticket: name the part the findings are in and take it out" in said
+
+    # One pre-PR ruling + one post-PR ruling on the same attempt counts as redesign 2.
+    assert ruling("T2") == plain("T2")
+    b(run, "take", "T2", "--seat", "agent1")
+    assert b(run, "put", "T2", "--pr", "7", "--seat", "agent1") == 0
+    for n in (2, 3):
+        said = ruling("T2")
+        assert said.startswith(plain("T2")) and f"redesign {n} on this PR: name the part the findings are in and take it out" in said
+
+    # Reopening and moving to a new PR resets the attempt count.
+    b(run, "reopen", "T2", "more to do", "--seat", "orchestrator")
+    b(run, "take", "T2", "--seat", "agent1")
+    assert b(run, "put", "T2", "--pr", "8", "--seat", "agent1") == 0
+    assert ruling("T2") == plain("T2")
+    for n in (2, 3):
+        said = ruling("T2")
+        assert said.startswith(plain("T2")) and f"redesign {n} on this PR: name the part the findings are in and take it out" in said
 
 
 @pytest.mark.parametrize("verb", ["put", "done"])

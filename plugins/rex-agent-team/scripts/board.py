@@ -379,6 +379,7 @@ RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
 TOP_EFFORTS = ("high", "xhigh", "max")  # a seat launched at one of these may sit on XHIGH; high since Opus moved to it (2026-12-21)
 FINDINGS_STOP = 2  # findings of one defect class that stop the patching until a redesign ruling
 FINDINGS_ALERT = 5  # 2026-12-29: one PR logged 12 --new findings over 2h45m before stopping
+FIX_ROUNDS_ALERT = 4  # 2027-01-02: PR ran 31 fix rounds (11.9h); five sibling PRs ran 6-10 fix rounds
 # The judged deductions a chief records with `grade --deduct`, as the run's report-cards.md lists
 # them: points off that ticket's grade for the seat named, or None for an automatic F.
 DEDUCTIONS: dict[str, float | None] = {
@@ -512,6 +513,7 @@ def implementation(e: dict[str, Any]) -> bool:
 def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The tickets as the events leave them."""
     tickets: dict[str, dict[str, Any]] = {}
+    reopened_after_pr: set[str] = set()
     for e in events:
         tid, op, ts, by = (
             str(e["id"]),
@@ -563,7 +565,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "graded": [],  # the seats `board grade` has given letters
                 "held_by": None,
                 "findings": [],  # defect classes found since the last redesign ruling
-                "redesigns": [],  # the PR each redesign ruling was made on
+                "redesigns": [],  # redesign rulings in the current attempt (resets on a new PR after reopen)
                 "stop": None,  # the class that reached FINDINGS_STOP, until a redesign ruling
                 "order": len(tickets),
                 "last": {"ts": ts, "by": by, "text": e.get("text") or "added"},
@@ -581,6 +583,9 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 t.update(correction=e.get("correction"), handed_off=False)
             if implementation(e):
                 t.update(worked=True, correction=None)
+        if e.get("pr") not in (None, "") and tid in reopened_after_pr and str(e["pr"]) != str(t["pr"]):
+            t["redesigns"] = []
+            reopened_after_pr.discard(tid)
         for key in ("spec", "spec_text", "branch", "worktree", "pr", "repo", "class", "difficulty"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
@@ -621,6 +626,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "drop":
             t.update(state="open", seat=None)
         elif op == "reopen":
+            if t["pr"] is not None:
+                reopened_after_pr.add(tid)
             t.update(state="open", seat=None, reopens=t["reopens"] + 1)
         elif op == "ran":
             t["ran"] = None if e.get("code") or (e.get("scratch") and t["pr"]) else e
@@ -3443,11 +3450,6 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
     t = ticket(tickets_now(run), args.id)
     known = defect_classes(run, args.id)
     if args.defect is None:
-        for n, c in enumerate(known, 1):
-            here = t["findings"].count(c)
-            print(f"{n}. {c}" + (f" ({here} on {t['id']})" if here else ""))
-        if not known:
-            print("no defect classes in this run yet")
         if t["findings"]:
             summary = ", ".join(
                 f"{n}. {c} ({here})"
@@ -3455,6 +3457,11 @@ def cmd_finding(run: Path, args: argparse.Namespace) -> int:
                 if (here := t["findings"].count(c))
             )
             print(f"on {t['id']} ({len(t['findings'])} active): {summary}")
+        for n, c in enumerate(known, 1):
+            here = t["findings"].count(c)
+            print(f"{n}. {c}" + (f" ({here} on {t['id']})" if here else ""))
+        if not known:
+            print("no defect classes in this run yet")
         print(f'board finding {t["id"]} <number>, or "<class>" --new "<why it is different>"')
         return 0
     seat = seat_of(args, run)
@@ -3507,13 +3514,18 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
     except BoardError as e:
         print(f"warning: recorded without PR {pr}'s head ({e})", file=sys.stderr)
 
+    duplicate = False
+
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        nonlocal duplicate
         t = ticket(tickets, args.id)
         if (t["pr"], t["owner"], t["taken_at"]) != attempt:
             raise Refused(
                 f"{t['id']} changed while PR {pr} was read (now PR {t['pr']}, "
                 f"{t['owner']}); run round again"
             )
+        prior = recorded(t, pr)
+        duplicate = bool(head and prior and prior[-1].get("head") == head and prior[-1].get("cause") == args.cause)
         return [
             event(seat, "round", t["id"], text=f"round, {args.cause}: {text}", cause=args.cause,
                   pr=pr, head=head, for_seat=t["owner"], model=t["model"])
@@ -3521,8 +3533,17 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     t = tickets_now(run)[args.id]
+    rounds = recorded(t, pr)
     n = rounds_of(t, pr)
-    print(f"{args.id}: PR {pr} is on round {n} ({causes(recorded(t, pr))})")
+    print(f"{args.id}: PR {pr} is on round {n} ({causes(rounds)})")
+    if duplicate:
+        print(f"warning: PR {pr} ({args.id}) already recorded a {args.cause} round at {head[:10]}", file=sys.stderr)
+    fixes = sum(r.get("cause") == "fix" for r in rounds)
+    if args.cause == "fix" and fixes >= FIX_ROUNDS_ALERT:
+        print(
+            f"alert: PR {pr} ({args.id}) has {fixes} fix rounds — narrow the recurring surface "
+            f"out into a follow-up ticket or park it (`board block {args.id} ...`) instead of another patch round"
+        )
     return 0
 
 
@@ -3802,8 +3823,9 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
     change(run, build)
     t = tickets_now(run)[args.id]
     print(f"{args.id}: {args.kind} ruling recorded; " + (f"stop: {stopped(t)}" if t["stop"] else "the findings count starts again"))
-    if t["pr"] and (n := t["redesigns"].count(str(t["pr"]))) > 1:  # one PR had 11, each a new rule for the same part (2026-12-23)
-        print(f"redesign {n} on this PR: name the part the findings are in and take it out, or move it to its own ticket; "
+    if (n := len(t["redesigns"])) > 1:  # one PR had 11, each a new rule for the same part (2026-12-23)
+        where = "this PR" if t["pr"] else "this ticket"
+        print(f"redesign {n} on {where}: name the part the findings are in and take it out, or move it to its own ticket; "
               "another rule for the same part is not a redesign")  # fmt: skip
     return 0
 
