@@ -1556,7 +1556,7 @@ def test_service_build_stages_then_uploads_and_cleans_up(tmp_path, command):
     assert not stage.exists()
 
 
-@pytest.mark.parametrize("state", ["", "ended", "saving", "stopping"])
+@pytest.mark.parametrize("state", ["", "ended", "failed", "saving", "stopping"])
 def test_service_follow_brings_an_ended_lane_s_save_to_this_mac(tmp_path, state):
     """The service saves the lane. That save becomes a run here, and trace-to-skill is told of it, without waking or removing the lane."""
     (tmp_path / "save.tgz").write_bytes(copy_of(GOOD | {"lane-saved/workflow_id": WORKFLOW.encode()}))
@@ -1573,19 +1573,93 @@ def test_service_follow_brings_an_ended_lane_s_save_to_this_mac(tmp_path, state)
         os.kill(int((tmp_path / "rest").read_text()), 0)  # the rest of the download, gigabytes of it, was stopped
 
 
+def test_a_saved_service_lane_whose_row_was_not_written_gets_it_on_the_next_try(tmp_path):
+    kept = tmp_path / "saved/x-2/2026-01-04-090653-d212c780"
+    kept.mkdir(parents=True)
+    (kept / "run.json").write_text(json.dumps({"lane": "x-2", "vm": SANDBOX}))
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state="")
+    assert run.returncode == 0 and "x-2 is saved already" in run.stdout, run.stderr
+    assert sum(c.startswith("psql") and f"folder={kept}" in c for c in calls) == 1
+    assert not any("sandbox files" in c for c in calls)
+
+
+def test_waiting_for_a_service_save_ends_when_the_lane_runs_again(tmp_path):
+    """A follower that went on waiting would keep the next ./lane board from starting one."""
+    (tmp_path / "next").write_text(json.dumps([{"name": "x-2", "sandbox_id": SANDBOX, "state": "running"}]))
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state="stopping")
+    assert run.returncode == 0, run.stderr
+    assert sum("sandbox files" in c for c in calls) == 1 and not any(c.startswith("ssh ") for c in calls)
+
+
+DUMP = r"""
+CREATE TABLE public.seats (
+    team text NOT NULL,
+    tab text NOT NULL,
+    body jsonb NOT NULL,
+    ord integer DEFAULT 0 NOT NULL
+);
+CREATE TABLE public.sessions (
+    team text NOT NULL,
+    seat text NOT NULL,
+    session_id text NOT NULL,
+    started timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE public.notes (
+    team text NOT NULL,
+    key text NOT NULL,
+    value text
+);
+COPY public.seats (team, tab, body, ord) FROM stdin;
+x	agent1	{"cli": "claude", "say": "a \\"b\\""}	1
+\.
+COPY public.sessions (team, seat, session_id, started) FROM stdin;
+x	agent1	s1	2026-01-04 09:06:53.5+00
+\.
+COPY public.notes (team, key, value) FROM stdin;
+x	status	two\nlines\tand a \\ slash
+x	empty	\N
+\.
+COPY public.schema_version (n) FROM stdin;
+7
+\.
+"""
+
+
+def test_a_dump_gives_the_rows_a_lane_sends(tmp_path):
+    """As to_jsonb prints them, so a row the Mac has already is left as it is."""
+    (tmp_path / "board.sql").write_text(DUMP)
+    run = subprocess.run([sys.executable, HERE / "sync/dump_rows.py", tmp_path / "board.sql"], capture_output=True, text=True, check=True)
+    lines = [line.split("\t") for line in run.stdout.splitlines()]
+    plain = [(table, key, json.loads(row.replace("\\\\", "\\"))) for table, key, row in lines]
+    assert plain == [
+        ("seats", "x/agent1", {"team": "x", "tab": "agent1", "body": {"cli": "claude", "say": 'a "b"'}, "ord": 1}),
+        ("sessions", "x/agent1/s1", {"team": "x", "seat": "agent1", "session_id": "s1", "started": "2026-01-04T09:06:53.5+00:00"}),
+        ("notes", "x/status", {"team": "x", "key": "status", "value": "two\nlines\tand a \\ slash"}),
+        ("notes", "x/empty", {"team": "x", "key": "empty", "value": None}),
+        ("end", "0", {}),
+    ]
+
+
+def test_a_service_lane_s_record_comes_from_its_save(tmp_path):
+    """This Mac can have slept through its last rows, or never have followed it."""
+    (tmp_path / "save.tgz").write_bytes(copy_of(GOOD | {"lane-saved/board.sql": DUMP.encode()}))
+    run, _ = service_lane(tmp_path, "follow", "x-2", SANDBOX, state="")
+    assert run.returncode == 0, run.stderr
+    assert "sessions\tx/agent1/s1\t" in (tmp_path / "blocks").read_text()
+
+
 def test_a_service_save_ahead_of_this_mac_s_record_is_kept_and_says_so(tmp_path):
-    """The lane is gone, so its last rows cannot be copied again: its own dump has them."""
+    """A dump that cannot be read costs the record's last rows, never the traces."""
     (tmp_path / "save.tgz").write_bytes(copy_of(GOOD | {"lane-saved/counts": b"events|9\n"}))
     run, _ = service_lane(tmp_path, "follow", "x-2", SANDBOX, state="")
     assert run.returncode == 0, run.stderr
     (kept,) = (tmp_path / "saved" / "x-2").iterdir()
-    assert "its record has 9 events, and this Mac 5: lane-saved/board.sql has them all" in (kept / "save.log").read_text()
+    assert "its record has 9 events, and this Mac 5" in (kept / "save.log").read_text()
 
 
-@pytest.mark.parametrize("state", ["stopped", "failed"])
-def test_service_follow_leaves_a_nonrunning_sandbox_alone(tmp_path, state):
-    """Following a stopped or failed sandbox ends before SSH can wake it."""
-    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state=state)
+def test_service_follow_leaves_a_stopped_sandbox_alone(tmp_path):
+    """Following a stopped sandbox ends before SSH can wake it."""
+    run, calls = service_lane(tmp_path, "follow", "x-2", SANDBOX, state="stopped")
     assert run.returncode == 0, run.stderr
     assert calls == ["se sandbox ls --json"]
 

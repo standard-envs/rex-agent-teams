@@ -340,6 +340,12 @@ fetch() (  # <vm id>: unpack here what the service saved of a lane: pack.sh's ar
 )
 end() (  # <lane> <vm id>: copy its record and session logs here, check both against the lane, and only then delete it. A service lane is gone by now: this brings its save here
     say() { tee -a "$log" <<<"$1" >&2; }  # here, and in the save.log that stays with the traces
+    # Once the run is all there: its row in saved, whose trigger wakes trace-to-skill (channel run_saved). One per lane, however often this is tried.
+    register() {
+        psql -XqAt -v ON_ERROR_STOP=1 -v vm="$vm" -v lane="$lane" -v folder="$dir" -d "$db" \
+            <<<"insert into saved (vm, lane, folder) select :'vm', :'lane', :'folder' where not exists (select from saved where vm = :'vm')" ||
+            echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
+    }
     files() { find "$1" -type f ! -path "$1/save.log" 2>/dev/null | wc -l; }
     lock() {  # the follow loop and ./lane rm can save one lane at once: one of them past here at a time, until it ends
         local waited=0
@@ -380,7 +386,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
     if kept "$lane" "$vm"; then
         cd "$dir" || keep "could not open $dir"
         echo "$lane is saved already, in $dir"
-        [[ $runtime != se ]] || exit 0
+        [[ $runtime != se ]] || { register; exit 0; }
     else
         mkdir -p "$saved" && part=$(mktemp -d "$saved/.unchecked-$vm.XXXXXX") && cd "$part" || keep "could not make a folder in $saved"
         log=$part.log
@@ -434,13 +440,20 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         else
             session=$vm  # no orchestrator was running
         fi
-        setup && { [[ $runtime == se ]] || copy "$lane" "$vm" all; } || keep "its record could not be copied"
+        setup || keep "its record could not be copied"
+        if [[ $runtime == se ]]; then  # it cannot be asked again, and its dump has what this Mac missed
+            "$here/../scripts/with-python" "$here/sync/dump_rows.py" lane-saved/board.sql |
+                psql -Xq -v ON_ERROR_STOP=1 -v vm="$vm" -v name="$lane" -d "$db" -f "$here/sync/mac.sql" ||
+                say "its record could not be read from lane-saved/board.sql"
+        else
+            copy "$lane" "$vm" all || keep "its record could not be copied"
+        fi
         [[ -s lane-saved/counts ]] || keep "the lane did not say what its record holds"
         while IFS='|' read -r tbl n; do
             have=$(psql -XqAt -v vm="$vm" -v tbl="$tbl" -d "$db" <<<"select count(*) from record where vm = :'vm' and tbl = :'tbl'")
             [[ $n =~ ^[0-9]+$ && $have =~ ^[0-9]+$ ]] && ((have >= n)) || {
                 [[ $runtime == se ]] || keep "its record has $n $tbl, and the copy $have"
-                say "its record has $n $tbl, and this Mac ${have:-0}: lane-saved/board.sql has them all"
+                say "its record has $n $tbl, and this Mac ${have:-0}"
             }
         done <lane-saved/counts
         # One folder per lane, one run in it per save: <date>-<time>-<first 8 of the session id>, or of the VM id's last 8
@@ -497,11 +510,7 @@ end() (  # <lane> <vm id>: copy its record and session logs here, check both aga
         done
         [[ ! -d $dir/atif ]] || echo "Converted its logs to ATIF in $dir/atif"
     fi
-    # Once the run is all there: its row in saved, whose trigger wakes trace-to-skill (channel run_saved).
-    # The session logs are the run; a listener converts them itself, so atif/ (LANE_CONVERT) is not waited for.
-    psql -XqAt -v ON_ERROR_STOP=1 -v vm="$vm" -v lane="$lane" -v folder="$dir" -d "$db" \
-        <<<"insert into saved (vm, lane, folder) values (:'vm', :'lane', :'folder')" ||
-        echo "lane: $lane is saved, but its row in psql $db (table saved) could not be written, so nothing listening on run_saved was told" >&2
+    register  # the session logs are the run; a listener converts them itself, so atif/ (LANE_CONVERT) is not waited for
     # Last, as a round may start from it. The lane is saved and gone by now, whatever the workflow answers.
     # Also when that row failed: the event names the run in the app, not the row, and after lane-done nothing else ends that run.
     [[ $runtime == se ]] || ended "$lane" "$(jq -r '.workflow_id // ""' "$dir/run.json")" "$(jq -r '.run // ""' "$dir/run.json")" workflow.run.ended "$dir/lane-saved/outcomes.json" || true
@@ -783,11 +792,13 @@ follow() {  # <lane> <vm id> [since]: copy its record as it changes, until the l
     echo "$(date) $1 $why: no longer copying"
     tell "$1 $why"
     if [[ $runtime == se ]]; then
-        # The service saves a lane as it ends, and can take a day over it. A lane that only stopped has no save, and may run again.
-        case $state in ""|deleted|ended|saving|stopping) ;; *) return 0 ;; esac
+        # The service saves a lane as it ends, and can take a day over it.
         for ((r = 0; r < 288; r++)); do
+            # A lane that only stopped has no save. One that runs again is followed again by the next ./lane board or sync.
+            case $state in ""|deleted|ended|failed|saving|stopping) ;; *) return 0 ;; esac
             ! end "$1" "$2" || { tell "$1 is saved on this Mac"; return 0; }
             sleep 300
+            state=$(service_state "$2") || state=saving  # no answer
         done
         tell "$1 is NOT saved on this Mac: see sync/$1.log"
         return 0
