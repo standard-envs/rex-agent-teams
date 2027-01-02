@@ -1371,7 +1371,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
             case "$*" in
                 "sandbox ls --json") cat "$HOME/rows"; [[ ! -f $HOME/next ]] || mv "$HOME/next" "$HOME/rows" ;;
                 "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
-                "sandbox secret ls --json") echo "${SAVED_KEYS:-[]}" ;;
+                "sandbox secret ls --json") echo "${SAVED_KEYS-[]}"; [[ -n ${SAVED_KEYS-[]} ]] ;;
                 "sandbox build "*) cp "$3/se.toml" "$HOME/built.toml" ;;
                 "sandbox exec "*'cat $HOME/.lane-sign-ins'*) echo "$SIGN_INS" ;;
                 "sandbox exec "*) cat >> "$HOME/exec-input"; exit "${EXEC_STATUS:-0}" ;;
@@ -1574,6 +1574,13 @@ def test_service_build_lists_the_database_key_once_a_lane_can_read_it(tmp_path, 
     assert run.returncode == 0, run.stderr
     access = tomllib.loads((tmp_path / "built.toml").read_text())["sandbox"]["access"]
     assert access["secrets"] == ["GITHUB", "ANTHROPIC_PROXY", *listed]
+
+
+def test_service_build_stops_when_the_saved_keys_are_not_known(tmp_path):
+    """Building on would give every lane of the image a database of its own."""
+    run, calls = service_lane(tmp_path, "build", SAVED_KEYS="")
+    assert run.returncode == 1 and "which keys are saved" in run.stderr
+    assert not any(c.startswith("se sandbox build") for c in calls)
 
 
 @pytest.mark.parametrize("state", ["", "ended", "failed", "saving", "stopping"])
