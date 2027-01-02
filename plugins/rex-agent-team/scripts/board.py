@@ -5818,6 +5818,14 @@ def cmd_cards(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def of_plan(plan: dict[str, Any]) -> str:
+    """A plan's own grade as text, and what it counts as where the person graded the whole run it is of."""
+    points = plan.get("points")
+    total = plan.get("total", points)
+    more = "" if total == points else f"; with {human.name()}'s grade of the run this counts as {total:g}"
+    return f"{plan['grade']}, {plan['why']}{more}"
+
+
 def entry_lines(g: dict[str, Any], whose: str) -> list[str]:
     """One entry of the grades table as text."""
     about = [f"PR {g['pr']}" if g["pr"] else "", f"{g['effort']} effort" if g["effort"] else "", g["work"], g["difficulty"]]
@@ -5830,7 +5838,7 @@ def entry_lines(g: dict[str, Any], whose: str) -> list[str]:
                    f"with it this counts as {g['total']:g}")
     out += [f"    {p['part']}: {p['grade']}, {p['why']}" for p in g.get("parts") or []]
     if g.get("plan"):
-        out.append(f"    its plan: {g['plan']['grade']}, {g['plan']['why']}")
+        out.append(f"    its plan: {of_plan(g['plan'])}")
     out += [f"    {k.replace('_', ' ')}: {g[k]}" for k in ("strengths", "weaknesses", "what_happened") if g[k]]
     return out + [f"    {d['points']:+g}{' in ' + d['part'] if d.get('part') else ''}: {d['why']}"
                   for d in (*g["deductions"], *g["given_back"])]  # fmt: skip

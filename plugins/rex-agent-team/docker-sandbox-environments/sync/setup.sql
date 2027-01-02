@@ -132,17 +132,22 @@ begin
                 and coalesce(g.entry->'parts', '[]') = '[]') as counted
         from grades g where g.entry->>'agent' <> 'orchestrator'
     ), graded as materialized (  -- the person's own grade is half of the total, and all of it where nobody else gave one
-        select s.*, own.person, round(coalesce((lead + own.points) / 2, lead, own.points), 2) as total
-        from said_of s cross join lateral (select case when s.counted then (s.entry->>'points')::numeric end as lead) l
-        left join lateral (
-            select r.points, jsonb_build_object('ticket', r.ticket, 'points', r.points, 'why', r.why, 'said_at', r.said_at) as person
-            from rated r where r.lane = s.lane and r.run = s.run_id and r.points is not null
-                and (r.ticket = '' or r.ticket = s.ticket and r.attempt = (s.entry->>'attempt')::int)
-            order by r.said_at desc limit 1) own on true
+        select s.*, own.rated, own.person, round(coalesce((lead + own.points) / 2, lead, own.points), 2) as total,
+            round(coalesce((plan + own.of_run) / 2, plan), 2) as plan_total  -- a grade of one piece is not one of its plan
+        from said_of s cross join lateral (
+            select case when s.counted then (s.entry->>'points')::numeric end as lead, (s.entry->'plan'->>'points')::numeric as plan) l
+        cross join lateral (  -- their last word on the piece and on its run, a grade taken back too: the newest with points counts
+            select coalesce(jsonb_agg(said order by said_at), '[]') as rated,
+                (array_agg(said order by said_at desc) filter (where points is not null))[1] as person,
+                (array_agg(points order by said_at desc) filter (where points is not null))[1] as points,
+                max(points) filter (where ticket = '') as of_run
+            from (select *, jsonb_build_object('ticket', ticket, 'points', points, 'why', why, 'said_at', said_at) as said from rated) r
+            where r.lane = s.lane and r.run = s.run_id
+                and (r.ticket = '' or r.ticket = s.ticket and r.attempt = (s.entry->>'attempt')::int)) own
     ), pieces as (
         select model, work, total as points from graded where total is not null and work is not null
         union all  -- a plan is a piece of work of its own (PLANNING in board.py)
-        select model, plan_work, (entry->'plan'->>'points')::numeric from graded where plan_work is not null
+        select model, plan_work, plan_total from graded where plan_work is not null
     ), means as (  -- what the newest grade that named the type said of it, or else one that named what was put into it
         select distinct on (work) work, means from (
             select work, entry->>'means' as means, updated_at as ts, lower(btrim(regexp_replace(entry->>'work', '\s+', ' ', 'g'))) as name
@@ -174,9 +179,10 @@ begin
             'prs', count(total) filter (where g.with_pr), 'pr_average', round(avg(total) filter (where g.with_pr), 2),
             'others', count(total) filter (where not g.with_pr), 'other_average', round(avg(total) filter (where not g.with_pr), 2),
             'median_minutes', round(percentile_cont(0.5) within group (order by (g.entry->>'minutes')::float))) as metrics,
-        jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'run', g.run_id, 'ticket', g.ticket, 'work', g.work, 'total', g.total, 'person', g.person)
+        jsonb_agg(g.entry || jsonb_build_object('lane', g.lane, 'run', g.run_id, 'ticket', g.ticket, 'work', g.work, 'total', g.total,
+                'person', g.person, 'rated', g.rated)
             || case when counted then '{}' else '{"counted": false}' end::jsonb
-            || case when plan_work is null then '{}' else jsonb_build_object('plan', g.entry->'plan' || jsonb_build_object('work', plan_work)) end
+            || case when plan_work is null then '{}' else jsonb_build_object('plan', g.entry->'plan' || jsonb_build_object('work', plan_work, 'total', plan_total)) end
             order by g.updated_at desc, g.lane, g.ticket) as results
     from graded g group by g.model having count(total) > 0  -- a lane's master_grades takes no model without an average
     ), gone as (

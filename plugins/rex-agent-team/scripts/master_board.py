@@ -47,7 +47,8 @@ FIELDS = ("lane", "run", "ticket", "attempt", "grade", "why")  # what a form on 
 
 def rate(run: Path, by: str, given: dict[str, str]) -> str:
     """Save the person's own grade of one piece of work, or with no ticket of a whole run; no letter takes back the
-    one they gave it before. `given` has FIELDS, as the page's form sends them. Returns what was saved."""
+    one they gave it before. `given` has FIELDS, as the page's form sends them: the attempt is the piece's own. Returns
+    what was saved."""
     grade, why = given["grade"], given["why"].strip()
     if not given["lane"] or not given["run"] or not given["attempt"].isdecimal():
         raise board.BoardError("a grade names a lane, its run, and a piece of work by ticket and attempt")
@@ -60,8 +61,9 @@ def rate(run: Path, by: str, given: dict[str, str]) -> str:
 
 
 def pieces(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Every model's row, the best first, and every piece of work, the newest first. A grade the person gave or took back
-    on this board stands on its piece as `waits` until the Mac has counted that."""
+    """Every model's row, the best first, and every piece of work, the newest first. What the person said on this board
+    is on its pieces too: `last` has their last word on the piece and on its run, `person` the one of those that counts,
+    and `waits` is true until the Mac has counted it."""
     st = board.pg_store(run)
     every = st.master()
     said = [r["value"] | {"said_at": r["ts"]} for r in st.ratings()]
@@ -72,16 +74,13 @@ def pieces(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     out = []
     for m in every:
         for g in m["results"]:
-            g = {"run": "", "total": g["points"], "person": None, **g, "model": m["model"]}  # a Mac from before these sends none
-            mine = [r for r in said if (r["lane"], r["run"]) == (g["lane"], g["run"])
+            g = {"run": "", "total": g["points"], "person": None, "rated": [], **g, "model": m["model"]}  # a Mac from before these sends none
+            here = [r for r in said if (r["lane"], r["run"]) == (g["lane"], g["run"])
                     and (r["ticket"], r["attempt"]) in (("", 0), (g["ticket"], g["attempt"]))]  # fmt: skip
-            counted, back = g["person"], None
-            if counted:
-                back = next((r for r in mine if r["points"] is None and r["ticket"] == counted["ticket"] and at(r) > at(counted)), None)
-                g["person"] = None if back else counted
-            # first the one that counts already: it is the same one when they are as old
-            newest = max((r for r in (g["person"], *mine) if r and r["points"] is not None), key=at, default=back)
-            g["waits"] = None if newest is g["person"] else newest
+            g["last"] = {r["ticket"]: r for r in sorted((*g["rated"], *here), key=at)}
+            counts = max((r for r in g["last"].values() if r["points"] is not None), key=at, default=None)  # as in update_master
+            g["waits"] = (counts and at(counts)) != (g["person"] and at(g["person"]))
+            g["person"] = counts
             out.append(g)
     return every, sorted(out, key=lambda g: g.get("graded_at") or "", reverse=True)
 
@@ -121,7 +120,7 @@ def form(its: list[dict[str, Any]], ticket: str, label: str) -> str:
     """The person's box for one piece of work, or for the whole run `its` is: a letter and why. It starts on the grade
     they gave to just this before."""
     g = its[0]
-    now = next((r for g in its for r in (g["waits"], g["person"]) if r and r["ticket"] == ticket), {})
+    now = g["last"].get(ticket, {})
     letter = board.letter(now.get("points"))
     options = "".join(f'<option{" selected" if x == letter else ""}>{x}</option>' for x in board.GRADES)
     fields = {"lane": g["lane"], "run": g["run"], "ticket": ticket, "attempt": str(g["attempt"] if ticket else 0)}
@@ -140,14 +139,14 @@ def anchor(lane: str, of_run: str, ticket: str, attempt: Any) -> str:
 
 def piece(g: dict[str, Any]) -> str:
     lead = None if g.get("counted") is False else g["points"]
-    mine = g["waits"] or g["person"] or {}
+    mine = g["person"] or {}
     yours = worth(mine.get("points")) + (' <span class="mono">not counted yet</span>' if g["waits"] else "")
     by = f'{g["model"]}{" " + g["effort"] if g["effort"] else ""}'
     told = [(p["part"], f"{p['grade']}, {p['why']}") for p in g.get("parts") or []]
-    told += [("its plan", f"{g['plan']['grade']}, {g['plan']['why']}")] if g.get("plan") else []
+    told += [("its plan", board.of_plan(g["plan"]))] if g.get("plan") else []
     told += [(k.replace("_", " "), g[k]) for k in ("what_happened", "difficulty", "strengths", "weaknesses") if g[k]]
     told += [(f"{d['points']:+g}", d["why"]) for d in (*g["deductions"], *g["given_back"])]
-    told += [(human.name(), f"{board.letter(mine['points'])}{', ' + mine['why'] if mine['why'] else ''}")] if mine.get("points") is not None else []
+    told += [(human.name(), f"{board.letter(mine['points'])}{', ' + mine['why'] if mine['why'] else ''}")] if mine else []
     words = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in told)
     return (
         f'<details class="piece" id="{esc(anchor(g["lane"], g["run"], g["ticket"], g["attempt"]))}"><summary>'

@@ -238,7 +238,7 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
             if not hmac.compare_digest(sign(notice).encode(), (query.get("sig") or [""])[0].encode()):
                 notice = ""
             try:
-                if parts.path == "/master":
+                if parts.path == "/master":  # a file run's page has no button to it: `server` below is false
                     return self.reply(200, "text/html; charset=utf-8", master_board.page(run, notice))
                 server = store.store_for(run).pg  # a file run cannot keep comments: no box
                 md, page = board.views(run, board.read_events(run)[0], server=server, notice=notice)

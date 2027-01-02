@@ -29,6 +29,16 @@ def piece(**changed):
             "parts": [{"part": "phone layout", "grade": "C", "points": 2, "why": "the table runs off"}]} | changed  # fmt: skip
 
 
+def rated(points, at, ticket="T9", why="clean"):
+    """What the Mac sends of a grade the person gave or took back at `at` o'clock."""
+    return {"ticket": ticket, "points": points, "why": why, "said_at": f"2027-01-01T{at}:00:00+00:00"}
+
+
+def counted(said, **changed):
+    """A piece of work with a grade of the person's in its total."""
+    return piece(**{"total": 3, "person": said, "rated": [said]} | changed)
+
+
 def model(name, *results, average=2.0, work="front end"):
     types = [{"work": work, "means": "pages and their looks", "pieces": len(results), "average": average}]
     return {"model": name, "tickets": len(results), "average": average, "good_at": "pages, 2027-01-01: quick", "bad_at": None,
@@ -59,7 +69,7 @@ def chosen(part: str) -> list[str]:
 
 
 def test_a_piece_shows_both_grades_the_total_and_the_reasons(served, grades):
-    grades[:] = [model("m1", piece(total=3, person={"ticket": "T9", "points": 4, "why": "clean", "said_at": "2027-01-01T11:00:00+00:00"}))]
+    grades[:] = [model("m1", counted(rated(4, 11)))]
     text = row(served)
     assert "T9 PR 5 front end m1 high C 2 A 4 B 3" in text
     assert "phone layout C, the table runs off" in text and "drew the <menu>" in text and "the user A, clean" in text
@@ -78,7 +88,7 @@ def test_a_saved_grade_lands_on_its_piece_and_waits_until_it_is_counted(served, 
     assert "C 2 A 4 not counted yet C 2" in row(served) and "the user A, looks great" in row(served)
     (saved,) = store.store_for(prun).ratings()
     assert saved["value"] == {"lane": "pages", "run": RUN, "ticket": "T9", "attempt": 1, "points": 4, "why": "looks great"}
-    grades[:] = [model("m1", piece(total=3, person={"ticket": "T9", "points": 4, "why": "looks great", "said_at": saved["ts"]}))]
+    grades[:] = [model("m1", counted({"ticket": "T9", "points": 4, "why": "looks great", "said_at": saved["ts"]}))]
     assert "C 2 A 4 B 3" in row(served) and "not counted yet" not in row(served)
 
 
@@ -97,14 +107,35 @@ def test_a_grade_of_the_whole_run_stands_on_each_piece_and_in_its_own_box(served
 
 @pytest.mark.parametrize("ticket, attempt", [("T9", "1"), ("", "0")])
 def test_a_counted_grade_taken_back_is_gone_at_once(served, grades, ticket, attempt):
-    counted = {"ticket": ticket, "points": 4, "why": "clean", "said_at": "2027-01-01T11:00:00+00:00"}
-    grades[:] = [model("m1", piece(total=3, person=counted))]
+    grades[:] = [model("m1", counted(rated(4, 11, ticket)))]
     rate(served, "", ticket=ticket, attempt=attempt)
     assert "C 2 - not counted yet B 3" in row(served) and "the user" not in row(served)
     page = urllib.request.urlopen(served + "/master", timeout=5).read().decode()
     assert chosen(page) == [] and 'value="clean"' not in page
     rate(served, "D", ticket="T9")
     assert "C 2 D 1 not counted yet B 3" in row(served)
+
+
+def test_a_grade_given_here_and_taken_back_on_another_lanes_board_stays_gone(served, prun, grades):
+    rate(served, "A", "looks great")
+    later = {**rated(None, 11, why=""), "said_at": "2999-01-01T00:00:00+00:00"}
+    grades[:] = [model("m1", piece(rated=[later]))]
+    assert "C 2 - C 2" in row(served) and "not counted yet" not in row(served) and "looks great" not in row(served)
+    assert chosen(urllib.request.urlopen(served + "/master", timeout=5).read().decode()) == []
+
+
+def test_a_piece_whose_own_grade_was_taken_back_has_the_one_of_its_run(served, grades):
+    of_run, own = rated(3, 10, ticket="", why="did as asked"), rated(4, 11)
+    grades[:] = [model("m1", counted(own, rated=[of_run, own]))]
+    rate(served, "")
+    assert "C 2 B 3 not counted yet B 3" in row(served) and "the user B, did as asked" in row(served)
+
+
+def test_a_plan_says_what_it_counts_as_with_the_grade_of_its_run(served, grades):
+    plan = {"grade": "C", "points": 2, "why": "missed the phone", "work": "planning"}
+    grades[:] = [model("m1", counted(rated(4, 11, ticket=""), plan=plan | {"total": 3}), piece(ticket="T8", plan=plan | {"total": 2}))]
+    assert "its plan C, missed the phone; with the user's grade of the run this counts as 3" in row(served)
+    assert "missed the phone what" in row(served, "g-pages-2027-01-01-pages-T8-1")
 
 
 def test_a_grade_of_one_piece_is_not_one_of_the_same_ticket_in_another_run(served, grades):
@@ -152,7 +183,10 @@ def test_only_a_served_board_has_the_button(served, prun):
 
 
 def test_board_models_gives_the_persons_grade_too(prun, grades, capsys):
-    grades[:] = [model("m1", piece(total=3, person={"ticket": "", "points": 4, "why": "clean", "said_at": "2027-01-01T11:00:00+00:00"}))]
+    plan = {"grade": "C", "points": 2, "why": "missed the phone", "work": "planning", "total": 3}
+    grades[:] = [model("m1", counted(rated(4, 11, ticket=""), plan=plan))]
     grades[0]["metrics"] = dict.fromkeys(("fix_rounds", "regressions", "mistakes", "median_minutes"), 0)
     assert board.main(["--run", str(prun), "models", "m1"]) == 0
-    assert "the user's own grade: A, clean; with it this counts as 3" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "the user's own grade: A, clean; with it this counts as 3" in said
+    assert "its plan: C, missed the phone; with the user's grade of the run this counts as 3" in said
