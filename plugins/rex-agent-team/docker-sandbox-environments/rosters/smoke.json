@@ -6,19 +6,7 @@
     "model_window": "neon",
     "command": "agy --dangerously-skip-permissions --model {model}"
   },
-  "rungs": {
-    "XHIGH": [],
-    "HIGH": [],
-    "MEDIUM": [
-      "terra",
-      "grok",
-      "helium",
-      "deepseek"
-    ],
-    "LOW": [
-      "haiku"
-    ]
-  },
+  "rungs": {},
   "seats": [
     {
       "cli": "claude",
