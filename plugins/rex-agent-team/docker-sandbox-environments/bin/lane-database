@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Have this lane's team write straight to the one Postgres that LANES_DATABASE_URL names, and print the address for it.
+
+    LANES_DATABASE_URL=postgresql://<user>:<password>@<host>/lanes lane-database <lane>
+
+The password goes to ~/.pgpass, which only this user can read, and never into the address: scripts give that to psql as
+an argument, which every process in the lane can see. The address says which lane this is, and the database puts it on
+each row (sync/setup.sql).
+"""
+
+import os
+import re
+import sys
+from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
+
+sys.path.insert(0, f"{os.environ.get('LANE_PLUGIN', '/opt/lane/plugin')}/scripts")
+import pg
+
+
+def main() -> None:
+    lane = sys.argv[1]
+    url = urlsplit(os.environ["LANES_DATABASE_URL"].strip())
+    host, port, db, user = url.hostname or "", url.port or 5432, url.path.lstrip("/"), unquote(url.username or "")
+    if not (host and db and user):
+        sys.exit("lane-database: LANES_DATABASE_URL must be postgresql://<user>:<password>@<host>/<database>")
+    # The sandbox service names the machine after the sandbox's id, which is what ./lane on the Mac knows the lane by.
+    name = os.uname().nodename
+    of_se = re.fullmatch(r"se-sbx-(\w{8})(\w{4})(\w{4})(\w{4})(\w{12})", name)
+    vm = os.environ.get("LANE_VM") or ("-".join(of_se.groups()) if of_se else name)
+    fields = (host, str(port), db, user, unquote(url.password or ""))
+    line = ":".join(f.replace("\\", r"\\").replace(":", r"\:") for f in fields)
+    passes = Path.home() / ".pgpass"
+    passes.touch(mode=0o600)
+    passes.chmod(0o600)
+    kept = [had for had in passes.read_text().splitlines() if had != line]
+    passes.write_text("\n".join([line, *kept]) + "\n")
+    # A machine that went to sleep answers nothing: give up on a connection in 10 seconds, and on a silent one in 30.
+    options = quote(f"-c search_path=team -c lanes.vm={vm}", safe="")
+    address = (f"postgresql://{quote(user, safe='')}@{host}:{port}/{db}?options={options}"
+               "&connect_timeout=10&keepalives_idle=15&keepalives_interval=5&keepalives_count=3&tcp_user_timeout=30000")
+    pg.run(address, "select start(:'vm', :'lane');", vm=vm, lane=lane)
+    print(address)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except pg.PgError as e:
+        sys.exit(f"lane-database: {e}")

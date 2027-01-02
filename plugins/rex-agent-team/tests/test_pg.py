@@ -38,3 +38,26 @@ def test_the_command_line_limit_counts_bytes(tmp_path, monkeypatch):
 def test_setup_with_no_server_says_how_to_start_one():
     with pytest.raises(pg.PgError, match="brew link --force postgresql@18 && brew services start postgresql@18"):
         pg.setup("postgresql:///rex_agent_team")  # the autouse guard points PGHOST nowhere
+
+
+def test_a_call_waits_for_a_database_that_is_away_and_then_runs_once(tmp_path, monkeypatch, capsys):
+    ran = tmp_path / "ran"
+    fake = tmp_path / "psql"
+    fake.write_text(f"#!/bin/bash\necho >> {ran}.tries; (($(wc -l < {ran}.tries) > 2)) || {{\n"
+                    """echo 'psql: error: connection to server at "mac" (100.64.0.1), port 5432 failed: timeout expired' >&2; exit 2; }\n"""
+                    f"cat >> {ran}\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("AGENT_TEAM_PSQL", str(fake))
+    monkeypatch.setattr(pg, "AGAIN", 0)
+    pg.run("postgresql://lanes@mac/lanes", "insert once;")
+    assert ran.read_text() == "insert once;"
+    assert capsys.readouterr().err.count("waiting for the database on mac") == 1
+
+
+def test_a_login_the_server_refuses_is_not_waited_for(tmp_path, monkeypatch):
+    fake = tmp_path / "psql"
+    fake.write_text("""#!/bin/bash\necho 'psql: error: connection to server at "mac" (100.64.0.1), port 5432 failed: FATAL:  password authentication failed' >&2; exit 2\n""")
+    fake.chmod(0o755)
+    monkeypatch.setenv("AGENT_TEAM_PSQL", str(fake))
+    with pytest.raises(pg.PgError, match="password authentication failed"):
+        pg.run("postgresql://lanes@mac/lanes", "select 1")

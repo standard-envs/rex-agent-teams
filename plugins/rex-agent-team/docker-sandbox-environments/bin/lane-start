@@ -176,13 +176,20 @@ grep -qxF "$shims" "$persist" || printf '%s\n' "$shims" >> "$persist"
 [[ -n ${MCP_GATEWAY_URL-} ]] || MCP_GATEWAY_URL=${LANE_MCP_URL-}
 # Linear and whatever else the lane was created with, for every seat's CLI.
 [[ -z ${MCP_GATEWAY_URL-} ]] || lane-mcp "$MCP_GATEWAY_URL"
-# The team's record is Postgres in this VM. The board gets the port ./lane on the Mac works out from the
+# The team's record is Postgres: the one LANES_DATABASE_URL names, shared with every other lane, or else one in this VM.
+# Shared, it has the history of this board already, under the lane's name. The board gets the port ./lane on the Mac works out from the
 # same name: the page takes comments only at its own port, so the tunnel has to use it at both ends.
-/opt/lane/plugin/server/setup-db
+store=$(jq -r .store /opt/lane/lane.json)
+if [[ -n ${LANES_DATABASE_URL-} ]]; then
+    store=$(lane-database "$lane")
+    unset LANES_DATABASE_URL
+else
+    /opt/lane/plugin/server/setup-db
+fi
 # The team is the lane's name, and ./lane on the Mac left this board's history in ~/.lane-carry: it goes in
 # before any seat starts, so the board, its report cards and its notes go on from the last lane of this name.
-[[ ! -s ~/.lane-carry ]] ||
-    psql -XqAt -v ON_ERROR_STOP=1 -d "postgresql:///rex_agent_team?port=5433" -f /opt/lane/carry-in.sql < ~/.lane-carry
+[[ $store != postgresql:///* || ! -s ~/.lane-carry ]] ||
+    psql -XqAt -v ON_ERROR_STOP=1 -d "$store" -f /opt/lane/carry-in.sql < ~/.lane-carry
 port=$((20000 + $(printf %s "$lane" | cksum | cut -d" " -f1) % 10000))
 view=$((port - 10000))  # the live view of every seat's browser (lane-view), where ./lane looks for it too
 echo "export LANE_VIEW=http://127.0.0.1:$view/" >> ~/.lane-env
@@ -195,7 +202,7 @@ if [[ -n ${SE_NAME-} ]]; then
 fi
 # LANE_WITHOUT: the seats to leave out, by their names in the roster (model_window). A roster with seats of its own
 # brings the `rungs` that name them, in place of lane.json's.
-jq --arg l "$lane" --argjson p "$port" --argjson v "$view" --arg r "$roster" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .board_port = $p | .live_view_port = $v | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
+jq --arg l "$lane" --argjson p "$port" --argjson v "$view" --arg r "$roster" --arg s "$store" --slurpfile own "$roster" --arg w "${LANE_WITHOUT-}" '.lineup = $l | .store = $s | .board_port = $p | .live_view_port = $v | .roster = $r | .without = [$w | splits("[, ]+") | select(. != "")]
     | .rungs = ($own[0].rungs // .rungs) | .without as $w | .rungs |= map_values(. - $w)' /opt/lane/lane.json > ~/.lane.json
 run=/opt/lane/plugin/templates/team-run/team.toml
 # LANE_REVIEW: the command that reviews a ticket before its first push.
