@@ -1360,7 +1360,7 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
     (tmp / "rows").write_text(json.dumps([row] if state else []))
     (tmp / "build").write_text(
         '#!/bin/bash\necho "stage $*" >> "$HOME/log"\n[[ $1 == stage && -d $2 ]] || exit 1\n'
-        'touch "$2/se.toml"\nprintf %s "$LANE_ROSTER" > "$HOME/roster"\nexit "${STAGE_STATUS:-0}"\n'
+        f'cp "{HERE}/sandbox.se.toml" "$2/se.toml"\nprintf %s "$LANE_ROSTER" > "$HOME/roster"\nexit "${{STAGE_STATUS:-0}}"\n'
     )
     (tmp / "build").chmod(0o755)
     (tmp / "secrets").write_text('#!/bin/bash\necho secrets >> "$HOME/log"\n')
@@ -1371,7 +1371,8 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
             case "$*" in
                 "sandbox ls --json") cat "$HOME/rows"; [[ ! -f $HOME/next ]] || mv "$HOME/next" "$HOME/rows" ;;
                 "sandbox create "*) [[ -f $3/se.toml ]] || exit 2; cat "$HOME/created"; exit "${CREATE_STATUS:-0}" ;;
-                "sandbox build "*) test -f "$3/se.toml" ;;
+                "sandbox secret ls --json") echo "${SAVED_KEYS:-[]}" ;;
+                "sandbox build "*) cp "$3/se.toml" "$HOME/built.toml" ;;
                 "sandbox exec "*'cat $HOME/.lane-sign-ins'*) echo "$SIGN_INS" ;;
                 "sandbox exec "*) cat >> "$HOME/exec-input"; exit "${EXEC_STATUS:-0}" ;;
                 "sandbox files "*) [[ -f $HOME/save.tgz && $(grep -c "sandbox files" "$HOME/log") -gt ${SAVE_AFTER:-0} ]] || exit 1
@@ -1413,8 +1414,8 @@ def service_lane(tmp, *args, state="running", answer="", **settings):
 
 
 def service_calls(calls):
-    """The calls without those to this Mac's own database."""
-    return [c for c in calls if not c.startswith("psql ")]
+    """The calls without those to this Mac's own database and the look at the saved keys."""
+    return [c for c in calls if not c.startswith(("psql ", "se sandbox secret ls"))]
 
 
 @pytest.mark.parametrize("failure, problem", [("REX_STATUS", "Rex"), ("EXEC_STATUS", "sign-in list"), ("BOARD_STATUS", "tunnel")])
@@ -1563,6 +1564,16 @@ def test_service_build_stages_then_uploads_and_cleans_up(tmp_path, command):
     assert service_calls(calls) == [f"stage stage {stage}", f"se sandbox build {stage}"]
     assert any("sync/setup.sql" in c for c in calls[:-1]) and calls[-1].startswith("se ")  # the shared tables come first
     assert not stage.exists()
+
+
+@pytest.mark.parametrize("kind, listed", [("plain", ["LANES_DATABASE_URL"]), ("stand_in", []), (None, [])])
+def test_service_build_lists_the_database_key_once_a_lane_can_read_it(tmp_path, kind, listed):
+    """A listed key that is not saved stops every launch, and a stand-in is no address."""
+    saved = [{"name": "LANES_DATABASE_URL", "kind": kind, "selected": True}] if kind else []
+    run, _ = service_lane(tmp_path, "build", SAVED_KEYS=json.dumps(saved))
+    assert run.returncode == 0, run.stderr
+    access = tomllib.loads((tmp_path / "built.toml").read_text())["sandbox"]["access"]
+    assert access["secrets"] == ["GITHUB", "ANTHROPIC_PROXY", *listed]
 
 
 @pytest.mark.parametrize("state", ["", "ended", "failed", "saving", "stopping"])

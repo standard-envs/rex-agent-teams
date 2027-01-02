@@ -83,8 +83,8 @@ It has one row per lane. If Postgres is down when a lane starts, `./lane up` sto
    ```
 
 2. Let your tailnet in with that password: add `host lanes lanes_writer 100.64.0.0/10 scram-sha-256` to `pg_hba.conf`, have `listen_addresses` cover the Mac's Tailscale address, and restart Postgres.
-3. Give the sandbox the value `LANES_DATABASE_URL=postgresql://lanes_writer:<password>@<your Mac's Tailscale IP>/lanes` as a plain environment variable.
-4. Set `LANE_TAILNET` in `.env` if your sandboxes do not join your tailnet yet. Run `LANE_CLOUD=se ./lane build`, which also brings the tables up to date. Run it before you launch with a newer plugin.
+3. On the service, open Settings > Credentials > App keys for sandboxes and save a key for yourself: the preset Custom, the name `LANES_DATABASE_URL`, the kind Plain, no hosts, and the value `postgresql://lanes_writer:<password>@<your Mac's Tailscale IP>/lanes`. `se sandbox secret` cannot save a plain key.
+4. Set `LANE_TAILNET` in `.env` if your sandboxes do not join your tailnet yet. Run `LANE_CLOUD=se ./lane build`. It brings the tables up to date and gives the saved key to every lane of the image. Run it again before you launch with a newer plugin, and after you delete the key: the service refuses a launch whose key is gone.
 
 A lane started under a name that was used before goes on with that name's last board, also where that lane had its own Postgres. While your Mac sleeps its teams wait: each command says `waiting for the database` and carries on when the Mac is back. Lanes in Docker keep their own Postgres, as they have no way to reach yours.
 
