@@ -1,0 +1,69 @@
+{
+  "impeccable": true,
+  "orchestrator": {
+    "cli": "agy",
+    "model": "gemini-4-neon-{reasoning}",
+    "reasoning": "medium",
+    "model_window": "neon",
+    "command": "agy --dangerously-skip-permissions --model {model}"
+  },
+  "rungs": {},
+  "seats": [
+    {
+      "cli": "claude",
+      "model": "claude-opus-5-6",
+      "reasoning": "high",
+      "model_window": "opus",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    {
+      "cli": "claude",
+      "model": "claude-sonnet-5-6",
+      "reasoning": "high",
+      "model_window": "sonnet",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    {
+      "cli": "codex",
+      "model": "gpt-6.3-astra",
+      "reasoning": "medium",
+      "model_window": "astra",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+    },
+    {
+      "cli": "codex",
+      "model": "gpt-6.2-sol",
+      "reasoning": "high",
+      "model_window": "sol",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+    },
+    {
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "high",
+      "model_window": "terra",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+    },
+    {
+      "cli": "agy",
+      "model": "gemini-helium-{reasoning}",
+      "reasoning": "high",
+      "model_window": "helium",
+      "command": "agy --dangerously-skip-permissions --model {model}"
+    },
+    {
+      "cli": "agy",
+      "model": "gemini-4-neon-{reasoning}",
+      "reasoning": "high",
+      "model_window": "neon",
+      "command": "agy --dangerously-skip-permissions --model {model}"
+    },
+    {
+      "cli": "cursor-agent",
+      "model": "grok-4.7-{reasoning}",
+      "reasoning": "high",
+      "model_window": "grok",
+      "command": "cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model {model}"
+    }
+  ]
+}

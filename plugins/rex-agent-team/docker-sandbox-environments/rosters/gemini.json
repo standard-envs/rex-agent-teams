@@ -1,0 +1,80 @@
+{
+  "rungs": {
+    "XHIGH": ["opus", "neon-xhigh"],
+    "HIGH": ["opus", "neon"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "helium", "helium2"],
+    "LOW": ["haiku"]
+  },
+  "seats": [
+    {
+      "cli": "claude",
+      "model": "claude-opus-5-6",
+      "reasoning": "high",
+      "model_window": "opus",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    {
+      "cli": "claude",
+      "model": "claude-sonnet-5-6",
+      "reasoning": "xhigh",
+      "model_window": "sonnet",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    {
+      "cli": "claude",
+      "model": "claude-haiku-5-5",
+      "reasoning": "xhigh",
+      "model_window": "haiku",
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
+    },
+    {
+      "cli": "agy",
+      "model": "gemini-4-neon-{reasoning}",
+      "reasoning": "xhigh",
+      "model_window": "neon-xhigh",
+      "command": "agy --dangerously-skip-permissions --model {model}"
+    },
+    {
+      "cli": "agy",
+      "model": "gemini-4-neon-{reasoning}",
+      "reasoning": "high",
+      "model_window": "neon",
+      "command": "agy --dangerously-skip-permissions --model {model}"
+    },
+    {
+      "cli": "agy",
+      "model": "gemini-helium-{reasoning}",
+      "reasoning": "high",
+      "model_window": "helium",
+      "command": "agy --dangerously-skip-permissions --model {model}"
+    },
+    {
+      "cli": "agy",
+      "model": "gemini-helium-{reasoning}",
+      "reasoning": "high",
+      "model_window": "helium2",
+      "command": "agy --dangerously-skip-permissions --model {model}"
+    },
+    {
+      "cli": "codex",
+      "model": "gpt-6.1-terra",
+      "reasoning": "xhigh",
+      "model_window": "terra",
+      "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
+    },
+    {
+      "cli": "cursor-agent",
+      "model": "grok-4.7-{reasoning}",
+      "reasoning": "high",
+      "model_window": "grok",
+      "command": "cursor-agent --yolo --trust --approve-mcps --no-subagents --disallowed-tools Execute --model {model}"
+    },
+    {
+      "cli": "pi",
+      "model": "deepseek-flash",
+      "reasoning": "max",
+      "model_window": "deepseek",
+      "command": "pi --model deepseek/{model} --thinking {reasoning}"
+    }
+  ]
+}
