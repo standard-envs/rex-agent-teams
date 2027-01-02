@@ -1,0 +1,8 @@
+## Front-end work: impeccable
+
+This team has impeccable, a design skill with a checker. The checker reads each UI file you write and hands you what it finds, after the edit or as your turn ends. Fix each finding, or say in your Stop 2 file why it stays. The ticket's spec and the repo's `DESIGN.md` win over it.
+
+- **You build or change a page:** read `~/.agents/skills/impeccable/SKILL.md` and do its Setup before Stop 1. Where it asks the user, for a direction or an answer, the spec decides; what the spec leaves open is one question to the orchestrator. Where it starts a helper agent, do that step yourself.
+- **Before a front-end PR, a seat that did not build it reviews the page.** Once the build's real run is recorded, the orchestrator adds a ticket with `--class review` that names the worktree and how to open the page. That seat follows `reference/critique.md` and then `reference/audit.md` in the skill's folder, as a delegated run: it changes no code and asks the user nothing. It sends the orchestrator both scores (critique out of 40, audit out of 20) and the file with every finding, its priority and its place. The builder fixes each P0 and P1 before Stop 2 is approved; the orchestrator rules on the others.
+- **Both scores count in the builder's grade**, each as a part of it: `--part "design: B, critique 30 of 40, the empty table gives no next step"` and `--part "accessibility and speed: A, audit 18 of 20"`. By the skill's own guide most pages land between 20 and 32 of 40, so grade what the findings say, not only the number.
+- **Its docs:** the whole project is in `~/.local/share/impeccable`. Start with `README.md`; `docs/HARNESSES.md` says what runs in each CLI, and `skill/reference/` explains every command.

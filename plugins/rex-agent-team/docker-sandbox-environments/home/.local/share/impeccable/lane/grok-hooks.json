@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "search_replace|hashline_edit|write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -c '{hook_event_name, session_id: .sessionId, cwd, tool_name: \"Edit\", tool_input: .toolInput}' | IMPECCABLE_HOOK_HARNESS=claude \"$HOME/.agents/skills/impeccable/scripts/impeccable\" hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -c '{hook_event_name, session_id: .sessionId, cwd, stop_hook_active: .stopHookActive}' | IMPECCABLE_HOOK_HARNESS=claude \"$HOME/.agents/skills/impeccable/scripts/impeccable\" hook",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

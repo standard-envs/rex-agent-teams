@@ -4902,6 +4902,71 @@ def test_a_lane_whose_rtk_setup_fails_runs_every_seat_without_rtk(tmp_path, set_
     assert (gate.stdout == "rewritten\n") is set_up
 
 
+# "impeccable": true in a roster: the design skill for that team alone. lane-start reads the key, and lane-impeccable
+# installs it from the copy in the image, where home/ puts this lane's own files in lane/.
+IMPECCABLE = HERE / "home/.local/share/impeccable/lane"
+
+
+@pytest.mark.parametrize(("key", "works", "runs"), [({"impeccable": True}, True, True), ({"impeccable": True}, False, True),
+                                                    ({"impeccable": False}, True, False), ({}, True, False)],
+                         ids=["asked for", "setup failed", "turned off", "not asked for"])  # fmt: skip
+def test_only_a_roster_that_asks_for_impeccable_gets_it_and_a_failed_setup_still_starts(tmp_path, key, works, runs):
+    start = (HERE / "bin/lane-start").read_text()
+    step = start[start.index('# "impeccable": true in the roster') : start.index("# LANE_RTK: rtk's hooks")]
+    env = fake(tmp_path, **{"lane-impeccable": f"echo set up; exit {0 if works else 1}"})
+    env |= {"PATH": f"{tmp_path}/bin:{HERE / 'bin'}:{os.environ['PATH']}", "LANE_ROSTER_JSON": json.dumps(key)}
+    script = f'set -euo pipefail; roster=$(lane-roster "{HERE.parent / "lineups/mac-roster.json"}"); {step} echo started'
+    run = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+    assert run.stdout.split("\n") == (["set up"] if runs else []) + ["started", ""], run.stderr
+    assert ("impeccable could not be set up" in run.stderr) is not works
+
+
+@pytest.mark.parametrize("sandbox", [True, False], ids=["Chromium may sandbox itself", "the machine forbids it"])
+def test_impeccable_is_installed_from_the_image_for_every_cli_and_told_to_every_seat_once(tmp_path, sandbox):
+    home, root = tmp_path / "home", tmp_path / "root"
+    shutil.copytree(IMPECCABLE, home / ".local/share/impeccable/lane")
+    brief = root / "opt/lane/plugin/templates/team-run/brief.md"
+    brief.parent.mkdir(parents=True)
+    brief.write_text("# Brief\n\n## The board\n\nWork.\n")
+    asked = tmp_path / "asked"
+    env = fake(tmp_path, impeccable=f'echo "$IMPECCABLE_BUNDLE_PATH ${{IMPECCABLE_NO_UPDATE_CHECK-}} $*" >> {asked}',
+               unshare=f"exit {0 if sandbox else 1}")  # fmt: skip
+    for _ in range(2):  # a lane that starts again
+        run = subprocess.run([HERE / "bin/lane-impeccable"], env=env | {"HOME": str(home), "LANE_ROOT": str(root)}, capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+    install, telemetry = asked.read_text().splitlines()[:2]
+    assert install.startswith(f"{home}/.local/share/impeccable 1 install --scope=global ") and telemetry.endswith(" telemetry off")
+    clis = {s["cli"] for s in json.loads((HERE.parent / "lineups/mac-roster.json").read_text())["seats"]}
+    named = {"claude": "claude", "codex": "codex", "agy": "antigravity", "pi": "pi"}  # Grok has a hook file of its own
+    assert set(re.search(r"--providers=(\S+)", install)[1].split(",")) == {named[c] for c in clis - {"cursor-agent", "grok"}}
+    assert (home / ".grok/hooks/impeccable.json").read_bytes() == (IMPECCABLE / "grok-hooks.json").read_bytes()
+    told = (IMPECCABLE / "team.md").read_text()
+    assert brief.read_text() == f"# Brief\n\n{told}\n## The board\n\nWork.\n"
+    shell = subprocess.run(["bash", "-c", f". {home}/.lane-env; env"], env={}, capture_output=True, text=True).stdout.split()
+    assert {"IMPECCABLE_NO_UPDATE_CHECK=1", "IMPECCABLE_QUESTION_DISABLED=1"} <= set(shell)
+    assert ("PUPPETEER_DANGEROUS_NO_SANDBOX=true" in shell) is not sandbox  # as lane-browser
+
+
+@pytest.mark.parametrize(("event", "sent", "heard"), [
+    ("PostToolUse", {"toolName": "search_replace", "toolInput": {"file_path": "/w/a.tsx", "old_string": "a", "new_string": "b"}},
+     {"tool_name": "Edit", "tool_input": {"file_path": "/w/a.tsx", "old_string": "a", "new_string": "b"}}),
+    ("Stop", {"stopHookActive": True, "lastAssistantMessage": "done"}, {"stop_hook_active": True}),
+])  # fmt: skip
+def test_groks_hook_hands_impeccable_the_call_under_the_names_it_reads(tmp_path, event, sent, heard):
+    checker = tmp_path / ".agents/skills/impeccable/scripts/impeccable"
+    checker.parent.mkdir(parents=True)
+    checker.write_text('#!/bin/sh\n[ "$1 $IMPECCABLE_HOOK_HARNESS" = "hook claude" ] && cat\n')
+    checker.chmod(0o755)
+    [group] = json.loads((IMPECCABLE / "grok-hooks.json").read_text())["hooks"][event]
+    if event == "PostToolUse":  # Grok's own names for its edit tools
+        assert all(re.fullmatch(group["matcher"], tool) for tool in ("search_replace", "hashline_edit", "write"))
+    call = {"hookEventName": event, "hook_event_name": event, "sessionId": "g1", "cwd": "/w"} | sent
+    out = subprocess.run(["sh", "-c", group["hooks"][0]["command"]], input=json.dumps(call), capture_output=True, text=True,
+                         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)})  # fmt: skip
+    got = {k: v for k, v in json.loads(out.stdout).items() if v is not None}
+    assert got == {"hook_event_name": event, "session_id": "g1", "cwd": "/w"} | heard
+
+
 def test_the_save_keeps_rtk_s_records_once_no_seat_can_add_to_them():
     pack = (HERE / "sync" / "pack.sh").read_text()
     assert pack.index('kill -s "$signal"') < pack.index("lane-rtk final") < pack.index("stage=$(mktemp")
