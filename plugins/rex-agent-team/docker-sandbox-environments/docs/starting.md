@@ -53,15 +53,17 @@ A roster with seats of its own gives each its own `model_window`, and `rungs` th
 
 ### A design skill for a front-end team
 
-With `"impeccable": true` in its roster file, a team starts with [impeccable](https://github.com/pbakaus/impeccable), a design skill with a checker. Every other roster starts without it:
+With `"impeccable": true` in its roster file, a team starts with [impeccable](https://github.com/pbakaus/impeccable), a design skill with a checker:
 
 ```
 { "impeccable": true, "orchestrator": { ... }, "seats": [ ... ] }
 ```
 
+Put it in that team's own file in `rosters/`, and every other roster starts without it. In roster A it would reach every roster laid over A, except one that says `"impeccable": false`.
+
 Every seat gets the skill. The checker reads each UI file a seat writes and hands it what it finds: after the edit in Claude Code, Codex, Grok and Pi, and when the turn ends in those and Antigravity. The brief then tells the team that a seat that did not build a page reviews it before its PR, with the skill's `critique` (out of 40) and `audit` (out of 20), and that both scores count in the builder's grade.
 
-The image holds the project's whole repository, its docs included, at release 4.13.22, in `~/.local/share/impeccable`. A lane installs it from there and downloads nothing, and its usage reports and update checks are off. This lane's own files for it, the team's text and Grok's hook, are in `home/.local/share/impeccable/lane/` here. An image built before this was added ignores the key: `./build && ./lane upload` first. To take a newer release, change the version, the tag and the commit in `lane.dockerfile`.
+The image holds the project's whole repository, its docs included, at release 4.13.22, in `~/.local/share/impeccable`. A lane installs it from there and downloads nothing, and its usage reports and update checks are off. This lane's own files for it, the team's text and Grok's hook, are in `home/.local/share/impeccable/lane/` here. An image built before this was added ignores the key, so make a new one first: `./build && ./lane upload` for `sbx` lanes, `LANE_CLOUD=se ./lane build` for the [sandbox service](../README.md#sandbox-service), and for plain Docker lanes a new portable image, with `LANE_PORTABLE_IMAGE` naming it ([how](commands.md#after-you-change-something)). To take a newer release, change the version, the tag and the commit in `lane.dockerfile`.
 
 ### One board for every roster
 
